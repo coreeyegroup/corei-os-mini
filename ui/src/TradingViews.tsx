@@ -526,7 +526,7 @@ function Limits({ ctx }: { ctx: Ctx }) {
           : one ? <b>{all.find(x => x[0] === targets[0])?.[1]}</b> : <><b>{targets.length} {scope.toLowerCase()}s</b> · values you fill are set on all of them; empty fields leave each as it is</>}</p>
         <table className="cfg-table compact intel-table rl-grid"><thead><tr><th>Limit</th><th>Value</th><th>In force</th><th>Firm</th>{one && <th>Last change</th>}</tr></thead><tbody>
           {Object.entries(kinds).map(([k, label]) => { const d = draft[k] ?? { value: '', enabled: true }, ex = existing[k];
-            return <tr key={k} className={changes.includes(k) ? 'rl-dirty' : ''}><td title={k}>{label as string}</td>
+            return <tr key={k} className={changes.includes(k) ? 'rl-dirty' : ''}><td><b className="rl-code">{k}</b><br /><small className="cfg-note">{label as string}</small></td>
               <td><input aria-label={`${label as string} value`} inputMode="decimal" disabled={!ctx.canRisk || !targets.length} placeholder={one || scope === 'FIRM' ? 'no limit' : 'unchanged'} value={d.value}
                 onChange={e => setDraft(x => ({ ...x, [k]: { ...d, value: e.target.value } }))} /></td>
               <td><input type="checkbox" aria-label={`${label as string} in force`} disabled={!ctx.canRisk || d.value.trim() === ''} checked={d.enabled}
@@ -541,7 +541,7 @@ function Limits({ ctx }: { ctx: Ctx }) {
       </form>
     </div> : <table className="cfg-table compact intel-table"><thead><tr><th>Scope</th><th>Which</th><th>Limit</th><th>Value</th><th>State</th><th>Changed</th></tr></thead><tbody>
       {items.map((x: Row) => <tr key={x.id} className="rl-row" tabIndex={0} title="Open these limits" onClick={() => { setScope(x.scope); setPicked(x.target_id ? [x.target_id] : []); setView('edit'); }}>
-        <td>{x.scope.toLowerCase()}</td><td>{x.target_name ?? 'Firm'}</td><td>{kinds[x.kind] ?? x.kind}</td><td><b>{x.value}</b></td>
+        <td>{x.scope.toLowerCase()}</td><td>{x.target_name ?? 'Firm'}</td><td><b className="rl-code">{x.kind}</b>{kinds[x.kind] ? <><br /><small className="cfg-note">{kinds[x.kind]}</small></> : null}</td><td><b>{x.value}</b></td>
         <td>{x.enabled ? pill('in force', 'ok') : pill('off', 'off')}</td><td><small>{when(x.updated_at)} · {x.updated_by}</small></td></tr>)}
       {data && !items.length && <tr><td colSpan={6} className="cfg-note">No limits yet.</td></tr>}</tbody></table>}
     <p className="cfg-note">The tightest limit of each kind applies (firm, account, strategy, instrument, deployment). Orders that reduce a position skip the position, exposure and loss limits. Breaching an account's daily-loss or drawdown limit engages its kill switch automatically.</p>
