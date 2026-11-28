@@ -582,6 +582,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const grid=$('[aria-label="Set limits"]');
  assert.equal(grid.querySelector('[aria-label^="Largest loss today"][inputmode]').value,'100');
  assert.match(grid.textContent,/Largest net position.*10/,'firm value shown');
+ assert.match(grid.textContent,/MAX_DAILY_LOSSLargest loss today/,'standard code shown with its description (0.69.3)');
  const save=()=>[...grid.querySelectorAll('button')].find(b=>/^Save/.test(b.textContent));
  fill(grid.querySelector('[aria-label^="Largest loss today"][inputmode]'),'250');fill(grid.querySelector('[aria-label^="Largest net position"][inputmode]'),'5');await settle();
  assert.ok(save().disabled,'a reason is needed');
