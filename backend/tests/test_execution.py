@@ -376,6 +376,26 @@ class Execution(tt.Trading):
         self.assertEqual(self.ok(self.alice.get(q + f'&deployments={uuid4()}'))['events']['fills'], [], 'filter by deployment')
         self.assertEqual(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=EURUSD&timeframe=D1&studies=" + json.dumps([{'id': 'x', 'kind': 'NOPE'}])).status_code, 422)
         self.assertEqual(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=NOPE&timeframe=D1").status_code, 409)
+        # 0.71.0 strategy library: 100 formulas; any one on the chart, a pair formula against a second symbol of the account.
+        cat = self.ok(self.alice.get('/api/trading/signal-library/catalogue'))['items']
+        self.assertEqual([c['no'] for c in cat][:3] + [len(cat)], [1, 2, 3, 100])
+        self.assertEqual({c['kind']: c['status'] for c in cat}['PUT_CALL_RATIO'], 'NEEDS_DATA')
+        with self.connect() as db, db.cursor() as cur:
+            cur.executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                            "VALUES (%s,'GBPUSD','D1',%s,%s,%s,%s,%s,10,'BROKER')", [(UUID(a['id']), start + timedelta(days=i), c + 0.2, c + 0.201, c + 0.199, c + 0.2) for i, c in enumerate(closes)])
+        lib = json.dumps([{'id': 's', 'kind': 'SUPERTREND', 'params': {'period': 5}}, {'id': 'p', 'kind': 'PAIRS_DISTANCE', 'params': {'period': 20}, 'second': 'GBPUSD'},
+                          {'id': 'n', 'kind': 'PAIRS_DISTANCE', 'params': {'period': 20}}])
+        st = self.ok(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=EURUSD&timeframe=D1&count=50&studies={lib}"))['studies']
+        self.assertEqual([x['lines'][0]['pane'] for x in st[:1]], ['price'], 'the supertrend line is a price')
+        self.assertIsNotNone(st[1]['score'][-1], 'the pair formula scores against GBPUSD')
+        self.assertEqual((st[2]['score'][-1], st[2]['needs']), (None, ['second']), 'without its second symbol it says so instead of guessing')
+        # Any library SIGNAL drives a strategy; a FILTER gates it; formulas needing uncollected data are refused with the reason.
+        strat = self.ok(self.alice.post('/api/config/strategies', json={'code': 'LIB_BLEND', 'name': 'Library blend'}), 201)
+        ver = {'algorithm': 'SIGNAL_BLEND', 'parameters': {'timeframe': 'D1', 'components': [{'kind': 'SUPERTREND', 'weight': 1}, {'kind': 'CCI', 'weight': 1}],
+                                                            'gates': [{'kind': 'CHOPPINESS', 'min_score': 0}], 'entry': 30, 'exit': 5}}
+        self.assertEqual(self.ok(self.alice.post(f"/api/config/strategies/{strat['id']}/versions", json=ver), 201)['parameters']['gates'][0]['kind'], 'CHOPPINESS')
+        bad = self.alice.post(f"/api/config/strategies/{strat['id']}/versions", json={**ver, 'parameters': {**ver['parameters'], 'components': [{'kind': 'PUT_CALL_RATIO', 'weight': 1}]}})
+        self.assertEqual(bad.status_code, 422); self.assertIn('options', bad.text)
 
     def test_portfolio_extras(self):
         connection, a, b, ins = self.real_account()

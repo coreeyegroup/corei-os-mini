@@ -7,6 +7,7 @@
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
 import { PaperAccounts } from './PaperAccounts';
+import { StrategyLibrary } from './StrategyLibrary';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, Choice, Field } from './Configuration';
 import { useViewVisible } from './visibility';
@@ -332,6 +333,7 @@ export function StrategiesView() {
   const sections: Section[] = [
     { id: 'overview', label: 'Dashboard', group: 'Overview', hint: 'Every strategy at once: position and P&L, last signal and decision, drift, and how its decisions reach execution — pause, resume, change handoff.', render: ctx => <StrategyDashboard ctx={ctx} /> },
     { id: 'runtime', label: 'Runtime', group: 'Overview', hint: 'Every deployment: is it running, on which bar, what target, and what needs attention.', render: ctx => <Runtime ctx={ctx} /> },
+    { id: 'library', label: 'Strategy library', group: 'Work', hint: 'Every strategy formula (100 and growing): search, read its equation and range, try it on an instrument, add it as a signal or create a draft strategy.', render: ctx => <StrategyLibrary ctx={ctx} /> },
     { id: 'signals', label: 'Strategy signals', group: 'Work', hint: 'Signals raised by running strategies (and by hand) with their state and reasons; open one for its history; raise one by hand.', render: ctx => <SignalBoard ctx={ctx} /> },
     { id: 'intents', label: 'Trade decisions', group: 'Work', hint: 'What each signal decided: target, position held, the order needed, and how it went to execution.', render: ctx => <DecisionFlow ctx={ctx} compact /> },
     { id: 'backtest', label: 'Backtest', group: 'Work', hint: 'A version, or an idea, on stored history with costs; trades, equity and metrics.', render: ctx => <Backtest ctx={ctx} /> },

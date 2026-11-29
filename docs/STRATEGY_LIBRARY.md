@@ -1,0 +1,74 @@
+# Strategy library (0.71.0)
+
+Every strategy formula of COREI-OS-MINI lives in one registry: 100 today (the 12 core signal formulas and 88 more), built
+so that 1,000+ can be added without touching the rest of the platform. Owner decision DEC-114.
+
+## Workflow
+
+| Step | Where | What happens |
+| --- | --- | --- |
+| 1 Library | Strategies › Strategy library | Search and filter; read the equation, the value range and how to read it; try it on any instrument |
+| 2 Signal | Signals › Signal library / board | "Add to the signal library": scored live on every collected instrument, researched (does it predict?) |
+| 3 Strategy | Setup › Strategies (or "Create a draft strategy") | A version with SIGNAL_BLEND: weighted signals, entry and exit, filter gates |
+| 4 Backtest | Strategies › Backtest | History with costs, on the same code |
+| 5 Paper | Strategies › Runtime | Deployed in PAPER mode |
+| 6 Approve | Setup › Strategies | Evidence profile and four-eyes approval |
+| 7 Live | Deployments | LIVE only with risk limits, LIVE gates and order sending on |
+
+The chart in My workspaces draws any formula, including pair, benchmark and VIX formulas against a second symbol.
+
+## Architecture
+
+```
+trading/strategy_lib/
+  __init__.py     registry: @strategy(...), REGISTRY, compute, params_of, catalogue, status
+  series.py       shared maths (averages, ATR, RSI, regression, sessions, alignment)
+  core_map.py     how the 12 core formulas (trading/signal_library.py) appear in the list
+  trend.py  breakout.py  oscillators.py  reversion.py  volatility.py
+  volume.py  levels.py  quant.py  relative.py  options.py      one family per file
+tests/test_strategy_library.py   the contract every formula must meet
+```
+
+- `signal_library.LIBRARY` (every formula) is what strategies, backtests, the signal board, research and the chart use;
+  `signal_library.KINDS` stays the 12 core formulas, whose calculation graphs are proven equal to the code.
+- A formula is `fn(bars, params, ctx) -> list[None | (score, inputs)]`: one entry per bar, using only bars up to it.
+- **Roles**: SIGNAL (−100 short … +100 long; drives a strategy), FILTER (+100 trend / expansion / risk-on, −100 range /
+  compression / risk-off; gates a strategy), SIZING and PORTFOLIO (outputs in the inputs, score 0), STRUCTURE (an options
+  structure; score = how favourable).
+- **Data**: `bars`, `volume`, `intraday` are collected today. Others come in `ctx`: `second`, `third` (other symbols,
+  aligned bar by bar), `universe`, `rates`, `macro`, `funding`, `depth`, `options`, `oi`. Without its data a formula
+  returns None on every bar (status NEEDS_DATA): it can be read and tried on the chart, and is refused in strategies with
+  the reason, until a collector supplies that data.
+
+## Adding a strategy
+
+```python
+# backend/src/corei_os_mini/trading/strategy_lib/trend.py (or any new file in the package)
+@strategy(no=101, code='MY_FORMULA', label='My formula', family='Trend', role='SIGNAL', markets='FX Idx',
+          params={'period': (20, 2, 400)},                       # default, minimum, maximum
+          equation='score = …', range='−100…+100', reading='positive = …; negative = …',
+          price_lines=('my_line',))                              # outputs drawn on the price pane
+def my_formula(bars, p, ctx):
+    _, h, lo, c, _ = cols(bars)
+    m = ema(c, p['period'])
+    return score_rows(len(c), lambda i: None if m[i] is None else (100 * (c[i] - m[i]) / m[i], {'my_line': m[i]}))
+```
+
+That is all: it is discovered automatically, appears in every screen, and `tests/test_strategy_library.py` checks it
+(complete description, parameters within their ranges, scores within −100…+100, finite outputs, determinism, no
+look-ahead, no score without its data, price lines present). No test to write.
+
+Rules:
+- A code never changes its maths: changing it would change every strategy that uses it. Write a new code (`…_V2`).
+- Numbers 1–100 follow the reference list; new formulas continue from 101.
+- Scores are dimensionless analytics. Money, prices and quantities in orders stay exact decimals elsewhere.
+
+Other ways to add strategies without code: a calculation graph (Signals › Signal graphs, Strategies › Calculation
+graphs) or a SIGNAL_BLEND recipe of existing formulas.
+
+## Next steps (proposals)
+
+- Collectors for the NEEDS_DATA formulas: NSE option chain and futures OI (Upstox), interest rates, crypto funding,
+  order-book depth. Each one turns its formulas READY with no change to the formulas.
+- A second symbol in strategy runtime (pairs, relative strength, India VIX gate) — today on the chart and in research.
+- Formula graphs for the 88 new formulas (today the 12 core ones have them).

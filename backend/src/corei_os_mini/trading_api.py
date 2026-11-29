@@ -713,7 +713,7 @@ def blend_preview(payload: dict, _: str = Depends(require_operator)):
         p = signal_library.params_of(c.kind, c.parameters)
         series = signal_library.compute(c.kind, p, bars) if bars else []
         score, inputs = series[-1] if series and series[-1] else (None, None)
-        parts.append({'kind': c.kind, 'weight': c.weight, 'parameters': p, 'equation': signal_library.KINDS[c.kind]['equation'],
+        parts.append({'kind': c.kind, 'weight': c.weight, 'parameters': p, 'equation': signal_library.LIBRARY[c.kind]['equation'],
                       'score': None if score is None else round(score, 1), 'worked': signal_library.worked(c.kind, p, score, inputs)})
     ready = bool(parts) and all(x['score'] is not None for x in parts) and total_w > 0
     combined = round(sum(x['weight'] * x['score'] for x in parts) / total_w, 1) if ready else None
@@ -791,7 +791,7 @@ def signal_research_all(payload: dict, _: str = Depends(require_operator)):
 @router.post('/signal-library/research')
 def signal_research(payload: dict, _: str = Depends(require_operator)):
     data = parse(ResearchIn, payload)
-    if data.kind not in signal_library.KINDS:
+    if data.kind not in signal_library.LIBRARY:
         raise HTTPException(422, f'Unknown signal kind {data.kind}.')
     hz = sorted({h for h in data.horizons if 1 <= h <= 500})[:8] or [1, 5, 20]
     with store.transaction('read') as db:
@@ -928,6 +928,8 @@ class ChartStudy(BaseModel):
     id: str = Field(min_length=1, max_length=40)
     kind: str = Field(min_length=1, max_length=40)
     params: dict[str, float] = Field(default_factory=dict)
+    second: str | None = Field(None, max_length=64)   # a linked symbol of the same account (pairs, benchmark, VIX)
+    third: str | None = Field(None, max_length=64)
 
 
 @router.get('/chart/data')

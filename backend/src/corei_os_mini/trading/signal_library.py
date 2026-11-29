@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config_store as store
 from ..intel import indicators as ind
+from . import strategy_lib
 
 Series = list[float | None]
 
@@ -222,7 +223,8 @@ KINDS: dict[str, dict[str, Any]] = {
 }
 
 
-def params_of(kind: str, params: dict | None) -> dict:
+def core_params_of(kind: str, params: dict | None) -> dict:
+    """The parameter rules of the 12 core formulas (unchanged since they were written)."""
     if kind not in KINDS:
         raise HTTPException(422, f'Unknown signal formula {kind}.')
     out = dict(KINDS[kind]['defaults'])
@@ -238,9 +240,49 @@ def params_of(kind: str, params: dict | None) -> dict:
     return out
 
 
-def compute(kind: str, params: dict | None, bars: list[dict]) -> list:
-    """Per bar: None while warming up, else (score, inputs). Only bars up to and including t are used for bar t."""
-    return KINDS[kind]['fn'](bars, params_of(kind, params))
+def params_of(kind: str, params: dict | None) -> dict:
+    """Defaults merged with the caller's values for any formula of the strategy library (0.71.0), checked against its ranges."""
+    return strategy_lib.params_of(kind, params)
+
+
+def compute(kind: str, params: dict | None, bars: list[dict], ctx: dict | None = None) -> list:
+    """Per bar: None while warming up (or without the context data the formula needs), else (score, inputs).
+    Only bars up to and including t are used for bar t. Any formula of the strategy library (0.71.0)."""
+    return strategy_lib.compute(kind, params, bars, ctx)
+
+
+class _Library(dict):
+    """Every formula of the strategy library by code, filled on first use (0.71.0); KINDS stays the 12 core formulas."""
+    def _fill(self):
+        if not dict.__len__(self):
+            self.update({k: v for k, v in strategy_lib._ensure().items()})
+
+    def __getitem__(self, k):
+        self._fill(); return dict.__getitem__(self, k)
+
+    def __contains__(self, k):
+        self._fill(); return dict.__contains__(self, k)
+
+    def __iter__(self):
+        self._fill(); return dict.__iter__(self)
+
+    def __len__(self):
+        self._fill(); return dict.__len__(self)
+
+    def items(self):
+        self._fill(); return dict.items(self)
+
+    def keys(self):
+        self._fill(); return dict.keys(self)
+
+    def values(self):
+        self._fill(); return dict.values(self)
+
+    def get(self, k, d=None):
+        self._fill(); return dict.get(self, k, d)
+
+
+LIBRARY = _Library()
 
 
 def direction(score: float | None, threshold: float, exit_threshold: float | None = None, previous: str | None = None) -> str:
@@ -272,7 +314,8 @@ def _ic_stats(xs: list[float], ys: list[float], h: int) -> tuple[float | None, f
 
 
 def catalogue() -> list[dict]:
-    return [{'kind': k, **{x: v[x] for x in ('label', 'family', 'defaults', 'equation', 'detail', 'horizon')}} for k, v in KINDS.items()]
+    """Every formula of the strategy library (0.71.0): the 12 core ones and the rest, numbered, with role, markets, data and status."""
+    return strategy_lib.catalogue()
 
 
 def worked(kind: str, params: dict, score: float | None, inputs: dict | None) -> str:
@@ -281,6 +324,9 @@ def worked(kind: str, params: dict, score: float | None, inputs: dict | None) ->
         return 'warming up: not enough bars yet'
     i, p = inputs, params
     fmt = lambda x: f'{x:.6g}' if isinstance(x, (int, float)) else str(x)  # noqa: E731
+    if kind not in KINDS:   # any other library formula: its equation with this bar's numbers listed
+        nums = ', '.join(f'{k} = {fmt(v)}' for k, v in i.items() if v is not None)
+        return f"{LIBRARY[kind]['equation']}  ·  {nums}  ·  score = {score:+.1f}"
     if kind in ('EMA_TREND', 'SMA_TREND'):
         a, b = (i['ema_fast'], i['ema_slow']) if kind == 'EMA_TREND' else (i['sma_fast'], i['sma_slow'])
         return f"100 × ({fmt(a)} − {fmt(b)}) ÷ ({fmt(p['scale'])} × {fmt(i['atr14'])}) = {score:+.1f}"
@@ -394,7 +440,7 @@ def research(kind: str, params: dict | None, bars: list[dict], horizons: list[in
         for h in out_h:
             if h.get('avg_signed_return_bp') is not None and cost_bp is not None:
                 h['net_edge_bp'] = round(h['avg_signed_return_bp'] - cost_bp, 2)
-    return {'kind': kind, 'parameters': p, 'equation': KINDS[kind]['equation'], 'bars': len(bars), 'scored_bars': len(valid),
+    return {'kind': kind, 'parameters': p, 'equation': LIBRARY[kind]['equation'], 'bars': len(bars), 'scored_bars': len(valid),
             'threshold': threshold, 'horizons': out_h, 'turnover_per_bar': None if turnover is None else round(turnover, 4), 'direction_changes': flips,
             'coverage_pct': round(100 * sum(1 for v in valid if abs(v) >= threshold) / len(valid), 1) if valid else None,
             'avg_spread_bp': cost_bp, 'best_horizon': best['horizon'] if best else None, 'verdict': verdict, 'verdict_note': verdict_note,
@@ -645,7 +691,7 @@ def research_all(defs: list[dict], bars: list[dict], horizons: list[int]) -> lis
             out.append({'code': d['code'], 'kind': d['kind'], 'error': str(exc)[:200]})
             continue
         best = next((h for h in r['horizons'] if h['horizon'] == r['best_horizon']), None) or {}
-        out.append({'code': d['code'], 'name': d['name'], 'kind': d['kind'], 'family': KINDS[d['kind']]['family'], 'verdict': r['verdict'],
+        out.append({'code': d['code'], 'name': d['name'], 'kind': d['kind'], 'family': LIBRARY[d['kind']]['family'], 'verdict': r['verdict'],
                     'verdict_note': r['verdict_note'], 'oos_ic': best.get('oos_ic'), 'net_edge_bp': best.get('net_edge_bp'),
                     'best_horizon': r['best_horizon'], 'ic': best.get('ic'), 'ic_t': best.get('ic_t'), 'hit_rate_pct': best.get('hit_rate_pct'),
                     'edge_bp': best.get('avg_signed_return_bp'), 'cost_bp': r['avg_spread_bp'], 'coverage_pct': r['coverage_pct'],

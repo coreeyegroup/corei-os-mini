@@ -80,7 +80,7 @@ class SignalLibraryApi(tt.Trading):
         closes = [1.10 + 0.01 * math.sin(i / 9) for i in range(400)]
         self.bars(a['id'], closes, NOW - timedelta(minutes=5 * 400))
         cat = self.ok(self.alice.get('/api/trading/signal-library/catalogue'))['items']
-        assert len(cat) == len(signal_library.KINDS) and all(c['equation'] for c in cat)
+        assert len(cat) == len(signal_library.LIBRARY) >= 100 and all(c['equation'] for c in cat)
         defs = self.ok(self.alice.get('/api/trading/signal-library/definitions'))['items']
         assert sum(1 for d in defs if d['builtin']) == 12
         body = {'code': 'EMA_FAST_TREND', 'name': 'Fast EMA trend', 'kind': 'EMA_TREND', 'parameters': {'fast': 5, 'slow': 13}, 'threshold': 25,
