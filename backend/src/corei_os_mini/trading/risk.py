@@ -56,6 +56,15 @@ KINDS = {
     'MAX_PRICE_DEVIATION_PCT': 'Limit or stop price at most this % from the live price (fat-finger check)',
 }
 
+# The unit each limit's value is in (0.69.4); shown beside the value. "account currency" = the account's own currency.
+UNITS = {
+    'MAX_ORDER_QTY': 'lots / contracts', 'MAX_POSITION_QTY': 'lots / contracts', 'MAX_OPEN_ORDERS': 'orders',
+    'MAX_ORDERS_PER_MINUTE': 'orders / minute', 'MAX_DAILY_LOSS': 'account currency', 'MAX_DRAWDOWN_PCT': '% from equity peak',
+    'MAX_GROSS_EXPOSURE': 'account currency', 'MAX_INSTRUMENT_EXPOSURE': 'account currency', 'MAX_ORDER_NOTIONAL': 'account currency',
+    'MAX_MARGIN_PCT': '% of equity', 'MAX_LEVERAGE': '× equity', 'MAX_VAR_PCT': '% of equity', 'MAX_PRICE_DEVIATION_PCT': '% from live price',
+}
+assert UNITS.keys() == KINDS.keys()
+
 
 # ---------- kill switches ----------
 

@@ -5,7 +5,7 @@ Purpose: /api/trading/* — overview KPIs per stage; every formula by stage (/fo
 definitions, overview, live board, one instrument across timeframes, flips, correlation, explain with worked equations,
 research of one or all signals: IC, hit rate, quintiles); the strategy monitor; the execution handoff (decision flow,
 execute / decline a waiting decision, execution policy per deployment); settings; runtime state and Run now; signals (list, detail,
-manual, cancel, quality); intents; backtests; risk limits, kill switches, decisions and a pre-trade preview;
+manual, cancel, quality); the workspace chart (bars, the strategies' studies, signals, decisions, orders, fills, positions); intents; backtests; risk limits, kill switches, decisions and a pre-trade preview;
 orders (blotter, detail, ticket with routing, cancel, resolve UNKNOWN, release a held LIVE order, look up at the broker,
 dispatcher status); paper accounts and FX rates; setup gates and overrides; governance (strategy evidence, risk-minimum profiles, presets, timeframe copies); workspace control desks (plan, start / pause / stop, staged changes, results); fills; positions, exposure, equity, capital, performance, partitions and allocation, copy links,
 attribution; VaR, stress scenarios, margin; optimisation and walk-forward, drift; post-trade reconciliation and breaks,
@@ -921,6 +921,32 @@ def performance(response: Response, days: int = Query(3650, ge=1, le=3650), _: s
         return {'items': _j(portfolio.performance(db, datetime.now(timezone.utc) - timedelta(days=days)))}
 
 
+# ----- Workspace chart (0.70.0): bars, studies and trading events of one instrument -----
+
+class ChartStudy(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=40)
+    kind: str = Field(min_length=1, max_length=40)
+    params: dict[str, float] = Field(default_factory=dict)
+
+
+@router.get('/chart/data')
+def chart_data(response: Response, account_id: UUID, symbol: str = Query(min_length=1, max_length=64),
+               timeframe: str = Query('H1', pattern='^(M1|M5|M15|M30|H1|H4|D1)$'), count: int = Query(1000, ge=50, le=5000),
+               studies: str = Query('[]', max_length=8000), all_accounts: bool = True, deployments: str = Query('', max_length=4000),
+               _: str = Depends(require_operator)):
+    import json
+    from .trading import chart
+    _no_store(response)
+    try:
+        specs = [ChartStudy.model_validate(x).model_dump() for x in json.loads(studies)]
+        deps = [UUID(x) for x in deployments.split(',') if x]
+    except (ValueError, TypeError) as e:
+        raise HTTPException(422, f'Invalid chart request: {e}') from None
+    with store.transaction('read') as db:
+        return _j(chart.data(db, account_id, symbol, timeframe, count, specs, all_accounts, deps))
+
+
 # ----- Stage 3: signals -----
 
 @router.get('/signals')
@@ -977,7 +1003,7 @@ def intents(response: Response, limit: int = Query(200, ge=1, le=2000), _: str =
 def limit_list(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
     with store.transaction('read') as db:
-        return {'items': _j(risk.limits(db)), 'kinds': risk.KINDS}
+        return {'items': _j(risk.limits(db)), 'kinds': risk.KINDS, 'units': risk.UNITS}
 
 
 @router.post('/risk/limits', status_code=201)

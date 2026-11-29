@@ -10,11 +10,12 @@
  * Dependencies: Configuration.api, StageShell helpers, nav.goto, workspaceLinks. Consumers: MyWorkspaces.
  * Architectural position: UI over /api/trading/desks.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './Configuration';
 import { goto } from './nav';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
+import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
 
 const TIMEFRAMES = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 const ENVS: [string, string, string][] = [
@@ -315,9 +316,30 @@ function Desk({ desk, cat, changed, removed }: { desk: Row; cat: Row | null; cha
       {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}>{s.approvals_waiting} approval(s) waiting ↗</button> : null}
       {s.unknown_orders ? <button className="link" onClick={() => goto('Execution')}>{s.unknown_orders} unknown order(s) ↗</button> : null}
       {test && <span>Test run: {plain(test.status)} · {test.total} combination(s) <button className="link" onClick={() => goto('Strategy Studio')}>results ↗</button></span>}</div>
+    <DeskChart desk={desk} cfg={cfg} />
     <nav className="mw-tabs" aria-label="Results">{TABS.map(t => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</nav>
     <Results desk={desk} tab={tab} />
   </section>;
+}
+
+/** The desk's chart (0.70.0): each operator's own view of the desk, saved in their preferences, never in the desk config
+ *  (a chart change must not stage a change on a running desk). Starts on the desk's first source and instrument. */
+function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
+  const key = `corei-os-mini.desk-chart.${desk.id}`;
+  const [plans] = useData<Row>('md/plans', 120_000);
+  const [value, setValue] = useState<ChartSettings | null>(null);
+  const [err, setErr] = useState('');
+  const timer = useRef(0);
+  useEffect(() => { void api('operator/prefs').then((p: Row) => setValue(p?.[key] ?? null)).catch(() => undefined); }, [key]);
+  const plan = (plans?.items ?? []).find((p: Row) => cfg.input.sources.includes(p.account_id) && cfg.input.instruments.includes(p.instrument_id) && p.status !== 'ARCHIVED');
+  const tf = cfg.input.timeframes?.[0] ?? 'H1';
+  const shown = value ?? defaultChart(plan?.account_id ?? null, plan?.broker_symbol ?? '', tf);
+  const change = (v: ChartSettings) => {
+    setValue(v); setErr('');
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void api(`operator/prefs/${encodeURIComponent(key)}`, 'PUT', { value: v }).catch(e => setErr((e as Error).message)), 800);
+  };
+  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change} /></>;
 }
 
 function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {

@@ -55,7 +55,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    state:'REJECTED',reasons:['STALE_PRICE: the last price is 95 s old (limit 60 s)'],explanation:['EMA 3/5: fast 1.08 crossed above slow 1.07'],features:{atr14:0.0012}};
  const order={id:'o1',client_order_id:'CABC',created_at:now,source:'MANUAL',strategy_code:null,mode:'PAPER',account_code:'VTM_A',symbol:'EURUSD',side:'BUY',quantity:'0.1',order_type:'MARKET',
    state:'FILLED',filled_qty:'0.1',avg_fill_price:'1.08011',reasons:[],time_in_force:'GTC'};
- const kills=[];
+ const kills=[];let chartPlans=false;
  const studioVersions=[];
  let strategyScanAttempts=0;
  const studioTemplate={schema_version:'1.0',name:'EMA research template',nodes:[
@@ -201,7 +201,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/risk/limits')&&method!=='GET')return ok({});
    if(url.includes('/trading/risk/limits'))return ok({items:[{id:'L1',scope:'ACCOUNT',target_id:'a1',target_name:'VTM_A',kind:'MAX_DAILY_LOSS',value:'100',enabled:true,note:'',version:3,updated_at:now,updated_by:'risk-ops'},
      {id:'L2',scope:'FIRM',target_id:null,target_name:null,kind:'MAX_POSITION_QTY',value:'10',enabled:true,note:'',version:1,updated_at:now,updated_by:'risk-ops'}],
-     kinds:{MAX_DAILY_LOSS:'Largest loss today (account currency); breach stops new orders',MAX_POSITION_QTY:'Largest net position per instrument (contracts / lots)'}});
+     kinds:{MAX_DAILY_LOSS:'Largest loss today (account currency); breach stops new orders',MAX_POSITION_QTY:'Largest net position per instrument (contracts / lots)'},
+     units:{MAX_DAILY_LOSS:'account currency',MAX_POSITION_QTY:'lots / contracts'}});
    if(url.includes('/trading/algorithms'))return ok({items:[{id:'EMA_CROSSOVER',label:'EMA crossover',description:'Long when the fast EMA crosses above the slow EMA',equation:'LONG when EMA(fast) crosses above EMA(slow)',strength_equation:'strength = 100 × |gap| ÷ ATR',
      schema:{properties:{timeframe:{enum:['M5','H1'],default:'H1'},direction:{default:'BOTH'},fast:{type:'integer',default:9},slow:{type:'integer',default:21}}}},
      {id:'SIGNAL_BLEND',label:'Signal blend',description:'Weighted Stage 3 signals',equation:'combined = Σ wᵢ · scoreᵢ ÷ Σ |wᵢ|',strength_equation:'strength = clamp(|combined|, 10, 100)',
@@ -233,6 +234,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.includes('/results/'))return ok({items:[]});
      return ok(d);
    }
+   if(url.includes('/trading/chart/data?')){const q=new URL(url,'https://x').searchParams;const n=60;
+     const bars=Array.from({length:n},(_,i)=>({t:new Date(Date.UTC(2026,10,20,i)).toISOString(),o:'1.08000',h:'1.08100',l:'1.07900',c:(1.08+i/100000).toFixed(5),v:'10'}));
+     const studies=JSON.parse(q.get('studies')).map(x=>({id:x.id,kind:x.kind,label:'EMA trend',params:x.params,score:bars.map(()=>12.5),lines:[{name:'ema_fast',pane:'price',values:bars.map(()=>1.08)}]}));
+     return ok({symbol:q.get('symbol'),timeframe:q.get('timeframe'),source:'BROKER',bars,forming:null,studies,
+       events:{signals:[{id:'g1',at:bars[59].t,side:'BUY',strength:70,state:'ACTED',strategy:'EMA_FAST'}],decisions:[],orders:[],fills:[{id:'f1',at:bars[59].t,side:'BUY',quantity:'0.10',price:'1.08059',account:'VTM_A'}],positions:[]},
+       deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
+   if(chartPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl1',account_id:'a1',broker_symbol:'EURUSD',account_name:'VTM demo',instrument_id:'i1',status:'ACTIVE'},
+     {id:'pl2',account_id:'a1',broker_symbol:'XAUUSD',account_name:'VTM demo',instrument_id:'i2',status:'ACTIVE'}]});
    if(url.endsWith('/trading/workspaces')&&method==='PUT'){
      savedWorkspaces={...body,revision:body.revision+1};return ok(savedWorkspaces);
    }
@@ -315,7 +324,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/signal-library/blend-preview'))return ok({components:[{kind:'EMA_TREND',weight:2,score:62.4,worked:'100 × (1.0861 − 1.0842) ÷ (1 × 0.003) = +62.4'},{kind:'RSI_REVERSION',weight:1,score:-10,worked:'2 × (50 − 55) = -10.0'}],
      combined:38.3,worked:'2 × +62.4 + 1 × -10.0 ÷ 3 = +38.3',side:'FLAT or hold (inside ±entry)',entry:40,exit:10,symbol:'EURUSD',timeframe:'H1',last_bar:now});
    if(url.includes('/trading/'))return ok({items:[]});
-   if(url.includes('/config/accounts'))return ok({items:[{id:'a1',code:'VTM_A',environment:'DEMO',platform:'MT5',status:'ACTIVE'},{id:'a2',code:'ICM_L',environment:'LIVE',platform:'MT5',status:'ACTIVE'}]});
+   if(url.includes('/config/accounts'))return ok({items:[{id:'a1',code:'VTM_A',environment:'DEMO',platform:'MT5',status:'ACTIVE',base_currency:'USD'},{id:'a2',code:'ICM_L',environment:'LIVE',platform:'MT5',status:'ACTIVE'}]});
    if(url.includes('/config/instruments'))return ok({items:[
      {id:'i1',symbol:'EURUSD',name:'Euro'},{id:'i2',symbol:'XAUUSD',name:'Gold'},
      ...(largeScanCatalog?Array.from({length:99},(_,i)=>({id:'batch-'+i,symbol:'BATCH'+i})):[])
@@ -583,6 +592,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(grid.querySelector('[aria-label^="Largest loss today"][inputmode]').value,'100');
  assert.match(grid.textContent,/Largest net position.*10/,'firm value shown');
  assert.match(grid.textContent,/MAX_DAILY_LOSSLargest loss today/,'standard code shown with its description (0.69.3)');
+ assert.match(grid.textContent,/MAX_DAILY_LOSS.*USD.*MAX_POSITION_QTY.*lots \/ contracts/,'each limit shows its unit; account currency becomes the account\'s currency (0.69.4)');
  const save=()=>[...grid.querySelectorAll('button')].find(b=>/^Save/.test(b.textContent));
  fill(grid.querySelector('[aria-label^="Largest loss today"][inputmode]'),'250');fill(grid.querySelector('[aria-label^="Largest net position"][inputmode]'),'5');await settle();
  assert.ok(save().disabled,'a reason is needed');
@@ -693,6 +703,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  button('Saved layouts').click();await settle(6);
 
  // Saved workspace scope and numbered layouts, including a LIVE ticket handoff without submitting it.
+ chartPlans=true;
  await go('My Workspaces');
  assert.ok(button('My Workspace 1'));
   assert.ok($('.mw-control-grid'));
@@ -744,6 +755,34 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(savedWorkspaces.items[0].source,'a1');
  assert.equal(savedWorkspaces.active,4);
  assert.equal(new URL(w.location.href).searchParams.get('section'),'workspace-4');
+ // 0.70.0 chart: source, timeframe, indicators from the server, markers, layouts with linked symbol; saved with the workspace.
+ const chartData=()=>calls.filter(c=>c.url.includes('/trading/chart/data?')).at(-1);
+ fill($('[aria-label="Chart 1 source"]'),'a1|EURUSD');await settle(6);
+ assert.match(chartData().url,/account_id=a1&symbol=EURUSD&timeframe=H1&count=1000/);
+ assert.match($('[aria-label="Data window"]').textContent,/EURUSD · H1.*C 1\.08059/,'data window shows the latest bar');
+ assert.match($('.wc').textContent,/Chart drawing is not available in this browser/,'no canvas in the test browser: settings still work');
+ $$('[aria-label="Chart 1 timeframe"] button').find(b=>b.textContent==='M15').click();await settle(6);
+ assert.match(chartData().url,/timeframe=M15/);
+ button('Indicators (0)').click();await settle(3);
+ fill($('[aria-label="Add indicator"]'),'EMA_TREND');await settle(6);
+ assert.deepEqual(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies')).map(x=>[x.kind,x.params.fast]),[['EMA_TREND',9]],'studies are computed by the server');
+ fill($('[aria-label="EMA_TREND fast"]'),'12');await settle(6);
+ assert.equal(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies'))[0].params.fast,12);
+ assert.match($('[aria-label="Data window"]').textContent,/EMA trend: ema_fast 1\.08 · score 12\.5.*Signal BUY 70 · EMA_FAST.*Fill BUY 0\.10 @ 1\.08059/);
+ button('Signals & trades').click();await settle(3);
+ $$('[aria-label="Signals and trades"] input').find(i=>i.parentElement.textContent.includes('EMA_FAST')).click();await settle(6);
+ assert.equal(new URL(chartData().url,'https://x').searchParams.get('deployments'),'dep-1','filter by strategy run');
+ button('Two side by side').click();await settle(4);
+ assert.ok($('[aria-label="Chart 2 source"]'),'a second chart');
+ $$('.wc-links input')[0].click();await settle(2);
+ fill($('[aria-label="Chart 1 source"]'),'a1|XAUUSD');await settle(6);
+ assert.equal($('[aria-label="Chart 2 source"]').value,'a1|XAUUSD','linked symbol follows on every chart');
+ button('Save workspaces').click();await settle(5);
+ const savedChart=savedWorkspaces.items.find(x=>x.number===4).chart;
+ assert.deepEqual([savedChart.layout,savedChart.link.symbol,savedChart.charts.length,savedChart.charts[0].timeframe,savedChart.charts[0].studies[0].params.fast,savedChart.charts[0].deployments],
+   ['2',true,2,'M15',12,['dep-1']]);
+ chartPlans=false;
+ console.log('PASS: workspace chart: source, timeframe, server-side indicators with settings, signal and fill markers, strategy filter, linked two-chart layout, saved with the workspace.');
  button('My Workspace 1').click();await settle(4);
  assert.equal(workspacePanel('Execution').getAttribute('aria-expanded'),'true');
  const workspaceLink=w.location.href;

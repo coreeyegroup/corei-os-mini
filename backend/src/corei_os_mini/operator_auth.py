@@ -308,8 +308,16 @@ def get_prefs(response: Response, user: Principal = Depends(current_user)):
 def put_pref(key: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9._-]{1,120}$')], payload: Pref,
              user: Principal = Depends(current_user)):
     from .controls import set_pref
-    if len(str(payload.value)) > 20_000:
+    chart = key.startswith('corei-os-mini.desk-chart.')
+    if len(str(payload.value)) > (200_000 if chart else 20_000):
         raise HTTPException(422, 'Preference is too large.')
+    if chart:   # a desk chart (0.70.0) has the same strict schema as a saved workspace's chart
+        from pydantic import ValidationError
+        from .trading.workspaces import ChartSettings
+        try:
+            payload.value = ChartSettings.model_validate(payload.value).model_dump(mode='json')
+        except ValidationError as e:
+            raise HTTPException(422, f'Invalid chart settings: {e.errors()[0]["msg"]}') from None
     set_pref(user.username, key, payload.value)
     return {'saved': key}
 

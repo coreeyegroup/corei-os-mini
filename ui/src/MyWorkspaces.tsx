@@ -7,6 +7,7 @@ import { launchContext, usePublishRoute } from './workspaceLinks';
 import WorkspaceControl, { type ScanConfig } from './WorkspaceControl';
 import WorkspaceMapping from './WorkspaceMapping';
 import DeskControl from './DeskControl';
+import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
 import { Info } from './Info';
 import './my-workspaces.css';
 
@@ -21,7 +22,7 @@ const modeLabels: Record<Mode, string> = { PAPER: 'Paper', DEMO: 'Broker DEMO', 
 const timeframes = ['S1', 'M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN1'];
 type Scope = { mode: Mode; timeframe: string; account: string | null; instrument: string | null;
   deployment: string | null; source: string | null; symbol: string };
-type Workspace = Scope & { number: number; name: string; panels: Panel[]; scan?: ScanConfig | null; mapping_accounts?: string[] };
+type Workspace = Scope & { number: number; name: string; panels: Panel[]; scan?: ScanConfig | null; mapping_accounts?: string[]; chart?: ChartSettings | null };
 type Layouts = { revision: number; next_number: number; active: number; items: Workspace[] };
 const panelIds = Object.keys(labels) as PanelId[];
 function linkedWorkspace() {
@@ -194,6 +195,8 @@ function SavedWorkspaces() {
       </select></label>
       <PanelOptions panels={current.panels} onChange={panels => patch({ panels })} />
     </fieldset>}
+    <WorkspaceChart key={`chart-${current.number}`} disabled={state.saving}
+      value={current.chart ?? defaultChart(current.source ?? current.account, current.symbol, current.timeframe)} onChange={chart => patch({ chart })} />
     <WorkspaceControl key={`control-${current.number}`} number={current.number} name={current.name} config={current.scan}
       revision={data.revision} dirty={state.dirty} saving={state.saving} saved={savedNumbers.includes(current.number)}
       onChange={scan => patch({ scan })}

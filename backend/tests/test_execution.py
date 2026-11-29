@@ -15,7 +15,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 tt = importlib.import_module('test_trading') if importlib.util.find_spec('test_trading') else importlib.import_module('tests.test_trading')
 from corei_os_mini import config_store as store  # noqa: E402
@@ -347,6 +347,36 @@ class Execution(tt.Trading):
         self.assertEqual(self.alice.delete(f"/api/trading/risk/scenarios/5e000000-0000-0000-0000-000000000001?reason=not%20needed").status_code, 409)
         self.assertEqual(self.alice.delete(f"/api/trading/risk/scenarios/{sc['id']}?reason=not%20needed").status_code, 204)
 
+    def test_workspace_chart(self):
+        """0.70.0: the workspace chart gets the closed bars, the strategies' own study values and every trading event."""
+        from corei_os_mini.trading import signal_library
+        _connection, a, _b, ins = self.real_account()
+        start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=60)
+        closes = [1.08 + 0.004 * ((-1) ** i) * (i % 5) / 5 + 0.0005 * i for i in range(60)]
+        with self.connect() as db, db.cursor() as cur:
+            cur.executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                            "VALUES (%s,'EURUSD','D1',%s,%s,%s,%s,%s,10,'BROKER')", [(UUID(a['id']), start + timedelta(days=i), c, c + 0.001, c - 0.001, c) for i, c in enumerate(closes)])
+        self.assertEqual(self.place(a, ins, 'c-1', mode='PAPER', qty='0.10')['state'], 'FILLED')
+        studies = json.dumps([{'id': 'e', 'kind': 'EMA_TREND', 'params': {'fast': 3, 'slow': 5}}, {'id': 'r', 'kind': 'RSI_REVERSION', 'params': {'period': 7}}])
+        q = f"/api/trading/chart/data?account_id={a['id']}&symbol=EURUSD&timeframe=D1&count=50&studies={studies}"
+        got = self.ok(self.alice.get(q))
+        self.assertEqual(len(got['bars']), 50)
+        self.assertIsInstance(got['bars'][0]['c'], str, 'prices stay exact decimal strings')
+        ema, rsi = got['studies']
+        with self.connect() as db:
+            from corei_os_mini.trading import backtest
+            bars, _src = backtest.load_bars(db, UUID(a['id']), 'EURUSD', 'D1', start, start + timedelta(days=61))
+        same = signal_library.compute('EMA_TREND', signal_library.params_of('EMA_TREND', {'fast': 3, 'slow': 5}), bars[-50:])
+        self.assertEqual(ema['score'][-1], round(same[-1][0], 2), 'the same formula as the strategies')
+        self.assertEqual({x['name']: x['pane'] for x in ema['lines']}, {'ema_fast': 'price', 'ema_slow': 'price', 'gap': 'own', 'atr14': 'own'})
+        self.assertEqual([x['name'] for x in rsi['lines']], ['rsi'])
+        ev = got['events']
+        self.assertEqual((len(ev['orders']), len(ev['fills']), len(ev['positions'])), (1, 1, 1), ev)
+        self.assertEqual(Decimal(ev['positions'][0]['quantity']), Decimal('0.10'))
+        self.assertEqual(self.ok(self.alice.get(q + f'&deployments={uuid4()}'))['events']['fills'], [], 'filter by deployment')
+        self.assertEqual(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=EURUSD&timeframe=D1&studies=" + json.dumps([{'id': 'x', 'kind': 'NOPE'}])).status_code, 422)
+        self.assertEqual(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=NOPE&timeframe=D1").status_code, 409)
+
     def test_portfolio_extras(self):
         connection, a, b, ins = self.real_account()
         self.quote(b['id'], 1.07990, 1.08005, NOW)
@@ -592,6 +622,23 @@ class EndToEnd(Execution):
         self.ok(self.alice.put(url, json={**saved, 'active': 7}), 422)
         saved = self.ok(self.alice.put(url, json={**saved, 'active': 2}))
         self.assertEqual((saved['revision'], saved['active']), (2, 2))
+        # 0.70.0: a workspace keeps its chart: layout, links, studies, markers and drawings (prices as exact text).
+        chart = {'layout': '2', 'link': {'symbol': True}, 'charts': [
+            {'symbol': 'EURUSD', 'timeframe': 'M15', 'studies': [{'id': 's1', 'kind': 'EMA_TREND', 'params': {'fast': 9, 'slow': 21}}],
+             'drawings': [{'id': 'd1', 'type': 'hline', 'points': [{'t': 1764000000, 'p': '1.08125'}]}]}, {'symbol': 'XAUUSD'}]}
+        item = {**saved['items'][1], 'chart': chart}
+        saved = self.ok(self.alice.put(url, json={**saved, 'items': [saved['items'][0], item, saved['items'][2]]}))
+        kept = saved['items'][1]['chart']
+        self.assertEqual((kept['layout'], kept['link']['symbol'], kept['link']['crosshair'], kept['charts'][1]['timeframe']), ('2', True, True, 'H1'))
+        self.assertEqual(kept['charts'][0]['drawings'][0]['points'][0]['p'], '1.08125')
+        bad = {**chart, 'charts': [{'drawings': [{'id': 'd', 'type': 'hline', 'points': [{'t': 1, 'p': 1.5}]}]}]}
+        self.ok(self.alice.put(url, json={**saved, 'items': [saved['items'][0], {**item, 'chart': bad}, saved['items'][2]]}), 422)
+        self.ok(self.alice.put(url, json={**saved, 'items': [saved['items'][0], {**item, 'chart': {'charts': [{}] * 5}}, saved['items'][2]]}), 422)
+        # A desk's chart is the operator's own preference, checked against the same schema.
+        pref = '/api/operator/prefs/corei-os-mini.desk-chart.00000000-0000-0000-0000-000000000001'
+        self.ok(self.alice.put(pref, json={'value': chart}))
+        self.assertEqual(self.ok(self.alice.get('/api/operator/prefs'))['corei-os-mini.desk-chart.00000000-0000-0000-0000-000000000001']['charts'][0]['studies'][0]['kind'], 'EMA_TREND')
+        self.ok(self.alice.put(pref, json={'value': bad}), 422)
 
     def test_workspace_snapshot_keeps_paper_and_broker_demo_books_separate(self):
         _, a, _, ins = self.real_account()
