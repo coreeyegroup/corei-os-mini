@@ -191,6 +191,36 @@ class Gateway(te.Execution):
         candles = self.ok(self.get(key, '/market-data/candles', params={'instrument': 'EURUSD', 'timeframe': 'M5', 'limit': 10}))
         self.assertEqual((candles['count'], candles['closed_only'], candles['source']['plan']), (10, True, 'FEED_EURUSD'))
 
+    def test_snapshot_complete_evidence_keeps_empty_envelope_lists(self):
+        self.feed()
+        _c, key = self.connection()
+        for fmt in ('COMPACT', 'AI_COMPACT', 'SUMMARY'):
+            with self.subTest(format=fmt):
+                body = {'request_id': 'complete-' + fmt, 'instruments': ['EURUSD'],
+                        'timeframes': ['M5'], 'include': ['instrument_metadata'], 'format': fmt}
+                snapshot = self.ok(self.post(key, '/market-data/snapshot', body))
+                self.assertEqual(snapshot['missing_datasets'], [])
+                self.assertEqual(snapshot['missing_instruments'], [])
+                self.assertEqual(snapshot['items'][0]['instrument']['symbol'], 'EURUSD')
+                with self.connect() as db:
+                    row = db.execute('SELECT summary FROM int_snapshots WHERE id=%s',
+                                     (snapshot['snapshot_id'],)).fetchone()
+                    self.assertEqual(row['summary']['missing'], 0)
+                    self.assertEqual(row['summary']['instruments'], ['EURUSD'])
+
+    def test_snapshot_unknown_instrument_preserves_empty_items_and_records_gap(self):
+        _c, key = self.connection()
+        body = {'request_id': 'unknown-only', 'instruments': ['NOPE'],
+                'timeframes': ['M5'], 'include': ['instrument_metadata'], 'format': 'AI_COMPACT'}
+        snapshot = self.ok(self.post(key, '/market-data/snapshot', body))
+        self.assertEqual(snapshot['items'], [])
+        self.assertEqual(snapshot['missing_datasets'], [])
+        self.assertEqual(snapshot['missing_instruments'][0]['code'], 'INVALID_INSTRUMENT')
+        with self.connect() as db:
+            row = db.execute('SELECT summary FROM int_snapshots WHERE id=%s',
+                             (snapshot['snapshot_id'],)).fetchone()
+            self.assertEqual(row['summary']['instruments'], [])
+
     # ---------- jobs ----------
 
     def test_scan_jobs_are_durable_deduplicated_limited_and_cancellable(self):
