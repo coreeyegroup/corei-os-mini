@@ -134,7 +134,10 @@ class Governance(te.Execution):
         self.assertEqual((by['MAX_ORDER_NOTIONAL']['value'], by['MAX_GROSS_EXPOSURE']['value'], by['MAX_LEVERAGE']['value']), ('20000.00', '50000.00', '5'))
         for acc in [x for x in self.ok(self.alice.get('/api/config/accounts'))['items'] if x['code'] in ('VTM_A', 'VTM_B', 'VTM_C')]:
             self.ok(self.alice.post('/api/trading/risk/presets', json={'profile': 'PROFESSIONAL', 'account_id': acc['id'], 'equity': '10000', 'reason': 'size the demo'}))
-        limits = {(x['target_id'], x['kind']): x for x in self.ok(self.alice.get('/api/trading/risk/limits'))['items']}
+        got = self.ok(self.alice.get('/api/trading/risk/limits'))
+        self.assertEqual(set(got['units']), set(got['kinds']), 'every limit kind has a unit (0.69.4)')
+        self.assertEqual(got['units']['MAX_DAILY_LOSS'], 'account currency')
+        limits = {(x['target_id'], x['kind']): x for x in got['items']}
         self.assertEqual(Decimal(limits[(a['id'], 'MAX_DAILY_LOSS')]['value']), Decimal('100'), 'a tighter limit is kept')
         self.assertEqual(limits[(a['id'], 'MAX_DAILY_LOSS')]['id'], tight['id'])
         ctl = {c['environment']: c for c in self.ok(self.alice.get('/api/config/execution-controls'))['items']}['DEMO']

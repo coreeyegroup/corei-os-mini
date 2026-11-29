@@ -455,3 +455,29 @@ Decision:
    "collect from a broker symbol" creates the instrument and its mapping from the source's details on save.
 
 Status: accepted.
+
+## DEC-113 · Workspace chart: MT5-style, server-side studies (release 0.70.0, 29 Nov 2026)
+
+Owner, 29 Nov 2026: "my workspace: i need graph like mt5, time line, showing multiple indicators, signals, strategies…
+build all necessary feature, options, control, settings, configuration". Chosen by the owner: Lightweight Charts,
+every capability in the first release, indicators computed on the server.
+
+1. **Library**: `lightweight-charts` 5.3.0 (TradingView, Apache-2.0; one dependency, `fancy-canvas`). Gives MT5-like
+   scroll and zoom of the time line, crosshair, price and time axes and panes. Its TradingView logo stays on the chart
+   (the licence's attribution).
+2. **Same numbers as the strategies**: `GET /api/trading/chart/data` loads bars with `backtest.load_bars` (the runtime's
+   bar-source policy, ending at the newest stored bar: market time) and computes every study with
+   `signal_library.compute` on closed bars only. Lines that are prices go on the chart; others and the score get panes.
+   Indicator lines are display floats; every price, quantity and P&L in events stays an exact decimal string.
+3. **What happened on the instrument**: signals, decisions, orders, fills (markers, snapped to their bar) and open
+   positions (entry, stop and target lines), from every account or only the chart's, optionally per strategy run.
+4. **Layouts**: one to four charts; symbol, timeframe, crosshair and scroll/zoom linked or not; Local or UTC time.
+   Drawings: trend line, ray, horizontal and vertical line, rectangle, text; prices kept as decimal text.
+5. **Where settings live**: a saved layout's chart is part of the workspace (strict schema, `trading/workspaces.py`);
+   a control desk's chart is each operator's own preference (`corei-os-mini.desk-chart.<desk id>`, the same schema),
+   never the desk's configuration, so looking at a chart never stages a change on a running desk.
+6. Limits show their unit (0.69.4 work folded in): every limit kind has one (`risk.UNITS`), and "account currency"
+   shows the account's own currency.
+7. AUS200 stays an Index (S&P/ASX 200): no change.
+
+Status: accepted.

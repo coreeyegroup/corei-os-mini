@@ -1,4 +1,9 @@
-"""Saved operator layouts and a scoped read model for the trading lifecycle."""
+"""Saved operator layouts and a scoped read model for the trading lifecycle.
+
+Each workspace may carry a chart (0.70.0): a layout of one to four charts, what is linked between them, and per chart its
+source (account and broker symbol), timeframe, style, studies (signal-library formulas and their parameters), which
+trading events to draw, a deployment filter and the operator's drawings. Drawing prices are decimal strings.
+"""
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -32,6 +37,73 @@ class WorkspaceScan(WorkspaceModel):
     reward_risk: str = '2'
 
 
+ChartTf = Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
+Price = Annotated[str, Field(pattern=r'^-?\d{1,20}(\.\d{1,12})?$')]   # exact decimal text, never a float
+Colour = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')]
+
+
+class ChartStudy(WorkspaceModel):
+    id: str = Field(min_length=1, max_length=40)
+    kind: str = Field(min_length=1, max_length=40)
+    params: dict[str, float] = Field(default_factory=dict)
+    lines: bool = True          # the formula's lines (EMA, bands, RSI...)
+    score: bool = False         # its −100…+100 score in a pane of its own
+    colour: Colour | None = None
+
+
+class ChartPoint(WorkspaceModel):
+    t: int = Field(ge=0)        # bar time, seconds since 1970 (UTC)
+    p: Price
+
+
+class ChartDrawing(WorkspaceModel):
+    id: str = Field(min_length=1, max_length=40)
+    type: Literal['trend', 'ray', 'hline', 'vline', 'rect', 'text']
+    points: Annotated[list[ChartPoint], Field(min_length=1, max_length=2)]
+    colour: Colour = '#f5a623'
+    text: str = Field(default='', max_length=120)
+
+
+class ChartMarkers(WorkspaceModel):
+    signals: bool = True
+    decisions: bool = True
+    orders: bool = False
+    fills: bool = True
+    positions: bool = True
+    all_accounts: bool = True   # trades of the instrument on every account, or only on the chart's account
+
+
+class ChartPane(WorkspaceModel):
+    account: UUID | None = None
+    symbol: str = Field(default='', max_length=64)
+    timeframe: ChartTf = 'H1'
+    style: Literal['candles', 'bars', 'line', 'area'] = 'candles'
+    bars: int = Field(1000, ge=50, le=5000)
+    studies: Annotated[list[ChartStudy], Field(max_length=12)] = Field(default_factory=list)
+    markers: ChartMarkers = Field(default_factory=ChartMarkers)
+    deployments: Annotated[list[UUID], Field(max_length=50)] = Field(default_factory=list)
+    drawings: Annotated[list[ChartDrawing], Field(max_length=200)] = Field(default_factory=list)
+    volume: bool = True
+    grid: bool = True
+    data_window: bool = True
+
+
+class ChartLink(WorkspaceModel):
+    symbol: bool = False
+    timeframe: bool = False
+    crosshair: bool = True
+    time: bool = False          # scrolling and zooming one chart moves the others
+
+
+class ChartSettings(WorkspaceModel):
+    visible: bool = True
+    layout: Literal['1', '2', '2v', '3', '4'] = '1'
+    height: int = Field(520, ge=240, le=2000)
+    utc: bool = False
+    link: ChartLink = Field(default_factory=ChartLink)
+    charts: Annotated[list[ChartPane], Field(min_length=1, max_length=4)] = Field(default_factory=lambda: [ChartPane()])
+
+
 class Workspace(WorkspaceModel):
     number: int = Field(ge=1)
     name: str = Field(max_length=80)
@@ -45,6 +117,7 @@ class Workspace(WorkspaceModel):
     panels: Annotated[list[Panel], Field(min_length=8, max_length=8)]
     scan: WorkspaceScan | None = None
     mapping_accounts: list[UUID] = Field(default_factory=list)
+    chart: ChartSettings | None = None
 
 
 class Layouts(WorkspaceModel):
