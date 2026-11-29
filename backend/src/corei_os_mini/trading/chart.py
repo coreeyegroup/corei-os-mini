@@ -14,7 +14,7 @@ Purpose: data(db, ...) returns
 Responsibilities: read only. Must never: write anything, place or change an order, compute a study on the forming bar
 (strategies decide on closed bars only), or present indicator floats as money: lines are display analytics, every
 price, quantity and P&L in events stays an exact decimal string.
-Dependencies: trading.backtest (load_bars), trading.signal_library (KINDS, compute), md_* and trading tables.
+Dependencies: trading.backtest (load_bars), trading.signal_library (LIBRARY, compute; linked symbols for pair formulas), md_* and trading tables.
 Consumers: trading_api GET /api/trading/chart/data, the My workspaces chart (ui/src/WorkspaceChart.tsx).
 Architectural position: read model across Stage 1 (market data), Stage 3 (signals) and Stages 4-8 (strategies to portfolio).
 """
@@ -66,17 +66,29 @@ def _bars(db, account_id: UUID, symbol: str, tf: str, count: int) -> tuple[list[
     return bars, source, dict(forming) if forming else None
 
 
-def _study(spec: dict, bars: list[dict]) -> dict:
+def _linked(db, account_id: UUID, symbol: str | None, tf: str, bars: list[dict]) -> list | None:
+    """Another symbol of the same account (0.71.0: pairs, benchmarks, India VIX), aligned to the chart's bar times."""
+    if not symbol or not bars:
+        return None
+    other, _src = backtest.load_bars(db, account_id, symbol, tf, bars[0]['bar_time'], bars[-1]['bar_time'] + timedelta(minutes=TF_MIN[tf]))
+    by = {b['bar_time']: b for b in other}
+    return [by.get(b['bar_time']) for b in bars]
+
+
+def _study(spec: dict, bars: list[dict], ctx: dict | None = None) -> dict:
     kind = spec.get('kind')
-    if kind not in signal_library.KINDS:
-        raise HTTPException(422, f'Unknown study {kind}; choose one of {", ".join(signal_library.KINDS)}.')
+    if kind not in signal_library.LIBRARY:
+        raise HTTPException(422, f'Unknown study {kind}.')
+    entry = signal_library.LIBRARY[kind]
     params = signal_library.params_of(kind, spec.get('params') or {})
-    rows = signal_library.compute(kind, params, bars)
+    rows = signal_library.compute(kind, params, bars, ctx)
+    price = PRICE_LINES | set(entry['price_lines'])
     names = [k for r in rows if r for k in r[1]]
     names = [k for k in dict.fromkeys(names) if k not in SKIP_LINES]
-    return {'id': str(spec.get('id') or kind), 'kind': kind, 'label': signal_library.KINDS[kind]['label'], 'params': params,
+    return {'id': str(spec.get('id') or kind), 'kind': kind, 'label': entry['label'], 'params': params, 'role': entry['role'],
+            'needs': [d for d in entry['data'] if not (ctx or {}).get(d) and d not in ('bars', 'volume', 'intraday')],
             'score': [None if r is None else round(r[0], 2) for r in rows],
-            'lines': [{'name': n, 'pane': 'price' if n in PRICE_LINES else 'own', 'values': [None if r is None else r[1].get(n) for r in rows]}
+            'lines': [{'name': n, 'pane': 'price' if n in price else 'own', 'values': [None if r is None else r[1].get(n) for r in rows]}
                       for n in names]}
 
 
@@ -124,6 +136,7 @@ def data(db, account_id: UUID, symbol: str, timeframe: str, count: int, studies:
                      'v': _s(b.get('volume') or b.get('ticks'))}
     return {'symbol': symbol, 'timeframe': timeframe, 'source': source, 'instrument_id': instrument_id,
             'bars': [bar(b) for b in bars], 'forming': bar(forming) if forming else None,
-            'studies': [_study(s, bars) for s in studies], 'events': events,
+            'studies': [_study(s, bars, {'second': _linked(db, account_id, s.get('second'), timeframe, bars),
+                                         'third': _linked(db, account_id, s.get('third'), timeframe, bars)}) for s in studies], 'events': events,
             'deployments': [{**dict(d), 'id': str(d['id'])} for d in deps],
             'quote': {'bid': _s(q['bid']), 'ask': _s(q['ask']), 'at': q['source_time'].isoformat() if q['source_time'] else None} if q else None}

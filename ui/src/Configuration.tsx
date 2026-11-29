@@ -1777,7 +1777,7 @@ function GraphRulePicker({ value, change, disabled }: { value: Row; change: (v: 
 
 function ParameterFields({ schema, value, change, disabled }: { schema: Row; value: Row; change: (v: Row) => void; disabled?: boolean }) {
   const all: Row = schema?.properties ?? {}, blend = 'components' in all, graph = 'graph_code' in all;
-  const shown = Object.entries<Row>(all).filter(([k]) => !(blend && ['components', 'entry', 'exit'].includes(k))
+  const shown = Object.entries<Row>(all).filter(([k]) => !(blend && ['components', 'entry', 'exit', 'gates'].includes(k))
     && !(graph && ['graph_code', 'graph_version', 'graph_parameters', 'graph_hash', 'definition'].includes(k)));
   return <>{shown.map(([key, prop]) => {
     const label = detailLabel(key);

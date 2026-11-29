@@ -481,3 +481,26 @@ every capability in the first release, indicators computed on the server.
 7. AUS200 stays an Index (S&P/ASX 200): no change.
 
 Status: accepted.
+
+## DEC-114 · Strategy library: 100 formulas in one registry built for 1,000+ (release 0.71.0, 30 Nov 2026)
+
+Owner, 29–30 Nov 2026: "build all this strategies in our project under strategy … do not ignore any … if we need to add
+another 1000+ strategy it should capable … flexible, adoptable, scalable".
+
+1. **Registry** `trading/strategy_lib`: one decorated function per formula, a file per family, discovered automatically.
+   All 100 strategies of the reference list are implemented (12 core + 88 new), each with number, role, markets, data,
+   parameters with ranges, equation, value range and reading. See docs/STRATEGY_LIBRARY.md.
+2. **One path to every stage**: `signal_library.LIBRARY` feeds the signal board, research, SIGNAL_BLEND strategies,
+   backtests, runtime and the workspace chart. `KINDS` stays the 12 core formulas (graph parity, built-in definitions).
+3. **Roles**: SIGNAL drives strategies; FILTER gates them (new SIGNAL_BLEND `gates`: enter only while the filter score is
+   inside a band); SIZING, PORTFOLIO and STRUCTURE report their outputs.
+4. **Data honesty**: 71 formulas run on collected bars and volume (READY). 29 need data not collected yet (option chain,
+   OI, rates, funding, depth, macro, universe, second symbols): implemented and tested on supplied data, return None
+   without it, refused in strategies with the reason. The chart supplies second/third symbols of the same account.
+5. **Contract test** for every registered formula (today's and future): metadata, ranges, determinism, no look-ahead,
+   no score without data. A code never changes its maths; a new version gets a new code.
+6. **Strategy library screen** (Strategies › Strategy library): workflow strip, filters, details, try-it, add as a
+   signal, create a draft strategy (SIGNAL_BLEND version, draft only: backtest and approval as before).
+7. Formula graphs exist for the 12 core formulas; the Calculations page keeps listing those (proposal: graphs for the rest).
+
+Status: accepted.

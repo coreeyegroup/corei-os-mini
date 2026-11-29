@@ -414,10 +414,17 @@ function ScoreChart({ series, threshold }: { series: Row[]; threshold: number })
 
 export function BlendEditor({ value, change }: { value: Row; change: (v: Row) => void }) {
   const [cat] = useData<Row>('trading/signal-library/catalogue', 0);
-  const kinds: Row[] = cat?.items ?? [];
+  const all: Row[] = cat?.items ?? [];
+  // 0.71.0: any READY SIGNAL of the strategy library drives the blend; READY FILTERs gate its entries.
+  const kinds = all.filter(x => (x.role ?? 'SIGNAL') === 'SIGNAL' && (x.status ?? 'READY') === 'READY');
+  const filters = all.filter(x => x.role === 'FILTER' && x.status === 'READY');
+  const gates: Row[] = Array.isArray(value.gates) ? value.gates : [];
+  const opts = (list: Row[]) => [...new Set(list.map(x => x.family))].map(f => <optgroup key={f} label={f}>
+    {list.filter(x => x.family === f).map(x => <option key={x.kind} value={x.kind}>{x.no ? `${x.no}. ` : ''}{x.label}</option>)}</optgroup>);
   const comps: Row[] = Array.isArray(value.components) && value.components.length ? value.components : [{ kind: 'EMA_TREND', parameters: {}, weight: 1 }];
   const entry = value.entry ?? 40, exit = value.exit ?? 10;
   const set = (c: Row[]) => change({ ...value, components: c, entry, exit });
+  const setGates = (g: Row[]) => change({ ...value, components: comps, entry, exit, gates: g });
   const [src, setSrc] = useState(''), [prev, setPrev] = useState<Row | null>(null), [err, setErr] = useState('');
   const totalW = comps.reduce((a, c) => a + Math.abs(Number(c.weight ?? 1)), 0);
   const recipe = `combined = (${comps.map(c => `${c.weight ?? 1} × ${c.kind}`).join(' + ')}) ÷ ${totalW || '…'}`;
@@ -434,7 +441,7 @@ export function BlendEditor({ value, change }: { value: Row; change: (v: Row) =>
     <table className="cfg-table compact intel-table"><thead><tr><th>Signal formula</th><th>Parameters</th><th>Weight</th><th /></tr></thead><tbody>
       {comps.map((c, i) => { const k = kinds.find(x => x.kind === c.kind);
         return <tr key={i}><td><select aria-label={`Blend component ${i + 1}`} value={c.kind} onChange={e => set(comps.map((x, j) => j === i ? { ...x, kind: e.target.value, parameters: {} } : x))}>
-          {kinds.map(x => <option key={x.kind} value={x.kind}>{x.label}</option>)}</select>{k && <><br /><code className="sig-eq">{k.equation}</code></>}</td>
+          {opts(kinds)}</select>{k && <><br /><code className="sig-eq">{k.equation}</code></>}</td>
           <td><span className="sig-params">{Object.entries(k?.defaults ?? {}).map(([p, d]) => <label key={p}><small>{p}</small><input aria-label={`Blend ${i + 1} ${p}`} inputMode="decimal" placeholder={String(d)} value={c.parameters?.[p] ?? ''}
             onChange={e => set(comps.map((x, j) => j === i ? { ...x, parameters: { ...(x.parameters ?? {}), [p]: e.target.value === '' ? undefined : Number(e.target.value) } } : x))} /></label>)}</span></td>
           <td><input aria-label={`Blend weight ${i + 1}`} type="number" step="0.1" min={-10} max={10} value={c.weight ?? 1} onChange={e => set(comps.map((x, j) => j === i ? { ...x, weight: e.target.value === '' ? 1 : Number(e.target.value) } : x))} /></td>
@@ -442,6 +449,17 @@ export function BlendEditor({ value, change }: { value: Row; change: (v: Row) =>
     <div className="intel-bar"><button type="button" onClick={() => set([...comps, { kind: kinds[0]?.kind ?? 'RSI_REVERSION', parameters: {}, weight: 1 }])}>+ Add signal</button>
       <label><small>Entry</small> <input aria-label="Blend entry" type="number" min={1} max={100} value={entry} onChange={e => change({ ...value, components: comps, entry: Number(e.target.value), exit })} /></label>
       <label><small>Exit</small> <input aria-label="Blend exit" type="number" min={0} max={99} value={exit} onChange={e => change({ ...value, components: comps, entry, exit: Number(e.target.value) })} /></label></div>
+    <table className="cfg-table compact intel-table" aria-label="Gates"><thead><tr><th>Gate (filter)</th><th>Parameters</th><th>Enter only while its score is between</th><th /></tr></thead><tbody>
+      {gates.map((g, i) => { const k = filters.find(x => x.kind === g.kind);
+        return <tr key={i}><td><select aria-label={`Gate ${i + 1}`} value={g.kind} onChange={e => setGates(gates.map((x, j) => j === i ? { ...x, kind: e.target.value, parameters: {} } : x))}>{opts(filters)}</select>
+          {k && <><br /><small className="cfg-note">{k.reading}</small></>}</td>
+          <td><span className="sig-params">{Object.entries(k?.defaults ?? {}).map(([p, d]) => <label key={p}><small>{p}</small><input aria-label={`Gate ${i + 1} ${p}`} inputMode="decimal" placeholder={String(d)} value={g.parameters?.[p] ?? ''}
+            onChange={e => setGates(gates.map((x, j) => j === i ? { ...x, parameters: { ...(x.parameters ?? {}), [p]: e.target.value === '' ? undefined : Number(e.target.value) } } : x))} /></label>)}</span></td>
+          <td><input aria-label={`Gate ${i + 1} minimum`} type="number" min={-100} max={100} value={g.min_score ?? -100} onChange={e => setGates(gates.map((x, j) => j === i ? { ...x, min_score: Number(e.target.value) } : x))} /> …{' '}
+            <input aria-label={`Gate ${i + 1} maximum`} type="number" min={-100} max={100} value={g.max_score ?? 100} onChange={e => setGates(gates.map((x, j) => j === i ? { ...x, max_score: Number(e.target.value) } : x))} /></td>
+          <td><button type="button" onClick={() => setGates(gates.filter((_, j) => j !== i))}>Remove</button></td></tr>; })}
+      {!gates.length && <tr><td colSpan={4} className="cfg-note">No gate: entries whenever the combined score passes entry. Add a filter (e.g. Choppiness ≥ 0 for trend blends) to trade only in the right regime.</td></tr>}</tbody></table>
+    <div className="intel-bar"><button type="button" disabled={!filters.length || gates.length >= 6} onClick={() => setGates([...gates, { kind: filters[0].kind, parameters: {}, min_score: 0, max_score: 100 }])}>+ Add gate</button></div>
     <p className="sig-eqline"><small>Recipe</small><code className="sig-eq">{recipe}</code></p>
     <div className="intel-bar"><SourcePick value={src} change={setSrc} label="Blend preview instrument" /><button type="button" disabled={!src} onClick={() => void preview()}>Work it out on the last bar</button></div>
     <Msg error={err} />

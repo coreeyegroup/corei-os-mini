@@ -49,6 +49,8 @@ class ChartStudy(WorkspaceModel):
     lines: bool = True          # the formula's lines (EMA, bands, RSI...)
     score: bool = False         # its −100…+100 score in a pane of its own
     colour: Colour | None = None
+    second: str | None = Field(None, max_length=64)   # 0.71.0: linked symbols for pair, benchmark and VIX formulas
+    third: str | None = Field(None, max_length=64)
 
 
 class ChartPoint(WorkspaceModel):

@@ -226,10 +226,30 @@ class BlendComponent(BaseModel):
     weight: float = Field(1.0, ge=-10, le=10, description='Weight in the combined score (negative inverts the signal)')
 
 
+class BlendGate(BaseModel):
+    """A FILTER formula of the strategy library (0.71.0): entries are allowed only while its score is inside [min, max]."""
+    model_config = ConfigDict(extra='forbid')
+    kind: str = Field(description='A FILTER formula of the strategy library (e.g. CHOPPINESS, HURST_REGIME, BOLLINGER_BANDWIDTH)')
+    parameters: dict = Field(default_factory=dict, description='Its parameters (blank: the library defaults)')
+    min_score: float = Field(-100, ge=-100, le=100, description='Allow entries when its score is at least this')
+    max_score: float = Field(100, ge=-100, le=100, description='… and at most this')
+
+
+def _usable(kind: str, roles: tuple[str, ...]) -> None:
+    from . import strategy_lib
+    e = strategy_lib.get(kind)
+    if e['role'] not in roles:
+        raise ValueError(f"{kind} is a {e['role']} formula; here only {' or '.join(roles)} formulas fit")
+    st, missing = strategy_lib.status(e)
+    if st != 'READY':
+        raise ValueError(f"{kind} needs data the platform does not collect yet ({', '.join(missing)}); it can be researched on the chart, not run in a strategy")
+
+
 class SignalBlend(_P):
     """Combine Stage 3 signals: combined = Σ wᵢ·scoreᵢ ÷ Σ|wᵢ| (−100…+100). Enter long at or above the entry level,
     short at or below −entry; exit when it falls back inside ±exit (or reverses)."""
     components: list[BlendComponent] = Field(min_length=1, max_length=12)
+    gates: list[BlendGate] = Field(default_factory=list, max_length=6, description='Filters that must agree before an entry (0.71.0)')
     entry: float = Field(40, gt=0, le=100, description='Enter when |combined| ≥ this')
     exit: float = Field(10, ge=0, lt=100, description='Exit when |combined| falls below this (or the sign turns)')
 
@@ -237,7 +257,13 @@ class SignalBlend(_P):
     def _check(self) -> 'SignalBlend':
         from .signal_library import params_of
         for c in self.components:
+            _usable(c.kind, ('SIGNAL',))
             c.parameters = params_of(c.kind, c.parameters)
+        for g in self.gates:
+            _usable(g.kind, ('FILTER',))
+            g.parameters = params_of(g.kind, g.parameters)
+            if g.min_score > g.max_score:
+                raise ValueError('a gate needs min_score ≤ max_score')
         if self.exit >= self.entry:
             raise ValueError('exit must be below entry')
         if not any(c.weight for c in self.components):
@@ -248,7 +274,11 @@ class SignalBlend(_P):
 def signal_blend(bars, rows, p: SignalBlend):
     from .signal_library import compute
     series = [compute(c.kind, c.parameters, bars) for c in p.components]
+    gates = [(g, compute(g.kind, g.parameters, bars)) for g in p.gates]
     total_w = sum(abs(c.weight) for c in p.components)
+
+    def gate_open(i):
+        return all(s[i] is not None and g.min_score <= s[i][0] <= g.max_score for g, s in gates)
 
     def combined(i):
         parts = [(c, s[i]) for c, s in zip(p.components, series)]
@@ -267,6 +297,8 @@ def signal_blend(bars, rows, p: SignalBlend):
             return ('SHORT' if score <= -p.entry else 'FLAT'), strength, f'Combined score {score:+.1f} (exit {p.exit:g}): {text}'
         if state == 'SHORT' and (score > -p.exit or score >= p.entry):
             return ('LONG' if score >= p.entry else 'FLAT'), strength, f'Combined score {score:+.1f} (exit {p.exit:g}): {text}'
+        if state == 'FLAT' and abs(score) >= p.entry and not gate_open(i):
+            return None, 0, ''
         if state == 'FLAT' and score >= p.entry:
             return 'LONG', strength, f'Combined score {score:+.1f} ≥ entry {p.entry:g}: {text}'
         if state == 'FLAT' and score <= -p.entry:

@@ -292,8 +292,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/risk/stress'))return ok({scenarios:[{id:'s1',name:'Everything −5%',description:'',builtin:true,shocks:[{match:'ALL',value:'',pct:'-5'}],total:'-540.20',totals:{USD:'-540.20'},by_account:[{account:'VTM_A',account_id:'a1',currency:'USD',pnl:'-540.20'}]}],missing:[]});
    if(url.includes('/trading/formulas'))return ok({stages:{Signals:[{name:'EMA trend (EMA_TREND)',equation:'score = clamp(100 × (EMA(fast) − EMA(slow)) ÷ (scale × ATR14), −100, +100)',variables:'fast = 9, slow = 21',code:'trading/signal_library.py · EMA_TREND'}],
      Risk:[{name:'Margin and leverage',equation:'margin = Σ value ÷ account leverage',code:'trading/risk.py: margin'}],Intelligence:[{name:'RSI(14) — rsi14',equation:'RSI = 100 − 100 ÷ (1 + RS)',code:'intel/indicators.py: rsi'}]}});
-   if(url.includes('/trading/signal-library/catalogue'))return ok({items:[{kind:'EMA_TREND',label:'EMA trend',family:'Trend',defaults:{fast:9,slow:21,scale:1},equation:'score = clamp(100 × (EMA(fast) − EMA(slow)) ÷ (scale × ATR14), −100, +100)',detail:'Trend',horizon:'days'},
-     {kind:'RSI_REVERSION',label:'RSI reversion',family:'Mean reversion',defaults:{period:14},equation:'score = 2 × (50 − RSI)',detail:'Reversion',horizon:'hours'}]});
+   if(url.includes('/trading/signal-library/catalogue'))return ok({items:[{kind:'EMA_TREND',no:1,core:true,role:'SIGNAL',status:'READY',needs:[],data:['bars'],markets:['FX','Idx'],range:'−100…+100',reading:'> 0 uptrend',ranges:{fast:[1,1000],slow:[1,1000],scale:[0.01,100]},label:'EMA trend',family:'Trend',defaults:{fast:9,slow:21,scale:1},equation:'score = clamp(100 × (EMA(fast) − EMA(slow)) ÷ (scale × ATR14), −100, +100)',detail:'Trend',horizon:'days'},
+     {kind:'RSI_REVERSION',no:21,core:true,role:'SIGNAL',status:'READY',needs:[],data:['bars'],markets:['FX'],range:'0…100',reading:'< 30 oversold',ranges:{period:[1,1000]},label:'RSI reversion',family:'Mean reversion',defaults:{period:14},equation:'score = 2 × (50 − RSI)',detail:'Reversion',horizon:'hours'},
+     {kind:'SUPERTREND',no:5,core:false,role:'SIGNAL',status:'READY',needs:[],data:['bars'],markets:['Idx','F&O','FX'],range:'−100…+100',reading:'positive = above the line',ranges:{period:[2,200],multiplier:[0.5,10]},label:'Supertrend',family:'Trend',defaults:{period:10,multiplier:3},equation:'bands = (H+L)/2 ± m·ATR',detail:'Trend',horizon:'bars'},
+     {kind:'CHOPPINESS',no:49,core:false,role:'FILTER',status:'READY',needs:[],data:['bars'],markets:['FX'],range:'0…100',reading:'< 38.2 trending',ranges:{period:[2,200]},label:'Choppiness index',family:'Volatility & regime',defaults:{period:14},equation:'CHOP = …',detail:'Regime',horizon:'bars'},
+     {kind:'PUT_CALL_RATIO',no:91,core:false,role:'SIGNAL',status:'NEEDS_DATA',needs:['options'],data:['bars','options'],markets:['F&O','Idx'],range:'PCR',reading:'rising = support',ranges:{},label:'Put-call ratio (open interest)',family:'Options & F&O',defaults:{},equation:'PCR = puts ÷ calls',detail:'Options',horizon:'days'}]});
    if(url.includes('/trading/signal-library/definitions')&&method==='POST')return ok({id:'d9',...body,version:1},201);
    if(url.includes('/trading/signal-library/definitions'))return ok({items:[{id:'d1',code:'EMA_TREND',name:'EMA trend 9/21',kind:'EMA_TREND',family:'Trend',parameters:{fast:9,slow:21,scale:1},threshold:'20',timeframes:['M5','H1'],status:'ACTIVE',builtin:true,
      equation:'score = clamp(100 × (EMA(fast) − EMA(slow)) ÷ (scale × ATR14), −100, +100)'}]});
@@ -450,6 +453,25 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const hand=calls.find(c=>c.url.endsWith('/trading/execution/policies/d1')&&c.method==='PUT').body;
  assert.equal(hand.handoff,'APPROVE');assert.equal(hand.version,4);assert.equal(hand.reason,'review the levels');assert.equal(hand.order_type,'MARKET');
  console.log('PASS: strategies: the desk shows each strategy with position, P&L, last signal and decision; pause and handoff change from the card.');
+ // 0.71.0 Strategy library: search and filter the numbered formulas, read one, and create a draft strategy from it.
+ nav('Strategy library').click();await settle(6);
+ assert.match($('[aria-label="Strategy workflow"]').textContent,/1 Library.*2 Signal.*3 Strategy.*4 Backtest.*5 Paper.*6 Approve.*7 Live/);
+ assert.equal($$('[aria-label="Strategy library"] tbody tr').length,5);
+ fill($('[aria-label="Data status"]'),'NEEDS_DATA');await settle(2);
+ assert.match($('[aria-label="Strategy library"]').textContent,/91Put-call ratio.*needs options/);
+ fill($('[aria-label="Data status"]'),'');fill($('[aria-label="Search strategies"]'),'supertrend');await settle(2);
+ assert.equal($$('[aria-label="Strategy library"] tbody tr').length,1);
+ $('[aria-label="Strategy library"] tbody tr').click();await settle(3);
+ assert.match($('[aria-label="Supertrend details"]').textContent,/5\. Supertrend.*Equation.*bands = \(H\+L\)\/2.*multiplier30\.5 … 10/);
+ button('Create a draft strategy').click();await settle(2);
+ fill($('[aria-label="Strategy entry"]'),'35');await settle();
+ const libBefore=calls.length;await submit($('[aria-label="Supertrend details"] form'));await settle(4);
+ const made=calls.slice(libBefore);
+ assert.deepEqual(made.find(c=>c.url.endsWith('/config/strategies')).body,{code:'LIB_SUPERTREND',name:'Supertrend'});
+ assert.deepEqual(made.find(c=>c.url.endsWith('/versions')).body.parameters,{timeframe:'H1',components:[{kind:'SUPERTREND',parameters:{},weight:1}],entry:35,exit:10});
+ assert.match($('[aria-label="Supertrend details"]').textContent,/LIB_SUPERTREND created with draft version/);
+ registeredStrategies.splice(registeredStrategies.findIndex(x=>x.code==='LIB_SUPERTREND'),1);   // keep later checks of the strategy list independent
+ console.log('PASS: strategy library: numbered formulas filtered by data status and searched; details with equation and ranges; a draft SIGNAL_BLEND strategy created in one step.');
  $('.sd-card footer button:nth-last-child(1)').click();await settle(6);
  assert.match($('.stage-head').textContent,/Trade decisions/);
  assert.ok(calls.some(c=>c.url.includes('/execution/flow?limit=30&deployment_id=d1')));
@@ -1034,7 +1056,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  fill($('[aria-label="Timeframe"]'),'H1');
  fill($('[aria-label="Direction"]'),'BOTH');await tick();
  await submit($('[aria-label="Version form"]'));
- const strategyVersion=calls.find(call=>call.url.endsWith('/config/strategies/new-strategy/versions')&&call.method==='POST');
+ const strategyVersion=calls.filter(call=>call.url.endsWith('/config/strategies/new-strategy/versions')&&call.method==='POST').at(-1);
  assert.equal(strategyVersion.body.algorithm,'GRAPH');
  assert.deepEqual(strategyVersion.body.parameters,{graph_code:'EMA_STUDIO',graph_version:1,timeframe:'H1',direction:'BOTH'});
  console.log('PASS: the Studio opens the exact graph revision, and setup carries the approved rule into existing and new strategies.');

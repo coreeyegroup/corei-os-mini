@@ -147,6 +147,6 @@ def all_formulas() -> dict:
     algos = [F(name=v['label'], equation=v.get('equation'), notes=f"strength: {v.get('strength_equation')}", code=f'trading/algorithms.py · {k}')
              for k, v in algorithms.ALGORITHMS.items()]
     sigs = [F(name=f"{v['label']} ({k})", equation=v['equation'], notes=v['detail'], variables=', '.join(f'{a} = {b}' for a, b in v['defaults'].items()),
-              code=f'trading/signal_library.py · {k}') for k, v in signal_library.KINDS.items()]
+              code=f'trading/signal_library.py · {k}') for k, v in signal_library.KINDS.items()]   # the other library formulas: Strategies › Strategy library
     return {'Market data': STAGE1, 'Intelligence': STAGE2, 'Signals': sigs + STAGE3_EXTRA, 'Strategies': algos + STAGE3_GATE + STAGE4_SIZING, 'Risk': STAGE5,
             'Portfolio': STAGE6, 'Execution': STAGE7, 'Post-trade': STAGE8}

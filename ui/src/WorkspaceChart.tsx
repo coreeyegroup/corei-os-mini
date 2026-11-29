@@ -21,7 +21,7 @@ import {
 } from 'lightweight-charts';
 import { useData, type Row } from './StageShell';
 
-export type Study = { id: string; kind: string; params: Record<string, number>; lines: boolean; score: boolean; colour?: string | null };
+export type Study = { id: string; kind: string; params: Record<string, number>; lines: boolean; score: boolean; colour?: string | null; second?: string | null; third?: string | null };
 export type Drawing = { id: string; type: 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'text'; points: { t: number; p: string }[]; colour: string; text: string };
 export type Pane = { account: string | null; symbol: string; timeframe: string; style: 'candles' | 'bars' | 'line' | 'area'; bars: number; studies: Study[];
   markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean };
@@ -100,7 +100,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
   const [extra, setExtra] = useState(0);                 // older history loaded by scrolling left (not saved)
   const count = Math.min(5000, pane.bars + extra);
   const every = pane.timeframe === 'M1' ? 5000 : pane.timeframe === 'M5' ? 10_000 : 30_000;
-  const studies = JSON.stringify(pane.studies.map(s => ({ id: s.id, kind: s.kind, params: s.params })));
+  const studies = JSON.stringify(pane.studies.map(s => ({ id: s.id, kind: s.kind, params: s.params, ...(s.second ? { second: s.second } : {}), ...(s.third ? { third: s.third } : {}) })));
   const path = pane.account && pane.symbol ? `trading/chart/data?${new URLSearchParams({ account_id: pane.account, symbol: pane.symbol, timeframe: pane.timeframe,
     count: String(count), studies, all_accounts: String(pane.markers.all_accounts), deployments: pane.deployments.join(',') })}` : null;
   const [raw, error] = useData<Row>(path, every);
@@ -285,16 +285,22 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
     {panel === 'studies' && <div className="wc-panel" aria-label="Indicators">
       <label>Add indicator <select aria-label="Add indicator" disabled={disabled || pane.studies.length >= 12} value="" onChange={e => { const k = kinds.find(x => x.kind === e.target.value); if (k)
         onPane({ ...pane, studies: [...pane.studies, { id: newId(), kind: k.kind, params: { ...k.defaults }, lines: true, score: false, colour: null }] }); }}>
-        <option value="">Choose…</option>{kinds.map(k => <option key={k.kind} value={k.kind}>{k.family} · {k.label}</option>)}</select></label>
+        <option value="">Choose…</option>{[...new Set(kinds.map(k => k.family))].map(f => <optgroup key={f} label={f}>
+          {kinds.filter(k => k.family === f).map(k => <option key={k.kind} value={k.kind}>{k.no ? `${k.no}. ` : ''}{k.label}{k.status === 'NEEDS_DATA' ? ` (needs ${k.needs.join(', ')})` : ''}</option>)}</optgroup>)}</select></label>
       {pane.studies.map(s => <div key={s.id} className="wc-study">
         <b>{kinds.find(k => k.kind === s.kind)?.label ?? s.kind}</b>
         {Object.entries(s.params).map(([k, v]) => <label key={k}>{k} <input aria-label={`${s.kind} ${k}`} type="number" step="any" disabled={disabled} value={v}
           onChange={e => setStudy(s.id, { params: { ...s.params, [k]: Number(e.target.value) } })} /></label>)}
         <label><input type="checkbox" disabled={disabled} checked={s.lines} onChange={e => setStudy(s.id, { lines: e.target.checked })} /> lines</label>
         <label><input type="checkbox" disabled={disabled} checked={s.score} onChange={e => setStudy(s.id, { score: e.target.checked })} /> score</label>
+        {kinds.find(k => k.kind === s.kind)?.data?.includes('second') && <input aria-label={`${s.kind} second symbol`} placeholder="second symbol" size={9} disabled={disabled}
+          value={s.second ?? ''} onChange={e => setStudy(s.id, { second: e.target.value.toUpperCase() || null })} />}
+        {kinds.find(k => k.kind === s.kind)?.data?.includes('third') && <input aria-label={`${s.kind} third symbol`} placeholder="third symbol" size={9} disabled={disabled}
+          value={s.third ?? ''} onChange={e => setStudy(s.id, { third: e.target.value.toUpperCase() || null })} />}
+        {(data?.studies ?? []).find((x: Row) => x.id === s.id)?.needs?.length ? <small className="cfg-error">needs {(data!.studies.find((x: Row) => x.id === s.id).needs).join(', ')}</small> : null}
         <input type="color" aria-label={`${s.kind} colour`} disabled={disabled} value={s.colour ?? PALETTE[0]} onChange={e => setStudy(s.id, { colour: e.target.value })} />
         <button type="button" disabled={disabled} onClick={() => onPane({ ...pane, studies: pane.studies.filter(x => x.id !== s.id) })}>Remove</button></div>)}
-      <small className="cfg-note">Calculated on the server with the strategies' own formulas, on closed bars only (the forming bar has no value, as for a strategy).
+      <small className="cfg-note">All {kinds.length} formulas of the strategy library (Strategies › Strategy library). Pair, benchmark and VIX formulas take a second symbol of the same account. Calculated on the server with the strategies' own formulas, on closed bars only (the forming bar has no value, as for a strategy).
         Lines that are prices go on the chart; the others and the score (−100…+100) get a pane of their own.</small>
     </div>}
     {panel === 'trades' && <div className="wc-panel" aria-label="Signals and trades">
