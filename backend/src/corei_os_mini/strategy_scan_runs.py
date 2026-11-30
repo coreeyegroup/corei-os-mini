@@ -112,7 +112,7 @@ def read_run(run_id: UUID, operator: str = Depends(require_operator)):
         summary = db.execute(f"""
             WITH ranked AS (
                 SELECT {column} AS scope, instrument, strategy, status, strength,
-                       {best} AS best, (detail ? 'blocked' OR detail->>'reason' ~ '^(Strategy has no approved version|No mapped market-data source|Insufficient closed bars|Latest closed bar is outside)') AS blocked
+                       {best} AS best, (detail ? 'blocked' OR detail->>'reason' ~ '^(Strategy has no approved version|No mapped market-data source|Insufficient closed bars|Latest closed bar is outside|Not applicable)') AS blocked
                 FROM studio_scan_results WHERE run_id=%s
             )
             SELECT scope, count(*) AS checked, count(*) FILTER (WHERE status='SIGNAL') AS signals,

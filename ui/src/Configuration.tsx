@@ -105,6 +105,7 @@ export const BLOCKERS: Record<string, string> = {
   DEPLOYMENT_NOT_ACTIVE: 'Deployment is not active',
   STRATEGY_RETIRED: 'Strategy is retired',
   VERSION_NOT_APPROVED: 'Strategy version is not approved',
+  STRATEGY_NOT_APPLICABLE: 'The strategy is limited to other instruments (Runs only on)',
   INSTRUMENT_INACTIVE: 'Instrument is inactive',
   DATA_SOURCE_INACTIVE: 'Market-data source (symbol mapping or its connection) is inactive',
   NO_TRADING_SYMBOL_ON_ACCOUNT_CONNECTION: "No trading symbol mapping for this instrument on the account's connection",
@@ -1824,7 +1825,7 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
   }
   function open(row: Row | null) {
     setError(''); setNotice(''); setForm(null);
-    setDraft(row ? { ...row } : { code: '', name: rule?.name ?? '', description: '', status: 'ACTIVE' });
+    setDraft(row ? { ...row, applies_text: (row.applies_to ?? []).join(', ') } : { code: '', name: rule?.name ?? '', description: '', status: 'ACTIVE', applies_text: '' });
     setVersions([]); if (row) void (async () => setVersions((await api(`config/strategies/${row.id}/versions`)).items))();
   }
   function newVersion() {
@@ -1835,9 +1836,10 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
     e.preventDefault();
     if (!draft) return;
     const { id, code, name, description, status, version } = draft;
+    const applies_to = String(draft.applies_text ?? '').split(/[\s,]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
     const saved = await run(() => id
-      ? api(`config/strategies/${id}`, 'PUT', { code, name, description, status, version })
-      : api('config/strategies', 'POST', { code, name, description }),
+      ? api(`config/strategies/${id}`, 'PUT', { code, name, description, status, version, applies_to: applies_to.length ? applies_to : null })
+      : api('config/strategies', 'POST', { code, name, description, applies_to: applies_to.length ? applies_to : null }),
     id ? 'Strategy saved.' : rule ? 'Strategy created. Review its first version below.' : 'Strategy created. Add a version with its rules next.');
     if (saved?.id && !id && rule) {
       setDraft(saved);
@@ -1860,9 +1862,9 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
         {' '}<button className="link" onClick={() => setRule(null)}>Clear selection</button></p>}
       {error && !draft && <p role="alert" className="cfg-error">{error}</p>}
       {!rows ? <p className="cfg-note">Loading…</p> : rows.length === 0 ? <p className="cfg-empty">No strategies yet.</p> :
-        <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Code</th><th>Name</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th></tr></thead><tbody>
+        <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th></tr></thead><tbody>
           {rows.map(r => <tr key={r.id} tabIndex={0} className={draft?.id === r.id ? 'selected' : ''} onClick={() => open(r)} onKeyDown={e => { if (e.key === 'Enter') open(r); }}>
-            <td>{r.code}</td><td>{r.name}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td></tr>)}
+            <td>{r.code}</td><td>{r.name}</td><td>{r.applies_to?.length ? r.applies_to.join(', ') : 'Any'}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td></tr>)}
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Strategy · ${draft.code}` : 'New strategy'}
@@ -1873,6 +1875,8 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
           <Field label="Strategy code" hint={draft.id ? 'Fixed after creation' : 'Letters, digits, underscore'}><input aria-label="Strategy code" required readOnly={!!draft.id} maxLength={32} value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} /></Field>
           <Field label="Name"><input aria-label="Name" required maxLength={120} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></Field>
           <Field label="Description"><textarea aria-label="Description" maxLength={2000} rows={3} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></Field>
+          <Field label="Runs only on" hint="Registered instrument symbols, comma-separated. Blank: any instrument. Enforced: scans mark others not applicable, desks leave them out, deployments elsewhere are held.">
+            <input aria-label="Runs only on" placeholder="Any instrument" value={draft.applies_text ?? ''} onChange={e => setDraft({ ...draft, applies_text: e.target.value })} /></Field>
           {draft.id && <Field label="Status"><Choice label="Status" value={draft.status} options={[['ACTIVE', 'Active'], ['RETIRED', 'Retired']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>}
         </fieldset>
         {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}

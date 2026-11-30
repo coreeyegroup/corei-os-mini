@@ -120,6 +120,7 @@ class Workspace(WorkspaceModel):
     scan: WorkspaceScan | None = None
     mapping_accounts: list[UUID] = Field(default_factory=list)
     chart: ChartSettings | None = None
+    arrangement: Literal['CHART_FIRST', 'SCAN_FIRST'] = 'CHART_FIRST'   # 0.75.0: chart above the scan desk, or the scan desk first
 
 
 class Layouts(WorkspaceModel):

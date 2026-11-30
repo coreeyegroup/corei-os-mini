@@ -4,6 +4,7 @@ Owns: strategies, immutable strategy versions with an approval lifecycle, the
 algorithm catalogue (which rules exist and what parameters they take), and
 deployments: explicit strategy-version × instrument × account rows that name their
 market-data source. Readiness explains every reason a deployment cannot trade.
+A strategy may name the instruments it applies to (0.75.0, `applies_to`; empty = any).
 
 Does not own: signal generation (strategy.py), risk limits, or order submission.
 
@@ -67,6 +68,9 @@ class StrategyIn(_Strict):
     name: Name
     description: Text = ''
     status: Literal['ACTIVE', 'RETIRED'] = 'ACTIVE'
+    # 0.75.0: the instruments it may run on (registered symbols); None or empty = any. Enforced everywhere it runs.
+    applies_to: list[Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1, max_length=64)]] | None = \
+        Field(None, max_length=500)
 
 
 class VersionIn(_Strict):
@@ -167,6 +171,22 @@ def list_strategies(response: Response, q: str = Query('', max_length=120), _: P
     return {'items': [store.clean(r) for r in rows]}
 
 
+def _applies(db, symbols: list[str] | None) -> list[str] | None:
+    """Registered instrument symbols, de-duplicated and sorted; None for 'any'. An unknown symbol is refused."""
+    if not symbols:
+        return None
+    wanted = sorted(set(symbols))
+    known = {r['symbol'] for r in db.execute('SELECT symbol FROM cfg_instruments WHERE symbol = ANY(%s)', (wanted,)).fetchall()}
+    missing = [x for x in wanted if x not in known]
+    if missing:
+        raise HTTPException(422, f"Not registered instruments: {', '.join(missing[:10])}. Register them in Market data, or leave the list empty for any.")
+    return wanted
+
+
+def applicable(applies_to: list[str] | None, symbol: str) -> bool:
+    return not applies_to or symbol in applies_to
+
+
 @router.post('/strategies', status_code=201)
 def create_strategy(payload: dict, response: Response, user: Principal = Depends(_ops)):
     _no_store(response)
@@ -174,8 +194,8 @@ def create_strategy(payload: dict, response: Response, user: Principal = Depends
     with store.transaction('create') as db:
         if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (data.code,)).fetchone():
             raise HTTPException(409, 'A strategy with this code already exists.')
-        row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status) VALUES (%s,%s,%s,%s,%s) RETURNING *',
-                         (uuid4(), data.code, data.name, data.description, data.status)).fetchone()
+        row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status, applies_to) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
+                         (uuid4(), data.code, data.name, data.description, data.status, _applies(db, data.applies_to))).fetchone()
         store.audit(db, user.username, 'CREATE', 'strategy', row['id'], None, row)
         return store.clean(db.execute(STRATEGY_SELECT + ' WHERE s.id=%s', (row['id'],)).fetchone())
 
@@ -192,8 +212,9 @@ def update_strategy(strategy_id: UUID, payload: dict, response: Response, user: 
             raise HTTPException(422, 'Changing the code needs a reason (at least 5 characters); it is kept in the audit log.')
         if data.status == 'RETIRED' and db.execute("SELECT 1 FROM cfg_deployments WHERE strategy_id=%s AND status='ACTIVE'", (strategy_id,)).fetchone():
             raise HTTPException(422, 'This strategy has active deployments. Pause or end them before retiring it.')
-        after = db.execute('UPDATE cfg_strategies SET code=%s, name=%s, description=%s, status=%s, version=version+1, updated_at=now() '
-                           'WHERE id=%s RETURNING *', (data.code, data.name, data.description, data.status, strategy_id)).fetchone()
+        applies = _applies(db, data.applies_to) if 'applies_to' in payload else before.get('applies_to')
+        after = db.execute('UPDATE cfg_strategies SET code=%s, name=%s, description=%s, status=%s, applies_to=%s, version=version+1, updated_at=now() '
+                           'WHERE id=%s RETURNING *', (data.code, data.name, data.description, data.status, applies, strategy_id)).fetchone()
         store.audit(db, user.username, 'UPDATE', 'strategy', strategy_id, before, after, reason)
         return store.clean(db.execute(STRATEGY_SELECT + ' WHERE s.id=%s', (strategy_id,)).fetchone())
 
@@ -294,7 +315,7 @@ def retire_version(version_id: UUID, payload: dict, response: Response, user: Pr
 
 # ---------- deployments ----------
 
-DEPLOYMENT_SELECT = '''SELECT d.*, s.code AS strategy_code, s.name AS strategy_name, s.status AS strategy_status,
+DEPLOYMENT_SELECT = '''SELECT d.*, s.code AS strategy_code, s.name AS strategy_name, s.status AS strategy_status, s.applies_to,
     v.number AS version_number, v.state AS version_state, v.algorithm,
     i.symbol AS instrument_symbol, i.status AS instrument_status,
     a.code AS account_code, a.external_account_id, a.holder_name, a.connection_id AS account_connection_id,
@@ -336,6 +357,8 @@ def readiness(row: dict, account: dict, controls: dict) -> list[str]:
         blockers.append('DEPLOYMENT_NOT_ACTIVE')
     if row['strategy_status'] != 'ACTIVE':
         blockers.append('STRATEGY_RETIRED')
+    if row.get('applies_to') and row.get('instrument_symbol') and not applicable(row['applies_to'], row['instrument_symbol']):
+        blockers.append('STRATEGY_NOT_APPLICABLE')
     if row['version_state'] != 'APPROVED' and not (row['version_state'] == 'DRAFT' and shadow(row)):
         blockers.append('VERSION_NOT_APPROVED')
     if row['instrument_status'] != 'ACTIVE':

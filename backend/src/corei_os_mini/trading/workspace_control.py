@@ -11,6 +11,7 @@ through scoped kill switches; changes to a running desk are staged, reviewed and
 per-user layout can be imported. 0.72.0: Observe runs a draft version as a shadow (recorded, never ordered); pipeline()
 and promote() show each desk strategy's stage and run its next step (backtest on the desk's bars, approval under the
 Strategies rules); the plan's readiness names scoped kill switches, accounts without limits and a missing alert channel.
+0.75.0: pairs outside a strategy's `applies_to` are left out of the plan with a warning.
 Responsibilities: one controller per deployment (database unique index); the same activation rules as Strategies
 (Risk approver; structural blockers hold a run; on LIVE a different person starts than the one who last changed the
 config); every deployment change and the desk change audited in the same transaction.
@@ -514,7 +515,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     # Strategies: approved versions; in Observe also a draft (0.72.0 shadow: its decisions are recorded, never ordered).
     # The timeframe must be one of the desk's.
     strat_ids = [str(p.strategy_id) for p in cfg.processing.strategies]
-    strategies = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, status FROM cfg_strategies WHERE id = ANY(%s)',
+    strategies = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, status, applies_to FROM cfg_strategies WHERE id = ANY(%s)',
                                                              (strat_ids,)).fetchall()}
     versions = {str(r['id']): dict(r) for r in db.execute(
         """SELECT id, strategy_id, number, state, parameters->>'timeframe' AS timeframe FROM cfg_strategy_versions WHERE strategy_id = ANY(%s)""",
@@ -541,7 +542,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         if cfg.input.timeframes and tf not in cfg.input.timeframes:
             out_strats.append(f"{s['code']} v{v['number']}: runs on {tf}, not one of this workspace's timeframes")
             continue
-        chosen[sid] = {**v, 'code': s['code'], 'timeframe': tf}
+        chosen[sid] = {**v, 'code': s['code'], 'timeframe': tf, 'applies_to': s.get('applies_to')}
     if not strat_ids:
         check('Processing', 'FAIL', 'Choose at least one strategy', fix='Add strategies under Processing → Strategies.', view='Strategies')
     elif not chosen:
@@ -655,9 +656,12 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
                LEFT JOIN ws_workspaces w ON w.id=r.workspace_id
                WHERE d.strategy_id = ANY(%s) AND d.instrument_id = ANY(%s) AND d.account_id = ANY(%s)""",
             (list(oms.OPEN), list(chosen), list(data), usable_acc)).fetchall()}
-        no_trade = []
+        no_trade, not_applicable = [], []
         for sid, v in chosen.items():
             for i, m in data.items():
+                if v.get('applies_to') and instruments[i]['symbol'] not in v['applies_to']:   # 0.75.0: enforced applicability
+                    not_applicable.append(f"{v['code']} × {instruments[i]['symbol']}")
+                    continue
                 for a in usable_acc:
                     base = {'strategy_id': sid, 'strategy_code': v['code'], 'version_id': str(v['id']), 'version_number': v['number'], 'version_state': v['state'],
                             'timeframe': v['timeframe'], 'instrument_id': i, 'symbol': instruments[i]['symbol'], 'account_id': a,
@@ -694,6 +698,10 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
             check('Output', 'WARN', 'Some instruments cannot be traded on some accounts',
                   'No trading symbol on the account connection: ' + ', '.join(no_trade[:12]) + (' …' if len(no_trade) > 12 else ''),
                   'Map the trading symbol in Setup → Symbols.', 'Configuration')
+        if not_applicable:
+            check('Processing', 'WARN', f'{len(not_applicable)} strategy × instrument pair(s) left out: not applicable',
+                  '; '.join(not_applicable[:8]) + ('…' if len(not_applicable) > 8 else ''),
+                  "The strategy is limited to other instruments (Setup › Strategies › Runs only on).", 'Strategies')
         _size_check(db, cfg, runs, instruments, accounts, check)
         watched = [r for r in runs if r['action'] == 'WATCH' and r.get('controlled_by')]
         if watched:

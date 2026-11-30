@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './Configuration';
-import { goto, openScanEvidence, publishSections, takeScanRun, useSection } from './nav';
+import { goto, hasCatalogueSearch, openScanEvidence, publishSections, setUrlParam, takeScanRun, urlParam, useSection } from './nav';
 import UniversalCanvas, { readWorkflow, type NodeSpec } from './UniversalCanvas';
 import StudioBrokerCatalogue from './StudioBrokerCatalogue';
 import StudioDrafts, { type DraftVersion } from './StudioDrafts';
@@ -195,8 +195,9 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
   const [older, setOlder] = useState(false);
   const [results, setResults] = useState<Row[]>([]);
   const [more, setMore] = useState(false);
-  const [group, setGroup] = useState('');
-  const [status, setStatus] = useState('SIGNAL');
+  const [group, setGroup] = useState(() => urlParam('group'));
+  const [status, setStatus] = useState(() => urlParam('status') || 'SIGNAL');
+  useEffect(() => { if (runId) { setUrlParam('group', group || null); setUrlParam('status', status === 'SIGNAL' ? null : status); } }, [runId, group, status]);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -415,12 +416,18 @@ export default function StrategyStudio() {
   const [scanStrategies, setScanStrategies] = useState<string[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [universeReady, setUniverseReady] = useState(false);
-  const [brokerOpen, setBrokerOpen] = useState(false);
+  const [brokerOpen, setBrokerOpen] = useState(() => hasCatalogueSearch());
+  useEffect(() => {   // 0.75.0: a workspace search with no registered match opens the broker catalogue with that query
+    const on = () => { setSection('scan'); setBrokerOpen(true); };
+    window.addEventListener('corei-catalogue-search', on);
+    return () => window.removeEventListener('corei-catalogue-search', on);
+  }, []);
   const brokerPanelId = useId();
   const [refreshError, setRefreshError] = useState('');
   const [updated, setUpdated] = useState('');
   const [background, setBackground] = useState(false);
-  const [backgroundId, setBackgroundId] = useState(() => takeScanRun() ?? '');
+  const [backgroundId, setBackgroundId] = useState(() => takeScanRun() ?? urlParam('run'));
+  useEffect(() => { setUrlParam('run', backgroundId || null); }, [backgroundId]);   // 0.75.0: refresh / a copied link keep the run
   useEffect(() => {   // 0.74.0: a desk or workspace link opens its exact run
     const on = () => { const id = takeScanRun(); if (id) { setBackgroundId(id); setSection('results'); } };
     window.addEventListener('corei-scan-run', on);

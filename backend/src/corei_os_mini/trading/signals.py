@@ -160,6 +160,10 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
     idea = sig.get('idea')
     opening = target != 'FLAT' and not ((target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0))
     use_idea = sel.enabled and opening and sig['source'] == 'RUNTIME'
+    if opening and dep.get('applies_to') and dep.get('instrument_symbol') not in dep['applies_to']:
+        # 0.75.0: a strategy limited to other instruments opens nothing here (exits and reductions still pass)
+        return _intent(db, sig, dep, target, current, None, 'REFUSED',
+                       [f"STRATEGY_NOT_APPLICABLE: {dep.get('strategy_code')} runs only on {', '.join(dep['applies_to'][:6])}"], stage='selection')
     if use_idea:
         held = ideas.verdict(idea, sel)
         if sel.conflict == 'SKIP':

@@ -22,7 +22,8 @@ const modeLabels: Record<Mode, string> = { PAPER: 'Paper', DEMO: 'Broker DEMO', 
 const timeframes = ['S1', 'M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN1'];
 type Scope = { mode: Mode; timeframe: string; account: string | null; instrument: string | null;
   deployment: string | null; source: string | null; symbol: string };
-type Workspace = Scope & { number: number; name: string; panels: Panel[]; scan?: ScanConfig | null; mapping_accounts?: string[]; chart?: ChartSettings | null };
+type Workspace = Scope & { number: number; name: string; panels: Panel[]; scan?: ScanConfig | null; mapping_accounts?: string[]; chart?: ChartSettings | null;
+  arrangement?: 'CHART_FIRST' | 'SCAN_FIRST' };
 type Layouts = { revision: number; next_number: number; active: number; items: Workspace[] };
 const panelIds = Object.keys(labels) as PanelId[];
 function linkedWorkspace() {
@@ -169,6 +170,8 @@ function SavedWorkspaces() {
       setState(s => ({ ...s, saving: false, error: (e as Error).message }));
     }
   };
+  const chartEl = <WorkspaceChart key={`chart-${current.number}`} disabled={state.saving}
+    value={current.chart ?? defaultChart(current.source ?? current.account, current.symbol, current.timeframe)} onChange={chart => patch({ chart })} />;
   return <section className="my-workspaces">
     <header className="mw-header">
       <h2>My Workspaces</h2>
@@ -201,12 +204,12 @@ function SavedWorkspaces() {
       <PanelOptions panels={current.panels} onChange={panels => patch({ panels })} />
     </fieldset>}
     <ScanScopeBar config={current.scan} disabled={state.saving} onChange={scan => patch({ scan })}
-      focus={(current.chart?.charts?.[0]?.symbol) || current.symbol || ''} />
-    <WorkspaceChart key={`chart-${current.number}`} disabled={state.saving}
-      value={current.chart ?? defaultChart(current.source ?? current.account, current.symbol, current.timeframe)} onChange={chart => patch({ chart })} />
+      focus={(current.chart?.charts?.[0]?.symbol) || current.symbol || ''}
+      arrangement={current.arrangement ?? 'CHART_FIRST'} onArrangement={arrangement => patch({ arrangement })} />
+    {(current.arrangement ?? 'CHART_FIRST') === 'CHART_FIRST' && chartEl}
     <WorkspaceControl key={`control-${current.number}`} number={current.number} name={current.name} config={current.scan}
       revision={data.revision} dirty={state.dirty} saving={state.saving} saved={savedNumbers.includes(current.number)}
-      onChange={scan => patch({ scan })}
+      onChange={scan => patch({ scan })} onSave={() => void save()}
       mapping={<WorkspaceMapping config={current.scan} accounts={current.mapping_accounts ?? []}
         selectedDeployment={current.deployment} disabled={state.saving}
         onAccounts={mapping_accounts => patch({ mapping_accounts })}
@@ -221,6 +224,7 @@ function SavedWorkspaces() {
         decisionId={selectedDecisions[current.number] ?? ''}
         setDecisionId={id => setSelectedDecisions(previous => ({ ...previous, [current.number]: id || undefined }))} />
     </WorkspaceControl>
+    {current.arrangement === 'SCAN_FIRST' && chartEl}
   </section>;
 }
 
@@ -270,7 +274,7 @@ function WorkspaceBody({ workspace: w, update, locked, expanded, togglePanel, de
   const running = deployment?.status === 'ACTIVE';
   const outcome = decision ? stateLabel[decision.outcome] ?? plain(decision.outcome)
     : decisionId ? (lineageError ? 'Selected decision unavailable' : 'Loading selected decision…')
-    : deployment?.last_error ?? (!deployment ? 'Choose a deployment to trace its evaluations'
+    : deployment?.last_error ? `Blocked: ${deployment.last_error}` : (!deployment ? 'No deployment selected · choose one to trace its evaluations'
       : !running ? `Deployment ${plain(deployment.status)}`
       : evaluation?.outcome === 'BASELINE' ? 'First bar evaluated · baseline established'
       : evaluation?.outcome === 'TARGET_UNCHANGED' ? 'Bar evaluated · target unchanged'
@@ -406,7 +410,7 @@ function WorkspaceBody({ workspace: w, update, locked, expanded, togglePanel, de
       <div><strong className={w.mode === 'LIVE' ? 'cfg-error' : undefined}>{scopeCaption}</strong><p>{error ? 'Scope evidence is unavailable.' : !data ? 'Loading scope…' :
         !w.account ? 'Choose an account to see its trading activity.' : hardError ?? outcome}</p></div>
       <div className="mw-actions">
-        <label>Decision <select value={decision?.id ?? ''} onChange={e => setDecisionId(e.target.value)}><option value="" disabled>{decisionId && !decision ? 'Selected decision left the recent window' : 'No linked decisions'}</option>
+        <label>Decision <select value={decision?.id ?? ''} onChange={e => setDecisionId(e.target.value)}><option value="" disabled>{decisionId && !decision ? 'Selected decision left the recent window' : !deployment ? 'No deployment selected' : deployment.last_error ? 'Blocked · no decisions' : 'No decisions yet'}</option>
           {decision && !decisions.some(d => d.id === decision.id) && <option value={decision.id}>{decision.symbol} · {decision.strategy_code} · {outcome}</option>}
           {decisions.map(d => <option key={d.id} value={d.id}>{dateLabel(d.created_at)} · {d.symbol} · {d.strategy_code ?? 'Strategy'} · {stateLabel[d.outcome] ?? plain(d.outcome)}</option>)}</select></label>
         <button onClick={() => { reloadCatalogue(); refresh(); refreshLineage(); }}>Refresh</button>

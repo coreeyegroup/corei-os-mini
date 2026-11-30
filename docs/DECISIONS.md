@@ -582,3 +582,25 @@ Also: Workspace kinds are named by purpose — Research workspaces (saved layout
 Status: accepted. Not done: a full transactional outbox for every webhook event (only gateway order events have stable
 ids); the broker catalogue total is per source as last refreshed; a pullback's "trading day" is the UTC day.
 
+
+## DEC-118 · Audit follow-up: applicability, reproducibility, screens, restore rehearsal (release 0.75.0, 1 Dec 2026)
+
+Owner, 1 Dec 2026: "build all points that is mentioned in attachment, improvisation is acceptable" — the expanded
+0.73.0 audit (screen findings U01–U05 and the items beyond A01–A13).
+
+| Point | Decision |
+|---|---|
+| Strategy applicability | A strategy may name the instruments it runs on (`applies_to`, migration 056; empty = any). Unknown symbols are refused (422). The desk plan leaves other pairs out with a WARN; the scanner reports them as blocked (APPLICABILITY); a deployment outside the list is blocked at readiness (`STRATEGY_NOT_APPLICABLE`) and an opening signal is refused at selection. Closing signals are never refused. |
+| Reproducibility | Every scan result carries `input_fingerprint` (sha256 of the bar times and OHLC it used, 16 hex). Same bars, same fingerprint. |
+| U01 scan-first layout | A research workspace saves an `arrangement` (Chart first / Scan first). |
+| U02 start labels | Desk buttons say what Start does (Start observing / Start deployments); the research workspace shows whether Start runs the saved revision, with Save beside it. |
+| U03/U05 wrapping and phone width | Under 700 px control grids stack, wide tables scroll inside their box, long text wraps. |
+| U04 run links survive refresh | Strategy Studio keeps the open run, group and status in the URL. |
+| Limits before selection | Desk pickers show "n of at most max" (sources 10, instruments 200, timeframes 10, strategies 100, accounts 20) and stop at the limit. |
+| Unmatched search | An instrument search with no match offers the broker catalogue with the query carried over. |
+| No approved version | The strategy picker marks "no approved version (draft only)" before any run. |
+| Evidence explanation | The research workspace says whether no deployment is selected, no decision exists yet, or the run is blocked (with the reason). |
+| V8 restore rehearsal | `scripts/restore-rehearsal.sh` restores the newest backup into a scratch database, compares key-table counts with live, records RPO/RTO in `restore-rehearsals.jsonl` and drops the scratch database. Read-only towards live. |
+
+Status: accepted. Not done: the scorecard is not re-run per fingerprint (the fingerprint identifies inputs; replay stays
+the backtest's job); applicability is by registered symbol, not by asset class.

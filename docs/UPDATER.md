@@ -58,3 +58,19 @@ The updater is installed by a normal deploy, so the release that introduces it i
 ## Not in this release (proposals)
 Scheduled update window · "roll back to the previous release" button · automatic database restore · release channels
 (tags instead of `main`) · signed release tags · update notifications in the top bar.
+
+## Restore rehearsal (0.75.0)
+
+A backup is proven only by restoring it. On the workstation, as your normal user:
+
+```
+cd ~/corei-os-mini && bash scripts/restore-rehearsal.sh
+```
+
+It restores the newest `COREI_BACKUP_DIR/db/corei-*.dump` into a scratch database (`corei_restore_rehearsal`), compares
+the key tables (connections, accounts, instruments, strategies and versions, deployments, limits, kill switches, orders,
+fills, positions, collection plans, audit log) with the live database, prints the backup age (RPO) and the restore time
+(RTO), appends the result to `COREI_BACKUP_DIR/restore-rehearsals.jsonl` and drops the scratch database. It never writes
+to the live database. Fewer rows in the restore is normal (records written since the backup); a table missing from the
+restore, or more rows than live, fails the rehearsal. Options: `--dump FILE` for a specific backup, `--keep` to keep the
+scratch copy for inspection. Run it after each upgrade and at least monthly.
