@@ -626,3 +626,19 @@ Owner, 1 Dec 2026: "fix all the issue, do not ignore any issues" — the twelve 
 
 Status: accepted. Not in code (needs the live machine): scale baseline (V3), timed usability (V4), webhook receiver
 disconnect (V6), killing a worker on Ubuntu (8.1.3), off-site backup copy and key custody (8.2.3).
+
+## DEC-120 · Every block says what's next (release 0.77.0, 1 Dec 2026)
+
+Owner, 1 Dec 2026: "for user this settings, configuration is complex … every block need to tell what is next option".
+The pre-LIVE refusal reached the screen as one joined sentence of rule codes, and its fixes lived on four screens.
+
+| Part | Decision |
+|---|---|
+| Refusals | No joined error sentences: a refused request's blockers appear in a "What to fix" panel, each in plain words with a Fix-it button to the exact place (any screen; `api()` raises it). |
+| Go LIVE checklist | Setup › Order sending opens with the checklist. Risk limits are entered per LIVE account in place (largest order value, daily loss stop, largest position or total exposure); the second-person check is one of two buttons — hold every LIVE order, or a recorded waiver (7/14/30 days, reason, password); an alert channel is added in place. "Turn LIVE on" unlocks last and stays a person's switch. |
+| Plain words | Blockers say "daily loss stop", "largest order value", "second-person check"; codes stay in the API (`code`) and the audit log. Same words for the DEMO minimum and Setup gates. |
+| Next step everywhere | One "Next:" line with its button on desks (always a way to fix: a screen, or the desk column), research workspaces, Studio runs, strategies (line + column), accounts (Setup › Readiness per account), collection plans (line + column, `next_step` from plan health). |
+| Guard | Tests fail if a pre-LIVE blocker has no title, fix or destination, contains a rule code in its words, or a Home problem has no destination. |
+
+Rules are unchanged: limits cannot be waived, LIVE is still refused until met, LIVE is still switched on by a person.
+SOLO mode keeps the second-person step (owner choice not given; the safer default kept, as proposed).

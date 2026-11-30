@@ -4,7 +4,8 @@ Why it exists: the order-sending switch said only "on" or "off". On 23 Nov 2026 
 person holding every role, automated LIVE orders not held for a second person and no alert channel — and nothing
 on Home said so. "Ready" had four meanings collapsed into one: switch on, adapter capable, policy applied, order
 authorised. This module computes the policy part, the same way for the switch, the dispatcher and Home.
-Purpose: `live_policy(db)` → {ok, unmet: [{code, detail, goto}], accounts}. Rules (each can be waived only by a
+Purpose: `live_policy(db)` → {ok, unmet: [{code, step, title, detail (plain words), fix, goto, …}], accounts}; 0.77.0: each
+item carries what the Go-LIVE checklist needs to fix it in place (account_id and missing limit kinds; the current rule). Rules (each can be waived only by a
 recorded, expiring exception where marked):
   LIVE_LIMITS_MISSING        every LIVE account with Trading permission is covered (firm or account scope) by
                              MAX_ORDER_NOTIONAL, MAX_DAILY_LOSS and one of MAX_POSITION_QTY / MAX_GROSS_EXPOSURE.
@@ -34,6 +35,7 @@ from .common import settings
 WAIVABLE = ('LIVE_FOUR_EYES_NOT_ALL', 'LIVE_NO_SECOND_APPROVER', 'LIVE_NO_ALERT_CHANNEL')
 NEEDED_LIMITS = (('MAX_ORDER_NOTIONAL',), ('MAX_DAILY_LOSS',), ('MAX_POSITION_QTY', 'MAX_GROSS_EXPOSURE'))
 GOTO_LIMITS = {'view': 'Risk', 'section': 'limits'}
+GOTO_GO_LIVE = {'view': 'Configuration', 'section': 'controls'}   # 0.77.0: the checklist that fixes each step in place
 
 
 def _exceptions(db) -> dict[str, dict]:
@@ -57,24 +59,33 @@ def live_policy(db) -> dict:
     accounts = live_accounts(db)
     for a in accounts:
         kinds = {lim['kind'] for lim in limits if lim['scope'] == 'FIRM' or str(lim['target_id']) == str(a['id'])}
-        missing = [' or '.join(group) for group in NEEDED_LIMITS if not kinds.intersection(group)]
-        if missing:
-            unmet.append({'code': 'LIVE_LIMITS_MISSING', 'account': a['code'],
-                          'detail': f"{a['code']} has no {', no '.join(missing)} limit (firm or account).", 'goto': GOTO_LIMITS})
+        groups = [g for g in NEEDED_LIMITS if not kinds.intersection(g)]
+        if groups:
+            from .risk import missing_words
+            # 0.77.0: plain words, plus what the screen needs to fix it in place (account, the limit kinds to ask for).
+            unmet.append({'code': 'LIVE_LIMITS_MISSING', 'account': a['code'], 'account_id': str(a['id']), 'step': 'LIMITS',
+                          'missing': [list(g) for g in groups], 'title': f"Set risk limits for {a['code']}",
+                          'detail': f"{a['code']} needs {missing_words(groups)} before LIVE trading.",
+                          'fix': 'Enter the amounts in the Go LIVE checklist (Setup › Order sending), or in Risk › Limits.', 'goto': GOTO_GO_LIVE})
     rule = settings(db).get('live_four_eyes') or 'MANUAL'
     checks = []
     if rule != 'ALL':
-        checks.append({'code': 'LIVE_FOUR_EYES_NOT_ALL', 'detail': f'Automated LIVE orders are not held for a second person (four-eyes rule is {rule}; ALL holds every LIVE order).',
-                       'goto': {'view': 'Execution', 'section': 'execution'}})
+        checks.append({'code': 'LIVE_FOUR_EYES_NOT_ALL', 'step': 'SECOND_PERSON', 'rule': rule, 'title': 'Choose the second-person check',
+                       'detail': 'Strategy orders on LIVE would go to the broker without anyone confirming them. Choose: hold every LIVE order until '
+                                 'it is released, or let strategy orders go automatically under a recorded waiver (renewed at most every 30 days).',
+                       'fix': 'Choose one of the two options in the Go LIVE checklist.', 'goto': GOTO_GO_LIVE})
     approvers = db.execute("SELECT count(*) AS n FROM cfg_users WHERE status='ACTIVE' AND 'RISK_APPROVER' = ANY(roles)").fetchone()['n']
     from .. import platform_mode
     if approvers < 2 and not platform_mode.is_solo(db):
-        checks.append({'code': 'LIVE_NO_SECOND_APPROVER', 'detail': f'{approvers} active risk approver(s): four-eyes needs two different people.',
+        checks.append({'code': 'LIVE_NO_SECOND_APPROVER', 'step': 'APPROVER', 'title': 'Add a second approver',
+                       'detail': f'Only {approvers} person can approve risk; team mode needs two. Add a user with the Risk approver role, '
+                                 'or switch Platform mode to single user (SOLO).', 'fix': 'Setup › Users & roles, or Setup › Platform mode.',
                        'goto': {'view': 'Configuration', 'section': 'users'}})
     channels = db.execute("SELECT count(*) AS n FROM cfg_alert_channels WHERE status='ACTIVE'").fetchone()['n']
     if not channels:
-        checks.append({'code': 'LIVE_NO_ALERT_CHANNEL', 'detail': 'No active alert channel: LIVE problems would reach nobody.',
-                       'goto': {'view': 'Configuration', 'section': 'alerts'}})
+        checks.append({'code': 'LIVE_NO_ALERT_CHANNEL', 'step': 'ALERTS', 'title': 'Add an alert channel',
+                       'detail': 'No alert channel is active, so a LIVE problem would reach nobody. Add Telegram or e-mail and send a test.',
+                       'fix': 'Add it in the Go LIVE checklist, or in Setup › Alerts.', 'goto': GOTO_GO_LIVE})
     for c in checks:
         if c['code'] in exc:
             waived.append({**c, 'exception': {'reason': exc[c['code']]['reason'], 'approved_by': exc[c['code']]['approved_by'],

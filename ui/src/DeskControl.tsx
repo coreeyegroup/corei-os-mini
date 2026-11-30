@@ -489,7 +489,8 @@ function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {
   const next = check.checks.find((x: Row) => x.status === 'FAIL');
   return <div className="dk-ready" aria-label="Readiness">
     <p className={`dk-next ${next ? 'fail' : 'pass'}`} role="status"><b>Next step:</b>{' '}
-      {next ? <>{next.title}{next.detail ? ` — ${next.detail}` : ''}{next.fix ? ` ${next.fix}` : ''} {next.view && <button className="link" onClick={() => goto(next.view)}>{next.view} ↗</button>}</>
+      {next ? <>{next.title}{next.detail ? ` — ${next.detail}` : ''}{next.fix ? ` ${next.fix}` : ''} {next.view ? <button className="primary" onClick={() => goto(next.view)}>Fix it in {next.view} →</button>
+        : <small className="cfg-note">(change it in the {next.stage} column of this desk, then Validate)</small>}</>
         : dirty ? 'Settings look ready. Press Start (your changes are saved first).' : check.ready ? 'Ready. Press Start to confirm and run.' : 'Validate to check again.'}</p>
     {check.checks.map((x: Row, i: number) => <span key={i} className={`dk-check ${x.status.toLowerCase()}`} title={[x.detail, x.fix].filter(Boolean).join(' — ')}>
       {MARK[x.status]} {x.stage} · {x.title}</span>)}

@@ -124,7 +124,7 @@ class Governance(te.Execution):
         ctl = {c['environment']: c for c in self.ok(self.alice.get('/api/config/execution-controls'))['items']}['DEMO']
         on = {'trading_enabled': True, 'reason': 'Start demo', 'version': ctl['version'], 'confirm_environment': 'DEMO'}
         refused = self.ok(self.alice.put('/api/config/execution-controls/DEMO', json=on), 409)
-        self.assertIn('VTM_A has no MAX_DAILY_LOSS', str(refused))
+        self.assertIn('VTM_A needs a daily loss stop', str(refused))   # 0.77.0: plain words
         tight = self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'kind': 'MAX_DAILY_LOSS',
                                                                          'value': '100', 'reason': 'desk limit'}), 201)
         preview = self.ok(self.alice.post('/api/trading/risk/presets', json={'profile': 'PROFESSIONAL', 'account_id': a['id'], 'equity': '10000',

@@ -17,6 +17,7 @@ import { PIPELINE, stageOf } from "./flow";
 import { addReauthHandler, api } from "./Configuration";
 import { ReauthDialog } from "./ConfigControls";
 import { DESTINATIONS, goto, openRef, type Overview as OverviewData } from "./nav";
+import { BlockerPanel } from "./NextStep";
 import { initialLayout, launchContext, openWorkspace, useAddressBar } from "./workspaceLinks";
 import "./workspaces.css";
 import { ViewFocused, ViewVisible } from "./visibility";
@@ -442,6 +443,7 @@ export default function App() {
   const multi=layout.groups.length>1;
   return (
     <div data-studio-active={active === 'Strategy Studio' ? true : undefined} className={`app help-${setting<string>('workbench.help')==='INLINE'?'inline':'icon'} density-${appearance.density.toLowerCase()} ${appearance.wrapTabs?"wrap-tabs":""} ${showLeft?"with-sidebar":""} ${narrow?"narrow":""}`}>
+      <BlockerPanel />
       <header className="top">
         <div className="brand"><b>◈</b> COREI<span>OS MINI</span></div>
         <MenuBar commands={commands} compact={setting<string>('workbench.menu')==='COMPACT'}/>
