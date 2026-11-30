@@ -238,6 +238,8 @@ class SignalScanTests(unittest.TestCase):
                 return Mock(fetchall=lambda: [i for i in instruments if not args[0] or i['symbol'] in args[0]])
             if 'FROM cfg_strategies' in sql:
                 return Mock(fetchall=lambda: [s for s in strategies if not args[0] or s['code'] in args[0]])
+            if 'SELECT i.market' in sql:          # engine.market_of: no stored market, inferred from the symbol
+                return Mock(fetchone=lambda: None)
             if 'FROM md_collection_plans' in sql:
                 return Mock(fetchall=lambda: [s for s in sources if s['instrument_id'] in args[0]])
             self.fail(f'Unexpected SQL in a read-only scan: {sql}')
@@ -300,6 +302,7 @@ class SignalScanTests(unittest.TestCase):
         with (patch('corei_os_mini.strategy_studio.store.transaction', return_value=nullcontext(db)),
               patch('corei_os_mini.strategy_studio.resolve_scan_scope', return_value=(instruments, strategies)),
               patch('corei_os_mini.strategy_studio.engine._load', side_effect=load) as load_bars,
+              patch('corei_os_mini.strategy_studio.engine.market_of', return_value=None),
               patch('corei_os_mini.strategy_studio.engine.features') as calculate):
             data = scan_readiness(payload, Response(), 'operator')
         self.assertEqual((data['requested'], data['ready']), (10_302, 10_100))

@@ -554,3 +554,31 @@ Status: accepted. Known limits: a pullback limit lives for the day (DAY), not ex
 memoised per process (recomputed after a restart or a new bar); the approve-first hand-off keeps its own order terms
 (the idea's stop and target still apply).
 
+## DEC-117 · Audit fixes: a scan you can trust, ideas you can trust, operations (release 0.74.0, 30 Nov 2026)
+
+Owner, 30 Nov 2026: "fix the above issues" — the 13 findings of the 30 Nov project audit, checked against the code.
+Owner choice not given; recommended default applied: a desk Test run in Observe includes its shadow drafts, labelled.
+
+| Finding | Decision |
+|---|---|
+| A01 desk Test run lost the version and feed | The test sends the desk's own pairs (`pairs`: version id, data account, broker symbol); the scanner evaluates exactly those, in any version state, and labels each result PINNED and, for drafts, `version_state`. Studio's own scans keep automatic selection. |
+| A02 scanner vs runtime bar closing | The scanner uses the runtime's bar-source policy (`engine.choose`) and the exchange calendar (`bar_end`, `freshness`): a shortened session bar counts at the session close; a closed market (FX weekend, NSE evening) is not "stale". |
+| A03 pullback hit rate from another entry | The scorecard replays the configured entry (a pullback limit fills only if reached the same UTC day while the strategy holds; unfilled are counted, never trades) and charges `cost_ticks` in R; each idea names its `score_model`. |
+| A04 duplicate webhook on a retried order | Gateway order events carry a stable id per order and event (`transition_id`); a retry queues nothing new (one delivery per webhook × event). |
+| A05 n8n example | `C-strategy-scan.json` v2: branches on SUCCEEDED / FAILED or CANCELLED / still running, polls at most 240 times, follows `next_offset`, checks rows against the job's `pairs`. |
+| A06 broker vs workspace universe | Research workspace shows broker catalogue size, registered, collected and approved counts, with a link to register more. Nothing is registered automatically. |
+| A07 workspace results | Research workspace shows requested / evaluated / signals / no trigger / blocked / errors, the per-group summary (strongest instruments and ties), strength, version, source and bar per pair, "Retry failed pairs", and opens the exact run; desks link to their exact test run. |
+| A08 zero expected R ranked below a loss | Numeric sort; only a missing value goes last; code breaks ties. |
+| A09 snapshot budget | The size includes coverage and the size fields; `output_bytes` reports UTF-8 bytes beside `output_chars`. |
+| A10 phone sign-in overflow | Under 700 px the side bar is a drawer (rail ☰), closed by default; the 640 px minimum width is gone. Desktop layout preference untouched. |
+| A11 release identity | VERSION is the one identity (API version reads it; backend package, UI package equal it; a test checks). README and WORKFLOW status updated. |
+| A12 approval guidance | The desk plan returns the effective LIVE start rule (`approval`) from Setup › Platform mode; the UI shows it instead of a fixed sentence. |
+| A13 commission currencies | TCA converts commission like slippage; what has no rate stays per currency (`commission_unconverted`) and is listed in `missing_fx`; a tie in report currency is broken by code. |
+
+Also: Workspace kinds are named by purpose — Research workspaces (saved layouts, read-only scans) and Deployment desks
+(runs and orders); a scope row above the chart says what the chart shows, what the scan covers and the next step, and
+"Use <symbol> for the scan" carries the charted instrument into the scan on purpose.
+
+Status: accepted. Not done: a full transactional outbox for every webhook event (only gateway order events have stable
+ids); the broker catalogue total is per source as last refreshed; a pullback's "trading day" is the UTC day.
+

@@ -282,3 +282,12 @@ button.link { background: none; border: none; padding: 0; text-decoration: under
 .dk-idea h4 { margin: 8px 0 4px; }
 .dk-mtf { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 0 0 4px; }
 .dk-check.ok { color: var(--ok, #2e9d5b); } .dk-check.bad { color: var(--bad, #d0453b); }
+
+/* 0.74.0 research workspace: scope row above the chart, coverage, outcomes, repairs */
+.mw-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 4px; }
+.mw-scope .mw-next { color: var(--muted); }
+.mw-scope button { margin-left: 0; }
+.mw-totals { margin: 4px 0; }
+.mw-blocked { margin: 4px 0; padding-left: 18px; }
+.mw-coverage { white-space: normal; }
+.mw-control fieldset label, .mw-control .cfg-note { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }

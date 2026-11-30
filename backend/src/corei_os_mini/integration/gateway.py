@@ -292,7 +292,10 @@ def _job(row: dict) -> dict:
     status = {'COMPLETED': 'SUCCEEDED'}.get(row['status'], row['status'])
     total = (len(row['instruments']) if isinstance(row.get('instruments'), list) else row.get('instruments')) or 0
     done = row.get('next_instrument') or 0
+    strategies = (len(row['strategies']) if isinstance(row.get('strategies'), list) else row.get('strategies')) or 0
+    pinned = len(((row.get('request') or {}).get('pairs')) or [])
     return {'job_id': str(row['id']), 'type': f"strategy_scan.{row['mode']}", 'name': row.get('name'), 'status': status,
+            'pairs': pinned or total * strategies,   # 0.74.0: how many result rows a finished job has, to check every page was read
             'progress': {'done': min(done, total) if total else done, 'total': total, 'pct': round(100 * min(done, total) / total, 1) if total else None},
             'submitted_at': row.get('created_at'), 'updated_at': row.get('updated_at'), 'error': row.get('failure'),
             'result': f"/api/v1/automation/jobs/{row['id']}/results" if status == 'SUCCEEDED' else None}
@@ -667,10 +670,13 @@ def place_order(body: OrderIn, c: Client = Depends(client), idempotency_key: str
                                            ticket_key=ticket_key, reason=reason[:500]))
     orders = out.get('orders') if isinstance(out, dict) and 'orders' in out else [out]
     first = orders[0] if orders else {}
+    event = 'order.rejected' if first.get('state') == 'REJECTED' else 'order.submitted'
     with store.transaction('write') as db:
-        webhooks.emit(db, 'order.rejected' if first.get('state') == 'REJECTED' else 'order.submitted',
-                      {'order_id': str(first.get('id')), 'state': first.get('state'), 'account': acc['code'], 'instrument': ins['symbol'],
-                       'side': body.side, 'quantity': str(body.quantity), 'mode': body.mode}, client_id=c.id)
+        # 0.74.0: one logical event per order, whatever the retries — a duplicate request (or a retry after a crash before
+        # this point) re-emits the same event id, which queues no second delivery.
+        webhooks.emit(db, event, {'order_id': str(first.get('id')), 'state': first.get('state'), 'account': acc['code'], 'instrument': ins['symbol'],
+                                  'side': body.side, 'quantity': str(body.quantity), 'mode': body.mode}, client_id=c.id,
+                      event_id=webhooks.transition_id(event, str(first.get('id'))) if first.get('id') else None)
     return {'orders': orders, 'idempotency_key': idempotency_key, 'duplicate': any(o.get('duplicate') for o in orders)}
 
 

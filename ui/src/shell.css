@@ -166,3 +166,16 @@ footer .push { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: el
 .set-control kbd { padding: 2px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--input); font-size: 11px; }
 .set-themes button[aria-pressed="true"] { border-color: var(--accent); }
 @media (max-width: 800px) { .set-body { grid-template-columns: 1fr; } .set-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); } }
+
+/* ---- 0.74.0 phone width: no forced 640 px canvas; the side bar is an overlay drawer opened from the rail ---- */
+.rail-drawer { display: none; }
+@media (max-width: 700px) {
+  .app { min-width: 0; }
+  .app.narrow .rail-drawer { display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  .app.narrow .explorer.sidebar { display: flex; position: fixed; top: 44px; bottom: 0; left: 0; z-index: 60; width: min(86vw, 320px);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 45%); }
+  .app.narrow .activity { width: 48px; }
+  .app.narrow main { min-width: 0; }
+  .cfg-signin .cfg-form { max-width: 100%; }
+  .cfg-signin input { width: 100%; box-sizing: border-box; }
+}

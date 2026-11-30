@@ -73,10 +73,20 @@ async def lifespan(_: FastAPI):
             task.cancel()
 
 
+def _release() -> str:
+    """The release in VERSION — the one identity shared by the API, the package, the UI and the updater (0.74.0)."""
+    from pathlib import Path
+    try:
+        return (Path(__file__).resolve().parents[3] / 'VERSION').read_text().strip()
+    except OSError:
+        return 'unknown'
+
+
 app = FastAPI(
     title="COREI-OS-MINI API",
-    version="0.11.0",
-    description="Configuration, market-data assessment and trading-core services. No provider adapter is connected yet; order sending is governed by firm-wide execution controls.",
+    version=_release(),
+    description="Configuration, market data, intelligence, strategies, risk, order lifecycle, post-trade and integration services. "
+                "Order sending is governed by firm-wide execution controls; LIVE is off by default.",
     lifespan=lifespan,
 )
 

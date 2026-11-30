@@ -282,6 +282,10 @@ class Gateway(te.Execution):
         c, key = self.connection('trader', client_type='N8N', scopes=['orders.read', 'orders.preview', 'orders.paper', 'orders.cancel'],
                                  access={'accounts': {'ids': [paper['id'], a['id']]}, 'instruments': {'all': True}, 'strategies': {'all': True}})
         order = {'account_id': paper['id'], 'instrument': 'EURUSD', 'side': 'BUY', 'quantity': '0.10', 'mode': 'PAPER'}
+        with self.connect() as db:   # 0.74.0: a webhook on order.submitted, to count logical events across a retry
+            db.execute("UPDATE int_clients SET scopes = scopes || ARRAY['events.subscribe'] WHERE code='trader'")
+            db.execute("INSERT INTO int_webhooks(id, client_id, url, events, secret, created_by) "
+                       "VALUES (gen_random_uuid(), %s, 'https://hooks.example.com/o', ARRAY['order.submitted'], '\\x00', 'test')", (c['id'],))
         self.err(self.post(key, '/orders', order), 422, 'INVALID_REQUEST')        # no Idempotency-Key
         p = self.ok(self.post(key, '/orders/preview', order))
         self.assertTrue(p['dry_run'])
@@ -289,6 +293,9 @@ class Gateway(te.Execution):
         second = self.ok(self.post(key, '/orders', order, {'Idempotency-Key': 'n8n-run-0001'}), 201)
         self.assertEqual(first['orders'][0]['id'], second['orders'][0]['id'])
         self.assertTrue(second['duplicate'])
+        with self.connect() as db:
+            events = db.execute("SELECT event_id FROM int_webhook_deliveries WHERE event='order.submitted'").fetchall()
+        self.assertEqual(len(events), 1, 'a retried order request queues no second event')
         with self.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) AS n FROM oms_orders WHERE created_by='api:trader'").fetchone()['n'], 1)
         self.err(self.post(key, '/orders', {**order, 'mode': 'LIVE'}, {'Idempotency-Key': 'n8n-run-0002'}), 403, 'LIVE_NOT_ENABLED')

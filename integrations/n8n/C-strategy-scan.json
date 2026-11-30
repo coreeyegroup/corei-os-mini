@@ -1,198 +1,96 @@
 {
-  "name": "COREI C \u00b7 Strategy scan job",
+  "name": "COREI C · Strategy scan job (v2)",
   "nodes": [
-    {
-      "parameters": {},
-      "name": "Start",
-      "type": "n8n-nodes-base.manualTrigger",
-      "typeVersion": 1,
-      "position": [
-        0,
-        0
-      ]
-    },
+    {"parameters": {}, "name": "Start", "type": "n8n-nodes-base.manualTrigger", "typeVersion": 1, "position": [0, 0]},
     {
       "parameters": {
         "method": "POST",
         "url": "={{ $env.COREI_BASE_URL || 'https://corei-os-mini.coreeye.in' }}/api/v1/automation/strategies/scan",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpBearerAuth",
-        "options": {
-          "timeout": 30000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
+        "authentication": "genericCredentialType", "genericAuthType": "httpBearerAuth",
+        "options": {"timeout": 30000},
+        "sendBody": true, "specifyBody": "json",
         "jsonBody": "={\n  \"request_id\": \"scan-{{ $execution.id }}\",\n  \"mode\": \"strategy\"\n}"
       },
-      "name": "Start scan",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        220,
-        0
-      ],
-      "credentials": {
-        "httpBearerAuth": {
-          "name": "COREI Gateway"
-        }
-      }
+      "name": "Start scan", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [220, 0],
+      "credentials": {"httpBearerAuth": {"name": "COREI Gateway"}}
     },
-    {
-      "parameters": {
-        "amount": 15
-      },
-      "name": "Wait",
-      "type": "n8n-nodes-base.wait",
-      "typeVersion": 1.1,
-      "position": [
-        440,
-        0
-      ]
-    },
+    {"parameters": {"amount": 15}, "name": "Wait", "type": "n8n-nodes-base.wait", "typeVersion": 1.1, "position": [440, 0]},
     {
       "parameters": {
         "method": "GET",
         "url": "={{ $env.COREI_BASE_URL || 'https://corei-os-mini.coreeye.in' }}/api/v1/automation/jobs/{{ $('Start scan').item.json.job_id }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpBearerAuth",
-        "options": {
-          "timeout": 30000
-        }
+        "authentication": "genericCredentialType", "genericAuthType": "httpBearerAuth", "options": {"timeout": 30000}
       },
-      "name": "Job status",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        660,
-        0
-      ],
-      "credentials": {
-        "httpBearerAuth": {
-          "name": "COREI Gateway"
-        }
-      }
+      "name": "Job status", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [660, 0],
+      "credentials": {"httpBearerAuth": {"name": "COREI Gateway"}}
     },
     {
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true
-          },
-          "combinator": "and",
-          "conditions": [
-            {
-              "leftValue": "={{ ['SUCCEEDED','FAILED','CANCELLED'].includes($json.status) }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ]
-        }
+        "rules": {"values": [
+          {"conditions": {"options": {"caseSensitive": true}, "combinator": "and", "conditions": [
+            {"leftValue": "={{ $json.status }}", "rightValue": "SUCCEEDED", "operator": {"type": "string", "operation": "equals"}}]},
+           "renameOutput": true, "outputKey": "SUCCEEDED"},
+          {"conditions": {"options": {"caseSensitive": true}, "combinator": "or", "conditions": [
+            {"leftValue": "={{ $json.status }}", "rightValue": "FAILED", "operator": {"type": "string", "operation": "equals"}},
+            {"leftValue": "={{ $json.status }}", "rightValue": "CANCELLED", "operator": {"type": "string", "operation": "equals"}}]},
+           "renameOutput": true, "outputKey": "INCOMPLETE"}
+        ]},
+        "options": {"fallbackOutput": "extra", "renameFallbackOutput": "STILL_RUNNING"}
       },
-      "name": "Finished?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [
-        880,
-        0
-      ]
+      "name": "Job state", "type": "n8n-nodes-base.switch", "typeVersion": 3, "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Bounded polling: stop with a visible error after 240 polls (about an hour at 15 s).\nconst polls = $runIndex + 1;\nif (polls > 240) {\n  throw new Error(`COREI scan ${$('Start scan').first().json.job_id} still ${$json.status} after ${polls} polls: timed out`);\n}\nreturn [{ json: { ...$json, polls } }];"
+      },
+      "name": "Poll limit", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1100, 160]
     },
     {
       "parameters": {
         "method": "GET",
         "url": "={{ $env.COREI_BASE_URL || 'https://corei-os-mini.coreeye.in' }}/api/v1/automation/jobs/{{ $('Start scan').item.json.job_id }}/results",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpBearerAuth",
+        "authentication": "genericCredentialType", "genericAuthType": "httpBearerAuth",
+        "sendQuery": true, "queryParameters": {"parameters": [{"name": "limit", "value": "100"}, {"name": "offset", "value": "0"}]},
         "options": {
-          "timeout": 30000
+          "timeout": 30000,
+          "pagination": {"pagination": {
+            "parameters": {"parameters": [{"type": "qs", "name": "offset", "value": "={{ $response.body.next_offset }}"}]},
+            "paginationCompleteWhen": "other",
+            "completeExpression": "={{ $response.body.next_offset === null }}",
+            "limitPagesFetched": true, "maxRequests": 1000, "requestInterval": 200
+          }}
         }
       },
-      "name": "Results",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1100,
-        -100
-      ],
-      "credentials": {
-        "httpBearerAuth": {
-          "name": "COREI Gateway"
-        }
-      }
+      "name": "All result pages", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [1100, -160],
+      "credentials": {"httpBearerAuth": {"name": "COREI Gateway"}}
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every page, once: flatten, de-duplicate by instrument × strategy and check the count against the job.\nconst job = $('Job status').first().json;\nconst seen = new Map();\nfor (const page of $input.all()) for (const row of (page.json.items || [])) seen.set(`${row.instrument_symbol}|${row.strategy_code}`, row);\nconst rows = [...seen.values()];\nconst complete = job.pairs ? rows.length === job.pairs : null;\nreturn [{ json: { job_id: job.job_id, status: job.status, complete, expected: job.pairs, received: rows.length, pages: $input.all().length,\n  signals: rows.filter(r => r.status === 'SIGNAL'), waiting: rows.filter(r => r.status === 'WAIT'), errors: rows.filter(r => r.status === 'ERROR') } }];"
+      },
+      "name": "Combine results", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1320, -160]
+    },
+    {
+      "parameters": {
+        "jsCode": "// A failed or cancelled run is reported as incomplete — never handed on as a usable result list.\nreturn [{ json: { job_id: $json.job_id, status: $json.status, complete: false, error: $json.error,\n  progress: $json.progress, note: 'Run stopped before every pair was evaluated. Retry it in Strategy Studio (Runs & results) or queue a new scan.' } }];"
+      },
+      "name": "Incomplete run", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1100, 0]
     }
   ],
   "connections": {
-    "Start": {
-      "main": [
-        [
-          {
-            "node": "Start scan",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Start scan": {
-      "main": [
-        [
-          {
-            "node": "Wait",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Wait": {
-      "main": [
-        [
-          {
-            "node": "Job status",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Job status": {
-      "main": [
-        [
-          {
-            "node": "Finished?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Finished?": {
-      "main": [
-        [
-          {
-            "node": "Results",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Wait",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+    "Start": {"main": [[{"node": "Start scan", "type": "main", "index": 0}]]},
+    "Start scan": {"main": [[{"node": "Wait", "type": "main", "index": 0}]]},
+    "Wait": {"main": [[{"node": "Job status", "type": "main", "index": 0}]]},
+    "Job status": {"main": [[{"node": "Job state", "type": "main", "index": 0}]]},
+    "Job state": {"main": [
+      [{"node": "All result pages", "type": "main", "index": 0}],
+      [{"node": "Incomplete run", "type": "main", "index": 0}],
+      [{"node": "Poll limit", "type": "main", "index": 0}]
+    ]},
+    "Poll limit": {"main": [[{"node": "Wait", "type": "main", "index": 0}]]},
+    "All result pages": {"main": [[{"node": "Combine results", "type": "main", "index": 0}]]}
   },
-  "settings": {
-    "executionOrder": "v1"
-  },
-  "meta": {
-    "description": "Queues a scan (202), polls until finished, reads results. Add a strategies list of codes to limit it; omitted = every strategy in scope. Needs: strategies.scan, jobs.read."
-  },
+  "settings": {"executionOrder": "v1"},
+  "meta": {"description": "v2 (0.74.0): queues a scan (202), polls with a limit, branches on SUCCEEDED / FAILED or CANCELLED, reads every result page (next_offset) and checks the row count against the job's pairs. Add a strategies list of codes to limit it; omitted = every strategy in scope. Needs: strategies.scan, jobs.read."},
   "pinData": {}
 }

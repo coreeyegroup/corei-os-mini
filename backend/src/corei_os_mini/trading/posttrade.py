@@ -554,12 +554,12 @@ def tca(db, by: str = 'account', since: datetime | None = None, until: datetime 
                           LEFT JOIN pt_broker_deals bd ON bd.account_id=f.account_id AND bd.ticket=f.broker_deal_id
                           WHERE f.at >= %s AND f.at < %s{mode_sql}""", [since, until, *margs]).fetchall()
     ccys = [r['base_currency'] for r in rows if r['base_currency']]
-    report = max(set(ccys), key=ccys.count) if ccys else 'USD'
+    report = min(set(ccys), key=lambda c: (-ccys.count(c), c)) if ccys else 'USD'   # most common; ties by code (deterministic)
     out: dict = {}
     missing = set()
     for r in rows:
         x = out.setdefault(r['label'], {'label': r['label'], 'fills': 0, 'quantity': ZERO, 'slip_n': 0, 'slip_bps_sum': ZERO, 'slip_cost': ZERO,
-                                        'lat': [], 'commission': ZERO, 'positive': 0, 'negative': 0})
+                                        'lat': [], 'commission': ZERO, 'positive': 0, 'negative': 0, 'unconverted': {}})
         x['fills'] += 1
         x['quantity'] += D(r['quantity'])
         rate = fx_rate(db, r['currency'], report)
@@ -574,7 +574,17 @@ def tca(db, by: str = 'account', since: datetime | None = None, until: datetime 
             x['positive' if D(r['slippage']) <= 0 else 'negative'] += 1
         if r['latency_ms'] is not None:
             x['lat'].append(int(r['latency_ms']))
-        x['commission'] += D(r['cost'])
+        # 0.74.0: broker commission and fees are in the account's currency — converted like slippage, never summed raw;
+        # without a rate they stay in their own currency (unconverted) and the currency is reported missing.
+        cost = D(r['cost'])
+        if cost:
+            ccy = r['base_currency'] or r['currency']
+            crate = fx_rate(db, ccy, report)
+            if crate is None:
+                missing.add(ccy)
+                x['unconverted'][ccy] = x['unconverted'].get(ccy, ZERO) + cost
+            else:
+                x['commission'] += cost * crate
     ords = db.execute(f"""SELECT {g.replace('f.', 'o.') if by in ('side', 'mode') else g} AS label, count(*) AS orders,
                                  count(*) FILTER (WHERE o.state='REJECTED') AS rejected, sum(o.quantity) AS ordered, sum(o.filled_qty) AS filled
                           FROM oms_orders o JOIN cfg_accounts a ON a.id=o.account_id JOIN cfg_connections c ON c.id=a.connection_id
@@ -584,7 +594,7 @@ def tca(db, by: str = 'account', since: datetime | None = None, until: datetime 
                           WHERE o.created_at >= %s AND o.created_at < %s{' AND o.mode=%s' if mode else ''} GROUP BY 1""", [since, until, *margs]).fetchall()
     for o in ords:
         x = out.setdefault(o['label'], {'label': o['label'], 'fills': 0, 'quantity': ZERO, 'slip_n': 0, 'slip_bps_sum': ZERO, 'slip_cost': ZERO,
-                                        'lat': [], 'commission': ZERO, 'positive': 0, 'negative': 0})
+                                        'lat': [], 'commission': ZERO, 'positive': 0, 'negative': 0, 'unconverted': {}})
         x.update({'orders': o['orders'], 'rejected': o['rejected'], 'fill_rate_pct': (D(o['filled']) / D(o['ordered']) * 100).quantize(Decimal('0.1'))
                   if D(o['ordered']) else None, 'reject_rate_pct': round(100 * o['rejected'] / o['orders'], 1) if o['orders'] else None})
     result = []
@@ -597,7 +607,12 @@ def tca(db, by: str = 'account', since: datetime | None = None, until: datetime 
                        'latency_max_ms': lat[-1] if lat else None, 'price_improved': x.pop('positive'), 'worse_than_arrival': x.pop('negative')})
     result.sort(key=lambda r: str(r['label']))
     tot_cost = sum((r['slippage_cost'] for r in result), ZERO)
+    unconverted: dict = {}
+    for r in result:
+        for ccy, v in r['unconverted'].items():
+            unconverted[ccy] = unconverted.get(ccy, ZERO) + v
     return {'by': by, 'currency': report, 'rows': result, 'slippage_cost_total': tot_cost, 'commission_total': sum((r['commission'] for r in result), ZERO),
+            'commission_unconverted': unconverted,   # 0.74.0: per currency, where no rate to the report currency was found
             'missing_fx': sorted(missing), 'from': since.isoformat(), 'to': until.isoformat(),
             'note': 'Slippage = fill price against the arrival price (the ask to buy, the bid to sell, when the order was decided); positive = worse.'}
 

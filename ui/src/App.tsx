@@ -106,6 +106,17 @@ export default function App() {
   useEffect(()=>{const dismiss=()=>setContext(null);window.addEventListener('resize',dismiss);return ()=>window.removeEventListener('resize',dismiss);},[]);
   function togglePin(v:View){setPinned(p=>p.includes(v)?p.filter(x=>x!==v):[...p,v]);}
   function closeOthers(v:View, group:number){if(!allowLayoutChange())return;setLayout(x=>({...x,groups:x.groups.map((g,i)=>i===group?g.filter(t=>t===v||pinned.includes(t)):g),active:x.active.map((a,i)=>i===group?v:a)}));}
+  // 0.74.0: on a phone-width screen the side bar is a drawer, closed by default, so it never pushes the content (e.g. sign-in)
+  // sideways; the saved desktop layout preference is left untouched.
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 700px)').matches);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 700px)');
+    if (!mq) return;
+    const on = () => { setNarrow(mq.matches); setDrawer(false); };
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
   const [layout, setLayout] = useState<Layout>(stored),
     [runtime, setRuntime] = useState<Runtime | null>(null),
     [error, setError] = useState(""),
@@ -115,6 +126,7 @@ export default function App() {
     [help, setHelp] = useState(false),
     [bottomTab, setBottomTab] = useState("Activity"),
     [storageError, setStorageError] = useState("");
+  const showLeft = narrow ? drawer : layout.left && !layout.maximized;
   const [checkedAt,setCheckedAt]=useState<number|null>(null);
   const alive = useRef(true),
     pending = useRef<AbortController | null>(null);
@@ -224,7 +236,7 @@ export default function App() {
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(x=>!x); return; }
       if (e.key === 'Escape') { setPalette(false); setHelp(false); setContext(null); }
       if (typing || palette || document.querySelector('dialog[open]')) return;
-      if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); patch(e.altKey?{right:!layout.right}:{left:!layout.left}); }
+      if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); if (narrow && !e.altKey) setDrawer(d => !d); else patch(e.altKey?{right:!layout.right}:{left:!layout.left}); }
       if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); patch({bottom:!layout.bottom}); }
       if (mod && e.key === ',') { e.preventDefault(); go('Settings'); }
       if (mod && !e.shiftKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); appearancePatch({fontSize:Math.min(16,appearance.fontSize+1)}); }
@@ -235,7 +247,7 @@ export default function App() {
     };
     window.addEventListener('keydown',onKey);
     return ()=>window.removeEventListener('keydown',onKey);
-  }, [layout, palette]);
+  }, [layout, palette, narrow]);
   function cycle(direction:number) {
     const group=layout.groups[layout.focus];
     open(group[(group.indexOf(layout.active[layout.focus])+direction+group.length)%group.length]);
@@ -429,7 +441,7 @@ export default function App() {
   const live=overview?.order_sending.filter(o=>o.enabled).map(o=>o.environment)??[];
   const multi=layout.groups.length>1;
   return (
-    <div data-studio-active={active === 'Strategy Studio' ? true : undefined} className={`app help-${setting<string>('workbench.help')==='INLINE'?'inline':'icon'} density-${appearance.density.toLowerCase()} ${appearance.wrapTabs?"wrap-tabs":""} ${layout.left&&!layout.maximized?"with-sidebar":""}`}>
+    <div data-studio-active={active === 'Strategy Studio' ? true : undefined} className={`app help-${setting<string>('workbench.help')==='INLINE'?'inline':'icon'} density-${appearance.density.toLowerCase()} ${appearance.wrapTabs?"wrap-tabs":""} ${showLeft?"with-sidebar":""} ${narrow?"narrow":""}`}>
       <header className="top">
         <div className="brand"><b>◈</b> COREI<span>OS MINI</span></div>
         <MenuBar commands={commands} compact={setting<string>('workbench.menu')==='COMPACT'}/>
@@ -445,6 +457,8 @@ export default function App() {
         <b>TEST</b><span>Development mode · gates warn only · {overview.platform_mode.allow_live_in_development?'LIVE allowed — real money possible':'LIVE order sending off'}</span></button>}
       <div className="shell">
         {appearance.activity && <nav className="activity" aria-label="Activities">
+          {narrow && <button className="rail-drawer" aria-label={drawer ? 'Hide side bar' : 'Show side bar'} aria-expanded={drawer}
+            onClick={() => setDrawer(d => !d)}>☰</button>}
           {RAIL.map((v,i) => v==='-' ? <span key={'sep'+i} className="rail-sep" aria-hidden="true"/> : (
             <button key={v} title={`${stageOf(v)?`${stageOf(v)!.n} · `:''}${viewTitle[v]} — ${descriptions[v]}`} aria-label={v}
               aria-current={active === v ? "page" : undefined}
@@ -457,16 +471,16 @@ export default function App() {
           <button title="Settings — appearance and layout" aria-label="Settings" aria-current={active==='Settings'?'page':undefined} onClick={()=>selectDomain('Settings')}>
             <WorkbenchIcon index={iconIndex.Settings}/><span className="sr-only">Settings</span></button>
         </nav>}
-        {layout.left && !layout.maximized && (
-          <aside className="explorer sidebar" style={{ width: layout.leftWidth }}>
+        {showLeft && (
+          <aside className="explorer sidebar" style={narrow ? undefined : { width: layout.leftWidth }}>
             <div className="panel-heading">
               <span>{viewTitle[active].toUpperCase()}</span>
-              <button title="Hide side bar (Ctrl+B)" aria-label="Hide side bar" onClick={() => patch({ left: false })}>×</button>
+              <button title="Hide side bar (Ctrl+B)" aria-label="Hide side bar" onClick={() => narrow ? setDrawer(false) : patch({ left: false })}>×</button>
             </div>
             <div className="sb-scroll"><ErrorBoundary name="Side bar"><Sidebar view={active} overview={overview}/></ErrorBoundary></div>
           </aside>
         )}
-        {layout.left && !layout.maximized && <ResizeHandle label="Resize explorer" value={layout.leftWidth} min={160} max={380} change={leftWidth=>patch({leftWidth})}/>}
+        {showLeft && !narrow && <ResizeHandle label="Resize explorer" value={layout.leftWidth} min={160} max={380} change={leftWidth=>patch({leftWidth})}/>}
         <main>
           <div className={`groups count-${layout.groups.length}`} style={{ flexDirection: layout.axis }}>
             {layout.groups.map((group, i) => (
