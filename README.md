@@ -4,7 +4,7 @@ COREI-OS-MINI is a production trading platform built to the lifecycle in the pro
 
 **Connect → collect → validate/select data → analyse → evaluate strategy → signal/intent → resolve account children → final child risk → execute → reconcile → monitor.**
 
-**Where the project stands:** see [`docs/GAP_REGISTER.md`](docs/GAP_REGISTER.md) and owner decisions in [`docs/DECISIONS.md`](docs/DECISIONS.md). In short: the Configuration domain (providers, connections, accounts, instruments, symbol mappings, encrypted credentials, order-sending controls, audit log), users and roles, and the strategy registry with its deployment matrix are in place. Provider adapters (MT5, REST API), the order lifecycle, risk limits and reconciliation are not built yet, so no order can be sent.
+**Where the project stands (release in [`VERSION`](VERSION)):** the whole lifecycle is built and tested — configuration, market-data collection, intelligence, the signal and strategy libraries, desks with the strategy pipeline and trade ideas, risk limits and kill switches, the order lifecycle (OMS, paper book, MT5 and broker adapters), reconciliation, TCA and the integration gateway. LIVE order sending stays off until the owner turns it on. Open gaps: [`docs/GAP_REGISTER.md`](docs/GAP_REGISTER.md); owner decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md). Older descriptions further down are dated by the release that wrote them.
 
 ## Controls
 
@@ -34,7 +34,7 @@ backend/
     market_data.py        feed validation and deterministic feed selection
     strategy.py, allocation.py, risk.py, workflow.py
                           trading-core logic, currently exercised by tests and a disabled demo route
-  tests/                  unittest suites (PostgreSQL suites need COREI_TEST_DATABASE_URL)
+  tests/                  pytest suites (PostgreSQL suites need COREI_TEST_DATABASE_URL)
 connectors/mt5-direct-check/   MT5 servers.dat reader used by Configuration › Connections
 docs/                     design documents, owner decisions, gap register
 scripts/                  install, database, deploy and repair scripts
@@ -56,7 +56,7 @@ MT5 logins are saved on each account (master or investor password); REST API key
 ## Tests
 
 ```bash
-python -m unittest discover -s backend/tests -v      # add COREI_TEST_DATABASE_URL for the PostgreSQL suites
+cd backend && python -m pytest -q tests                # as CI runs it; add COREI_TEST_DATABASE_URL for the PostgreSQL suites
 python -m unittest discover -s scripts/tests -v
 npm ci --prefix ui && npm test --prefix ui
 ```

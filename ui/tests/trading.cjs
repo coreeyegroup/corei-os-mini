@@ -121,7 +121,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        ...(largeScanCatalog?Array.from({length:99},(_,i)=>({symbol:'BATCH'+i})):[]),
        ...(beyondRegistryLimit?Array.from({length:1100},(_,i)=>({symbol:'REG'+i})):[]),
        ...(brokerSymbolCollected?[{symbol:'BROKER1255',has_source:true}]:[])],
-     strategies:[...registeredStrategies,...(largeScanCatalog?Array.from({length:100},(_,i)=>({code:'BATCH_STRAT_'+i})):[])]
+     strategies:[...registeredStrategies,...(largeScanCatalog?Array.from({length:100},(_,i)=>({code:'BATCH_STRAT_'+i})):[])],
+     catalogues:[{account_id:'a1',account_code:'VTM_A',catalogue:1255,collected:2}],
+     counts:{registered:2,with_source:2,strategies:registeredStrategies.length,approved:1}
    });
    if(url.endsWith('/md/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',provider_name:'Demo'}]});
    if(url.endsWith('/md/catalog/a1/collect')&&method==='POST'){
@@ -270,6 +272,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
     if(url.endsWith('/scan/desk-scan/cancel')){deskScan={...deskScan,status:'CANCELLED'};return ok(deskScan);}
     if(url.endsWith('/scan/desk-scan/resume')){deskScan={...deskScan,status:'QUEUED'};return ok(deskScan);}
     if(url.includes('/scan-runs/desk-scan/results?'))return ok({items:[],has_more:false});
+    if(url.endsWith('/scan-runs/desk-scan'))return ok({...deskScan,summary:[{scope:'EURUSD',checked:2,signals:1,errors:0,blocked:1,no_trigger:0,strength:null,strongest:null,signal_strategies:['EMA_FAST']}],
+      totals:{checked:2,signals:1,errors:0,blocked:1,no_trigger:0}});
     if(url.endsWith('/trading/workspaces/catalogue'))return ok({
      accounts:[{id:'a1',code:'VTM_A',environment:'DEMO',connection_code:'DEMO'},{id:'a2',code:'LIVE_A',environment:'LIVE',connection_code:'LIVE'}],
      instruments:[{id:'i1',symbol:'EURUSD',name:'EURUSD'}]});
@@ -767,7 +771,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  button('All workspaces').click();await settle(4);
  assert.match($('.dk-all').textContent,/Gold desk.*stopped.*Paper · approve · 1 account/);
  console.log('PASS: control desk: three columns, live readiness, start with confirmed adoption, pause, stop policy with confirmation, results.');
- button('Saved layouts').click();await settle(6);
+ button('Research workspaces').click();await settle(6);
 
  // Saved workspace scope and numbered layouts, including a LIVE ticket handoff without submitting it.
  chartPlans=true;
@@ -904,6 +908,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok(deskWrites.some(c=>c.url.includes('/workspaces/')&&c.url.endsWith('/scan')));
   assert.ok(deskWrites.every(c=>c.url.includes('/trading/workspaces')),'desk scan must not write other settings or runtime');
   console.log('PASS: saved desk scan start, stop and resume only touch workspace endpoints.');
+  // 0.74.0 research workspace: scope row above the chart, broker coverage, outcome counts, summary and the exact run.
+  assert.match($('[aria-label="Scan scope"]').textContent,/Chart: .*Scan: 1 instrument\(s\) × 1 strategy = 1 pair\(s\)/);
+  assert.match($('.mw-coverage').textContent,/Broker catalogues: 1,255 symbol\(s\) on 1 source.*registered 2.*strategies approved 1/);
+  assert.match($('.mw-totals').textContent,/Requested .*evaluated 2.*signals 1.*no trigger 0.*blocked before evaluation 1.*errors 0/);
+  assert.match($('[aria-label="Scan summary"]').textContent,/EURUSD.*EMA_FAST/);
+  assert.match($('.mw-control').textContent,/Research workspace/);
+  assert.ok(button('Open this run in Studio ↗'),'the exact run opens in Studio');
+  console.log('PASS: research workspace: scope row, broker coverage, requested/evaluated/blocked/error counts, summary and the exact run.');
   const mappedFilter=$$('.mw-account-choice input');
   assert.equal(mappedFilter.length,2);
   mappedFilter[1].click();await settle(4);

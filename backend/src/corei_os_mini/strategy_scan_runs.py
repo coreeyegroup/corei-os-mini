@@ -68,7 +68,8 @@ def _run(db, run_id, operator):
 def _public(row):
     return {
         **{key: row[key] for key in ('id', 'mode', 'status', 'created_at', 'updated_at', 'failure', 'name')},
-        'total': len(row['instruments']) * len(row['strategies']),
+        'total': len((row['request'] or {}).get('pairs') or []) or len(row['instruments']) * len(row['strategies']),
+        'pinned': bool((row['request'] or {}).get('pairs')),
         'instruments': [i['symbol'] for i in row['instruments']],
         'strategies': [s['code'] for s in row['strategies']],
         'request': row['request'],
@@ -111,16 +112,19 @@ def read_run(run_id: UUID, operator: str = Depends(require_operator)):
         summary = db.execute(f"""
             WITH ranked AS (
                 SELECT {column} AS scope, instrument, strategy, status, strength,
-                       {best} AS best
+                       {best} AS best, (detail ? 'blocked' OR detail->>'reason' ~ '^(Strategy has no approved version|No mapped market-data source|Insufficient closed bars|Latest closed bar is outside)') AS blocked
                 FROM studio_scan_results WHERE run_id=%s
             )
             SELECT scope, count(*) AS checked, count(*) FILTER (WHERE status='SIGNAL') AS signals,
                    count(*) FILTER (WHERE status='ERROR') AS errors, max(best) AS strength,
+                   count(*) FILTER (WHERE status='WAIT' AND blocked) AS blocked,
+                   count(*) FILTER (WHERE status='WAIT' AND NOT blocked) AS no_trigger,
                    array_agg(instrument ORDER BY instrument) FILTER (WHERE status='SIGNAL' AND strength=best) AS strongest,
                    array_agg(strategy ORDER BY strategy) FILTER (WHERE status='SIGNAL' AND %s) AS signal_strategies
             FROM ranked GROUP BY scope ORDER BY scope
         """, (run_id, column == 'instrument')).fetchall()
-    return {**_public(row), 'summary': summary}
+    totals = {k: sum(int(x[k] or 0) for x in summary) for k in ('checked', 'signals', 'errors', 'blocked', 'no_trigger')}
+    return {**_public(row), 'summary': summary, 'totals': totals}
 
 
 @router.get('/{run_id}/results')

@@ -2,6 +2,9 @@
 
 Saving and handing off a draft use the existing operator roles. A handoff creates
 a calculation graph draft for review through the governed lifecycle.
+0.74.0: a scan reads bars like the runtime (engine.choose and the exchange calendar: a shortened session bar counts at
+the session close; a closed market is not stale), and a desk Test run evaluates the desk's exact pairs (ScanPair: its
+version in any state and its data source) instead of the latest approved version on the freshest feed.
 """
 from __future__ import annotations
 
@@ -84,6 +87,17 @@ InstrumentSymbol = Annotated[str, Field(pattern=r'^[A-Z0-9][A-Z0-9._/-]{0,31}$')
 StrategyCode = Annotated[str, Field(pattern=r'^[A-Z][A-Z0-9_]{1,31}$')]
 
 
+class ScanPair(BaseModel):
+    """0.74.0: one exact pair a desk Test run evaluates — its strategy version (pinned, approved or an Observe shadow draft)
+    and its data source — so the result answers the question the desk asked, not the scanner's own default."""
+    model_config = ConfigDict(extra='forbid')
+    instrument_symbol: InstrumentSymbol
+    strategy_code: StrategyCode
+    strategy_version_id: UUID
+    account_id: UUID
+    broker_symbol: str = Field(min_length=1, max_length=64)
+
+
 class SignalScanIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -94,6 +108,7 @@ class SignalScanIn(BaseModel):
     entry_lookback: int = Field(1, ge=1, le=20)
     stop_atr: Decimal = Field(Decimal('1.5'), ge=Decimal('0.1'), le=Decimal('20'), decimal_places=2)
     reward_risk: Decimal = Field(Decimal('2'), ge=Decimal('0.1'), le=Decimal('20'), decimal_places=2)
+    pairs: list[ScanPair] | None = Field(None, min_length=1, max_length=20000)   # 0.74.0: exact desk pairs; None = automatic
 
     @model_validator(mode='after')
     def validate_scope(self):
@@ -106,15 +121,25 @@ class SignalScanIn(BaseModel):
         return self
 
 
+def _fresh(bar_time: datetime, timeframe: str, market: str | None, now: datetime) -> str | None:
+    """None when the latest bar may be used as of `now` (0.74.0: the exchange calendar, as the runtime: a shortened session
+    bar counts once the session closes, and a closed market keeps its last bar); else the reason it may not."""
+    if engine.bar_end(bar_time, timeframe, market) > now:
+        return 'Latest bar has not closed yet'
+    state, ended = engine.freshness(bar_time, timeframe, market, now)
+    if state in ('FRESH', 'CLOSED'):
+        return None
+    return f'Latest closed bar is outside the scan freshness window ({state.lower()}: it ended {ended:%Y-%m-%d %H:%M} UTC)'
+
+
 def _plan_signal(strategy: dict, instrument: dict, bars: list[dict], features: list[dict],
-                 payload: SignalScanIn, now: datetime) -> dict:
+                 payload: SignalScanIn, now: datetime, market: str | None = None) -> dict:
     """Price a qualifying entry at its trigger close using the runtime's protective levels."""
     timeframe = strategy['parameters']['timeframe']
     base = {'bar_time': bars[-1]['bar_time'], 'reference_close': str(bars[-1]['close'])}
-    bar_length = timedelta(seconds=TIMEFRAME_SECONDS[timeframe])
-    closed_at = bars[-1]['bar_time'] + bar_length
-    if closed_at > now or now - closed_at > 2 * bar_length:
-        return {**base, 'status': 'WAIT', 'reason': 'Latest closed bar is outside the scan freshness window'}
+    stale = _fresh(bars[-1]['bar_time'], timeframe, market, now)
+    if stale:
+        return {**base, 'status': 'WAIT', 'reason': stale}
 
     walk = algorithms.run(strategy['algorithm'], strategy['parameters'], bars, features)
     latest = walk[-1]
@@ -177,9 +202,19 @@ def scan_universe(response: Response, _: str = Depends(require_operator)):
             FROM cfg_instruments i WHERE i.status='ACTIVE' ORDER BY i.symbol
         """).fetchall()
         strategies = db.execute("""
-            SELECT code, name FROM cfg_strategies WHERE status='ACTIVE' ORDER BY code
+            SELECT s.code, s.name, EXISTS (SELECT 1 FROM cfg_strategy_versions v WHERE v.strategy_id=s.id AND v.state='APPROVED') AS approved
+            FROM cfg_strategies s WHERE s.status='ACTIVE' ORDER BY s.code
         """).fetchall()
-    return {'instruments': instruments, 'strategies': strategies}
+        # 0.74.0: the broker universe beside the registered one — a scan reads registered instruments only, so say how
+        # many symbols each source offers and how many are registered and collected (counts, never auto-registration).
+        catalogues = db.execute("""
+            SELECT a.id AS account_id, a.code AS account_code, count(c.*) AS catalogue, max(c.refreshed_at) AS refreshed_at,
+                   (SELECT count(DISTINCT p.instrument_id) FROM md_collection_plans p WHERE p.account_id=a.id AND p.status<>'ARCHIVED') AS collected
+            FROM md_symbol_catalog c JOIN cfg_accounts a ON a.id=c.account_id GROUP BY a.id, a.code ORDER BY a.code
+        """).fetchall()
+    return {'instruments': instruments, 'strategies': strategies, 'catalogues': catalogues,
+            'counts': {'registered': len(instruments), 'with_source': sum(1 for i in instruments if i['has_source']),
+                       'strategies': len(strategies), 'approved': sum(1 for x in strategies if x['approved'])}}
 
 
 @router.post('/signal-scan')
@@ -195,6 +230,8 @@ def signal_scan(payload: SignalScanIn, response: Response, _: str = Depends(requ
 
 
 def resolve_scan_scope(db, payload):
+    if payload.pairs:
+        return _pinned_scope(db, payload)
     symbols = [payload.instrument_symbol] if payload.instrument_symbol else payload.instrument_symbols
     codes = [payload.strategy_code] if payload.strategy_code else payload.strategy_codes
     instruments = db.execute("""
@@ -217,8 +254,27 @@ def resolve_scan_scope(db, payload):
     return instruments, strategies
 
 
+def _pinned_scope(db, payload):
+    """The exact versions named by the pairs (any state: a desk may test a pinned or Observe-shadow draft)."""
+    symbols = sorted({p.instrument_symbol for p in payload.pairs})
+    ids = sorted({str(p.strategy_version_id) for p in payload.pairs})
+    instruments = db.execute("""SELECT id, symbol, tick_size, contract_size, quote_currency FROM cfg_instruments
+                                WHERE status='ACTIVE' AND symbol=ANY(%s::text[]) ORDER BY symbol""", (symbols,)).fetchall()
+    strategies = db.execute("""SELECT s.code, v.id AS strategy_version_id, v.number, v.algorithm, v.parameters, v.state AS version_state
+                               FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id
+                               WHERE v.id=ANY(%s::uuid[]) ORDER BY s.code""", (ids,)).fetchall()
+    if set(symbols) - {i['symbol'] for i in instruments}:
+        raise HTTPException(404, 'One or more selected instruments are no longer active or could not be found.')
+    if set(ids) - {str(s['strategy_version_id']) for s in strategies}:
+        raise HTTPException(404, 'One or more selected strategy versions could not be found.')
+    if len({s['code'] for s in strategies}) != len(strategies):
+        raise HTTPException(422, 'A test names one version per strategy.')
+    return instruments, strategies
+
+
 def evaluate_scan_pairs(db, instruments, strategies, payload, now, *, freeze_bars=False, readiness=False):
     out = []
+    pinned = {(p.instrument_symbol, p.strategy_code): p for p in (payload.pairs or [])}
     sources = defaultdict(list)
     for row in db.execute("""
         SELECT p.instrument_id, p.account_id, a.code AS account_code, p.broker_symbol
@@ -231,30 +287,24 @@ def evaluate_scan_pairs(db, instruments, strategies, payload, now, *, freeze_bar
 
     custom = [] if readiness else engine.custom_definitions()
 
-    @cache
-    def load(account_id, symbol, timeframe, size=None):
-        if freeze_bars:
-            cutoff = now - timedelta(seconds=TIMEFRAME_SECONDS[timeframe])
-            return engine._load(db, account_id, symbol, timeframe, size, cutoff=cutoff)
-        if size is None:
-            return engine._load(db, account_id, symbol, timeframe)
-        return engine._load(db, account_id, symbol, timeframe, size)
+    labels: dict = {}
 
     @cache
-    def resampled(account_id, symbol, timeframe):
-        return engine.resample(load(account_id, symbol, 'M1'), timeframe)
+    def market(account_id, symbol):
+        return engine.market_of(db, account_id, symbol)
 
     @cache
     def closed_bars(account_id, symbol, timeframe, window):
-        native = load(account_id, symbol, timeframe, window)
-        if timeframe == 'M1':
-            return (native,)
-        expected = engine._bucket(now, timeframe) - timedelta(seconds=TIMEFRAME_SECONDS[timeframe])
-        if len(native) == window and native[-1]['bar_time'] >= expected:
-            return (native,)
-        # A long but delayed native feed must not hide a fresher M1-derived series.
-        built = resampled(account_id, symbol, timeframe)
-        return native, built[-window:]
+        """0.74.0: the runtime's bar-source policy (engine.choose, exchange-aware buckets), as of `now`: only bars whose
+        session-aware close is at or before `now`, so a scan, its readiness and the runtime see the same closed bar."""
+        mk = market(account_id, symbol)
+        cutoff = now if freeze_bars else None
+        m1 = engine._load(db, account_id, symbol, 'M1', cutoff=cutoff)
+        native = engine._load(db, account_id, symbol, timeframe, window, cutoff=cutoff) if timeframe != 'M1' else []
+        bars, used = engine.choose(m1, native, timeframe, mk, None)
+        labels[(account_id, symbol, timeframe, window)] = {'BROKER': 'NATIVE', 'M1': 'RESAMPLED_M1'}.get(used, used)
+        bars = [b for b in bars if engine.bar_end(b['bar_time'], timeframe, mk) <= now][-window:]
+        return (bars,)
 
     @cache
     def features_for(account_id, symbol, timeframe, window, series_index):
@@ -263,47 +313,54 @@ def evaluate_scan_pairs(db, instruments, strategies, payload, now, *, freeze_bar
 
     for instrument in instruments:
         for strategy in strategies:
+            pair = pinned.get((instrument['symbol'], strategy['code']))
+            if pinned and not pair:
+                continue                                   # a desk test evaluates its own pairs only
             tf = (strategy['parameters'] or {}).get('timeframe')
             base = {'instrument_symbol': instrument['symbol'], 'strategy_code': strategy['code'],
                     'version': strategy['number'], 'timeframe': tf,
-                    'strategy_version_id': strategy.get('strategy_version_id')}
+                    'strategy_version_id': strategy.get('strategy_version_id'),
+                    'selection': 'PINNED' if pair else 'AUTOMATIC'}
+            if strategy.get('version_state') and strategy['version_state'] != 'APPROVED':
+                base['version_state'] = strategy['version_state']   # a shadow draft: evaluated, never ordered
             try:
                 if strategy['number'] is None:
-                    result = {'status': 'WAIT', 'reason': 'Strategy has no approved version'}
+                    result = {'status': 'WAIT', 'reason': 'Strategy has no approved version', 'blocked': 'VERSION'}
                 else:
                     needed = max(15, algorithms.warmup(strategy['algorithm'], strategy['parameters']) + 2)
                     window = max(engine.WINDOW, needed + payload.entry_lookback - 1)
+                    pool = ([s for s in sources[str(instrument['id'])]
+                             if str(s['account_id']) == str(pair.account_id) and s['broker_symbol'] == pair.broker_symbol]
+                            if pair else sources[str(instrument['id'])])
                     candidates = [
                         (bars, source, index)
-                        for source in sources[str(instrument['id'])]
+                        for source in pool
                         for index, bars in enumerate(closed_bars(source['account_id'], source['broker_symbol'], tf, window))
                     ]
                     available = [candidate for candidate in candidates if len(candidate[0]) >= needed]
                     if not available:
                         count = max((len(bars) for bars, _, _ in candidates), default=0)
-                        reason = f'Insufficient closed bars: {count} of {needed} required' if candidates else 'No mapped market-data source'
-                        result = {'status': 'WAIT', 'reason': reason}
+                        reason = (f'Insufficient closed bars: {count} of {needed} required' if candidates
+                                  else f'The selected source {pair.broker_symbol} has no collection plan' if pair else 'No mapped market-data source')
+                        result = {'status': 'WAIT', 'reason': reason, 'blocked': 'HISTORY' if candidates else 'MAPPING'}
                     else:
                         bars, source, index = max(available, key=lambda candidate: candidate[0][-1]['bar_time'])
+                        mk = market(source['account_id'], source['broker_symbol'])
                         if readiness:
-                            length = timedelta(seconds=TIMEFRAME_SECONDS[tf])
-                            closed_at = bars[-1]['bar_time'] + length
-                            result = {'status': 'READY'} if closed_at <= now <= closed_at + 2 * length else {
-                                'status': 'WAIT', 'reason': 'Latest closed bar is outside the scan freshness window'}
+                            stale = _fresh(bars[-1]['bar_time'], tf, mk, now)
+                            result = {'status': 'READY'} if not stale else {'status': 'WAIT', 'reason': stale, 'blocked': 'FRESHNESS'}
                         else:
                             rows = features_for(source['account_id'], source['broker_symbol'], tf, window, index)
-                            result = _plan_signal(strategy, instrument, bars, rows, payload, now)
+                            result = _plan_signal(strategy, instrument, bars, rows, payload, now, mk)
                         result.update(account_id=source['account_id'], account_code=source['account_code'],
                                       broker_symbol=source['broker_symbol'], bar_time=bars[-1]['bar_time'],
-                                      series='RESAMPLED_M1' if index else 'NATIVE', available_bars=len(bars),
+                                      series=labels.get((source['account_id'], source['broker_symbol'], tf, window)), available_bars=len(bars),
                                       required_bars=needed)
             except (ArithmeticError, KeyError, TypeError, ValueError) as exc:
                 result = {'status': 'ERROR', 'reason': f'Cannot evaluate: {type(exc).__name__}'}
             out.append({**base, **result})
         features_for.cache_clear()
         closed_bars.cache_clear()
-        resampled.cache_clear()
-        load.cache_clear()
     return out
 
 

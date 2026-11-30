@@ -306,3 +306,16 @@ export const INTEL_GROUPS: [string, [string, string][]][] = [
 export const BROKER_VIEWS = ['brokers', 'providers', 'connections', 'accounts'] as const;
 /** The side-bar row a Setup section belongs to (the record lists highlight "Connectivity"). */
 export const setupRowOf = (section: string) => section;
+
+/** 0.74.0: open one exact Studio scan run (a desk test, a workspace scan) — not the run history. */
+let pendingScanRun: string | null = null;
+export function openScanRun(id: string) {
+  pendingScanRun = id;
+  goto('Strategy Studio', 'results');
+  window.dispatchEvent(new CustomEvent('corei-scan-run', { detail: id }));
+}
+export function takeScanRun(): string | null {
+  const id = pendingScanRun;
+  pendingScanRun = null;
+  return id;
+}

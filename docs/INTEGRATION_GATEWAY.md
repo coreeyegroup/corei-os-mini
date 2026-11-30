@@ -251,7 +251,7 @@ def verify(secret: str, ts: str, raw_body: bytes, signature: str) -> bool:
 |---|---|---|
 | `A-connection-test.json` | Auth test and capability list | any valid key |
 | `B-market-snapshot.json` | AI_COMPACT snapshot | `market_data.snapshot` |
-| `C-strategy-scan.json` | Queue a scan, poll, read results | `strategies.scan`, `jobs.read` |
+| `C-strategy-scan.json` (v2, 0.74.0) | Queue a scan, poll (at most 240 times), branch on SUCCEEDED / FAILED or CANCELLED, read every page (`next_offset`), check rows against the job's `pairs` | `strategies.scan`, `jobs.read` |
 | `D-signal-and-risk.json` | Propose a signal, assess risk (no order) | `signals.propose`, `signals.validate`, `risk.assess` |
 | `E-webhook-receiver.json` | Receive events and verify the signature | `events.subscribe` (on the connection) |
 | `F-paper-order.json` | Preview then place a **paper** order with an idempotency key | `orders.preview`, `orders.paper` |

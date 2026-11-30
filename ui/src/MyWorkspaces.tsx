@@ -4,7 +4,7 @@ import { SignIn } from './Infrastructure';
 import { goto, openAccountView, openDeployment, openOrder, openOrderRisk, openScanEvidence, openScopedTicket } from './nav';
 import { Msg, useData, when, type Row } from './StageShell';
 import { launchContext, usePublishRoute } from './workspaceLinks';
-import WorkspaceControl, { type ScanConfig } from './WorkspaceControl';
+import WorkspaceControl, { ScanScopeBar, type ScanConfig } from './WorkspaceControl';
 import WorkspaceMapping from './WorkspaceMapping';
 import DeskControl from './DeskControl';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
@@ -76,8 +76,13 @@ function initialTab(): 'desks' | 'layouts' {
 function WorkspaceHome() {
   const [tab, setTabState] = useState(initialTab);
   const setTab = (t: 'desks' | 'layouts') => { setTabState(t); try { window.localStorage.setItem(TAB_KEY, t); } catch { /* storage may be unavailable */ } };
+  useEffect(() => {   // 0.74.0: a link to My Workspaces › desks / layouts opens that kind
+    const on = (e: Event) => { const d = (e as CustomEvent).detail; if (d?.view === 'My Workspaces' && (d.section === 'desks' || d.section === 'layouts')) setTab(d.section); };
+    window.addEventListener('corei-goto', on);
+    return () => window.removeEventListener('corei-goto', on);
+  }, []);
   if (tab === 'layouts') return <>
-    <nav className="mw-switch" aria-label="Workspace kind"><button onClick={() => setTab('desks')}>Control desks</button><button aria-current="page">Saved layouts</button></nav>
+    <nav className="mw-switch" aria-label="Workspace kind"><button onClick={() => setTab('desks')}>Deployment desks</button><button aria-current="page">Research workspaces</button></nav>
     <SavedWorkspaces />
   </>;
   return <section className="my-workspaces">
@@ -195,6 +200,8 @@ function SavedWorkspaces() {
       </select></label>
       <PanelOptions panels={current.panels} onChange={panels => patch({ panels })} />
     </fieldset>}
+    <ScanScopeBar config={current.scan} disabled={state.saving} onChange={scan => patch({ scan })}
+      focus={(current.chart?.charts?.[0]?.symbol) || current.symbol || ''} />
     <WorkspaceChart key={`chart-${current.number}`} disabled={state.saving}
       value={current.chart ?? defaultChart(current.source ?? current.account, current.symbol, current.timeframe)} onChange={chart => patch({ chart })} />
     <WorkspaceControl key={`control-${current.number}`} number={current.number} name={current.name} config={current.scan}

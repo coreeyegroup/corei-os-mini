@@ -359,6 +359,12 @@ def promote(user, desk_id: UUID, data: PromoteIn) -> dict:
 
 # ---------- trade ideas (0.73.0): per instrument, the trend on every timeframe and each strategy's plan ----------
 
+def _by_expected_r(row: dict) -> tuple:
+    """Expected R descending; 0 is a number (ranks above a loss), only a missing value goes last; code breaks ties."""
+    r = (row.get('idea') or {}).get('expected_r')
+    return (r is None, -(r or 0), row.get('code') or '')
+
+
 def ideas_board(db, user, desk_id: UUID) -> dict:
     """Per instrument of the desk: trend strength per timeframe and the probability of the combination; per strategy its
     current position, strength, entry / stop / target / R:R, measured hit rate and expected R, and the selection verdict
@@ -410,7 +416,7 @@ def ideas_board(db, user, desk_id: UUID) -> dict:
             row['held'] = ideas.verdict(idea, sel) if sel.enabled else []
         inst['strategies'].append(row)
     for inst in out.values():
-        inst['strategies'].sort(key=lambda x: -((x.get('idea') or {}).get('expected_r') or -99))
+        inst['strategies'].sort(key=_by_expected_r)
     return {'selection': sel.model_dump(), 'environment': cfg.output.environment, 'instruments': list(out.values()),
             'checked_at': datetime.now(timezone.utc).isoformat()}
 
@@ -425,6 +431,11 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
 
     env = cfg.output.environment
     mode = mode_of(env)
+    from .. import platform_mode
+    operating = platform_mode.get(db)['operating']
+    # 0.74.0: the approval rule that actually applies (the server's own _four_eyes), not a fixed sentence.
+    approval = {'operating': operating, 'live_start': 'SELF' if operating == 'SOLO' else 'SECOND_PERSON',
+                'source': 'Setup › Platform mode', 'live_orders': 'the LIVE four-eyes order policy (Risk › Limits)'}
     src_ids = [str(s) for s in cfg.input.sources]
     sources = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, status, purpose FROM cfg_connections WHERE id = ANY(%s)',
                                                           (src_ids,)).fetchall()}
@@ -600,8 +611,13 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         if gaps:
             check('Processing', 'FAIL', 'Strategies without LIVE evidence', '; '.join(gaps),
                   'Run them on Paper until the paper record is met (Strategies › Evidence).', 'Strategies')
-        check('Output', 'WARN', 'LIVE needs a second person',
-              'A different person must start this workspace than the one who last changed its settings; every LIVE order also follows the LIVE four-eyes policy.')
+        if approval['live_start'] == 'SELF':
+            check('Output', 'PASS', 'LIVE start · SOLO operating mode',
+                  'You may start it yourself (Setup › Platform mode is SOLO); every LIVE order still follows the LIVE order policy.')
+        else:
+            check('Output', 'WARN', 'LIVE needs a second person',
+                  'TEAM operating mode: a different person must start this workspace than the one who last changed its settings; '
+                  'every LIVE order also follows the LIVE four-eyes policy.')
 
     # Risk: limits are inherited from the risk stage and can never be loosened here.
     limits = db.execute('SELECT kind, scope, target_id FROM risk_limits WHERE enabled').fetchall()
@@ -712,7 +728,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     order = {'FAIL': 0, 'WARN': 1, 'PASS': 2}
     checks.sort(key=lambda c: (['Setup', 'Input', 'Market data', 'Processing', 'Risk', 'Output', 'Ownership'].index(c['stage']), order[c['status']]))
     return {
-        'checks': checks, 'runs': runs, 'ready': not any(c['status'] == 'FAIL' for c in checks) and bool(controllable),
+        'checks': checks, 'runs': runs, 'approval': approval, 'ready': not any(c['status'] == 'FAIL' for c in checks) and bool(controllable),
         'environment': env, 'mode': mode, 'handoff': execution_of(cfg.output)['handoff'],
         'coverage': {'instruments': [len(data), len(ins_ids)], 'strategies': [len(chosen), len(strat_ids)],
                      'accounts': [len(usable_acc), len(acc_ids)], 'timeframes': sorted({v['timeframe'] for v in chosen.values()}),
@@ -1145,18 +1161,40 @@ def test_run(db, user, desk_id: UUID) -> dict:
     """A read-only research scan of the desk's instruments and strategies: no runs, no orders."""
     from ..strategy_scan_runs import _json, _public
     from ..strategy_studio import SignalScanIn, resolve_scan_scope
+    from .common import data_source
     desk = _row(db, desk_id, user, lock=True)
     cfg = Config.model_validate(desk['staged'] or desk['config'])
     result = plan(db, cfg, desk_id)
-    symbols = sorted({r['symbol'] for r in result['runs']}) or None
-    codes = sorted({r['strategy_code'] for r in result['runs']}) or None
-    if not symbols or not codes:
-        raise HTTPException(422, 'Choose instruments with a price source and approved strategies first.')
+    # 0.74.0: the exact pairs the desk would run — its version (pinned, latest approved, or an Observe shadow draft)
+    # and its data source — never the scanner's own latest-approved version or freshest feed.
+    pairs, seen = [], set()
+    for r in result['runs']:
+        if (r['symbol'], r['strategy_code']) in seen:
+            continue
+        m = db.execute('SELECT connection_id, account_id FROM cfg_symbol_mappings WHERE id=%s', (r['data_mapping_id'],)).fetchone()
+        src = m and data_source(db, {'data_connection_id': m['connection_id'], 'data_symbol': r['data_symbol'],
+                                     'data_mapping_account': m['account_id'], 'account_id': r['account_id']})
+        if not src:
+            continue
+        seen.add((r['symbol'], r['strategy_code']))
+        pairs.append({'instrument_symbol': r['symbol'], 'strategy_code': r['strategy_code'], 'strategy_version_id': r['version_id'],
+                      'account_id': str(src[0]), 'broker_symbol': src[1]})
+    if not pairs:
+        raise HTTPException(422, 'Choose instruments with a price source and strategies that can run here first.')
     prior = desk['test_run_id'] and db.execute('SELECT status FROM studio_scan_runs WHERE id=%s', (str(desk['test_run_id']),)).fetchone()
     if prior and prior['status'] in ('QUEUED', 'RUNNING'):
         raise HTTPException(409, 'A test run is already in progress.')
-    stop_atr = cfg.processing.protect.stop_atr or '1.5'
-    request = SignalScanIn(instrument_symbols=symbols, strategy_codes=codes, stop_atr=stop_atr)
+    sel = cfg.processing.selection
+    prot = cfg.processing.protect
+    if sel.enabled:   # the desk's effective exits: the selection policy's, else its ATR stop and target
+        stop_atr, reward_risk = sel.stop_atr, sel.target_r
+    else:
+        stop_atr = prot.stop_atr or '1.5'
+        reward_risk = str(round(Decimal(prot.take_atr) / Decimal(stop_atr), 2)) if prot.take_atr else '2'
+    request = SignalScanIn(instrument_symbols=sorted({p['instrument_symbol'] for p in pairs}),
+                           strategy_codes=sorted({p['strategy_code'] for p in pairs}),
+                           stop_atr=max(Decimal('0.1'), min(Decimal('20'), Decimal(stop_atr))).quantize(Decimal('0.01')),
+                           reward_risk=max(Decimal('0.1'), min(Decimal('20'), Decimal(reward_risk))).quantize(Decimal('0.01')), pairs=pairs)
     instruments, strategies = resolve_scan_scope(db, request)
     row = db.execute("""INSERT INTO studio_scan_runs (id,operator,mode,request,instruments,strategies,name)
                         VALUES (%s,%s,'instrument',%s,%s,%s,%s) RETURNING *""",

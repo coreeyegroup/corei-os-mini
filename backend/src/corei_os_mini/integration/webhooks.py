@@ -30,7 +30,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from .. import config_store as store
 from .. import credentials
@@ -90,8 +90,10 @@ def sign(secret: str, timestamp: str, body: bytes) -> str:
     return 'sha256=' + hmac.new(secret.encode(), timestamp.encode() + b'.' + body, hashlib.sha256).hexdigest()
 
 
-def emit(db, event: str, data: dict, client_id: UUID | None = None) -> int:
-    """Queue `event` for every active webhook subscribed to it (only the client's own webhooks when client_id is given)."""
+def emit(db, event: str, data: dict, client_id: UUID | None = None, event_id: UUID | None = None) -> int:
+    """Queue `event` for every active webhook subscribed to it (only the client's own webhooks when client_id is given).
+    0.74.0: a caller that knows the logical transition passes a stable event_id (see transition_id): emitting it again —
+    a retried request, a crash between the order and this call — queues nothing new (one delivery per webhook × event)."""
     sql = "SELECT w.id FROM int_webhooks w JOIN int_clients c ON c.id=w.client_id WHERE w.status='ACTIVE' AND c.status='ACTIVE' " \
           "AND %s = ANY(w.events) AND 'events.subscribe' = ANY(c.scopes)"
     args: list = [event]
@@ -99,13 +101,19 @@ def emit(db, event: str, data: dict, client_id: UUID | None = None) -> int:
         sql += ' AND w.client_id=%s'
         args.append(str(client_id))
     hooks = db.execute(sql, args).fetchall()
-    event_id = uuid4()
+    event_id = event_id or uuid4()
     payload = {'event_id': str(event_id), 'event': event, 'occurred_at': datetime.now(timezone.utc).isoformat(), 'source': 'corei-os-mini',
                'data': data}
     for h in hooks:
         db.execute('INSERT INTO int_webhook_deliveries(webhook_id, event_id, event, payload) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING',
                    (h['id'], event_id, event, json.dumps(payload, default=str)))
     return len(hooks)
+
+
+
+def transition_id(kind: str, key: str) -> UUID:
+    """The stable id of one logical transition (e.g. order.submitted of order X): the same on every retry."""
+    return uuid5(NAMESPACE_URL, f'corei-os-mini/{kind}/{key}')
 
 
 def _claim(limit: int) -> list[dict]:

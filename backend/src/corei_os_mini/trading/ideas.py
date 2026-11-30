@@ -68,6 +68,7 @@ class Selection(BaseModel):
     target_r: Dec = '2'
     max_hold_bars: int = Field(50, ge=1, le=1000)
     size_by_confidence: bool = False
+    cost_ticks: int = Field(0, ge=0, le=100000, description='Round-trip spread + commission + slippage, in ticks, charged to every replayed trade')
 
 
 def selection(dep_or_cfg: dict | None) -> Selection:
@@ -228,53 +229,92 @@ def _stat(rs: list[float]) -> dict:
 
 
 def scorecard(db, algorithm: str, parameters: dict, account_id, symbol: str, sel: Selection, market: str | None, tick: Decimal) -> dict:
-    """The strategy replayed on stored history with the idea's stop and target: hit rate and average R, overall and per regime."""
+    """The strategy replayed on stored history with the idea's own entry, stop, target and costs (0.74.0): hit rate and
+    average net R, overall and per regime. A pullback entry fills only if price reaches its limit before the day ends
+    and before the strategy turns; one that never fills is counted as unfilled, never as a trade."""
     tf = parameters.get('timeframe', 'H1')
     bars, rows = history(db, account_id, symbol, tf, market)
+    model = _model(sel)
     if not bars:
-        return {'timeframe': tf, 'bars': 0, 'all': _stat([]), 'by_regime': {}}
+        return {'timeframe': tf, 'bars': 0, 'all': _stat([]), 'by_regime': {}, 'unfilled': 0, 'model': model}
     key = ('s', algorithm, repr(sorted(parameters.items())), str(account_id), symbol, bars[-1]['bar_time'], len(bars),
-           sel.stop, sel.stop_atr, sel.structure_bars, sel.target_r, sel.max_hold_bars)
+           sel.stop, sel.stop_atr, sel.structure_bars, sel.target_r, sel.max_hold_bars, sel.entry, sel.pullback_atr, sel.cost_ticks)
     if key in _MEMO:
         return _MEMO[key]
     walk = algorithms.run(algorithm, parameters, bars, rows)
     lines = strategy_lines(algorithm, parameters, bars) if sel.stop == 'STRATEGY_LINE' else [{} for _ in bars]
-    target_r = float(D(sel.target_r))
     trades: list[tuple[float, str]] = []
+    unfilled = 0
     n = len(bars)
     for i, w in enumerate(walk):
         if not w['change'] or w['target'] not in ('LONG', 'SHORT') or not rows[i].get('atr14'):
             continue
         side = 'BUY' if w['target'] == 'LONG' else 'SELL'
-        entry = D(str(bars[i]['close']))
+        close = D(str(bars[i]['close']))
+        if sel.entry == 'PULLBACK':
+            a = D(str(rows[i]['atr14'])) * D(sel.pullback_atr)
+            entry = quantize(close - a if side == 'BUY' else close + a, tick)
+            filled = _fill(bars, walk, i, side, entry, w['target'])
+            if filled is None:
+                if i + 1 < n:
+                    unfilled += 1
+                continue
+        else:
+            entry, filled = close, i
         stop, target, _src = levels(side, entry, rows[i]['atr14'], sel, bars[:i + 1], lines[i], tick)
-        risk = abs(entry - stop)
-        if not risk:
-            continue
-        r = None
-        for j in range(i + 1, min(n, i + 1 + sel.max_hold_bars)):
-            hi, lo = D(str(bars[j]['high'])), D(str(bars[j]['low']))
-            if (lo <= stop) if side == 'BUY' else (hi >= stop):
-                r = -1.0                                   # the stop first when both are inside one bar (conservative)
-                break
-            if (hi >= target) if side == 'BUY' else (lo <= target):
-                r = target_r
-                break
-            if walk[j]['target'] != w['target'] or j == i + sel.max_hold_bars:
-                move = D(str(bars[j]['close'])) - entry
-                r = float((move if side == 'BUY' else -move) / risk)
-                break
-        if r is None:
-            continue                                       # still open at the end of the data
-        trades.append((r, regime.classify(rows[i], i + 1)['regime']))
+        r = _outcome(bars, walk, filled, i, side, entry, stop, target, w['target'], sel, tick)
+        if r is not None:
+            trades.append((r, regime.classify(rows[i], i + 1)['regime']))
     by: dict[str, list[float]] = {}
     for r, g in trades:
         by.setdefault(g, []).append(r)
     out = {'timeframe': tf, 'bars': n, 'from': bars[0]['bar_time'].isoformat(), 'to': bars[-1]['bar_time'].isoformat(),
-           'all': _stat([r for r, _ in trades]), 'by_regime': {g: _stat(rs) for g, rs in by.items()}}
+           'all': _stat([r for r, _ in trades]), 'by_regime': {g: _stat(rs) for g, rs in by.items()}, 'unfilled': unfilled, 'model': model}
     _MEMO[key] = out
     _trim()
     return out
+
+
+def _model(sel: Selection) -> str:
+    entry = f'pullback limit {sel.pullback_atr} ATR, for the day' if sel.entry == 'PULLBACK' else 'signal-bar close'
+    return f"entry at {entry}; {'net of ' + str(sel.cost_ticks) + ' tick(s) a trade' if sel.cost_ticks else 'gross of costs'}"
+
+
+def _fill(bars: list[dict], walk: list[dict], i: int, side: str, limit: Decimal, target: str) -> int | None:
+    """The bar a pullback limit fills on: price reaches it after the signal bar, the same UTC day, while the strategy holds."""
+    day = bars[i]['bar_time'].date()   # shortcut: the UTC day stands in for the trading day of a DAY order; the market calendar if it matters
+    for j in range(i + 1, len(bars)):
+        if bars[j]['bar_time'].date() != day or walk[j - 1]['target'] != target:
+            return None
+        if (D(str(bars[j]['low'])) <= limit) if side == 'BUY' else (D(str(bars[j]['high'])) >= limit):
+            return j
+    return None
+
+
+def _outcome(bars, walk, filled: int, i: int, side: str, entry: Decimal, stop: Decimal, target: Decimal, held: str,
+             sel: Selection, tick: Decimal) -> float | None:
+    """Net R of one trade from its fill: stop first when both are inside one bar (and on the fill bar only the stop
+    counts); else the strategy's exit or the holding limit at the close. None while still open at the end of the data."""
+    risk = abs(entry - stop)
+    if not risk:
+        return None
+    cost = float(Decimal(sel.cost_ticks) * tick / risk)
+    target_r = float(abs(target - entry) / risk)
+    buy = side == 'BUY'
+    if filled > i:   # a limit fill: the rest of that bar may already have hit the stop
+        if (D(str(bars[filled]['low'])) <= stop) if buy else (D(str(bars[filled]['high'])) >= stop):
+            return -1.0 - cost
+    n = len(bars)
+    for j in range(filled + 1, min(n, i + 1 + sel.max_hold_bars)):
+        hi, lo = D(str(bars[j]['high'])), D(str(bars[j]['low']))
+        if (lo <= stop) if buy else (hi >= stop):
+            return -1.0 - cost
+        if (hi >= target) if buy else (lo <= target):
+            return target_r - cost
+        if walk[j]['target'] != held or j == i + sel.max_hold_bars:
+            move = D(str(bars[j]['close'])) - entry
+            return float((move if buy else -move) / risk) - cost
+    return None
 
 
 # ---------- the idea and its verdict ----------
@@ -317,6 +357,7 @@ def build(db, dep: dict, src: tuple, side: str, strength: int, bars: list[dict] 
             'entry_type': sel.entry, 'entry': str(entry), 'stop': str(stop), 'stop_source': source, 'target': str(target),
             'risk': str(risk), 'rr': str(rr), 'atr': str(quantize(atr, tick)),
             'probability': prob, 'expected_r': st['avg_r'], 'samples': st['n'], 'basis': basis, 'scorecard': sc,
+            'score_model': sc['model'], 'unfilled': sc['unfilled'],
             'mtf': {k: m[k] for k in ('base', 'horizon', 'now', 'combo', 'samples', 'p_up', 'p_down', 'avg_move_atr')},
             'mtf_probability': p_dir, 'confidence': confidence}
 

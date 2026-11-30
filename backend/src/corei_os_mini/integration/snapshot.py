@@ -294,15 +294,25 @@ def _line(tf: str, b: dict) -> str:
     return ' · '.join(str(p) for p in parts)
 
 
-def _size(out: dict) -> int:
-    return len(json.dumps(out, default=str, separators=(',', ':')))
+def _finish(out: dict, coverage: dict) -> int:
+    """Attach coverage and the final sizes, and return the size of the body as sent (0.74.0: the metadata counts too).
+    output_chars = characters of the compact JSON body (the budget's unit); output_bytes = its UTF-8 bytes, which is what
+    a reverse proxy limits — they differ when the body holds non-ASCII text."""
+    out['coverage'] = coverage
+    out['output_chars'] = out['output_bytes'] = 0
+    for _ in range(4):   # the digits of the size change the size; settles in a pass or two
+        body = json.dumps(out, default=str, separators=(',', ':'))
+        if out['output_chars'] == len(body) and out['output_bytes'] == len(body.encode()):
+            break
+        out['output_chars'], out['output_bytes'] = len(body), len(body.encode())
+    return out['output_chars']
 
 
 def _fit(out: dict, req: SnapshotIn) -> dict:
     """Shorten candle history (never drop a dataset or timeframe) until the output fits, and report it; else refuse."""
-    size = _size(out)
     coverage = {'candles_per_timeframe_requested': req.candles_per_timeframe, 'candles_per_timeframe_returned': req.candles_per_timeframe,
                 'reduced': False}
+    size = _finish(out, coverage)
     n = req.candles_per_timeframe
     while size > req.max_output_chars and n > 10:
         n = max(10, n // 2)
@@ -316,11 +326,9 @@ def _fit(out: dict, req: SnapshotIn) -> dict:
         coverage.update(candles_per_timeframe_returned=n, reduced=True,
                         reason='Candle history was shortened to the latest bars to fit max_output_chars; '
                                'fetch the rest with GET /market-data/candles.')
-        size = _size(out)
+        size = _finish(out, coverage)
     if size > req.max_output_chars:
         raise GatewayError(413, 'REQUEST_SIZE_EXCEEDED', f'The snapshot needs about {size} characters with every requested dataset '
                                                          f'(budget {req.max_output_chars}). Raise max_output_chars, ask for fewer instruments or timeframes, '
                                                          'or use the SUMMARY format.')
-    out['coverage'] = coverage
-    out['output_chars'] = size
     return out

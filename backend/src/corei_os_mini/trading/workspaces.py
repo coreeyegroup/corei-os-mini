@@ -234,9 +234,13 @@ def scan_action(db, username, number, run_id, action):
         """, (run_id, username)).fetchone()
     else:
         changed = db.execute("""
-            UPDATE studio_scan_runs SET status='QUEUED',failure=NULL,updated_at=now()
-            WHERE id=%s AND operator=%s AND status IN ('FAILED','CANCELLED') RETURNING *
-        """, (run_id, username)).fetchone()
+            UPDATE studio_scan_runs r SET status='QUEUED',failure=NULL,updated_at=now(),
+                next_instrument=CASE WHEN r.status='COMPLETED' THEN 0 ELSE r.next_instrument END,
+                retry_errors=CASE WHEN r.status='COMPLETED' THEN true ELSE r.retry_errors END
+            WHERE r.id=%s AND r.operator=%s AND (r.status IN ('FAILED','CANCELLED')
+                OR (r.status='COMPLETED' AND EXISTS (SELECT 1 FROM studio_scan_results WHERE run_id=r.id AND status='ERROR')))
+            RETURNING *
+        """, (run_id, username)).fetchone()   # 0.74.0: a completed scan with errors retries only its failed pairs
     if not changed:
         raise HTTPException(409, 'This scan cannot perform that action.')
     return _public(changed)

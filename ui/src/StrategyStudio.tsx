@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from './Configuration';
-import { goto, openScanEvidence, publishSections, useSection } from './nav';
+import { goto, openScanEvidence, publishSections, takeScanRun, useSection } from './nav';
 import UniversalCanvas, { readWorkflow, type NodeSpec } from './UniversalCanvas';
 import StudioBrokerCatalogue from './StudioBrokerCatalogue';
 import StudioDrafts, { type DraftVersion } from './StudioDrafts';
@@ -420,7 +420,12 @@ export default function StrategyStudio() {
   const [refreshError, setRefreshError] = useState('');
   const [updated, setUpdated] = useState('');
   const [background, setBackground] = useState(false);
-  const [backgroundId, setBackgroundId] = useState('');
+  const [backgroundId, setBackgroundId] = useState(() => takeScanRun() ?? '');
+  useEffect(() => {   // 0.74.0: a desk or workspace link opens its exact run
+    const on = () => { const id = takeScanRun(); if (id) { setBackgroundId(id); setSection('results'); } };
+    window.addEventListener('corei-scan-run', on);
+    return () => window.removeEventListener('corei-scan-run', on);
+  }, []);
   const [watchlists, setWatchlists] = useState<Row[]>([]);
   const [watchSources, setWatchSources] = useState<Row[]>([]);
   const [watchlistError, setWatchlistError] = useState('');

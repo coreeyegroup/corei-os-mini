@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './Configuration';
-import { goto } from './nav';
+import { goto, openScanRun } from './nav';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
@@ -22,8 +22,12 @@ const ENVS: [string, string, string][] = [
   ['OBSERVE', 'Observe', 'Signals only. Nothing is ordered.'],
   ['PAPER', 'Paper', 'Simulated by COREI at live prices; nothing reaches a broker.'],
   ['DEMO', 'Broker DEMO', 'Real orders to a demo account (needs DEMO order sending on).'],
-  ['LIVE', 'LIVE', 'Real money. Needs LIVE order sending on (owner control) and a second person to start.'],
+  ['LIVE', 'LIVE', 'Real money. Needs LIVE order sending on (owner control).'],
 ];
+/** 0.74.0: who may start a LIVE desk, as the server decides it (Setup › Platform mode), not a fixed sentence. */
+const liveRule = (a?: Row | null) => !a ? '' : a.live_start === 'SELF'
+  ? ` ${a.operating} mode: you may start it yourself (${a.source}).`
+  : ` ${a.operating} mode: a second person starts it (${a.source}).`;
 const HANDOFFS: [string, string][] = [['SIGNAL_ONLY', 'Signal only'], ['APPROVE', 'Ask me to approve'], ['AUTO', 'Automatic (risk-checked)']];
 const STOPS: [string, string][] = [
   ['KEEP', 'Stop new decisions; keep working orders and positions'],
@@ -39,10 +43,10 @@ const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
 /** 0.73.0 selection policy: what to pass, which one, when and how much (server: trading.ideas.Selection). */
 type Sel = { enabled: boolean; min_strength: number; min_probability: number; min_samples: number; min_rr: string; min_expected_r: string | null;
   mtf: string; mtf_min_probability: number; horizon_bars: number; conflict: string; entry: string; pullback_atr: string; stop: string; stop_atr: string;
-  structure_bars: number; target_r: string; max_hold_bars: number; size_by_confidence: boolean };
+  structure_bars: number; target_r: string; max_hold_bars: number; size_by_confidence: boolean; cost_ticks: number };
 const SEL: Sel = { enabled: false, min_strength: 0, min_probability: 0, min_samples: 20, min_rr: '0', min_expected_r: null, mtf: 'OFF', mtf_min_probability: 0,
   horizon_bars: 10, conflict: 'SKIP', entry: 'MARKET', pullback_atr: '0.5', stop: 'ATR', stop_atr: '1.5', structure_bars: 10, target_r: '2', max_hold_bars: 50,
-  size_by_confidence: false };
+  size_by_confidence: false, cost_ticks: 0 };
 type Cfg = {
   input: { sources: string[]; instruments: string[]; timeframes: string[] };
   processing: { strategies: { strategy_id: string; version_id: string | null }[]; signal_expiry_bars: number; selection?: Sel;
@@ -97,7 +101,7 @@ export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
         <span className={`dk-dot ${STATE_CLS[d.state] ?? ''}`} aria-hidden="true">●</span> {d.name}</button>)}
       <label className="dk-new"><select aria-label="New workspace template" value="" onChange={e => { if (e.target.value) void create(e.target.value); }}>
         <option value="">+ New workspace…</option>{TEMPLATES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-      <button onClick={onLayouts}>Saved layouts</button>
+      <button onClick={onLayouts}>Research workspaces</button>
     </nav>
     <Msg error={error || listError} notice={notice} />
     {!list ? <p role="status">Loading workspaces…</p>
@@ -194,7 +198,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <button disabled={!dirty || !!busy} onClick={() => void save()}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
         <button disabled={!!busy} title={dirty ? 'Saves your changes, then checks them' : 'Check every stage'} onClick={() => void validate()}>{busy === 'validate' ? 'Checking…' : 'Validate'}</button>
         <button disabled={!!busy} title="A read-only research scan: no runs, no orders"
-          onClick={() => void run('test', async () => { await ensureSaved(); return api(`trading/desks/${desk.id}/test`, 'POST'); }, () => 'Test run queued: no runs are created and nothing is ordered. Results: Strategy Studio → Runs & results.')}>Test run</button>
+          onClick={() => void run('test', async () => { await ensureSaved(); return api(`trading/desks/${desk.id}/test`, 'POST'); }, () => 'Test run queued with the desk\'s exact versions and sources: no runs are created and nothing is ordered.')}>Test run</button>
         {desk.state === 'RUNNING' && <button disabled={!!busy} onClick={() => { const r = reason('Why pause this workspace?'); if (r.length >= 5) void run('pause', () => api(`trading/desks/${desk.id}/pause`, 'POST', { version: ver, reason: r }), () => 'Paused: its runs make no new decisions.'); }}>Pause</button>}
         {desk.state === 'PAUSED' && <button disabled={!!busy} onClick={() => { const r = reason('Why resume?'); if (r.length >= 5) void run('resume', () => api(`trading/desks/${desk.id}/resume`, 'POST', { version: ver, reason: r }), () => 'Resumed.'); }}>Resume</button>}
         {desk.state !== 'STOPPED' && <button disabled={!!busy} onClick={() => { setStopPolicy(desk.config.output.stop_policy); setConfirmClose(false); setPanel('stop'); }}>Stop…</button>}
@@ -264,7 +268,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <div className="dk-field" role="radiogroup" aria-label="Environment"><span>Environment</span>
           {ENVS.map(([v, l, note]) => { const off = (v === 'DEMO' || v === 'LIVE') && !cat?.controls?.[v]?.trading_enabled; return <label key={v} className="dk-radio">
             <input type="radio" name={`env-${desk.id}`} checked={env === v} onChange={() => edit(c => { c.output.environment = v; c.output.accounts = c.output.accounts.filter(id => { const a = accounts.find(x => x.id === id); return !a || v === 'OBSERVE' || v === 'PAPER' || a.environment === v; }); return c; })} />
-            <b>{l}</b> <small>{note}{off ? ` · ${v} order sending is off` : ''}</small></label>; })}</div>
+            <b>{l}</b> <small>{note}{v === 'LIVE' ? liveRule(check?.approval) : ''}{off ? ` · ${v} order sending is off` : ''}</small></label>; })}</div>
         {env !== 'OBSERVE' && <div className="dk-field" role="radiogroup" aria-label="What happens to a decision"><span>What happens to a decision</span>
           {HANDOFFS.map(([v, l]) => <label key={v} className="dk-radio"><input type="radio" name={`ho-${desk.id}`} checked={cfg.output.handoff === v}
             onChange={() => edit(c => { c.output.handoff = v; return c; })} /> {l}</label>)}</div>}
@@ -325,7 +329,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
       <span>Today: {s.signals_today ?? 0} signals · {s.orders_today ?? 0} orders</span><span>{s.open_positions ?? 0} open position(s)</span>
       {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}>{s.approvals_waiting} approval(s) waiting ↗</button> : null}
       {s.unknown_orders ? <button className="link" onClick={() => goto('Execution')}>{s.unknown_orders} unknown order(s) ↗</button> : null}
-      {test && <span>Test run: {plain(test.status)} · {test.total} combination(s) <button className="link" onClick={() => goto('Strategy Studio')}>results ↗</button></span>}</div>
+      {test && <span>Test run: {plain(test.status)} · {test.total} pair(s){test.pinned ? ' · exact versions and sources' : ''} <button className="link" onClick={() => openScanRun(test.id)}>open this run ↗</button></span>}</div>
     <DeskChart desk={desk} cfg={cfg} />
     <nav className="mw-tabs" aria-label="Results">{TABS.map(t => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</nav>
     <Results desk={desk} tab={tab} />
@@ -435,6 +439,7 @@ function SelectionCfg({ sel, set }: { sel: Sel; set: (f: (s: Sel) => Sel) => voi
         {sel.stop !== 'ATR' && num('structure_bars', 'Swing look-back (bars)', 200)}
         <Dec label="Target (R)" v={sel.target_r} set={v => up('target_r', v || '2')} />
         {num('max_hold_bars', 'Hit-rate test: max bars held', 1000)}
+        {num('cost_ticks', 'Hit-rate test: costs per trade (ticks)', 100000)}
       </div>
       <label className="dk-radio"><input type="checkbox" checked={sel.size_by_confidence} onChange={e => up('size_by_confidence', e.target.checked)} /> Scale size by confidence (25–100%)</label>
       <p className="cfg-note">Only entries are filtered; exits and reductions always pass. The idea's stop and target replace the ATR stop and target above; Risk % sizing uses the idea's stop distance.</p>
@@ -465,7 +470,9 @@ function IdeasBoard({ desk, ver }: { desk: Row; ver: number }) {
           <td>{i ? <>{i.entry} <small>{i.entry_type === 'PULLBACK' ? 'limit' : 'market'}</small></> : '—'}</td>
           <td>{i ? <>{i.stop} <small>{plain(i.stop_source)}</small></> : '—'}</td>
           <td>{i?.target ?? '—'}</td><td>{i?.rr ?? '—'}</td>
-          <td>{i ? `${i.probability ?? '—'}% · ${i.samples} (${i.basis === 'regime' ? plain(i.regime) : 'all'})` : '—'}</td>
+          <td title={i?.score_model ? `Replayed with ${i.score_model}${i.unfilled ? `; ${i.unfilled} pullback(s) never filled` : ''}` : undefined}>
+            {i ? `${i.probability ?? '—'}% · ${i.samples} (${i.basis === 'regime' ? plain(i.regime) : 'all'})` : '—'}
+            {i?.unfilled ? <small> · {i.unfilled} unfilled</small> : null}</td>
           <td>{i?.expected_r ?? '—'}</td><td>{i?.mtf_probability != null ? `${i.mtf_probability}%` : '—'}</td>
           <td>{!i ? <small>no open idea</small> : !board?.selection?.enabled ? <small>policy off</small> : r.held?.length
             ? <ul className="dk-unmet">{r.held.map((h: string) => <li key={h}>{h}</li>)}</ul> : <span className="dk-check pass">passes</span>}</td>
