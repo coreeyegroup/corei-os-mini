@@ -220,6 +220,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      const find=()=>desks.find(d=>url.includes('/desks/'+d.id));
      if(url.endsWith('/trading/desks/catalogue'))return ok(deskCat);
      if(url.endsWith('/trading/desks/plan'))return ok(deskPlan(body));
+     if(url.endsWith('/trading/desks/library-strategy')){const st={id:'lib-'+body.kind,code:`LIB_${body.kind}_${body.timeframe}`,name:'Supertrend',status:'ACTIVE',versions:[{id:'lv1',number:1,state:'DRAFT',timeframe:body.timeframe}]};
+       if(!deskCat.strategies.some(x=>x.id===st.id))deskCat.strategies.push(st);return ok({...st,created:true});}
      if(url.endsWith('/trading/desks')&&method==='POST'){const d={id:DID,name:body.name,owner:'alice',shared:true,template:body.template,config:body.config,staged:null,state:'STOPPED',state_reason:'',version:1,summary:{},attention:[],last_check:null};desks.push(d);return ok(d,201);}
      if(url.endsWith('/trading/desks'))return ok({items:desks});
      const d=find();
@@ -673,6 +675,17 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($$('.dk-col')[0].textContent,/VTM_L3 · demo · primary/);
  pick(1,'EMA_FAST');await settle(2);
  assert.ok($('[aria-label="EMA_FAST version"]'),'a picked strategy can pin a version');
+ // 0.71.2: any library signal becomes a desk strategy (created once as LIB_<FORMULA>_<TF> with a draft version, then ticked).
+ const libStart=calls.length;
+ fill($('[aria-label="Library strategy"]'),'SUPERTREND');fill($('[aria-label="Library strategy timeframe"]'),'M5');await settle();
+ button('Add').click();await settle(8);
+ const libCalls=calls.slice(libStart).filter(c=>c.method==='POST');
+ assert.deepEqual(libCalls.find(c=>c.url.endsWith('/trading/desks/library-strategy')).body,{kind:'SUPERTREND',timeframe:'M5'},'through the desk\'s own endpoint');
+ assert.match($$('.dk-col')[1].textContent,/LIB_SUPERTREND_M5.*draft: cannot run until a version is approved/);
+ assert.ok([...$$('.dk-col')[1].querySelectorAll('.dk-radio')].find(x=>x.textContent.includes('LIB_SUPERTREND_M5')).querySelector('input').checked,'ticked on the desk');
+ pick(1,'LIB_SUPERTREND_M5');await settle(2);
+ deskCat.strategies.splice(deskCat.strategies.findIndex(x=>x.code==='LIB_SUPERTREND_M5'),1);
+ console.log('PASS: desk: a strategy-library signal is added to a workspace desk as LIB_<FORMULA>_<TF> with a draft version, and ticked.');
  pick(2,'Broker DEMO');await settle(2);
  assert.ok(!$$('.dk-col')[2].textContent.includes('LIVE_A · live'),'Broker DEMO offers DEMO accounts only');
  assert.match($$('.dk-col')[2].textContent,/DEMO order sending is off/,'order sending is shown, never switched here');

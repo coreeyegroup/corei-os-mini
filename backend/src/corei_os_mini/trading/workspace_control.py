@@ -227,6 +227,35 @@ def catalogue(db) -> dict:
     }
 
 
+class LibraryStrategyIn(_Strict):
+    kind: str = Field(min_length=2, max_length=40, pattern=r'^[A-Z0-9_]+$')
+    timeframe: Timeframe
+
+
+def library_strategy(db, user, data: LibraryStrategyIn) -> dict:
+    """0.71.2: a strategy-library signal as a desk strategy. Reuses LIB_<FORMULA>_<TF> when it exists, else creates it with a
+    DRAFT SIGNAL_BLEND version of that one formula (validated like any version: SIGNAL role, collected data, a value on the
+    timeframe), audited in this transaction. It runs on a desk only after a Risk approver approves the version, as every strategy."""
+    from ..strategy_registry import validate_parameters
+    from . import strategy_lib
+    code = f'LIB_{data.kind}_{data.timeframe}'
+    row = db.execute('SELECT * FROM cfg_strategies WHERE code=%s', (code,)).fetchone()
+    if row:
+        if row['status'] != 'ACTIVE':
+            raise HTTPException(422, f'{code} is retired: reactivate it in Strategies to use it again.')
+        return {**store.clean(row), 'created': False}
+    e = strategy_lib.get(data.kind)
+    parameters = validate_parameters('SIGNAL_BLEND', {'timeframe': data.timeframe, 'components': [{'kind': data.kind, 'weight': 1}], 'entry': 40, 'exit': 10})
+    row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status) VALUES (%s,%s,%s,%s,%s) RETURNING *',
+                     (uuid4(), code, f"{e['no']}. {e['label']} ({data.timeframe})", f"Strategy library: {e['equation']}"[:1000], 'ACTIVE')).fetchone()
+    store.audit(db, user.username, 'CREATE', 'strategy', row['id'], None, row, 'Added to a workspace desk from the strategy library')
+    ver = db.execute('INSERT INTO cfg_strategy_versions(id, strategy_id, number, algorithm, parameters, notes, created_by) '
+                     "VALUES (%s,%s,1,'SIGNAL_BLEND',%s,%s,%s) RETURNING *",
+                     (uuid4(), row['id'], Jsonb(parameters), f"From the strategy library: {e['no']}. {e['label']}", user.username)).fetchone()
+    store.audit(db, user.username, 'CREATE', 'strategy version', ver['id'], None, ver, 'Draft from the strategy library')
+    return {**store.clean(row), 'created': True}
+
+
 # ---------- the plan: what a config implies, and every check ----------
 
 def plan(db, cfg: Config, desk_id=None) -> dict:

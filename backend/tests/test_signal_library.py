@@ -91,6 +91,14 @@ class SignalLibraryApi(tt.Trading):
         self.assertEqual(bad.status_code, 422)
         changed = self.ok(self.bob.put(f"/api/trading/signal-library/definitions/{mine['id']}", json={**body, 'threshold': 30}))
         self.assertEqual((changed['version'], float(changed['threshold'])), (2, 30.0))
+        # 0.71.2: a library formula is a full signal (equation, family, label on the board); filters and data-dependent ones are refused.
+        lib = self.ok(self.bob.post('/api/trading/signal-library/definitions', json={**body, 'code': 'SUPERTREND_5', 'kind': 'SUPERTREND', 'parameters': {}}), 201)
+        shown = next(d for d in self.ok(self.alice.get('/api/trading/signal-library/definitions'))['items'] if d['id'] == lib['id'])
+        self.assertEqual((shown['family'], shown['label']), ('Trend', 'Supertrend')); self.assertIn('ATR', shown['equation'])
+        for kind, why in (('CHOPPINESS', 'FILTER formula'), ('PUT_CALL_RATIO', 'options')):
+            r = self.bob.post('/api/trading/signal-library/definitions', json={**body, 'code': 'NOPE_' + kind[:5], 'kind': kind, 'parameters': {}})
+            self.assertEqual(r.status_code, 422); self.assertIn(why, r.text)
+        self.bob.delete(f"/api/trading/signal-library/definitions/{lib['id']}", params={'reason': 'test signal removed'})
         builtin = next(d for d in defs if d['builtin'])
         self.assertEqual(self.bob.delete(f"/api/trading/signal-library/definitions/{builtin['id']}", params={'reason': 'not needed here'}).status_code, 409)
         # Live board: what the intelligence engine writes after each run.

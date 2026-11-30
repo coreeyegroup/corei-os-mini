@@ -74,6 +74,31 @@ class WorkspaceControl(te.Execution):
         self.assertEqual(actions, ['CREATE', 'PROPOSE', 'ACTIVATE', 'START'])
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': started['version']}), 409)
 
+    def test_library_strategy_maps_onto_a_desk(self):
+        """0.71.2: a strategy-library signal becomes a desk strategy through the desk's endpoint: created once with a draft
+        version (audited), reused next time, refused with the reason when it cannot run, and held by the plan until approved."""
+        made = self.ok(self.alice.post('/api/trading/desks/library-strategy', json={'kind': 'SUPERTREND', 'timeframe': 'M5'}))
+        self.assertEqual((made['code'], made['created']), ('LIB_SUPERTREND_M5', True))
+        again = self.ok(self.alice.post('/api/trading/desks/library-strategy', json={'kind': 'SUPERTREND', 'timeframe': 'M5'}))
+        self.assertEqual((again['id'], again['created']), (made['id'], False), 'reused, not duplicated')
+        vers = self.ok(self.alice.get(f"/api/config/strategies/{made['id']}/versions"))['items']
+        self.assertEqual([(v['state'], v['algorithm'], v['parameters']['components'][0]['kind']) for v in vers], [('DRAFT', 'SIGNAL_BLEND', 'SUPERTREND')])
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM cfg_audit_log WHERE entity IN ('strategy','strategy version') AND reason LIKE '%%strategy library%%'").fetchone()['n'], 2)
+        for kind, tf, why in (('CHOPPINESS', 'M5', 'FILTER'), ('PUT_CALL_RATIO', 'M5', 'options'), ('OPENING_RANGE_BREAKOUT', 'D1', 'no value on D1')):
+            r = self.alice.post('/api/trading/desks/library-strategy', json={'kind': kind, 'timeframe': tf})
+            self.assertEqual(r.status_code, 422, kind); self.assertIn(why, r.text)
+        connection, a, _b, ins = self.real_account('DEMO')
+        cfg = {'input': {'sources': [connection['id']], 'instruments': [ins['id']], 'timeframes': ['M5']},
+               'processing': {'strategies': [{'strategy_id': made['id']}]}, 'output': {'environment': 'PAPER', 'accounts': [a['id']]}}
+        plan = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
+        held = next(c for c in plan['checks'] if c['stage'] == 'Processing')
+        self.assertEqual(held['status'], 'FAIL'); self.assertIn('LIB_SUPERTREND_M5: no approved version', held['detail'])
+        v = vers[0]
+        self.ok(self.bob.post(f"/api/config/strategy-versions/{v['id']}/approve", json={'version': v['version']}))
+        plan = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
+        self.assertEqual([r['strategy_code'] for r in plan['runs']], ['LIB_SUPERTREND_M5'], 'once approved it runs on the desk')
+
     def test_observe_records_signals_only(self):
         desk, _cfg, _ = self.setup_desk('OBSERVE', handoff='AUTO')
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))

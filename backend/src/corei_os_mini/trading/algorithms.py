@@ -235,7 +235,8 @@ class BlendGate(BaseModel):
     max_score: float = Field(100, ge=-100, le=100, description='… and at most this')
 
 
-def _usable(kind: str, roles: tuple[str, ...]) -> None:
+def _usable(kind: str, roles: tuple[str, ...], timeframe: str | None = None, params: dict | None = None) -> None:
+    """Refuse a formula that cannot do this job here: wrong role, data not collected, or no value on the timeframe."""
     from . import strategy_lib
     e = strategy_lib.get(kind)
     if e['role'] not in roles:
@@ -243,6 +244,8 @@ def _usable(kind: str, roles: tuple[str, ...]) -> None:
     st, missing = strategy_lib.status(e)
     if st != 'READY':
         raise ValueError(f"{kind} needs data the platform does not collect yet ({', '.join(missing)}); it can be researched on the chart, not run in a strategy")
+    if timeframe and strategy_lib.warmup(kind, params, timeframe) is None:
+        raise ValueError(f'{kind} gives no value on {timeframe} bars (it needs intraday sessions or more history); choose another timeframe')
 
 
 class SignalBlend(_P):
@@ -257,11 +260,11 @@ class SignalBlend(_P):
     def _check(self) -> 'SignalBlend':
         from .signal_library import params_of
         for c in self.components:
-            _usable(c.kind, ('SIGNAL',))
             c.parameters = params_of(c.kind, c.parameters)
+            _usable(c.kind, ('SIGNAL',), self.timeframe, c.parameters)
         for g in self.gates:
-            _usable(g.kind, ('FILTER',))
             g.parameters = params_of(g.kind, g.parameters)
+            _usable(g.kind, ('FILTER',), self.timeframe, g.parameters)
             if g.min_score > g.max_score:
                 raise ValueError('a gate needs min_score ≤ max_score')
         if self.exit >= self.entry:
@@ -489,7 +492,13 @@ def warmup(algorithm: str, parameters: dict) -> int:
             return max(plan.warmup + 2, 3 * max(emas or [0]))
         except Exception:  # noqa: BLE001 - an invalid graph is refused when it runs, with its reason
             return 250
+    if algorithm == 'SIGNAL_BLEND':
+        # 0.71.2: measured per formula on the version's timeframe (library defaults included), never guessed from typed numbers;
+        # the old rule stays as a floor so the core formulas keep their convergence margin.
+        from . import strategy_lib
+        tf, parts = p.get('timeframe', 'H1'), (p.get('components') or []) + (p.get('gates') or [])
+        old = 3 * max([max([v for v in (c.get('parameters') or {}).values() if isinstance(v, (int, float))] or [26]) for c in p.get('components') or [{}]] or [26])
+        measured = [strategy_lib.warmup(c['kind'], c.get('parameters'), tf) for c in parts if c.get('kind')]
+        return max([old] + [m + 2 for m in measured if m is not None])
     return {'MA_CROSSOVER': p.get('slow_window', 50), 'EMA_CROSSOVER': 3 * p.get('slow', 21), 'RSI_REVERSION': 3 * p.get('period', 14),
-            'DONCHIAN_BREAKOUT': p.get('entry', 20) + 1, 'BOLLINGER_REVERSION': p.get('period', 20) + 1,
-            'SIGNAL_BLEND': 3 * max([max([v for v in (c.get('parameters') or {}).values() if isinstance(v, (int, float))] or [26])
-                                     for c in p.get('components') or [{}]] or [26])}.get(algorithm, 210)
+            'DONCHIAN_BREAKOUT': p.get('entry', 20) + 1, 'BOLLINGER_REVERSION': p.get('period', 20) + 1}.get(algorithm, 210)

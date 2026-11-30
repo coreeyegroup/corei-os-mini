@@ -620,3 +620,13 @@ def test_every_registry_formula_is_a_formula_graph_that_works_out():
     assert r['steps']['quantity'] == pytest.approx(100 / (0.002 * 100000))
     w = fg.worked(fg.get('rk_size_pct'), {**r['inputs'], **r['steps']})
     assert w['risk_money'] == '10000 * 1 / 100 * 1'
+
+
+def test_signal_score_node_offers_the_strategy_library():
+    """0.71.2: graphs use any library SIGNAL or FILTER on collected data, with a measured warm-up (not 12 typed codes, not a flat 200)."""
+    nt = REGISTRY['source.signal_score']
+    choices = next(p for p in nt.params if p.name == 'kind').choices
+    assert {'EMA_TREND', 'SUPERTREND', 'TSMOM', 'CHOPPINESS'} <= set(choices) and 'PUT_CALL_RATIO' not in choices
+    assert nt.lookback({'kind': 'TSMOM', 'settings': '{}'}) > 252 and nt.lookback({'kind': 'EMA_TREND', 'settings': '{}'}) == 200
+    with pytest.raises(ValueError, match='PUT_CALL_RATIO'):
+        nt.check({'kind': 'PUT_CALL_RATIO', 'settings': '{}'})

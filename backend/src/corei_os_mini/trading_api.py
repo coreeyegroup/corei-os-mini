@@ -30,7 +30,7 @@ from . import config_store as store
 from .config_api import parse
 from .operator_auth import Principal, current_user, require_operator, require_role
 from .trading import (algorithms, algos, backtest, brokers, copytrade, handoff, quickstart, execution, oms, optimise, partitions, portfolio, posttrade, risk, runtime, signals,
-                      signal_library, strategy_health, var, workspace_control as desks, workspaces, governance, setup_gates, paper)
+                      signal_library, strategy_health, strategy_lib, var, workspace_control as desks, workspaces, governance, setup_gates, paper)
 from . import formulas
 from .trading.common import settings as read_settings
 
@@ -342,6 +342,14 @@ def desk_plan_preview(payload: desks.Config, response: Response, _: Principal = 
     _no_store(response)
     with store.transaction('read') as db:
         return _j(desks.plan(db, payload))
+
+
+@router.post('/desks/library-strategy')
+def desk_library_strategy(payload: desks.LibraryStrategyIn, response: Response, user: Principal = Depends(require_role('TRADING_OPS'))):
+    """0.71.2: a strategy-library signal as a desk strategy (reused, or created with a draft version)."""
+    _no_store(response)
+    with store.transaction('create') as db:
+        return desks.library_strategy(db, user, payload)
 
 
 @router.post('/desks', status_code=201)
@@ -793,6 +801,9 @@ def signal_research(payload: dict, _: str = Depends(require_operator)):
     data = parse(ResearchIn, payload)
     if data.kind not in signal_library.LIBRARY:
         raise HTTPException(422, f'Unknown signal kind {data.kind}.')
+    st, missing = strategy_lib.status(strategy_lib.get(data.kind))
+    if st != 'READY':
+        raise HTTPException(422, f"{data.kind} needs data the platform does not collect yet ({', '.join(missing)}): there is nothing to research.")
     hz = sorted({h for h in data.horizons if 1 <= h <= 500})[:8] or [1, 5, 20]
     with store.transaction('read') as db:
         end = _last_bar_time(db, data.account_id, data.symbol)

@@ -140,7 +140,7 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
         <p><small>{st.lines.map((l: Row) => `${l.name} ${l.values[last] ?? '–'}`).join(' · ')}</small></p>
         <p className="cfg-note">Computed on the server with the same code the strategies run; open My workspaces › chart to see it on the bars.</p></div>)}
     {(ctx.canOps || ctx.canRisk) && <div className="intel-bar">
-      <button type="button" onClick={() => start('signal')}>Add to the signal library</button>
+      <button type="button" disabled={!usable} title={usable ? '' : x.status !== 'READY' ? 'needs data the platform does not collect yet' : 'only SIGNAL formulas give a direction for the signal board'} onClick={() => start('signal')}>Add to the signal library</button>
       <button type="button" className="primary" disabled={!usable} title={usable ? '' : x.status !== 'READY' ? 'needs data the platform does not collect yet' : 'only SIGNAL formulas drive a strategy; filters gate one'} onClick={() => start('strategy')}>Create a draft strategy</button></div>}
     {act && <form className="cfg-form" onSubmit={add}>
       <Field label="Code"><input aria-label="New code" required pattern="[A-Z0-9_]{2,40}" value={form.code} onChange={e => setForm({ ...form, code: e.target.value.toUpperCase() })} /></Field>

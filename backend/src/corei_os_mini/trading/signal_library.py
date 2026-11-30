@@ -481,8 +481,8 @@ def definitions(db, active_only: bool = False) -> list[dict]:
     for r in rows:
         r = dict(r)
         graph = r.pop('graph_definition')
-        row = {**store.clean(r), 'equation': KINDS.get(r['kind'], {}).get('equation'), 'family': KINDS.get(r['kind'], {}).get('family'),
-               'label': KINDS.get(r['kind'], {}).get('label')}
+        row = {**store.clean(r), 'equation': LIBRARY.get(r['kind'], {}).get('equation'), 'family': LIBRARY.get(r['kind'], {}).get('family'),
+               'label': LIBRARY.get(r['kind'], {}).get('label')}
         if graph is not None:
             row['graph'] = {'code': r['graph_code'], 'version': r['graph_version'], 'hash': r['graph_hash'], 'definition': graph,
                             'parameters': r['graph_parameters'] or {}, 'version_id': str(r['graph_version_id'])}
@@ -502,6 +502,14 @@ def score_series(d: dict, bars: list[dict], tf: str = 'H1') -> list:
 
 def save(actor: str, data: DefinitionIn, def_id: UUID | None = None) -> dict:
     params = params_of(data.kind, data.parameters)
+    # 0.71.2: a signal on the board gives LONG/SHORT from its score, so only SIGNAL formulas fit, and only on data we collect.
+    e = strategy_lib.get(data.kind)
+    if e['role'] != 'SIGNAL':
+        raise HTTPException(422, f"{data.kind} is a {e['role']} formula: its score is not a direction, so it cannot be a signal "
+                                 '(use a FILTER as a gate in a strategy, SIZING for position size).')
+    st, missing = strategy_lib.status(e)
+    if st != 'READY':
+        raise HTTPException(422, f"{data.kind} needs data the platform does not collect yet ({', '.join(missing)}); research it on the chart.")
     if data.exit_threshold is not None and data.exit_threshold >= data.threshold:
         raise HTTPException(422, 'The exit threshold must be below the threshold (it is how far the score may fall back before the side is dropped).')
     bad = [t for t in data.timeframes if t not in ('M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1')]
@@ -583,7 +591,7 @@ def board(db, timeframe: str) -> dict:
     for r in rows:
         x = store.clean(r)
         x['worked'] = worked(r['kind'], params_of(r['kind'], r['parameters']), None if r['score'] is None else float(r['score']), r['inputs'])
-        x['family'] = KINDS.get(r['kind'], {}).get('family')
+        x['family'] = LIBRARY.get(r['kind'], {}).get('family')
         out.append(x)
     return {'timeframe': timeframe, 'items': out}
 

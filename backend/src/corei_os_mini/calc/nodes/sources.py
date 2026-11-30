@@ -74,10 +74,25 @@ def _library():
     return signal_library
 
 
+def _graph_kinds() -> tuple[str, ...]:
+    """0.71.2: every strategy-library formula a graph can use on collected data (SIGNALs and FILTERs), not a typed list."""
+    from ...trading import strategy_lib
+    return tuple(c['kind'] for c in strategy_lib.catalogue() if c['status'] == 'READY' and c['role'] in ('SIGNAL', 'FILTER'))
+
+
+def _sig_warmup(p: dict) -> int:
+    from ...trading import strategy_lib
+    try:
+        w = strategy_lib.warmup(p.get('kind') or 'EMA_TREND', json.loads(p.get('settings') or '{}'), 'M15')
+    except Exception:  # noqa: BLE001 - invalid settings are refused by the check, with the reason
+        w = None
+    return max(200, (w or 0) + 2)
+
+
 def _sig_check(p: dict) -> None:
     lib = _library()
-    if p['kind'] not in lib.KINDS:
-        raise ValueError(f"unknown signal formula {p['kind']}")
+    if p['kind'] not in _graph_kinds():
+        raise ValueError(f"unknown signal formula {p['kind']} (or it needs data the platform does not collect)")
     try:
         settings = json.loads(p.get('settings') or '{}')
         if not isinstance(settings, dict):
@@ -101,11 +116,9 @@ def _signal(ctx: Ctx, ins: dict, p: dict) -> dict:
 register(NodeType(
     'source.signal_score', 'sources', 'Signal score', 'A score from the signal library (Stage 3), −100…+100 per bar, with its own settings.',
     [], [Port('score', T.SERIES_FLOAT, 'the score on each bar')],
-    [Param('kind', 'choice', 'EMA_TREND', choices=('EMA_TREND', 'SMA_TREND', 'MACD_MOMENTUM', 'RSI_REVERSION', 'RSI_MOMENTUM', 'BOLLINGER_REVERSION',
-                                                    'ZSCORE_REVERSION', 'DONCHIAN_BREAKOUT', 'MOMENTUM_TSTAT', 'STOCHASTIC_REVERSION', 'ADX_DIRECTION',
-                                                    'VWAP_REVERSION'), doc='the library formula'),
+    [Param('kind', 'choice', 'EMA_TREND', choices=_graph_kinds(), doc='the strategy-library formula (signals and filters on collected data)'),
      Param('settings', 'text', '{}', doc='its settings as JSON, e.g. {"fast": 9, "slow": 21}; empty = the defaults')],
-    _signal, lambda p: f"signal {p.get('kind')} {p.get('settings') or '{}'}", lambda p: 200, check=_sig_check))
+    _signal, lambda p: f"signal {p.get('kind')} {p.get('settings') or '{}'}", _sig_warmup, check=_sig_check))
 
 
 def _const_number(ctx, ins, p):

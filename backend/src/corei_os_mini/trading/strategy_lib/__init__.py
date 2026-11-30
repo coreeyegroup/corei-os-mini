@@ -118,6 +118,44 @@ def compute(code: str, params: dict | None, bars: list[dict], ctx: dict | None =
     return e['fn'](bars, p, ctx or {})
 
 
+TF_MIN = {'M1': 1, 'M5': 5, 'M15': 15, 'M30': 30, 'H1': 60, 'H4': 240, 'D1': 1440}
+
+
+def _probe(tf: str, n: int) -> list[dict]:
+    """Deterministic probe bars of a timeframe: a seeded random walk with volume, starting on a Monday 00:00 UTC."""
+    import math
+    import random
+    from datetime import datetime, timedelta, timezone
+    rnd, x, out, t0 = random.Random(7), 100.0, [], datetime(2024, 1, 1, tzinfo=timezone.utc)
+    for i in range(n):
+        o = x
+        x = max(1.0, x * (1 + rnd.gauss(0, 0.004) + 0.001 * math.sin(i / 30)))
+        out.append({'bar_time': t0 + timedelta(minutes=TF_MIN[tf] * i), 'open': o, 'high': max(o, x) * 1.001, 'low': min(o, x) * 0.999,
+                    'close': x, 'ticks': 100 + (i * 37) % 90, 'volume': 0})
+    return out
+
+
+_WARM: dict = {}
+
+
+def warmup(code: str, params: dict | None, timeframe: str = 'H1') -> int | None:
+    """Bars a formula needs before its first value on this timeframe, measured by running it on probe bars (not guessed
+    from its parameter names, so a new formula needs nothing declared). None: it never gives a value on this timeframe
+    within 6,000 bars (e.g. an intraday-session formula on D1 bars) or it needs data that is not collected."""
+    p = params_of(code, params)
+    key = (code, tuple(sorted(p.items())), timeframe)
+    if key not in _WARM:
+        e, found = get(code), None
+        if status(e)[0] == 'READY':
+            for n in (600, 2500, 6000):
+                rows = e['fn'](_probe(timeframe if timeframe in TF_MIN else 'H1', n), p, {})
+                found = next((i + 1 for i, r in enumerate(rows) if r is not None), None)
+                if found is not None:
+                    break
+        _WARM[key] = found
+    return _WARM[key]
+
+
 def status(e: dict) -> tuple[str, list[str]]:
     missing = [d for d in e['data'] if d not in COLLECTED]
     return ('NEEDS_DATA' if missing else 'READY'), missing
