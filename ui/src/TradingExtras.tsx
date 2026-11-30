@@ -218,6 +218,7 @@ export function Allocation({ ctx }: { ctx: Ctx }) {
         <button className="primary" disabled={!plan || plan.applied} onClick={() => void preview(true)}>Apply</button></fieldset>
       <p className="cfg-note">Changing the account, method or capital clears the preview. Apply recalculates from current partition data.</p>
       {plan && <Table cols={[['Partition', r => r.name], ['Now', r => money(r.before)], ['After', r => <b>{money(r.after)}</b>], ['Share', r => `${r.share_pct}%`]]} rows={plan.plan} empty="" rowKey={r => r.partition_id} />}
+      {plan && Number(plan.residual) > 0 && <p className="cfg-note">Not allocated after rounding: {money(plan.residual)} (stays unassigned).</p>}
     </>}
     <p className="cfg-note">Partitions are COREI's own book-keeping: they size orders and carry their own drawdown limit; no money moves at the broker.</p></section>;
 }

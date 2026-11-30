@@ -4,7 +4,7 @@
  * daily broker login, symbol specifications and the credential-use log.
  * Rules live in the backend; these screens show its answers.
  */
-import { goto } from './nav';
+import { goto, hasRef, openRef } from './nav';
 import { useEffect, useState, type FormEvent } from 'react';
 import FloatingWindow from './FloatingWindow';
 import { api, BLOCKERS, Choice, Env, Field, Status, type Navigate, type Row } from './Configuration';
@@ -169,10 +169,12 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
         <td><Status value={c.status} /></td><td className="cfg-row-actions">{canEdit && <><button type="button" onClick={() => void test(c.id)}>Test</button>
           <button type="button" onClick={() => setEdit({ ...c, secret: '' })}>Edit</button><button type="button" onClick={() => void remove(c.id)}>✕</button></>}</td></tr>)}</tbody></table>}
     <h3>Recent alerts</h3>
-    <table className="cfg-table compact"><thead><tr><th>Time</th><th>Event</th><th>Title</th><th>Channel</th><th>Status</th></tr></thead><tbody>
-      {outbox.map(o => <tr key={o.id}><td>{when(o.created_at)}</td><td>{o.event}</td><td>{o.title}</td><td>{o.channel ?? '—'}</td>
-        <td>{o.status}{o.last_error ? <small className="cfg-note" title={o.last_error}> · {o.last_error.slice(0, 60)}</small> : null}</td></tr>)}
-      {!outbox.length && <tr><td colSpan={5} className="cfg-note">No alerts yet.</td></tr>}</tbody></table>
+    <table className="cfg-table compact"><thead><tr><th>Time</th><th>Event</th><th>Title</th><th>Channel</th><th>Status</th><th>About</th></tr></thead><tbody>
+      {outbox.map(o => <tr key={o.id}><td>{when(o.created_at)}</td><td>{o.event}</td><td>{o.title}</td><td>{o.channel ?? (o.status === 'SKIPPED' ? 'no channel' : '—')}</td>
+        <td>{o.status}{o.last_error ? <small className="cfg-note" title={o.last_error}> · {o.last_error.slice(0, 60)}</small> : null}</td>
+        <td>{hasRef(o.refs) ? <button type="button" onClick={() => openRef(o.refs, o.title)}>Open {o.refs.order_id ? 'order' : o.refs.run_id ? 'run' : o.refs.deployment_id ? 'deployment' : 'plan'} ↗</button>
+          : o.refs?.symbol ?? '—'}</td></tr>)}
+      {!outbox.length && <tr><td colSpan={6} className="cfg-note">No alerts yet.</td></tr>}</tbody></table>
     {edit && <FloatingWindow storageKey="corei-os-mini.alert-window.v1" title={edit.id ? `Alert channel · ${edit.name}` : 'New alert channel'} onClose={() => setEdit(null)}
       footer={<div className="cfg-actions"><button className="primary" form="cfg-alert-form">Save channel</button></div>}>
       <form id="cfg-alert-form" className="cfg-form" onSubmit={save}>

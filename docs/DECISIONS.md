@@ -604,3 +604,25 @@ Owner, 1 Dec 2026: "build all points that is mentioned in attachment, improvisat
 
 Status: accepted. Not done: the scorecard is not re-run per fingerprint (the fingerprint identifies inputs; replay stays
 the backtest's job); applicability is by registered symbol, not by asset class.
+
+## DEC-119 · Audit follow-up: the step-level gaps (release 0.76.0, 1 Dec 2026)
+
+Owner, 1 Dec 2026: "fix all the issue, do not ignore any issues" — the twelve step-level items left after 0.75.0.
+
+| Item | Decision |
+|---|---|
+| U03 names, emphasis, focused quote | Long names show in full on hover and focus; the strong (primary) style marks only the next step (Save while there are unsaved changes, Start once saved); a stale quote for the focused instrument is named next to the scope, apart from the all-feeds status. |
+| U05 / 4.1.4 accessibility | A visible focus ring on every control; 32 px targets (18 px check boxes) on touch and narrow screens; remaining error texts announced (`role="alert"`). Theme contrast measured: text ≥ 11.4:1, muted ≥ 6.2:1, accent ≥ 6.6:1 against the page background in all five themes. |
+| 3.2.1 ranking basis | Studio and research workspaces say strength is strategy-specific, compared within one strategy only, and not a probability; trade ideas rank by expected R. |
+| 3.2.3 exact result links | Studio keeps run, group, outcome, page (`offset`) and the open result (`pair` = instrument × strategy) in the URL; refresh and Back reopen it. |
+| 6.1.2 unavailable evidence | If block-on-event is on and the calendar cannot be read, the signal is refused with `EVENT_CHECK_UNAVAILABLE` instead of passing as "no events". |
+| 6.3.1 key reuse | An integration Idempotency-Key reused for a different order is refused (409 `IDEMPOTENCY_KEY_REUSED`, naming what differs); the same request still returns the first result. |
+| 7.1.1 auth diagnostics | Verified distinct codes already in place: `INVALID_CREDENTIAL` / `REVOKED_CREDENTIAL` / `EXPIRED_CREDENTIAL`, `PERMISSION_DENIED` (missing scope), `OUT_OF_SCOPE` (account or instrument); now under test. |
+| 7.1.2 large snapshots | Over 50 instruments: 413 `TOO_MANY_INSTRUMENTS` with `detail.batches` (every instrument once, ≤ 50 each, with `batch` {id, index, total}); a batch part is echoed in the snapshot and its record. |
+| A04 / 7.3.2 outbox | Every logical webhook event has a stable id (order, signal.created/validated/rejected per signal, job per run). An integration order's event is queued by OMS in the order's transaction; the gateway's later emit is a no-op duplicate. Workstation alerts are notices, not transitions, and keep their own ids. |
+| 8.2.4 alert links | Alerts store `refs` (migration 057, additive); order, risk refusal, overfill, four-eyes hold, market-data events, strategy drift, kill switch and stopped scan runs fill them. Alert history shows "Open order / run / deployment / plan". |
+| Destinations | Overview, Monitor and the side bar open the exact record a problem names (plan window, scan run); a stopped scan run is now a problem. |
+| Secondary paths | Allocation reports its rounding `residual` (parts + residual = total, shown on screen); tests for copy-trade replay (one copy, no copy of a copy), stress listing unpriced positions. Existing tests cover walk-forward, algo pause/resume, reconciliation resolution and point-in-time parity. |
+
+Status: accepted. Not in code (needs the live machine): scale baseline (V3), timed usability (V4), webhook receiver
+disconnect (V6), killing a worker on Ubuntu (8.1.3), off-site backup copy and key custody (8.2.3).

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CATS, catId } from './SettingsView';
 import { api } from './Configuration';
 import type { View } from './layout';
-import { current, digitsOf, DESTINATIONS, goto, gotoTable, INTEL_GROUPS, openSetupItem, SETUP_GROUPS, setupRowOf, stageSections, type Overview } from './nav';
+import { current, digitsOf, DESTINATIONS, goto, gotoTable, INTEL_GROUPS, openRef, openSetupItem, SETUP_GROUPS, setupRowOf, stageSections, type Overview } from './nav';
 import { FlowList } from './Pipeline';
 import { stageOf } from './flow';
 
@@ -88,7 +88,7 @@ export function Feeds() {
 
 export function Problems({ overview }: { overview: Overview | null }) {
   const items = overview?.attention ?? [];
-  return <>{items.map((a, i) => <button key={i} className="sb-row sb-problem" title={a.detail} onClick={() => goto(a.goto.view, a.goto.section)}>
+  return <>{items.map((a, i) => <button key={i} className="sb-row sb-problem" title={a.detail} onClick={() => { if (!openRef(a.ref, a.title)) goto(a.goto.view, a.goto.section); }}>
     <span className={`sb-sev ${a.severity}`}>{a.severity === 'CRITICAL' ? '⛔' : '⚠'}</span><span className="sb-grow">{a.title}</span></button>)}
     {overview && !items.length && <div className="sb-empty">No problems</div>}</>;
 }

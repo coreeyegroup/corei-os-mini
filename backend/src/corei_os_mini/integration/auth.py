@@ -34,9 +34,9 @@ KEY_RE = re.compile(r'^corei_([A-Za-z0-9]{10})_([A-Za-z0-9_-]{43})$')
 class GatewayError(Exception):
     """A refused gateway request with a stable, documented code."""
 
-    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):
+    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None, detail: dict | None = None):
         super().__init__(message)
-        self.status, self.code, self.message, self.headers = status, code, message, headers or {}
+        self.status, self.code, self.message, self.headers, self.detail = status, code, message, headers or {}, detail
 
 
 def new_key() -> tuple[str, str, bytes]:

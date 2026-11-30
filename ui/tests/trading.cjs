@@ -367,7 +367,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
     if(url.includes('/config/deployments'))return ok({items:[{id:'mapped-eur',strategy_code:'EMA_EXISTING',instrument_symbol:'EURUSD',instrument_id:'i1',account_id:'a1',account_code:'VTM_A',environment:'DEMO',mode:'PAPER',status:mappedStatus,version:3,version_number:1,data_symbol:'EURUSD',data_connection_code:'DEMO',trading_symbol:'EURUSD',blockers:[],sizing:{method:'FIXED_QTY',quantity:'0.1'},execution:{handoff:'APPROVE',order_type:'MARKET'}}]});
    if(url.includes('/intel/overview'))return ok({covered:3});
    if(url.endsWith('/config/overview'))return ok({user:{username:'risk-ops',roles:['ADMIN']},feeds:{active_plans:2,collectors:1,live:1,problems:0,paused:false},order_sending:[{environment:'DEMO',enabled:false}],
-     approvals:0,attention:[],setup:{done:3,total:6,next:null,steps:[]}});
+     approvals:0,attention:[{severity:'WARNING',area:'Strategy Studio',title:'Scan run stopped: Nightly',detail:'Evaluation stopped.',goto:{view:'Strategy Studio',section:'results'},ref:{run_id:'run-stopped-1'}}],setup:{done:3,total:6,next:null,steps:[]}});
    return fail(404,'Not mocked: '+url);
  };
  w.eval(js);await settle(12);
@@ -1280,6 +1280,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal($$('.sysmap-flow li').length,8);
  assert.match($('.sysmap-flow').textContent,/Signal intelligence.*3 signals today/);
  assert.ok($$('.sysmap-path button.done').length>=3,'done steps are ticked');
+ // 0.76.0: a problem opens the exact record it names (here the stopped run), not only its screen.
+ $$('.dense-table tr').find(r=>r.textContent.includes('Scan run stopped')).click();await settle(8);
+ assert.equal(new URL(w.location.href).searchParams.get('run'),'run-stopped-1');
+ await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
  console.log('PASS: home shows how COREI works: eight stages with live figures and the user\'s path.');
  w.close();

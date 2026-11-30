@@ -103,7 +103,7 @@ export default function WorkspaceMapping({config,accounts,selectedDeployment,dis
             <span>Position <b>{pretty(m?.position?.quantity)} · P&L {pretty(m?.position?.unrealised)} {m?.position?.currency??''}</b></span>
             <span>Latest decision <b>{m?.last_decision?.outcome??'—'} · {m?.pending??'—'} pending</b></span>
           </div>
-          {!!blockers.length&&<p className="cfg-error">{blockers.join(' · ')}</p>}
+          {!!blockers.length&&<p role="alert" className="cfg-error">{blockers.join(' · ')}</p>}
           {m?.last_error&&<p className="cfg-error">{m.last_error}</p>}
           <details><summary>Inherited configuration and risk</summary>
             <p>Trading symbol: {d.trading_symbol??'—'} · Allocation: {pretty(d.allocation_weight_bps)} bps · Sizing: {pretty(d.sizing)}</p>

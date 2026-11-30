@@ -41,10 +41,28 @@ KEY_FEATURES = ('close', 'ema20', 'ema50', 'ema200', 'rsi14', 'atr14', 'atr_pct'
                 'donchian_high20', 'donchian_low20', 'vwap_session', 'zscore20', 'ret_20_pct', 'rv20_pct')
 
 
+MAX_INSTRUMENTS = 50
+
+
+class BatchRef(BaseModel):
+    """0.76.0: one part of a larger request; echoed back so the caller can stitch the parts and see none is missing."""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=100, pattern=r'^[A-Za-z0-9_.:-]+$')
+    index: int = Field(ge=1, le=100)
+    total: int = Field(ge=1, le=100)
+
+
+def batch_plan(instruments: list[str], batch_id: str) -> list[dict]:
+    """The requests a caller should send instead of one oversized snapshot: every instrument once, in order."""
+    parts = [instruments[i:i + MAX_INSTRUMENTS] for i in range(0, len(instruments), MAX_INSTRUMENTS)]
+    return [{'instruments': part, 'batch': {'id': batch_id, 'index': n, 'total': len(parts)}} for n, part in enumerate(parts, 1)]
+
+
 class SnapshotIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     request_id: str | None = Field(None, max_length=100, pattern=r'^[A-Za-z0-9_.:-]+$')
-    instruments: list[str] = Field(min_length=1, max_length=50)
+    instruments: list[str] = Field(min_length=1, max_length=1000)   # 0.76.0: over MAX_INSTRUMENTS is answered with a batch plan
+    batch: 'BatchRef | None' = None
     timeframes: list[Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']] = Field(default_factory=lambda: ['H1'], min_length=1, max_length=7)
     include: list[str] = Field(default_factory=lambda: ['instrument_metadata', 'latest_quote', 'candles', 'indicators', 'market_regime',
                                                         'data_quality'], min_length=1)
@@ -236,7 +254,8 @@ def build(db, c: Client, req: SnapshotIn) -> dict:
             if d in inc:
                 missing_datasets.append({'instrument': ins['symbol'], 'dataset': d, 'code': 'CAPABILITY_UNAVAILABLE', 'message': NOT_COLLECTED[d]})
         items.append(item)
-    out = {'snapshot_id': str(uuid4()), 'schema_version': SCHEMA, 'request_id': req.request_id, 'snapshot_at': now, 'format': req.format,
+    out = {'snapshot_id': str(uuid4()), 'schema_version': SCHEMA, 'request_id': req.request_id,
+           **({'batch': req.batch.model_dump()} if req.batch else {}), 'snapshot_at': now, 'format': req.format,
            'timeframes': req.timeframes, 'include': req.include, 'closed_bars_only': True,
            'notes': ['Open (forming) bars are never served.'] if not req.closed_bars_only else [],
            'items': items, 'missing_instruments': missing_instruments, 'missing_datasets': missing_datasets}

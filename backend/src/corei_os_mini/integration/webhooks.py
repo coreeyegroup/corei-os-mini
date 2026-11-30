@@ -5,7 +5,8 @@ a kill switch engaged) without polling. Delivery must never slow or stop the col
 trading engine, and a webhook must not become a way to reach internal network services (SSRF).
 Purpose: validate_destination (https only, no private, loopback or link-local address unless
 COREI_WEBHOOK_ALLOW_PRIVATE=true, no redirects); emit (queue one delivery per subscribed active webhook in the caller's
-transaction, with a stable event_id); deliver_pending (claim rows, send outside any transaction, exponential backoff,
+transaction, with a stable event_id — 0.76.0: every logical event (order, signal, job) has one; an integration's
+order event is queued by oms in the order's own transaction); deliver_pending (claim rows, send outside any transaction, exponential backoff,
 FAILED after max attempts); job_notices (one job.completed / job.failed per gateway scan job); run_forever.
 Signature: X-COREI-Timestamp: <unix seconds>; X-COREI-Signature: sha256=HMAC_SHA256(secret, "<timestamp>.<body>")
 (same scheme as CORE-AI); X-COREI-Event-Id for de-duplication; X-COREI-Event: the event name.
@@ -181,7 +182,7 @@ def job_notices() -> int:
             db.execute('INSERT INTO int_job_notices(run_id, status) VALUES (%s,%s) ON CONFLICT DO NOTHING', (r['id'], r['status']))
             event = 'job.completed' if r['status'] == 'COMPLETED' else 'job.failed'
             emit(db, event, {'job_id': str(r['id']), 'status': {'COMPLETED': 'SUCCEEDED'}.get(r['status'], r['status']), 'name': r['name']},
-                 client_id=r['client_id'])
+                 client_id=r['client_id'], event_id=transition_id(event, str(r['id'])))
             n += 1
     return n
 

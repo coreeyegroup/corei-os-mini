@@ -79,7 +79,8 @@ def drift_all(db, now: datetime | None = None) -> int:
                 try:
                     from .. import alerts
                     alerts.enqueue(db, 'TRADING', 'WARNING', f"Strategy drift: {d['code']} {d['symbol']} {d['account_code']}",
-                                   'Live results are worse than the backtest: ' + '; '.join(res['reasons']))
+                                   'Live results are worse than the backtest: ' + '; '.join(res['reasons']),
+                                   {'deployment_id': d['id'], 'symbol': d['symbol']})
                 except Exception:  # noqa: BLE001
                     pass
     return drifting

@@ -254,7 +254,7 @@ export type Overview = { platform_mode?: { mode: 'DEVELOPMENT' | 'PRODUCTION'; a
   order_adapter?: boolean;
   setup?: { done: number; total: number; next: { step: string; goto: { view: View; section?: string } } | null; steps: { step: string; done: boolean; section: string }[] };
   approvals: number;
-  attention: { severity: 'CRITICAL' | 'WARNING' | 'INFO'; area: string; title: string; detail: string; goto: { view: View; section?: string } }[];
+  attention: { severity: 'CRITICAL' | 'WARNING' | 'INFO'; area: string; title: string; detail: string; goto: { view: View; section?: string }; ref?: Ref | null }[];
 };
 
 /* Open a database table in System › Tables. */
@@ -344,4 +344,24 @@ export function takeCatalogueSearch(): string | null {
   const q = pendingCatalogue;
   pendingCatalogue = null;
   return q;
+}
+
+// 0.76.0: problems and alerts name the record they are about; this opens that record, not only its screen.
+export type Ref = { order_id?: string; deployment_id?: string; run_id?: string; plan_id?: string; account_id?: string; symbol?: string; kill_switch_id?: string };
+let pendingPlan: string | null = null;
+export function openPlan(id: string) {
+  pendingPlan = id;
+  goto('Market data', 'plans');
+  window.dispatchEvent(new Event('corei-plan-focus'));
+}
+export function takePlan(): string | null { const id = pendingPlan; pendingPlan = null; return id; }
+export function hasRef(ref?: Ref | null): boolean { return !!ref && !!(ref.order_id || ref.deployment_id || ref.run_id || ref.plan_id); }
+/** Open the exact record; returns false when the ref names nothing openable (the caller then opens the screen). */
+export function openRef(ref?: Ref | null, label = ''): boolean {
+  if (!ref) return false;
+  if (ref.order_id) { openOrder(ref.order_id); return true; }
+  if (ref.run_id) { openScanRun(ref.run_id); return true; }
+  if (ref.deployment_id) { openDeployment('runtime', { id: ref.deployment_id, label: label || ref.symbol || 'Deployment' }); return true; }
+  if (ref.plan_id) { openPlan(ref.plan_id); return true; }
+  return false;
 }

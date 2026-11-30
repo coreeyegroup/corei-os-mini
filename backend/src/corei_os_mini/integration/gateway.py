@@ -185,13 +185,19 @@ def candles(instrument: str, timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 
 @router.post('/market-data/snapshot')
 def market_snapshot(body: snap.SnapshotIn, c: Client = Depends(client)):
     need(c, 'market_data.snapshot')
+    if len(body.instruments) > snap.MAX_INSTRUMENTS:
+        plan = snap.batch_plan(body.instruments, body.request_id or f'batch-{uuid4().hex[:12]}')
+        raise GatewayError(413, 'TOO_MANY_INSTRUMENTS', f'{len(body.instruments)} instruments; one snapshot takes up to {snap.MAX_INSTRUMENTS}. '
+                           f'Send the {len(plan)} requests in detail.batches (same settings, each with its batch).', detail={'batches': plan})
+    if body.batch and body.batch.index > body.batch.total:
+        raise GatewayError(422, 'INVALID_BATCH', 'batch.index cannot exceed batch.total.')
     if {'indicators', 'market_regime', 'support_resistance', 'economic_events'} & set(body.include):
         need(c, 'market_intelligence.read')
     with store.transaction('write') as db:
         out = snap.build(db, c, body)
         db.execute('INSERT INTO int_snapshots(id, client_id, request_id, request, summary, output_chars) VALUES (%s,%s,%s,%s,%s,%s)',
                    (out['snapshot_id'], c.id, body.request_id, Jsonb(body.model_dump(mode='json')),
-                    Jsonb({'instruments': [i['instrument']['symbol'] for i in out['items']], 'missing': len(out['missing_datasets']),
+                    Jsonb({'instruments': [i['instrument']['symbol'] for i in out['items']], 'missing': len(out['missing_datasets']), 'batch': out.get('batch'),
                            'coverage': out['coverage']}), out['output_chars']))
     return out
 
@@ -458,7 +464,7 @@ def propose_signal(body: SignalIn, c: Client = Depends(client)):
         store.audit(db, c.actor, 'API_SIGNAL', 'int_signal', row['id'], None, {'instrument': found[0]['symbol'], 'direction': body.direction},
                     'Candidate signal from an integration')
         webhooks.emit(db, 'signal.created', {'signal_id': str(row['id']), 'instrument': found[0]['symbol'], 'direction': body.direction,
-                                             'connection': c.code}, client_id=c.id)
+                                             'connection': c.code}, client_id=c.id, event_id=webhooks.transition_id('signal.created', str(row['id'])))
     return _signal(dict(row))
 
 
@@ -561,8 +567,9 @@ def assess(body: AssessIn, c: Client = Depends(client)):
             db.execute("UPDATE int_signals SET risk_decision=%s, risk_reasons=%s, risk_checked_at=now(), status=CASE WHEN status='PROPOSED' THEN %s ELSE status END "
                        'WHERE id=%s AND client_id=%s', (out['decision'], Jsonb(out['reasons']), status, body.signal_id, c.id))
             if out['decision'] in ('APPROVED', 'REJECTED'):
-                webhooks.emit(db, 'signal.validated' if out['decision'] == 'APPROVED' else 'signal.rejected',
-                              {'signal_id': str(body.signal_id), 'decision': out['decision'], 'reasons': out['reasons']}, client_id=c.id)
+                ev = 'signal.validated' if out['decision'] == 'APPROVED' else 'signal.rejected'
+                webhooks.emit(db, ev, {'signal_id': str(body.signal_id), 'decision': out['decision'], 'reasons': out['reasons']}, client_id=c.id,
+                              event_id=webhooks.transition_id(ev, str(body.signal_id)))   # 0.76.0: one per signal and outcome
     return out
 
 
@@ -663,6 +670,20 @@ def place_order(body: OrderIn, c: Client = Depends(client), idempotency_key: str
         if body.signal_id and not db.execute('SELECT 1 FROM int_signals WHERE id=%s AND client_id=%s', (body.signal_id, c.id)).fetchone():
             raise GatewayError(404, 'SIGNAL_NOT_FOUND', 'No such signal for this connection.')
     ticket_key = 'api-' + hashlib.sha256(f'{c.id}:{idempotency_key}'.encode()).hexdigest()[:40]
+    # 0.76.0: a key names one economic request. Reusing it for a different order is refused with an explanation,
+    # never answered with the earlier order as if it were this one.
+    with store.transaction('read') as db:
+        prev = db.execute('SELECT account_id, instrument_id, side, quantity, order_type, limit_price, stop_price FROM oms_orders '
+                          'WHERE client_order_id=%s', (oms.client_order_id(f'ticket:{ticket_key}'),)).fetchone()
+    if prev:
+        now_req = (str(body.account_id), str(ins['id']), body.side, Decimal(body.quantity), body.order_type,
+                   None if body.limit_price is None else Decimal(body.limit_price), None if body.stop_price is None else Decimal(body.stop_price))
+        old_req = (str(prev['account_id']), str(prev['instrument_id']), prev['side'], Decimal(prev['quantity']), prev['order_type'],
+                   None if prev['limit_price'] is None else Decimal(prev['limit_price']), None if prev['stop_price'] is None else Decimal(prev['stop_price']))
+        differ = [n for n, a, b in zip(('account', 'instrument', 'side', 'quantity', 'order_type', 'limit_price', 'stop_price'), now_req, old_req) if a != b]
+        if differ:
+            raise GatewayError(409, 'IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used for a different order '
+                               f"({', '.join(differ)} differ). Use a new key for a new order; repeat the same request to get the first result.")
     reason = (body.reason or f'Integration {c.code}') + (f' (signal {body.signal_id})' if body.signal_id else '')
     out = oms.ticket(c.actor, oms.TicketIn(account_id=body.account_id, instrument_id=ins['id'], side=body.side, quantity=body.quantity,
                                            order_type=body.order_type, limit_price=body.limit_price, stop_price=body.stop_price,

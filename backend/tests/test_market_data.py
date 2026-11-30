@@ -414,7 +414,8 @@ class ShellOverview(MarketData):
             os.environ.pop('FAKE_WRONG_PASSWORD_LOGINS', None)
         with self.connect() as db:
             failures = db.execute("SELECT detail FROM md_events WHERE kind='DISCONNECTED'").fetchall()
-            alerts = db.execute("SELECT count(*) AS n FROM cfg_alert_outbox WHERE event='MARKET_DATA'").fetchone()['n']
+            # 0.76.0: alerts are recorded even with no channel; one per distinct problem (here the disconnect), not per retry.
+            alerts = db.execute("SELECT count(*) AS n FROM cfg_alert_outbox WHERE event='MARKET_DATA' AND title LIKE '%%disconnected%%'").fetchone()['n']
         self.assertEqual(len(failures), 1)                        # one event per distinct problem, not per retry
         self.assertEqual(failures[0]['detail']['message'], 'Login or password rejected')
         self.assertLessEqual(alerts, 1)

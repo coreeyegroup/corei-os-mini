@@ -178,7 +178,7 @@ function SavedWorkspaces() {
       <span className="mw-actions">
         <button disabled={state.saving} onClick={() => add(false)}>+ New workspace</button>
         <button disabled={state.saving} aria-expanded={customize} onClick={() => setCustomize(v => !v)}>Customize</button>
-        <button className="primary" disabled={!state.dirty || state.saving} onClick={() => void save()}>{state.saving ? 'Saving…' : 'Save workspaces'}</button>
+        <button className={state.dirty ? 'primary' : undefined} disabled={!state.dirty || state.saving} onClick={() => void save()}>{state.saving ? 'Saving…' : 'Save workspaces'}</button>
       </span>
     </header>
     <nav aria-label="Saved workspaces" className="mw-tabs">
@@ -379,7 +379,7 @@ function WorkspaceBody({ workspace: w, update, locked, expanded, togglePanel, de
       <legend>Evidence focus · inspect one account, instrument or deployment</legend>
       <label>Evidence mode <select value={w.mode} onChange={e => changeScope({ mode: e.target.value as Mode, account: null, deployment: null })}>
         {Object.entries(modeLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label>Focused account <select value={w.account ?? ''} onChange={e => changeScope({ account: e.target.value || null, deployment: null })}>
+      <label>Focused account <select value={w.account ?? ''} title={accounts.find(a => a.id === w.account)?.code} onChange={e => changeScope({ account: e.target.value || null, deployment: null })}>
         <option value="">Choose an account</option>{w.account && !accounts.some(a => a.id === w.account) && <option value={w.account}>Saved account unavailable</option>}
         {accounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.environment}</option>)}</select></label>
       <label>Focused instrument <input type="search" list={datalist} value={search || instrument?.symbol || ''} placeholder="All instruments · search by symbol"
@@ -391,7 +391,7 @@ function WorkspaceBody({ workspace: w, update, locked, expanded, togglePanel, de
         }}
         onBlur={() => setSearch('')} />
         <datalist id={datalist}>{instruments.map(i => <option key={i.id} value={i.symbol}>{i.name}</option>)}</datalist></label>
-      <label>Chart source <select value={sourceIndex < 0 ? '' : sourceIndex} disabled={!w.instrument} onChange={e => {
+      <label>Chart source <select value={sourceIndex < 0 ? '' : sourceIndex} title={sourceIndex >= 0 ? `${sources[sourceIndex].code} · ${sources[sourceIndex].broker_symbol}` : undefined} disabled={!w.instrument} onChange={e => {
         const s = e.target.value ? sources[Number(e.target.value)] : undefined;
         changeScope({ source: s?.account_id ?? null, symbol: s?.broker_symbol ?? '' });
       }}><option value="">{w.source && sourceIndex < 0 ? 'Saved source unavailable' : 'Choose a source'}</option>
@@ -407,7 +407,8 @@ function WorkspaceBody({ workspace: w, update, locked, expanded, togglePanel, de
     {w.source && !w.deployment && <p className="mw-context-note">Market panels use the selected source. Strategy decisions use each deployment’s configured source.</p>}
     {mismatch && <p className="mw-context-note">The selected chart source or timeframe differs from the deployment runtime. Decision evidence follows the deployment.</p>}
     <div className="mw-summary">
-      <div><strong className={w.mode === 'LIVE' ? 'cfg-error' : undefined}>{scopeCaption}</strong><p>{error ? 'Scope evidence is unavailable.' : !data ? 'Loading scope…' :
+      <div><strong className={w.mode === 'LIVE' ? 'cfg-error' : undefined}>{scopeCaption}</strong>
+        {quoteAge != null && staleAfter != null && quoteAge > staleAfter && <small className="dk-warn" role="status"> · This instrument's quote is {Math.round(quoteAge)} s old (stale after {staleAfter} s) — the feed status at the top covers all feeds, not this one</small>}<p>{error ? 'Scope evidence is unavailable.' : !data ? 'Loading scope…' :
         !w.account ? 'Choose an account to see its trading activity.' : hardError ?? outcome}</p></div>
       <div className="mw-actions">
         <label>Decision <select value={decision?.id ?? ''} onChange={e => setDecisionId(e.target.value)}><option value="" disabled>{decisionId && !decision ? 'Selected decision left the recent window' : !deployment ? 'No deployment selected' : deployment.last_error ? 'Blocked · no decisions' : 'No decisions yet'}</option>

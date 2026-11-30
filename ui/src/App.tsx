@@ -16,7 +16,7 @@ import Stage from "./Pipeline";
 import { PIPELINE, stageOf } from "./flow";
 import { addReauthHandler, api } from "./Configuration";
 import { ReauthDialog } from "./ConfigControls";
-import { DESTINATIONS, goto, type Overview as OverviewData } from "./nav";
+import { DESTINATIONS, goto, openRef, type Overview as OverviewData } from "./nav";
 import { initialLayout, launchContext, openWorkspace, useAddressBar } from "./workspaceLinks";
 import "./workspaces.css";
 import { ViewFocused, ViewVisible } from "./visibility";
@@ -571,7 +571,7 @@ function Home({ overview, signedOut, runtime, error, refresh }: { overview: Over
     <SystemMap overview={overview} />
     <div className="dense-grid">
       <section className="dense-box wide"><header>Problems <span className="muted">{problems.length}</span></header>
-        <table className="dense-table"><tbody>{problems.map((a, n) => <tr key={n} title={`${a.title}\n${a.detail}`} onClick={() => goto(a.goto.view, a.goto.section)}>
+        <table className="dense-table"><tbody>{problems.map((a, n) => <tr key={n} title={`${a.title}\n${a.detail}`} onClick={() => { if (!openRef(a.ref, a.title)) goto(a.goto.view, a.goto.section); }}>
           <td className={`sev ${a.severity}`}>{a.severity === 'CRITICAL' ? '⛔' : '⚠'}</td><td className="muted nowrap">{a.area}</td><td><b>{a.title}</b></td><td className="muted">{a.detail}</td></tr>)}
           {overview && !problems.length && <tr><td className="muted">No problems.</td></tr>}</tbody></table></section>
       <section className="dense-box"><header>Order sending</header>
@@ -629,7 +629,7 @@ function Monitor({ overview, signedOut }: { overview: OverviewData | null; signe
   return <div className="dense-page monitor">
     <div className="dense-bar"><b>Monitor</b><span className="muted">problems and the health of every part of the system · refreshes by itself</span></div>
     <section className="dense-box wide"><header>Problems <span className="muted">{problems.length}</span></header>
-      <table className="dense-table"><tbody>{problems.map((a, n) => <tr key={n} title={`${a.title}\n${a.detail}`} onClick={() => goto(a.goto.view, a.goto.section)}>
+      <table className="dense-table"><tbody>{problems.map((a, n) => <tr key={n} title={`${a.title}\n${a.detail}`} onClick={() => { if (!openRef(a.ref, a.title)) goto(a.goto.view, a.goto.section); }}>
         <td className={`sev ${a.severity}`}>{a.severity === 'CRITICAL' ? '⛔' : '⚠'}</td><td className="muted nowrap">{a.area}</td><td><b>{a.title}</b></td><td className="muted">{a.detail}</td></tr>)}
         {overview && !problems.length && <tr><td className="muted">No problems.</td></tr>}</tbody></table></section>
     <Health />

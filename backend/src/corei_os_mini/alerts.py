@@ -3,6 +3,8 @@
 Owns: channel records (secrets encrypted in the credential vault), queuing an alert in
 the same transaction as the change that caused it (so an alert is never lost or sent
 for a change that rolled back), and delivering queued alerts with retries.
+0.76.0: an alert keeps the ids it is about (refs: order, deployment, scan run, plan, account, symbol) so the history
+and its webhook open the exact record; with no channel it is still recorded (SKIPPED) for the history.
 
 Delivery settings: e-mail uses COREI_SMTP_HOST, COREI_SMTP_PORT (587), COREI_SMTP_USER,
 COREI_SMTP_PASSWORD, COREI_SMTP_FROM, COREI_SMTP_STARTTLS (true). Telegram uses the bot
@@ -34,19 +36,25 @@ MAX_ATTEMPTS = 5
 SEVERITY_MARK = {'INFO': 'ℹ️', 'WARNING': '⚠️', 'CRITICAL': '🛑'}
 
 
-def enqueue(db, event: str, severity: str, title: str, body: str) -> int:
-    """Queue one alert per active channel subscribed to the event. Returns the count."""
+def enqueue(db, event: str, severity: str, title: str, body: str, refs: dict | None = None) -> int:
+    """Queue one alert per active channel subscribed to the event. Returns the count.
+    refs (0.76.0): the ids the alert is about — order_id, deployment_id, run_id, plan_id, account_id, symbol — kept with
+    the alert and sent with its webhook, so a reader can open the exact record."""
+    refs = {k: str(v) for k, v in (refs or {}).items() if v is not None} or None
     channels = db.execute("SELECT id FROM cfg_alert_channels WHERE status='ACTIVE' AND %s = ANY(events)", (event,)).fetchall()
     for channel in channels:
-        db.execute('INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id) VALUES (%s,%s,%s,%s,%s)',
-                   (event, severity, title[:200], body[:2000], channel['id']))
+        db.execute('INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, refs) VALUES (%s,%s,%s,%s,%s,%s)',
+                   (event, severity, title[:200], body[:2000], channel['id'], json.dumps(refs) if refs else None))
+    if not channels:   # still recorded for the history and its links, never sent
+        db.execute("INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, status, refs) VALUES (%s,%s,%s,%s,NULL,'SKIPPED',%s)",
+                   (event, severity, title[:200], body[:2000], json.dumps(refs) if refs else None))
     # Integration webhooks (0.65.0): the same event, to subscribed applications. A savepoint keeps any problem here
     # from aborting the caller's transaction; the alert itself is never affected.
     try:
         from .integration import catalog as int_catalog, webhooks as int_webhooks
         with db.transaction():
             int_webhooks.emit(db, int_catalog.ALERT_EVENT_MAP.get(event, 'system.alert'),
-                              {'alert_event': event, 'severity': severity, 'title': title[:200], 'body': body[:2000]})
+                              {'alert_event': event, 'severity': severity, 'title': title[:200], 'body': body[:2000], 'refs': refs or {}})
     except Exception:  # noqa: BLE001 - webhooks are optional; alerts must still be queued
         log.debug('Integration webhook fan-out skipped', exc_info=True)
     return len(channels)
@@ -205,7 +213,7 @@ def queue_test(db, channel_id: UUID, actor: str) -> None:
 
 
 def outbox(db, limit: int = 50) -> list[dict[str, Any]]:
-    rows = db.execute('SELECT o.id, o.event, o.severity, o.title, o.created_at, o.status, o.attempts, o.last_error, o.sent_at, c.name AS channel '
+    rows = db.execute('SELECT o.id, o.event, o.severity, o.title, o.created_at, o.status, o.attempts, o.last_error, o.sent_at, o.refs, c.name AS channel '
                       'FROM cfg_alert_outbox o LEFT JOIN cfg_alert_channels c ON c.id=o.channel_id ORDER BY o.id DESC LIMIT %s', (limit,)).fetchall()
     return [dict(r) for r in rows]
 

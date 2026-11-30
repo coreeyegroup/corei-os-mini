@@ -125,7 +125,8 @@ from .integration.auth import GatewayError, log_usage, request_id as _int_reques
 
 @app.exception_handler(GatewayError)
 async def _gateway_error(request: _Request, exc: GatewayError):
-    return JSONResponse({'error': {'code': exc.code, 'message': exc.message, 'request_id': _int_request_id(request)}}, status_code=exc.status,
+    body = {'code': exc.code, 'message': exc.message, 'request_id': _int_request_id(request), **({'detail': exc.detail} if exc.detail else {})}
+    return JSONResponse({'error': body}, status_code=exc.status,
                         headers={**exc.headers, 'X-Request-ID': _int_request_id(request), 'Cache-Control': 'no-store', 'X-COREI-Error': exc.code})
 
 

@@ -187,7 +187,8 @@ def record_event(db, kind: str, severity: str = 'INFO', detail: dict | None = No
         from ..alerts import enqueue
         where = f' {broker_symbol}' if broker_symbol else ''
         enqueue(db, 'DATA_INTEGRITY' if kind in INTEGRITY_KINDS else 'MARKET_DATA', severity,
-                f'Market data{where}: {kind.replace("_", " ").lower()}', ', '.join(f'{k}: {v}' for k, v in (detail or {}).items())[:1500])
+                f'Market data{where}: {kind.replace("_", " ").lower()}', ', '.join(f'{k}: {v}' for k, v in (detail or {}).items())[:1500],
+                {'plan_id': plan_id, 'account_id': account_id, 'symbol': broker_symbol})
 
 
 def event(kind: str, severity: str = 'INFO', **kwargs) -> None:
