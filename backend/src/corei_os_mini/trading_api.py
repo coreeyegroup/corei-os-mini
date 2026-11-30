@@ -395,6 +395,14 @@ def desk_pipeline(desk_id: UUID, response: Response, user: Principal = Depends(c
         return _j(desks.pipeline(db, user, desk_id))
 
 
+@router.get('/desks/{desk_id}/ideas')
+def desk_ideas(desk_id: UUID, response: Response, user: Principal = Depends(current_user)):
+    """0.73.0: per instrument, trend strength per timeframe and the combination's probability; per strategy its trade plan."""
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(desks.ideas_board(db, user, desk_id))
+
+
 @router.post('/desks/{desk_id}/promote')
 def desk_promote(desk_id: UUID, payload: desks.PromoteIn, response: Response, user: Principal = Depends(current_user)):
     """0.72.0: one pipeline step for a desk strategy — BACKTEST (Trading ops / Risk approver) or APPROVE (Risk approver)."""

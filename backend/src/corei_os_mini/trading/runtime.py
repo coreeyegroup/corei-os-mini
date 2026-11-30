@@ -13,9 +13,11 @@ activation (it only records it), or run when Trading › Settings has the runtim
 Dependencies: intel.engine (bars and features), trading.algorithms, signals, oms, risk, portfolio.
 Consumers: intel.engine.run_forever (after each feature refresh), trading_api (Run now), tests.
 Architectural position: Stage 4 runtime, the scheduler of Stages 3–7.
+0.73.0: each BUY/SELL decision carries its trade idea (trading.ideas.build), stored on the signal.
 """
 from __future__ import annotations
 
+import json
 import logging
 import time as _time
 from datetime import datetime, timezone
@@ -84,9 +86,24 @@ def evaluate(db, dep: dict, now: datetime) -> dict:
         _evaluation(db, dep, src, tf, bars[-1], last, 'SIGNAL_ALREADY_RECORDED')
         return {'evaluated': bar_time, 'signal': None}
     sig['realign'] = bool(realign)
+    if side != 'FLAT':
+        sig['idea'] = _idea(db, dep, src, side, last['strength'], bars, rows)
+        db.execute('UPDATE tr_signals SET idea=%s WHERE id=%s', (Jsonb(sig['idea']), str(sig['id'])))
     result = signals.process(db, sig, dep, now)
     _evaluation(db, dep, src, tf, bars[-1], last, 'SIGNAL_CREATED', sig['id'], result.get('note'))
     return {'evaluated': bar_time, 'signal': sig['id'], 'result': result.get('state'), 'closes': closes}
+
+
+def _idea(db, dep: dict, src: tuple, side: str, strength: int, bars: list[dict], rows: list[dict]) -> dict:
+    """The trade idea of a BUY/SELL decision (0.73.0). A failure is recorded on the idea, never raised: with selection on,
+    an idea in error holds the entry back (signals.process); with it off, nothing changes."""
+    from . import ideas
+    try:
+        with db.transaction():   # a savepoint: a failed query here must not abort the decision's transaction
+            return json.loads(json.dumps(ideas.build(db, dep, src, side, strength, bars, rows), default=str))
+    except Exception as exc:  # noqa: BLE001
+        log.exception('Trade idea failed for deployment %s', dep['id'])
+        return {'error': f'{type(exc).__name__}: {str(exc)[:200]}'}
 
 
 def realign_reason(db, dep: dict, target: str) -> str | None:

@@ -36,9 +36,16 @@ const TABS = ['runs', 'signals', 'decisions', 'orders', 'positions', 'log'] as c
 const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PAUSED: 'warn', STOPPED: 'off' };
 const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
 
+/** 0.73.0 selection policy: what to pass, which one, when and how much (server: trading.ideas.Selection). */
+type Sel = { enabled: boolean; min_strength: number; min_probability: number; min_samples: number; min_rr: string; min_expected_r: string | null;
+  mtf: string; mtf_min_probability: number; horizon_bars: number; conflict: string; entry: string; pullback_atr: string; stop: string; stop_atr: string;
+  structure_bars: number; target_r: string; max_hold_bars: number; size_by_confidence: boolean };
+const SEL: Sel = { enabled: false, min_strength: 0, min_probability: 0, min_samples: 20, min_rr: '0', min_expected_r: null, mtf: 'OFF', mtf_min_probability: 0,
+  horizon_bars: 10, conflict: 'SKIP', entry: 'MARKET', pullback_atr: '0.5', stop: 'ATR', stop_atr: '1.5', structure_bars: 10, target_r: '2', max_hold_bars: 50,
+  size_by_confidence: false };
 type Cfg = {
   input: { sources: string[]; instruments: string[]; timeframes: string[] };
-  processing: { strategies: { strategy_id: string; version_id: string | null }[]; signal_expiry_bars: number;
+  processing: { strategies: { strategy_id: string; version_id: string | null }[]; signal_expiry_bars: number; selection?: Sel;
     sizing: { method: string; quantity?: string | null; risk_pct?: string | null; atr_multiple?: string | null; notional?: string | null };
     protect: { stop_atr?: string | null; take_atr?: string | null } };
   output: { environment: string; handoff: string; accounts: string[]; order_type: string; approval_minutes: number; stop_policy: string };
@@ -250,6 +257,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           <label>Decision expires after (bars) <input type="number" min={1} max={500} value={cfg.processing.signal_expiry_bars}
             onChange={e => edit(c => { c.processing.signal_expiry_bars = Math.max(1, Math.min(500, Number(e.target.value) || 1)); return c; })} /></label>
         </div>
+        <SelectionCfg sel={{ ...SEL, ...(cfg.processing.selection ?? {}) }} set={f => edit(c => { c.processing.selection = f({ ...SEL, ...(c.processing.selection ?? {}) }); return c; })} />
         <p className="cfg-note">Evaluated on each bar close of the strategy's timeframe. Risk limits are inherited from Risk and can never be loosened here. <button className="link" onClick={() => goto('Strategy Studio')}>Strategy Studio ↗</button> <button className="link" onClick={() => goto('Risk')}>Risk ↗</button></p>
       </fieldset>
       <fieldset className="dk-col" disabled={!!busy}><legend>03 · Output</legend>
@@ -312,6 +320,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             x => `Stopped. ${x.result.cancelled.length} order(s) cancelled, ${x.result.close_orders.length} closing order(s)${x.result.unknown.length ? `, ${x.result.unknown.length} order(s) with an unknown outcome need resolving in Execution` : ''}${x.result.cancel_failed.length + x.result.close_failed.length ? `, ${x.result.cancel_failed.length + x.result.close_failed.length} could not be done (see the log)` : ''}.`).then(x => { if (x) setPanel(''); }); }}>Stop</button></span>
     </section>}
     <Pipeline desk={desk} ver={desk.version} changed={changed} reloadCat={reloadCat} />
+    <IdeasBoard desk={desk} ver={desk.version} />
     <div className="dk-today"><span>Runs {s.active ?? 0} active / {s.controlled ?? 0} controlled{s.watched ? ` · ${s.watched} watched` : ''}</span>
       <span>Today: {s.signals_today ?? 0} signals · {s.orders_today ?? 0} orders</span><span>{s.open_positions ?? 0} open position(s)</span>
       {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}>{s.approvals_waiting} approval(s) waiting ↗</button> : null}
@@ -392,6 +401,78 @@ function Pipeline({ desk, ver, changed, reloadCat }: { desk: Row; ver: number; c
       </tr>)}</tbody></table>
     <p className="cfg-note">Approving needs a Risk approver; backtests use this version's own parameters on the workspace's collected bars. A draft runs only in Observe (signals recorded, nothing ordered).</p>
   </section>;
+}
+
+/** Selection (0.73.0): the intelligence between a strategy's decision and its order. Off: decisions pass as before. */
+function SelectionCfg({ sel, set }: { sel: Sel; set: (f: (s: Sel) => Sel) => void }) {
+  const up = (k: keyof Sel, v: unknown) => set(s => ({ ...s, [k]: v }));
+  const num = (k: keyof Sel, label: string, max = 100) => <label>{label} <input type="number" min={0} max={max} value={Number(sel[k])}
+    onChange={e => up(k, Math.max(0, Math.min(max, Number(e.target.value) || 0)))} /></label>;
+  return <fieldset className="dk-sel" aria-label="Selection"><legend>Selection · what to pass, which, when, how much</legend>
+    <label className="dk-radio"><input type="checkbox" checked={sel.enabled} onChange={e => up('enabled', e.target.checked)} /> <b>Use the selection policy</b>
+      <small> · off: every decision passes as before (risk still checks each order)</small></label>
+    {sel.enabled && <>
+      <div className="dk-grid">
+        {num('min_strength', 'Min strategy strength')}
+        {num('min_probability', 'Min hit rate %')}
+        {num('min_samples', 'Trades it must rest on', 100000)}
+        <Dec label="Min reward : risk" v={sel.min_rr} set={v => up('min_rr', v || '0')} />
+        <Dec label="Min expected R (blank: none)" v={sel.min_expected_r ?? ''} set={v => up('min_expected_r', v || null)} />
+        <label>Timeframes must <select value={sel.mtf} onChange={e => up('mtf', e.target.value)}>
+          <option value="OFF">— not checked</option><option value="HIGHER_AGREES">agree on the higher ones</option><option value="ALL_AGREE">all agree</option></select></label>
+        {num('mtf_min_probability', 'Min timeframe-combination odds %')}
+        {num('horizon_bars', 'Odds horizon (bars)', 500)}
+        <label>Two runs, one instrument <select value={sel.conflict} onChange={e => up('conflict', e.target.value)}>
+          <option value="SKIP">skip the second</option><option value="ALLOW">allow both</option></select></label>
+      </div>
+      <div className="dk-grid">
+        <label>Entry <select value={sel.entry} onChange={e => up('entry', e.target.value)}>
+          <option value="MARKET">market now</option><option value="PULLBACK">limit at a pullback (day)</option></select></label>
+        {sel.entry === 'PULLBACK' && <Dec label="Pullback (ATR)" v={sel.pullback_atr} set={v => up('pullback_atr', v || '0.5')} />}
+        <label>Stop <select value={sel.stop} onChange={e => up('stop', e.target.value)}>
+          <option value="STRATEGY_LINE">strategy's own line, else swing, else ATR</option><option value="STRUCTURE">recent swing, else ATR</option><option value="ATR">ATR multiple</option></select></label>
+        <Dec label="Stop (ATR)" v={sel.stop_atr} set={v => up('stop_atr', v || '1.5')} />
+        {sel.stop !== 'ATR' && num('structure_bars', 'Swing look-back (bars)', 200)}
+        <Dec label="Target (R)" v={sel.target_r} set={v => up('target_r', v || '2')} />
+        {num('max_hold_bars', 'Hit-rate test: max bars held', 1000)}
+      </div>
+      <label className="dk-radio"><input type="checkbox" checked={sel.size_by_confidence} onChange={e => up('size_by_confidence', e.target.checked)} /> Scale size by confidence (25–100%)</label>
+      <p className="cfg-note">Only entries are filtered; exits and reductions always pass. The idea's stop and target replace the ATR stop and target above; Risk % sizing uses the idea's stop distance.</p>
+    </>}
+  </fieldset>;
+}
+
+/** Trade ideas (0.73.0): per instrument, trend strength on each timeframe and what that combination was followed by;
+ *  per strategy its position, strength, entry / stop / target, reward-to-risk, measured hit rate and the policy verdict. */
+function IdeasBoard({ desk, ver }: { desk: Row; ver: number }) {
+  const [open, setOpen] = useState(false);
+  const [board, error] = useData<Row>(open ? `trading/desks/${desk.id}/ideas` : null, 60_000, [ver, open]);
+  const st = (x?: string | null) => x === 'UP' ? 'ok' : x === 'DOWN' ? 'bad' : 'off';
+  return <details className="dk-pipe dk-ideas" aria-label="Trade ideas" open={open} onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}>
+    <summary><b>Trade ideas</b> <small>trend on every timeframe · each strategy's plan and odds · read-only</small></summary>
+    {open && !board && !error && <p role="status">Measuring…</p>}
+    {error && <p className="cfg-error">{String(error)}</p>}
+    {(board?.instruments ?? []).map((ins: Row) => <section key={ins.instrument_id} className="dk-idea">
+      <h4>{ins.symbol}{ins.note ? <small className="dk-warn"> · {ins.note}</small> : null}</h4>
+      {ins.mtf && <p className="dk-mtf">{(ins.mtf.now ?? []).map((t: Row) => <span key={t.timeframe} className={`dk-check ${st(t.state)}`}>{t.timeframe} {t.strength > 0 ? '+' : ''}{t.strength} {t.state}</span>)}
+        {ins.mtf.combo ? <small> · {ins.mtf.combo}: up {ins.mtf.p_up ?? '—'}% / down {ins.mtf.p_down ?? '—'}% over {ins.mtf.horizon} bars ({ins.mtf.samples} times)</small>
+          : <small className="dk-warn"> {ins.mtf.note ?? 'not enough history'}</small>}</p>}
+      <table className="cfg-table"><thead><tr><th>Strategy</th><th>Position</th><th>Strength</th><th>Entry</th><th>Stop</th><th>Target</th><th>R:R</th><th>Hit rate</th><th>Exp. R</th><th>TF odds</th><th>Verdict</th></tr></thead>
+        <tbody>{ins.strategies.map((r: Row) => { const i = r.idea; return <tr key={r.strategy_id}>
+          <td><b>{r.code}</b> <small>v{r.version} · {r.timeframe}</small></td>
+          <td>{r.position ?? '—'}{r.since_bars != null ? <small> · {r.since_bars} bars</small> : null}{r.note ? <small> {r.note}</small> : null}</td>
+          <td>{r.strength ?? '—'}</td>
+          <td>{i ? <>{i.entry} <small>{i.entry_type === 'PULLBACK' ? 'limit' : 'market'}</small></> : '—'}</td>
+          <td>{i ? <>{i.stop} <small>{plain(i.stop_source)}</small></> : '—'}</td>
+          <td>{i?.target ?? '—'}</td><td>{i?.rr ?? '—'}</td>
+          <td>{i ? `${i.probability ?? '—'}% · ${i.samples} (${i.basis === 'regime' ? plain(i.regime) : 'all'})` : '—'}</td>
+          <td>{i?.expected_r ?? '—'}</td><td>{i?.mtf_probability != null ? `${i.mtf_probability}%` : '—'}</td>
+          <td>{!i ? <small>no open idea</small> : !board?.selection?.enabled ? <small>policy off</small> : r.held?.length
+            ? <ul className="dk-unmet">{r.held.map((h: string) => <li key={h}>{h}</li>)}</ul> : <span className="dk-check pass">passes</span>}</td>
+        </tr>; })}</tbody></table>
+    </section>)}
+    {board && !(board.instruments ?? []).length && <p className="cfg-note">No runs to analyse yet: choose sources, instruments and strategies.</p>}
+  </details>;
 }
 
 function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {

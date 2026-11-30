@@ -190,6 +190,34 @@ class WorkspaceControl(te.Execution):
         observe = {c['title'] for c in self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))['checks']}
         self.assertFalse(observe & {'1 kill switch(es) hold orders here', 'No alert channel'}, 'Observe orders nothing: no order warnings')
 
+    def test_ideas_board_and_selection_reach_the_runs(self):
+        """0.73.0: the desk's ideas board shows, per instrument, trend strength per timeframe and each strategy's plan; the
+        desk's selection policy is copied onto every run it starts."""
+        from datetime import timedelta
+        tt = importlib.import_module('test_trading') if importlib.util.find_spec('test_trading') else importlib.import_module('tests.test_trading')
+        connection, a, _b, ins = self.real_account('DEMO')
+        self.start(self.plan(a, ins, 'EU_IDEAS'))
+        self.bars(a['id'], tt.series(79, True), tt.NOW - timedelta(minutes=5 * 79))
+        s, _v = self.strategy('WS_IDEA')
+        sel = {'enabled': True, 'min_strength': 10, 'stop': 'STRUCTURE', 'target_r': '2.5', 'entry': 'PULLBACK'}
+        cfg = {'input': {'sources': [connection['id']], 'instruments': [ins['id']], 'timeframes': ['M5']},
+               'processing': {'strategies': [{'strategy_id': s['id']}], 'selection': sel},
+               'output': {'environment': 'PAPER', 'accounts': [a['id']]}}
+        desk = self.ok(self.alice.post('/api/trading/desks', json={'name': 'Ideas desk', 'config': cfg}), 201)
+        board = self.ok(self.alice.get(f"/api/trading/desks/{desk['id']}/ideas"))
+        inst = board['instruments'][0]
+        self.assertEqual(inst['symbol'], 'EURUSD')
+        self.assertEqual(inst['mtf']['base'], 'M5'); self.assertEqual(inst['mtf']['now'][0]['timeframe'], 'M5')
+        row = inst['strategies'][0]
+        self.assertEqual((row['code'], row['position']), ('WS_IDEA', 'LONG'), row)
+        self.assertEqual((row['idea']['entry_type'], row['idea']['rr']), ('PULLBACK', '2.50'))
+        self.assertIn(row['idea']['stop_source'], ('STRUCTURE', 'ATR'))
+        self.assertIsInstance(row['held'], list)
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))
+        self.assertEqual({k: self.deps()[0]['selection'][k] for k in sel}, sel)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM oms_orders').fetchone()['n'], 0, 'the board orders nothing')
+
     def test_observe_records_signals_only(self):
         desk, _cfg, _ = self.setup_desk('OBSERVE', handoff='AUTO')
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))

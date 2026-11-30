@@ -235,6 +235,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/pause')){Object.assign(d,{state:'PAUSED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{paused:['dep-x']}});}
      if(url.endsWith('/stop')){Object.assign(d,{state:'STOPPED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{cancelled:[],cancel_failed:[],unknown:['o-unknown'],close_orders:[{order_id:'o9',state:'FILLED'}],close_failed:[]}});}
      if(url.endsWith('/pipeline'))return ok(deskPipe);
+     if(url.endsWith('/ideas'))return ok({selection:{enabled:!!(d.config.processing.selection||{}).enabled},environment:'OBSERVE',checked_at:'2026-11-30T10:00:00Z',instruments:[{instrument_id:'i1',symbol:'EURUSD',source:['a1','EURUSD'],
+       mtf:{base:'M5',horizon:10,combo:'M5 UP · H1 UP · H4 FLAT',samples:120,p_up:61.7,p_down:36.7,now:[{timeframe:'M5',strength:48,state:'UP'},{timeframe:'H1',strength:31,state:'UP'},{timeframe:'H4',strength:-8,state:'FLAT'}]},
+       strategies:[{strategy_id:'s1',code:'EMA_FAST',version:1,timeframe:'M5',position:'LONG',since_bars:3,strength:62,
+         idea:{entry:'1.08010',entry_type:'MARKET',stop:'1.07850',stop_source:'STRATEGY_LINE',target:'1.08330',rr:'2.00',probability:57.1,samples:42,basis:'regime',regime:'TREND_UP',expected_r:0.41,mtf_probability:61.7},
+         held:['SELECT_RR: reward-to-risk 2.00 below 2.5']}]}]});
      if(url.endsWith('/promote')){const it=deskPipe.items[0];if(body.step==='APPROVE')Object.assign(it,{state:'APPROVED',stage:'APPROVED',next:'PAPER_RECORD',unmet:[],live_unmet:['paper days: 0 day(s) of paper trading (need ≥ 10).']});
        else it.backtest={id:'bt1',at:new Date().toISOString(),metrics:{}};return ok(it);}
      if(url.endsWith('/test'))return ok(null);
@@ -702,6 +707,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual(calls.findLast(c=>c.url.endsWith('/promote')).body,{strategy_id:'lib-SUPERTREND',step:'APPROVE',version:1,exception:'shadow reviewed'});
  assert.match(pipe().textContent,/v1 · approved.*paper days.*Run on Paper: set Output → Paper/);
  console.log('PASS: desk: the strategy pipeline shows each stage and what is still needed; Backtest and Approve (by exception, with a reason) go through the desk.');
+ // 0.73.0: the selection policy is part of the desk's settings; the trade ideas board shows trend per timeframe and each plan.
+ const selBox=$('[aria-label="Selection"]');selBox.querySelector('input[type=checkbox]').click();await settle(2);
+ assert.match($('[aria-label="Selection"]').textContent,/Min hit rate %.*Timeframes must.*Entry.*Stop.*Target \(R\)/);
+ const selSelect=lbl=>[...$('[aria-label="Selection"]').querySelectorAll('label')].find(l=>l.textContent.startsWith(lbl)).querySelector('select,input');
+ fill(selSelect('Timeframes must'),'HIGHER_AGREES');fill(selSelect('Entry'),'PULLBACK');fill(selSelect('Min hit rate %'),'55');await settle(2);
+ $('[aria-label="Trade ideas"] summary').click();$('[aria-label="Trade ideas"]').open=true;$('[aria-label="Trade ideas"]').dispatchEvent(new w.Event('toggle'));await settle(6);
+ const ideasTxt=$('[aria-label="Trade ideas"]').textContent;
+ assert.match(ideasTxt,/EURUSD.*M5 \+48 UP.*H1 \+31 UP.*H4 -8 FLAT.*up 61.7% \/ down 36.7% over 10 bars \(120 times\)/);
+ assert.match(ideasTxt,/EMA_FAST.*LONG.*1\.08010.*1\.07850.*strategy line.*1\.08330.*2\.00.*57\.1% · 42 \(trend up\).*0\.41.*61\.7%/);
+ console.log('PASS: desk: selection policy (what to pass, which, when, how much) in Processing; trade ideas show trend per timeframe, odds and each strategy\'s entry/stop/target.');
  pick(2,'Broker DEMO');await settle(2);
  assert.ok(!$$('.dk-col')[2].textContent.includes('LIVE_A · live'),'Broker DEMO offers DEMO accounts only');
  assert.match($$('.dk-col')[2].textContent,/DEMO order sending is off/,'order sending is shown, never switched here');
@@ -715,6 +730,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  button('Start…').click();await settle(10);
  const saved=calls.findLast(c=>c.method==='PUT'&&c.url.includes('/trading/desks/'));
  assert.ok(saved,'Start saves the settings on screen first');
+ assert.deepEqual(['enabled','mtf','entry','min_probability'].map(k=>saved.body.config.processing.selection[k]),[true,'HIGHER_AGREES','PULLBACK',55],'the selection policy is saved with the desk');
  const deskOrder=calls.slice(deskStart).filter(c=>c.method!=='GET').map(c=>c.url.split('/').pop());
  assert.deepEqual(deskOrder.slice(-2),['11111111-2222-3333-4444-555555555555','validate'],'save, then validate');
  assert.deepEqual([saved.body.config.input.sources,saved.body.config.output.environment,saved.body.config.output.handoff,saved.body.config.processing.sizing.quantity],[['c1'],'PAPER','APPROVE','1']);

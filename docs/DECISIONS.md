@@ -527,3 +527,30 @@ anywhere (not even Observe), and backtest, evidence and approval sat on other sc
 Status: accepted. Not in this release: library-screen buttons for the same steps (the desk path covers the flow),
 board signals as strategy inputs, library sizing and stops, the pipeline trace, netting rules (Release 2 of the plan).
 
+## DEC-116 · Trade ideas, multi-timeframe odds and the selection policy (release 0.73.0, 30 Nov 2026)
+
+Owner, 30 Nov 2026: "for eurusd: find trend - its strength - apply multiple strategy, every strategy its rank / strength -
+generate buy point, target, stop loss, its possible strength … at execution we need features / options / control what to
+pass, which one to pass, when to pass … each time frame telling some trend, all combinations tells future probability".
+
+1. **Trend strength**: `intel.regime.trend_strength` gives a signed −100…+100 per bar and timeframe (EMA20 vs EMA50 sign;
+   ADX, efficiency ratio and the EMA gap for size; a third when ±DI disagree). ≥ +25 UP, ≤ −25 DOWN, else FLAT.
+2. **Timeframe combinations**: `trading.ideas.mtf` takes the trend state on M15, H1, H4, D1 and the strategy timeframe,
+   and from stored history counts how often the current combination was followed by an up or down move over N bars.
+   A higher timeframe counts only once its bar has closed (no look-ahead); with too little history no figure is claimed.
+3. **Trade idea**: every runtime BUY/SELL carries entry (market or pullback limit), stop (strategy line → recent swing →
+   ATR, 0.3–4 ATR away), target (R multiple), reward-to-risk, the strategy's hit rate and average R from a replay of
+   its own history with the same rules (per market state when it has enough trades), the timeframe odds and a
+   confidence. Prices are Decimals on the tick; rates and R are statistics.
+4. **Selection policy** (desk Processing, off by default): minimum strength, hit rate (with a minimum sample),
+   reward-to-risk, expected R, timeframe agreement and combination odds; one position per instrument and account;
+   entry timing; stop and target method; size scaled by confidence. Only entries are filtered; exits, reductions and
+   manual signals always pass; risk still checks every order. Refusals are recorded at the "selection" stage with reasons.
+5. **Desk trade-ideas board** (read-only): per instrument the trend per timeframe and the combination odds; per strategy
+   its position, strength, plan, odds and verdict, ranked by expected R.
+6. Migration 055 (additive): `cfg_deployments.selection`, `tr_signals.idea`.
+
+Status: accepted. Known limits: a pullback limit lives for the day (DAY), not exactly N bars; scorecards and odds are
+memoised per process (recomputed after a restart or a new bar); the approve-first hand-off keeps its own order terms
+(the idea's stop and target still apply).
+

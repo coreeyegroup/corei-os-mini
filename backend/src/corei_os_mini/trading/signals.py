@@ -17,6 +17,9 @@ Architectural position: the output side of Stage 4 (a running strategy's signal 
 AUTO places the order now, APPROVE leaves it waiting in the execution queue, SIGNAL_ONLY records it. Manual signals are
 an operator's decision and are always placed — except that a version not approved (a 0.72.0 shadow draft) only ever
 records, whatever the policy or source.
+Selection (0.73.0): with the desk's policy on, a runtime entry passes only if its trade idea (trading.ideas) meets
+it — refused at the 'selection' stage with every reason otherwise; a passing entry takes the idea's stop, target, size
+basis and (pullback) entry. Exits, reductions and manual signals are never filtered.
 Note on time: a signal is stamped with its bar's close time (event time); the freshness of the live price is
 measured against the time of the decision, which is the only place the machine clock enters a decision.
 """
@@ -33,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config_store as store
 from ..md import markets
-from . import handoff, oms, portfolio, risk
+from . import handoff, ideas, oms, portfolio, risk
 from .common import D, TIMEFRAME_SECONDS, ZERO, data_source, deployments, instrument, quote, settings
 
 SIDE_TARGET = {'BUY': 'LONG', 'SELL': 'SHORT', 'FLAT': 'FLAT'}
@@ -151,14 +154,31 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         why = (f"WORKING_ORDER: order {working['client_order_id'][:12]}… is {working['state'].lower().replace('_', ' ')}"
                + ('; its outcome at the broker is being looked up' if working['state'] == 'UNKNOWN' else '; the next decision waits for it'))
         return _intent(db, sig, dep, target, current, None, 'REFUSED', [why])
+    # 0.73.0 selection: the desk's policy filters entries only (never an exit or a reduction); a manual signal is the
+    # operator's own decision and passes.
+    sel = ideas.selection(dep.get('selection'))
+    idea = sig.get('idea')
+    opening = target != 'FLAT' and not ((target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0))
+    use_idea = sel.enabled and opening and sig['source'] == 'RUNTIME'
+    if use_idea:
+        held = ideas.verdict(idea, sel)
+        if sel.conflict == 'SKIP':
+            clash = ideas.conflict(db, dep, sig['side'])
+            if clash:
+                held.append(clash)
+        if held:
+            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='selection')
     want, note = ZERO, ''
     if target != 'FLAT':
         if (target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0):
             want = current  # already on that side: keep the position (no pyramiding)
         else:
-            raw, note = risk.size(db, dep, q['mid'], (sig.get('features') or {}).get('atr14'))
+            raw, note = risk.size(db, dep, q['mid'], (sig.get('features') or {}).get('atr14'), D(idea['risk']) if use_idea else None)
             if raw is None:
                 return _intent(db, sig, dep, target, current, None, 'REFUSED', [note])
+            if use_idea and sel.size_by_confidence:
+                factor = Decimal(max(25, min(100, int(idea['confidence'])))) / 100
+                raw, note = raw * factor, f"{note}; × {factor} confidence".lstrip('; ')
             qty, problem = risk.lot(db, dep['instrument_id'], raw * Decimal(dep.get('allocation_weight_bps') or 10000) / 10000)
             if problem:
                 return _intent(db, sig, dep, target, current, qty, 'REFUSED', [problem])
@@ -168,6 +188,8 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         return _intent(db, sig, dep, target, current, want, 'NO_CHANGE', [])
     intent_id = uuid4()
     stop_loss, take_profit = protective_levels(dep, target, want, current, q, (sig.get('features') or {}).get('atr14'))
+    if use_idea:
+        stop_loss, take_profit = D(idea['stop']), D(idea['target'])   # the idea's own levels (strategy line, swing or ATR; R target)
     pol = handoff.policy(dep)
     if dep.get('version_state') != 'APPROVED':
         # A shadow run of a draft version (0.72.0): recorded only, whatever the hand-off says — a draft never orders.
@@ -179,6 +201,9 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         return handoff.record(db, sig, dep, target=target, current=current, want=want, stop=stop_loss, take=take_profit, q=q, note=note)
     side = 'BUY' if delta > 0 else 'SELL'
     otype, limit, tif = handoff.order_terms(pol, side, q, D(instrument(db, dep['instrument_id']).get('tick_size')) or Decimal('0.00001'))
+    if use_idea and sel.entry == 'PULLBACK':
+        # shortcut: the pullback limit lives for the trading day (DAY), not for exactly N bars; a bar-count expiry needs OMS support
+        otype, limit, tif = 'LIMIT', D(idea['entry']), 'DAY'
     order = oms.place(db, account_id=dep['account_id'], instrument_id=dep['instrument_id'], side=side, quantity=abs(delta), order_type=otype, limit_price=limit,
                       time_in_force=tif, mode=dep.get('mode') or 'PAPER', deployment=dep, intent_id=intent_id, seed=f"intent:{dep['id']}:{sig['id']}", actor=actor,
                       source=('REALIGN' if sig.get('realign') else 'RUNTIME') if sig['source'] == 'RUNTIME' else 'MANUAL', at=now, data_source=src,
@@ -211,13 +236,13 @@ def protective_levels(dep: dict, target: str, want: Decimal, current: Decimal, q
     return (stop if stop and stop > 0 else None), (take if take and take > 0 else None)
 
 
-def _intent(db, sig, dep, target, current, want, outcome, reasons, intent_id=None, order_id=None) -> dict:
+def _intent(db, sig, dep, target, current, want, outcome, reasons, intent_id=None, order_id=None, stage='risk') -> dict:
     db.execute('INSERT INTO tr_intents(id, signal_id, deployment_id, account_id, instrument_id, target, current_qty, target_qty, outcome, reasons, order_id) '
                'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                (intent_id or uuid4(), str(sig['id']), str(dep['id']), str(dep['account_id']), str(dep['instrument_id']), target, current, want, outcome,
                 json.dumps(reasons), str(order_id) if order_id else None))
     if outcome == 'REFUSED' and not order_id:
-        _set(db, sig['id'], 'REJECTED', 'risk', '; '.join(reasons), reasons)
+        _set(db, sig['id'], 'REJECTED', stage, '; '.join(reasons), reasons)
     elif outcome == 'NO_CHANGE':
         _set(db, sig['id'], 'ACTED', 'decision', f'position already {target.lower()}')
     return {'state': outcome, 'reasons': reasons}
