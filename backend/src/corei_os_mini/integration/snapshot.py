@@ -269,7 +269,14 @@ def _shape(out: dict, req: SnapshotIn) -> dict:
             item['features'] = {tf: {k: v for k, v in (b.get('indicators') or {}).get('values', {}).items() if isinstance(v, (int, float))}
                                 for tf, b in item.get('timeframes', {}).items()}
             item.pop('timeframes', None)
-    return _compact(out) if req.format != 'FEATURE_VECTOR' else out
+    if req.format == 'FEATURE_VECTOR':
+        return out
+    compact = _compact(out)
+    # The envelope lists are required even when empty: storage and clients
+    # distinguish complete evidence from missing instruments and datasets.
+    for key in ('items', 'missing_instruments', 'missing_datasets'):
+        compact.setdefault(key, [])
+    return compact
 
 
 def _line(tf: str, b: dict) -> str:
