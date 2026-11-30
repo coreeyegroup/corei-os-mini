@@ -319,3 +319,29 @@ export function takeScanRun(): string | null {
   pendingScanRun = null;
   return id;
 }
+
+/** 0.75.0: small pieces of screen state kept in the address (refresh and a copied link restore them). */
+export function urlParam(key: string): string {
+  try { return new URL(window.location.href).searchParams.get(key) ?? ''; } catch { return ''; }
+}
+export function setUrlParam(key: string, value: string | null) {
+  try {
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  } catch { /* address only */ }
+}
+
+/** 0.75.0: a registry search that found nothing continues in the broker catalogue (Studio › Scan by instrument). */
+let pendingCatalogue: string | null = null;
+export function openCatalogueSearch(query: string) {
+  pendingCatalogue = query;
+  goto('Strategy Studio', 'scan');
+  window.dispatchEvent(new CustomEvent('corei-catalogue-search', { detail: query }));
+}
+export const hasCatalogueSearch = () => pendingCatalogue !== null;
+export function takeCatalogueSearch(): string | null {
+  const q = pendingCatalogue;
+  pendingCatalogue = null;
+  return q;
+}

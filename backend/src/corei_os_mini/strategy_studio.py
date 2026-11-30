@@ -8,6 +8,7 @@ version in any state and its data source) instead of the latest approved version
 """
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -239,7 +240,7 @@ def resolve_scan_scope(db, payload):
         WHERE status='ACTIVE' AND (%s::text[] IS NULL OR symbol=ANY(%s::text[])) ORDER BY symbol
     """, (symbols, symbols)).fetchall()
     strategies = db.execute("""
-        SELECT s.code, v.id AS strategy_version_id, v.number, v.algorithm, v.parameters
+        SELECT s.code, s.applies_to, v.id AS strategy_version_id, v.number, v.algorithm, v.parameters
         FROM cfg_strategies s LEFT JOIN LATERAL (
             SELECT id, number, algorithm, parameters FROM cfg_strategy_versions
             WHERE strategy_id=s.id AND state='APPROVED' ORDER BY number DESC LIMIT 1
@@ -254,13 +255,22 @@ def resolve_scan_scope(db, payload):
     return instruments, strategies
 
 
+def _fingerprint(bars: list[dict]) -> str:
+    """0.75.0: a short hash of the exact closed bars a pair was evaluated on (time and OHLC). Two runs with the same
+    fingerprint read identical inputs; a different one means the bars changed (new bars, a backfill or a broker correction)."""
+    h = hashlib.sha256()
+    for b in bars:
+        h.update(f"{b['bar_time'].isoformat()}|{b['open']}|{b['high']}|{b['low']}|{b['close']}\n".encode())
+    return h.hexdigest()[:16]
+
+
 def _pinned_scope(db, payload):
     """The exact versions named by the pairs (any state: a desk may test a pinned or Observe-shadow draft)."""
     symbols = sorted({p.instrument_symbol for p in payload.pairs})
     ids = sorted({str(p.strategy_version_id) for p in payload.pairs})
     instruments = db.execute("""SELECT id, symbol, tick_size, contract_size, quote_currency FROM cfg_instruments
                                 WHERE status='ACTIVE' AND symbol=ANY(%s::text[]) ORDER BY symbol""", (symbols,)).fetchall()
-    strategies = db.execute("""SELECT s.code, v.id AS strategy_version_id, v.number, v.algorithm, v.parameters, v.state AS version_state
+    strategies = db.execute("""SELECT s.code, s.applies_to, v.id AS strategy_version_id, v.number, v.algorithm, v.parameters, v.state AS version_state
                                FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id
                                WHERE v.id=ANY(%s::uuid[]) ORDER BY s.code""", (ids,)).fetchall()
     if set(symbols) - {i['symbol'] for i in instruments}:
@@ -324,7 +334,10 @@ def evaluate_scan_pairs(db, instruments, strategies, payload, now, *, freeze_bar
             if strategy.get('version_state') and strategy['version_state'] != 'APPROVED':
                 base['version_state'] = strategy['version_state']   # a shadow draft: evaluated, never ordered
             try:
-                if strategy['number'] is None:
+                if strategy.get('applies_to') and instrument['symbol'] not in strategy['applies_to']:
+                    result = {'status': 'WAIT', 'blocked': 'APPLICABILITY',
+                              'reason': f"Not applicable: {strategy['code']} runs only on {', '.join(strategy['applies_to'][:6])}"}
+                elif strategy['number'] is None:
                     result = {'status': 'WAIT', 'reason': 'Strategy has no approved version', 'blocked': 'VERSION'}
                 else:
                     needed = max(15, algorithms.warmup(strategy['algorithm'], strategy['parameters']) + 2)
@@ -355,6 +368,7 @@ def evaluate_scan_pairs(db, instruments, strategies, payload, now, *, freeze_bar
                         result.update(account_id=source['account_id'], account_code=source['account_code'],
                                       broker_symbol=source['broker_symbol'], bar_time=bars[-1]['bar_time'],
                                       series=labels.get((source['account_id'], source['broker_symbol'], tf, window)), available_bars=len(bars),
+                                      input_fingerprint=_fingerprint(bars),
                                       required_bars=needed)
             except (ArithmeticError, KeyError, TypeError, ValueError) as exc:
                 result = {'status': 'ERROR', 'reason': f'Cannot evaluate: {type(exc).__name__}'}

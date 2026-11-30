@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
-import { goto, openScanRun } from './nav';
+import { goto, openCatalogueSearch, openScanRun } from './nav';
 import { Msg, useData, when, type Row } from './StageShell';
 
 export type ScanConfig = { instrument_symbols: string[]; strategy_codes: string[]; grouping: 'instrument' | 'strategy';
@@ -22,8 +22,8 @@ function Picker({ label, items, selected, code, change, disabled }: {
     <div className="mw-picker-list">{list.slice(offset,offset+40).map(i=>{
       const k=String(i[code]);
       return <label key={k}><input type="checkbox" checked={keys.has(k)} disabled={disabled}
-        onChange={e=>change(e.target.checked?[...selected,k]:selected.filter(x=>x!==k))}/>{k}{i.name?' · '+i.name:''}{i.has_source===false?' · No mapped data':''}</label>;
-    })}{!list.length&&<p>No matching registered items.</p>}</div>
+        onChange={e=>change(e.target.checked?[...selected,k]:selected.filter(x=>x!==k))}/>{k}{i.name?' · '+i.name:''}{i.has_source===false?' · No mapped data':''}{i.approved===false?' · no approved version (draft only)':''}</label>;
+    })}{!list.length&&<p>No matching registered items.{code==='symbol'&&query.trim()&&<> <button className="link" onClick={()=>openCatalogueSearch(query.trim())}>Search the broker catalogue for “{query.trim()}” ↗</button></>}</p>}</div>
     <div className="mw-actions"><button disabled={!offset} onClick={()=>setPage(Math.max(0,Math.min(page,max)-1))}>Previous</button>
       <small>{list.length?offset+1:0}–{Math.min(offset+40,list.length)} of {list.length}</small>
       <button disabled={offset+40>=list.length} onClick={()=>setPage(Math.min(max,page+1))}>Next</button></div>
@@ -41,8 +41,9 @@ const repairFor = (reason: string) => REPAIR.find(([re]) => re.test(reason));
 
 /** 0.74.0: a compact row above the chart: what the chart shows, what the scan covers, and the next step — the chart focus
  *  and the scan selection stay independent; "Add to scan" carries one into the other on purpose. */
-export function ScanScopeBar({ config, focus, onChange, disabled }: {
+export function ScanScopeBar({ config, focus, onChange, disabled, arrangement, onArrangement }: {
   config?: ScanConfig | null; focus: string; onChange: (v: ScanConfig) => void; disabled: boolean;
+  arrangement?: 'CHART_FIRST' | 'SCAN_FIRST'; onArrangement?: (v: 'CHART_FIRST' | 'SCAN_FIRST') => void;
 }) {
   const c = config ?? defaults;
   const [universe] = useData<Row>('trading/studio/scan-universe', 0);
@@ -60,12 +61,15 @@ export function ScanScopeBar({ config, focus, onChange, disabled }: {
     {focus && universe && !registered && <button onClick={() => goto('Market data')} title="The chart's symbol is not a registered instrument">
       Register {focus} (Market data) ↗</button>}
     <button onClick={() => document.querySelector('[aria-label="Workspace control"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Scan controls ↓</button>
+    {onArrangement && <span className="mw-arrange">Layout <select aria-label="Workspace arrangement" disabled={disabled} value={arrangement ?? 'CHART_FIRST'}
+      onChange={e => onArrangement(e.target.value as 'CHART_FIRST' | 'SCAN_FIRST')}>
+      <option value="CHART_FIRST">Chart first</option><option value="SCAN_FIRST">Scan first</option></select></span>}
   </div>;
 }
 
-export default function WorkspaceControl({number,name,config,revision,dirty,saving,saved,onChange,mapping,children}: {
+export default function WorkspaceControl({number,name,config,revision,dirty,saving,saved,onChange,onSave,mapping,children}: {
   number:number; name:string; config?:ScanConfig|null; revision:number; dirty:boolean; saving:boolean; saved:boolean;
-  onChange:(v:ScanConfig)=>void; mapping:ReactNode; children:ReactNode;
+  onChange:(v:ScanConfig)=>void; onSave?:()=>void; mapping:ReactNode; children:ReactNode;
 }) {
   const c=config??defaults, path='trading/workspaces/'+number+'/scan';
   const [universe,universeError,reloadUniverse]=useData<Row>('trading/studio/scan-universe',0);
@@ -104,6 +108,9 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
     <header className="mw-header"><div><strong>{name||'Workspace '+number} · Research workspace</strong> <span className="cfg-pill">{current?.status??'Not started'}</span>
       <small> · Start scan queues read-only research; deployments run on <button className="link" onClick={()=>goto('My Workspaces','desks')}>Deployment desks ↗</button></small></div>
       <div className="mw-actions">
+        {/* 0.75.0: what Start would use, beside it: unsaved edits are validated but only a saved revision runs */}
+        <small className={dirty?'dk-warn':'cfg-note'} aria-live="polite">{dirty?'Unsaved changes — Start runs the saved revision':'Saved revision '+revision}</small>
+        {dirty&&onSave&&<button disabled={saving} onClick={onSave}>{saving?'Saving…':'Save'}</button>}
         <button disabled={locked||!eligible} onClick={()=>void action('validate')}>Validate scan</button>
         <button className="primary" disabled={locked||dirty||!saved||!eligible||!!runError} onClick={()=>void action('start')}>Start scan</button>
         <button disabled={busy||!running} onClick={()=>void action('cancel')}>Stop scan</button>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './Configuration';
-import { goto } from './nav';
+import { goto, takeCatalogueSearch } from './nav';
 
 type Source = { account_id: string; account_code: string; provider_name: string };
 type SymbolRow = {
@@ -24,7 +24,7 @@ export default function StudioBrokerCatalogue({ id, add, disabled }: {
   const [canEdit, setCanEdit] = useState(false);
   const [sourceLoading, setSourceLoading] = useState(true);
   const [account, setAccount] = useState('');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => takeCatalogueSearch() ?? '');
   const [assetClass, setAssetClass] = useState('');
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
