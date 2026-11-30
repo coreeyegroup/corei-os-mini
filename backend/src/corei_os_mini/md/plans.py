@@ -130,6 +130,10 @@ SELECT = '''SELECT p.*, a.code AS account_code, a.name AS account_name, a.extern
 
 def _row(r: dict) -> dict:
     out = store.clean(r)
+    # 0.77.0: what to do next for this plan, in the same words as its health (empty when nothing is needed).
+    from .health import WORDS
+    out['next_step'] = ('Activate it to start collecting.' if r.get('status') == 'DRAFT' else 'Resume it to collect again.' if r.get('status') == 'PAUSED'
+                        else WORDS.get(r.get('health') or '', ('', '', ''))[2] if r.get('status') == 'ACTIVE' else '')
     for k in ('window_start', 'window_end'):
         if r.get(k) is not None:
             out[k] = r[k].strftime('%H:%M')

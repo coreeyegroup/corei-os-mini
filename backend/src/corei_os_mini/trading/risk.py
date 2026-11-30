@@ -64,6 +64,20 @@ UNITS = {
     'MAX_MARGIN_PCT': '% of equity', 'MAX_LEVERAGE': '× equity', 'MAX_VAR_PCT': '% of equity', 'MAX_PRICE_DEVIATION_PCT': '% from live price',
 }
 assert UNITS.keys() == KINDS.keys()
+# 0.77.0: the words a trader sees for each limit (codes stay in the audit log and the API).
+PLAIN = {
+    'MAX_ORDER_QTY': 'largest order size', 'MAX_POSITION_QTY': 'largest position', 'MAX_OPEN_ORDERS': 'most working orders',
+    'MAX_ORDERS_PER_MINUTE': 'most orders per minute', 'MAX_DAILY_LOSS': 'daily loss stop', 'MAX_DRAWDOWN_PCT': 'drawdown stop',
+    'MAX_GROSS_EXPOSURE': 'total exposure cap', 'MAX_INSTRUMENT_EXPOSURE': 'exposure cap per instrument', 'MAX_ORDER_NOTIONAL': 'largest order value',
+    'MAX_MARGIN_PCT': 'margin cap', 'MAX_LEVERAGE': 'leverage cap', 'MAX_VAR_PCT': 'value-at-risk cap', 'MAX_PRICE_DEVIATION_PCT': 'price-distance check',
+}
+assert PLAIN.keys() == KINDS.keys()
+
+
+def missing_words(groups: list[tuple[str, ...]]) -> str:
+    """('MAX_DAILY_LOSS',), ('MAX_POSITION_QTY','MAX_GROSS_EXPOSURE') → 'a daily loss stop and a largest position or total exposure cap'."""
+    parts = ['a ' + ' or '.join(PLAIN.get(k, k) for k in g) for g in groups]
+    return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
 
 
 # ---------- kill switches ----------

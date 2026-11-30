@@ -7,6 +7,7 @@
 import { goto, hasRef, openRef } from './nav';
 import { useEffect, useState, type FormEvent } from 'react';
 import FloatingWindow from './FloatingWindow';
+import { NextStep } from './NextStep';
 import { api, BLOCKERS, Choice, Env, Field, Status, type Navigate, type Row } from './Configuration';
 
 const when = (v?: string | null) => v ? new Date(v).toLocaleString() : '—';
@@ -57,6 +58,15 @@ export function HealthBoard({ navigate }: { navigate: Navigate }) {
         {next ? <p className="cfg-note">Next: {next.step}.</p> : <p className="cfg-ok">All set-up steps are done.</p>}
       </section>
     </div>
+    <section className="cfg-panel" aria-label="Accounts next step">
+      <h3>Accounts · next step</h3>
+      {data.accounts.length === 0 ? <NextStep text="Add your first account (Setup › Accounts)." action="Add account" onAction={() => navigate('accounts')} />
+        : <table className="cfg-table compact"><thead><tr><th>Account</th><th>Environment</th><th>Next step</th><th /></tr></thead><tbody>
+          {data.accounts.map((a: Row) => { const b = (a.data_blockers ?? [])[0] ?? (a.trading_permission === 'TRADING' ? (a.trading_blockers ?? [])[0] : undefined);
+            return <tr key={a.id}><td>{a.code}</td><td><Env value={a.environment} /></td>
+              <td className={b ? 'next-cell' : 'cfg-ok'}>{b ? BLOCKERS[b] ?? b : a.trading_permission === 'TRADING' ? 'Ready to trade' : 'Ready for data (read only)'}</td>
+              <td>{b && <button type="button" onClick={() => navigate('accounts', a.id)}>Fix it →</button>}</td></tr>; })}</tbody></table>}
+    </section>
     <section className="cfg-panel cfg-next">
       <button type="button" className="primary" onClick={() => navigate('brokers')}>Open Connectivity →</button>
       <span className="cfg-note">{data.accounts.length} account(s) · {data.connections.length} server/API record(s). Add, log in and check readiness there.</span>

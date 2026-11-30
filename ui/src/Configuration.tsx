@@ -6,6 +6,7 @@
  * (/api/config); this screen shows the backend's own validation messages.
  * Secrets are write-only: the screen never receives a stored credential back.
  */
+import { GoLive, NextStep } from './NextStep';
 import { VersionEvidence, copyToTimeframe } from './Governance';
 import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import './configuration.css';
@@ -141,10 +142,12 @@ export async function api(path: string, method = 'GET', body?: unknown, raw?: Bo
     const detail = data?.detail;
     const message = Array.isArray(detail) ? detail.map((d: any) => `${d.field}: ${d.message}`).join(' · ')
       : typeof detail === 'string' ? detail
-      : detail && typeof detail === 'object' && typeof detail.message === 'string'
-        ? [detail.message, ...(Array.isArray(detail.unmet) ? detail.unmet.map((u: any) => u.detail) : [])].join(' · ')
+      : detail && typeof detail === 'object' && typeof detail.message === 'string' ? detail.message
       : `Request failed (HTTP ${response.status})`;
-    const error = new ApiError(message); (error as any).status = response.status; (error as any).detail = detail; throw error;
+    // 0.77.0: blockers are shown as a list with a way to fix each (NextStep.BlockerPanel), never joined into one sentence.
+    const items = detail && typeof detail === 'object' && !Array.isArray(detail) ? (Array.isArray(detail.unmet) ? detail.unmet : Array.isArray(detail.blockers) ? detail.blockers : null) : null;
+    if (items?.length) window.dispatchEvent(new CustomEvent('corei-blockers', { detail: { message, items: items.map((u: any) => typeof u === 'string' ? { detail: u } : u) } }));
+    const error = new ApiError(items?.length ? `${message} See “What to fix”.` : message); (error as any).status = response.status; (error as any).detail = detail; throw error;
   }
   return data;
 }
@@ -1792,6 +1795,11 @@ function ParameterFields({ schema, value, change, disabled }: { schema: Row; val
 function paramSummary(p: Row) { return Object.entries(p ?? {}).filter(([k]) => !['definition', 'graph_hash'].includes(k))
   .map(([k, v]) => `${detailLabel(k)} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · '); }
 
+/** 0.77.0: what a strategy needs next, in one phrase. */
+const strategyNext = (r: Row) => r.status === 'RETIRED' ? '—' : !Number(r.version_count) ? 'Add a version (open it)'
+  : !r.latest_approved ? 'Backtest, then approve a version' : !Number(r.active_deployments) ? 'Put it to work: My Workspaces › desk, or Deployments'
+  : 'Running · watch Strategies › Performance';
+
 function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => void }) {
   const canEdit = roles.includes('TRADING_OPS'), canApprove = roles.includes('RISK_APPROVER');
   const [rows, setRows] = useState<Row[] | null>(null), [algos, setAlgos] = useState<Row[]>([]), [q, setQ] = useState('');
@@ -1861,10 +1869,15 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
       {rule && <p className="cfg-note"><strong>{rule.name} · v{rule.version}</strong> is ready to use. Choose New strategy or open an existing strategy and select New version.
         {' '}<button className="link" onClick={() => setRule(null)}>Clear selection</button></p>}
       {error && !draft && <p role="alert" className="cfg-error">{error}</p>}
+      {rows && (() => { const todo = rows.find(r => r.status !== 'RETIRED' && !strategyNext(r).startsWith('Running'));
+        return !rows.length ? <NextStep text="Create your first strategy, or add one from Strategies › Signal library." />
+          : todo ? <NextStep text={`${todo.code}: ${strategyNext(todo)}.`} action="Open" onAction={() => open(todo)} />
+          : <NextStep tone="done" label="All set" text="Every strategy has an approved version at work." />; })()}
       {!rows ? <p className="cfg-note">Loading…</p> : rows.length === 0 ? <p className="cfg-empty">No strategies yet.</p> :
-        <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th></tr></thead><tbody>
+        <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th><th>Next step</th></tr></thead><tbody>
           {rows.map(r => <tr key={r.id} tabIndex={0} className={draft?.id === r.id ? 'selected' : ''} onClick={() => open(r)} onKeyDown={e => { if (e.key === 'Enter') open(r); }}>
-            <td>{r.code}</td><td>{r.name}</td><td>{r.applies_to?.length ? r.applies_to.join(', ') : 'Any'}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td></tr>)}
+            <td>{r.code}</td><td>{r.name}</td><td>{r.applies_to?.length ? r.applies_to.join(', ') : 'Any'}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td>
+            <td className="next-cell">{strategyNext(r)}</td></tr>)}
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Strategy · ${draft.code}` : 'New strategy'}
@@ -2233,7 +2246,7 @@ export default function Configuration() {
         : id === 'integrations' ? <Integrations isAdmin={user.roles.includes('ADMIN')} />
         : id === 'mode' ? <PlatformMode isAdmin={user.roles.includes('ADMIN')} />
         : id === 'bridges' ? <div className="cfg-pane"><BridgeNodes canEdit={canEdit} /></div>
-        : id === 'controls' ? <div className="cfg-pane"><OrderSending changed={() => void loadRefs()} roles={user.roles} /><Policies roles={user.roles} changed={() => void loadRefs()} /></div> : id === 'audit' ? <AuditLog />
+        : id === 'controls' ? <div className="cfg-pane"><GoLive roles={user.roles} changed={() => void loadRefs()} /><OrderSending changed={() => void loadRefs()} roles={user.roles} /><Policies roles={user.roles} changed={() => void loadRefs()} /></div> : id === 'audit' ? <AuditLog />
         : id === 'users' ? <Users me={user} />
         : id === 'database' ? (user.roles.includes('ADMIN') ? <DatabaseEditor /> : <p className="cfg-note">The database editor needs the Administrator role.</p>)
         : id === 'strategies' ? <Strategies roles={user.roles} reloadRefs={() => void loadRefs()} />

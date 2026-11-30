@@ -7,6 +7,7 @@ import FloatingWindow from './FloatingWindow';
 import SourceBoard, { HEALTH } from './SourceBoard';
 import { SignIn } from './Infrastructure';
 import { digitsOf, goto, takePlan, useSection } from './nav';
+import { NextStep } from './NextStep';
 import { StageBar, Workspace } from './StageShell';
 import { Formulas } from './SignalLibrary';
 import { SubWorkspace } from './SubWorkspace';
@@ -150,6 +151,10 @@ function Plans({ canEdit }: { canEdit: boolean }) {
       {canEdit && <button className="primary" onClick={() => setOpen({ ...BLANK })}>New collection plan</button>}
     </div>
     {error && <p role="alert" className="cfg-error">{error}</p>}
+    {plans && (() => { const todo = items.find(p => p.next_step);   // 0.77.0: the first plan that needs something, with the way in
+      return !items.length ? <NextStep text="Add a collection plan: choose an account and a symbol to collect." action={canEdit ? 'New plan' : undefined} onAction={() => setOpen({ ...BLANK })} />
+        : todo ? <NextStep text={`${todo.code} (${todo.broker_symbol}): ${todo.next_step}`} action="Open" onAction={() => setOpen(todo)} />
+        : <NextStep tone="done" label="All set" text="Every plan is collecting or waiting for its market to open." />; })()}
     {view === 'matrix' ? <div className="infra-grid md-matrix"><table><thead><tr><th>Instrument / symbol</th>{usedAccounts.map(([id, code]) => <th key={id}>{code}</th>)}</tr></thead>
       <tbody>{usedInstruments.map(([key, label]) => <tr key={key}><td><strong>{label}</strong></td>{usedAccounts.map(([aid]) => {
         const p = items.find(x => x.account_id === aid && (x.instrument_id ?? `sym:${x.broker_symbol}`) === key);
@@ -157,11 +162,12 @@ function Plans({ canEdit }: { canEdit: boolean }) {
           <span className={`sb-dot ${p.status === 'ACTIVE' ? (['LIVE', 'CLOSED'].includes(p.health) ? 'ok' : p.bid == null || ['ERROR', 'INVALID_SYMBOL', 'STALE'].includes(p.health) ? 'bad' : 'ok') : ''}`} />{p.status === 'ACTIVE' && p.health ? HEALTH[p.health] ?? p.health : p.status.toLowerCase()} · {p.feed_role.toLowerCase()}{p.active_feed ? '*' : ''}
           {p.bid == null ? <span className="md-nodata">{p.status === 'ACTIVE' ? 'no data' : ''}</span> : p.score != null && <span className={`md-score ${scoreClass(p.score)}`}>{p.score}</span>}</span> : '—'}</td>; })}</tr>)}
         {!items.length && <tr><td className="infra-placeholder">No plans yet.</td></tr>}</tbody></table></div>
-      : <table className="cfg-table"><thead><tr><th>Plan</th><th>Account</th><th>Symbol</th><th>Instrument</th><th>Purpose</th><th>Role</th><th>Data</th><th>When</th><th>Keep</th><th>Status</th><th>Health</th></tr></thead>
+      : <table className="cfg-table"><thead><tr><th>Plan</th><th>Account</th><th>Symbol</th><th>Instrument</th><th>Purpose</th><th>Role</th><th>Data</th><th>When</th><th>Keep</th><th>Status</th><th>Health</th><th>Next step</th></tr></thead>
         <tbody>{items.map(p => <tr key={p.id} onClick={() => setOpen(p)}><td><b>{p.code}</b>{p.name ? <><br /><small>{p.name}</small></> : null}</td><td title={p.account_code}>{p.account_name || p.account_code}</td><td>{p.broker_symbol}</td><td>{p.instrument_symbol ?? '—'}</td>
           <td>{p.purpose.replace('_', ' ').toLowerCase()}</td><td>{p.feed_role.toLowerCase()}</td><td>{p.data_types.join(', ').toLowerCase()}</td><td>{p.schedule.replace('_', ' ').toLowerCase()}</td>
           <td>{p.hot_days} d{p.archive ? ' → archive' : ''}</td><td><span className={`md-status ${p.status}`}>{p.status.toLowerCase()}</span>{p.pending_changes > 0 && <small> · awaiting approval</small>}</td>
-          <td>{p.status === 'ACTIVE' && p.health ? <span className={`sb-plan H-${p.health}`} title={p.health_detail || undefined}>{HEALTH[p.health] ?? p.health}</span> : '—'}</td></tr>)}</tbody></table>}
+          <td>{p.status === 'ACTIVE' && p.health ? <span className={`sb-plan H-${p.health}`} title={p.health_detail || undefined}>{HEALTH[p.health] ?? p.health}</span> : '—'}</td>
+          <td className={p.next_step ? 'next-cell' : undefined}>{p.next_step || '—'}</td></tr>)}</tbody></table>}
     {open && <PlanWindow plan={open} canEdit={canEdit} accounts={accounts?.items ?? []} instruments={instruments?.items ?? []}
       close={() => setOpen(null)} saved={p => { setOpen(p); void reload(); }} />}
   </>;

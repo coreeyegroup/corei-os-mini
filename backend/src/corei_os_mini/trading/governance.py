@@ -265,10 +265,13 @@ def demo_unmet(db, account_ids: list | None = None) -> list[dict]:
     out = []
     for a in db.execute(sql + ' ORDER BY a.code', args).fetchall():
         kinds = {lim['kind'] for lim in limits if lim['scope'] == 'FIRM' or str(lim['target_id']) == str(a['id'])}
-        missing = [' or '.join(g) for g in pol['demo_needed'] if not kinds.intersection(g)]
-        if missing:
-            out.append({'code': 'DEMO_LIMITS_MISSING', 'account': a['code'], 'account_id': str(a['id']),
-                        'detail': f"{a['code']} has no {', no '.join(missing)} limit (firm or account).", 'goto': {'view': 'Risk', 'section': 'limits'}})
+        groups = [tuple(g) for g in pol['demo_needed'] if not kinds.intersection(g)]
+        if groups:
+            from .risk import missing_words
+            out.append({'code': 'DEMO_LIMITS_MISSING', 'account': a['code'], 'account_id': str(a['id']), 'step': 'LIMITS',
+                        'missing': [list(g) for g in groups], 'title': f"Set risk limits for {a['code']}",
+                        'detail': f"{a['code']} needs {missing_words(groups)} before DEMO trading.",
+                        'fix': 'Risk › Limits (a profile fills them in one step).', 'goto': {'view': 'Risk', 'section': 'limits'}})
     return out
 
 

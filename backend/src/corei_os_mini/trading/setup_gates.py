@@ -402,12 +402,13 @@ def check(db, track: str, accounts=None, instruments=None, strategies=None, only
 def enforce(db, action: str, track: str, **scope) -> dict:
     result = check(db, track, **scope)
     if result['blocking']:
-        lines = [f"{b['name']} ({b['level'].lower()}): " + '; '.join(i['text'] for i in b['items'][:4]) for b in result['blocking']]
         hint = ('Fix it, or ask for an override in Setup' if any(b['level'] != 'HARD' for b in result['blocking'])
                 else 'A hard gate takes no override: fix it, or change its level in Settings › Gates')
         raise HTTPException(409, {'message': f'{action.replace("_", " ").capitalize()} on {track} is held by setup gates. {hint}.',
                                   'gates': result['blocking'],
-                                  'unmet': [{'detail': line} for line in lines]})
+                                  # 0.77.0: one blocker per item, each with its fix and destination (shown as a list, never joined)
+                                  'unmet': [{'code': f"GATE_{b['gate']}", 'title': f"{b['name']} ({b['level'].lower()})", 'detail': i['text'],
+                                             'fix': i.get('fix'), 'goto': i.get('goto')} for b in result['blocking'] for i in b['items'][:10]]})
     return result
 
 

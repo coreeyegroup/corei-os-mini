@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { NextStep } from './NextStep';
 import { api } from './Configuration';
 import { goto, openCatalogueSearch, openScanRun } from './nav';
 import { Msg, useData, when, type Row } from './StageShell';
@@ -116,6 +117,16 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
         <button disabled={busy||!running} onClick={()=>void action('cancel')}>Stop scan</button>
         <button disabled={busy||dirty||!current||!(['FAILED','CANCELLED'].includes(current.status)||retryable)} onClick={()=>void action('resume')}>{retryable?'Retry failed pairs':'Resume saved scan'}</button>
       </div></header>
+    {(()=>{ // 0.77.0: one line that says what to do now, with the button for it
+      const missing=!c.instrument_symbols.length?'Choose instruments in 01 · Inputs.':!c.strategy_codes.length?'Choose strategies in 02 · Processing.':!eligible?'Some chosen instruments or strategies are not available here, or a setting is out of range: check 01–03.':'';
+      if(missing) return <NextStep text={missing}/>;
+      if((dirty||!saved)&&onSave) return <NextStep text="Save your changes; Start runs the saved revision." action="Save" onAction={onSave}/>;
+      if(running) return <NextStep tone="wait" label="Running" text={`${current?.processed_instruments??0}/${current?.instruments?.length??0} instruments checked. Results appear below as they arrive.`}/>;
+      if(current&&retryable) return <NextStep text="Some pairs failed. Retry only those." action="Retry failed pairs" onAction={()=>void action('resume')}/>;
+      if(current&&['FAILED','CANCELLED'].includes(current.status)) return <NextStep text="The scan stopped. Resume continues from the last saved instrument." action="Resume" onAction={()=>void action('resume')}/>;
+      if(current?.status==='COMPLETED') return <NextStep tone="done" label="Done" text="Read the summary below, or open this run in Studio for every result." action="Open in Studio" onAction={()=>openScanRun(current.id)}/>;
+      return <NextStep text="Ready. Start the scan (read-only research: no orders)." action="Start scan" onAction={()=>void action('start')}/>;
+    })()}
     <div className="mw-control-grid">
       <fieldset disabled={locked}><legend>01 · Inputs</legend>
         <Picker label="Instruments" items={instruments} selected={c.instrument_symbols} code="symbol" disabled={locked} change={v=>patch({instrument_symbols:v})}/>

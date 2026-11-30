@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { NextStep } from './NextStep';
 import { api } from './Configuration';
 import { goto, hasCatalogueSearch, openScanEvidence, publishSections, setUrlParam, takeScanRun, urlParam, useSection } from './nav';
 import UniversalCanvas, { readWorkflow, type NodeSpec } from './UniversalCanvas';
@@ -333,6 +334,12 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
         <button onClick={() => setRevision(value => value + 1)}>Refresh results</button>
       </div>
       <progress className="studio-run-progress" aria-label="Scan progress" value={checked} max={current.total || 1} />
+      {/* 0.77.0: the run says what to do next */}
+      {running(current.status) ? <NextStep tone="wait" label="Running" text="Results appear below as each instrument finishes; you can leave and come back (the link keeps this run)." />
+        : current.status !== 'COMPLETED' ? <NextStep text="This run stopped before the end. Resume continues from the last saved instrument." action="Resume run" onAction={() => void action('retry')} />
+        : errors > 0 ? <NextStep text={`${errors} pair(s) failed. Retry only those.`} action="Retry errors" onAction={() => void action('retry')} />
+        : signalCount > 0 ? <NextStep tone="done" label="Next" text="Open a signal below for entry, stop and target, then chart it or put the strategy on a desk." />
+        : <NextStep tone="done" label="Done" text="No setups now. Rerun later with fresh bars, or widen the trigger window." action="Rerun with current data" onAction={() => void rerun()} />}
       {current.failure && <p role="alert" className="cfg-error-text">{current.failure}</p>}
       {actionError && <p role="alert" className="cfg-error-text">{actionError}</p>}
       <p className="cfg-note">Ranking basis: signal strength 0–100, measured by each strategy its own way — compare it within one strategy, never across strategies, and never read it as a probability of profit. Results are grouped by strategy and ordered by strength within each strategy.</p>

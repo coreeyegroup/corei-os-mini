@@ -55,7 +55,7 @@ class SetupGates(te.Execution):
         self.gates(DEMO={'RISK': 'SOFT'})
         refused = self.demo_on(409)
         self.assertIn('held by setup gates', str(refused))
-        self.assertIn('no MAX_DAILY_LOSS', str(refused))
+        self.assertIn('needs a daily loss stop', str(refused))   # 0.77.0: plain words, one blocker per item
         self.ok(self.alice.post('/api/trading/setup/overrides', json={'gate': 'RISK', 'track': 'DEMO', 'hours': 200, 'reason': 'too long'}), 422)
         o = self.ok(self.alice.post('/api/trading/setup/overrides', json={'gate': 'RISK', 'track': 'DEMO', 'hours': 2,
                                                                           'reason': 'limits being sized today'}), 201)

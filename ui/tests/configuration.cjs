@@ -19,7 +19,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
 
  // ---- mock backend ----
  let signedIn=false;const session={roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],must:true};
- const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const importCalls=[];let needReauth=false,reauthCalls=0;
+ const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
@@ -146,6 +146,15 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
      if(method==='POST'&&url.endsWith('/users')){const u={id:'u'+(users.length+1),username:body.username.toLowerCase(),display_name:body.display_name,roles:body.roles,status:'ACTIVE',must_change_password:true,version:1,active_sessions:0};users.push(u);return ok(u,201);}
      if(method==='PUT'){const u=users.find(x=>url.endsWith(x.id));Object.assign(u,body,{version:u.version+1});return ok(u);}
      return ok({reset:true});}
+   // 0.77.0: the Go LIVE checklist (stateful): limits per account, the second-person check, an alert channel.
+   if(url.endsWith('/config/live-readiness')){const unmet=[];
+     if(!goLive.limits)unmet.push({code:'LIVE_LIMITS_MISSING',step:'LIMITS',account:'UPSTOX_AL3696',account_id:'acc-live',missing:[['MAX_ORDER_NOTIONAL'],['MAX_DAILY_LOSS'],['MAX_POSITION_QTY','MAX_GROSS_EXPOSURE']],
+       title:'Set risk limits for UPSTOX_AL3696',detail:'UPSTOX_AL3696 needs a largest order value, a daily loss stop and a largest position or total exposure cap before LIVE trading.',fix:'Enter the amounts here.',goto:{view:'Configuration',section:'controls'}});
+     if(!goLive.hold)unmet.push({code:'LIVE_FOUR_EYES_NOT_ALL',step:'SECOND_PERSON',rule:'MANUAL',title:'Choose the second-person check',detail:'Strategy orders on LIVE would go to the broker without anyone confirming them.',goto:{view:'Configuration',section:'controls'}});
+     return ok({ok:!unmet.length,unmet,waived:[],accounts:['UPSTOX_AL3696'],exceptions:[]});}
+   if(url.endsWith('/trading/settings')){if(method==='PUT'){const b=JSON.parse(options.body);goLiveCalls.push(['settings',b]);goLive.hold=b.live_four_eyes==='ALL';}return ok({version:3,live_four_eyes:goLive.hold?'ALL':'MANUAL'});}
+   if(url.endsWith('/trading/risk/limits')){if(method==='POST'){const b=JSON.parse(options.body);goLiveCalls.push(['limit',b]);if(goLiveCalls.filter(c=>c[0]==='limit').length>=3)goLive.limits=true;return ok(b,201);}
+     return ok({items:[],kinds:{MAX_ORDER_NOTIONAL:'Largest single order value',MAX_DAILY_LOSS:'Largest loss today',MAX_POSITION_QTY:'Largest net position',MAX_GROSS_EXPOSURE:'Total exposure'},units:{}});}
    const u=new URL(url,'https://x');const parts=u.pathname.replace('/api/config/','').split('/');
    if(parts[2]==='delete-permanently'){const body=JSON.parse(options.body);purges.push({entity:parts[0],...body});
      const list=db[parts[0]];const i=list.findIndex(x=>x.id===parts[1]);const code=list[i].code;
@@ -155,6 +164,7 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
      if(method==='GET')return ok({items:Object.values(controls)});
      const body=JSON.parse(options.body);const c=controls[parts[1]];
      if(body.trading_enabled&&body.confirm_environment!==parts[1])return fail(422,'confirm');
+     if(body.trading_enabled&&parts[1]==='LIVE'&&goLive.refuse)return fail(409,{message:'LIVE order sending stays off until the pre-LIVE policy is met.',unmet:[{code:'LIVE_FOUR_EYES_NOT_ALL',title:'Choose the second-person check',detail:'Strategy orders would go without anyone confirming them.',goto:{view:'Configuration',section:'controls'}}]});
      Object.assign(c,{trading_enabled:body.trading_enabled,reason:body.reason,version:c.version+1,updated_by:'risk-ops'});return ok(c);}
    if(parts[0]==='audit')return ok({items:[]});
    if(parts[0]==='upstox'&&parts[1]==='account-setup'){const body=JSON.parse(options.body);upstoxSetups.push(body);
@@ -754,8 +764,35 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.match($('.cfg-approvals').textContent,/Change applied/);
  console.log('PASS: LIVE change waits under Approvals and is applied by a second person.');
 
- // Order sending: confirmation required
+ // 0.77.0: a refusal lists what to fix, each with a Fix-it button (never one joined sentence).
  nav('Order sending').click();await tick();await tick();
+ goLive.refuse=true;
+ {const live0=vis('.cfg-card').find(c=>c.textContent.includes('LIVE'));
+  [...live0.querySelectorAll('button')].find(b=>b.textContent.startsWith('Turn on')).click();await tick();
+  fill(live0.querySelector('[aria-label="Reason"]'),'Go-live approved by risk');fill(live0.querySelector('[aria-label="Confirm environment"]'),'LIVE');await tick();
+  await submit(live0.querySelector('form'));await tick();
+  const panel=$('[aria-label="What to fix"]');assert.ok(panel,'the blockers appear in a panel');
+  assert.match(panel.textContent,/Choose the second-person check/);
+  assert.ok([...panel.querySelectorAll('button')].some(b=>b.textContent==='Fix it →'),'each blocker has a way to fix it');
+  assert.doesNotMatch($('.cfg-controls [role="alert"]').textContent,/·/,'no joined sentence of rule codes');
+  panel.querySelector('[aria-label="Close"]').click();await tick();
+  [...live0.querySelectorAll('button')].find(b=>b.textContent==='Cancel')?.click();await tick();}
+ goLive.refuse=false;
+ // The Go LIVE checklist fixes each step in place.
+ const gl=$('[aria-label="Go LIVE checklist"]');assert.match(gl.textContent,/2 steps left/);
+ fill(gl.querySelector('[aria-label="Largest single order value for UPSTOX_AL3696"]'),'500000');
+ fill(gl.querySelector('[aria-label="Largest loss today for UPSTOX_AL3696"]'),'25000');
+ fill(gl.querySelector('[aria-label="Limit type 3 for UPSTOX_AL3696"]'),'MAX_GROSS_EXPOSURE');await tick();
+ fill(gl.querySelector('[aria-label="Total exposure for UPSTOX_AL3696"]'),'2000000');await tick();
+ await submit(gl.querySelector('form'));await tick();await tick();
+ assert.deepEqual(goLiveCalls.filter(c=>c[0]==='limit').map(c=>[c[1].scope,c[1].target_id,c[1].kind,c[1].value]),
+   [['ACCOUNT','acc-live','MAX_ORDER_NOTIONAL','500000'],['ACCOUNT','acc-live','MAX_DAILY_LOSS','25000'],['ACCOUNT','acc-live','MAX_GROSS_EXPOSURE','2000000']]);
+ [...$('[aria-label="Go LIVE checklist"]').querySelectorAll('button')].find(b=>b.textContent==='Hold every LIVE order until released').click();await tick();await tick();await tick();
+ assert.equal(goLiveCalls.find(c=>c[0]==='settings')[1].live_four_eyes,'ALL');
+ assert.match($('[aria-label="Go LIVE checklist"]').textContent,/Go LIVE · ready.*All checks pass/);
+ console.log('PASS: Go LIVE: refusals list each fix; limits and the second-person check are set in place; LIVE stays a person\'s switch.');
+
+ // Order sending: confirmation required
  const live=vis('.cfg-card').find(c=>c.textContent.includes('LIVE'));
  [...live.querySelectorAll('button')].find(b=>b.textContent.startsWith('Turn on')).click();await tick();
  fill(live.querySelector('[aria-label="Reason"]'),'Go-live approved by risk');await tick();

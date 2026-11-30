@@ -819,3 +819,27 @@ footer .dot.ready {background:#a2f1cb;}
   :where(button, select, input:not([type=checkbox]):not([type=radio])) { min-height: 32px; }
   :where(input[type=checkbox], input[type=radio]) { width: 18px; height: 18px; }
 }
+
+/* 0.77.0: next steps, blockers with a way to fix them, and the Go LIVE checklist. */
+.next-step { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--accent, #64b5ed);
+  background: color-mix(in srgb, var(--accent, #64b5ed) 8%, transparent); overflow-wrap: anywhere; }
+.next-step.done { border-left-color: var(--ok, #3fb950); background: color-mix(in srgb, var(--ok, #3fb950) 8%, transparent); }
+.next-step.wait { border-left-color: var(--muted, #a5a5a5); background: transparent; }
+.next-step > span { flex: 1 1 240px; }
+.next-cell { font-size: 0.95em; }
+.blockers ol { margin: 4px 0; padding-left: 20px; display: grid; gap: 6px; }
+.blockers li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; justify-content: space-between; }
+.blockers li > span { flex: 1 1 260px; overflow-wrap: anywhere; }
+.blocker-panel { position: fixed; right: 12px; bottom: 12px; z-index: 80; width: min(460px, calc(100vw - 24px)); max-height: 60vh; overflow: auto;
+  background: var(--surface, #1e1e1e); color: var(--text); border: 1px solid var(--warn, #c98a00); box-shadow: 0 8px 24px rgb(0 0 0 / 40%); padding: 10px 12px; }
+.blocker-panel header { display: flex; gap: 8px; justify-content: space-between; align-items: start; margin-bottom: 4px; }
+.golive { border: 1px solid var(--line); padding: 10px 12px; margin-bottom: 12px; }
+.golive h3 { margin: 0 0 6px; }
+.golive-steps { margin: 0; padding-left: 22px; display: grid; gap: 10px; }
+.golive-steps li.waived, .golive-steps li.locked { color: var(--muted); }
+.golive-steps p { margin: 2px 0 6px; }
+.golive-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.golive-form label { display: grid; gap: 2px; min-width: 0; max-width: 100%; }
+.golive-choice { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.golive-choice > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--line); padding: 8px; }
+.golive-choice small { flex-basis: 100%; }
