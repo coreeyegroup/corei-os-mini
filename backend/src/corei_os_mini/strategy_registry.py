@@ -250,7 +250,12 @@ def approve_version(version_id: UUID, payload: dict, response: Response, user: P
     _no_store(response)
     payload = dict(payload or {})
     exception = str(payload.pop('exception', '') or '').strip() or None
-    version = _parse(Versioned, payload).version
+    return approve(user.username, version_id, _parse(Versioned, payload).version, exception)
+
+
+def approve(actor: str, version_id: UUID, version: int, exception: str | None) -> dict:
+    """Approve a draft version on its evidence (or a recorded exception). Shared by Strategies and the desk pipeline (0.72.0);
+    callers check the Risk approver role."""
     if exception is not None and not 5 <= len(exception) <= 500:
         raise HTTPException(422, 'An approval exception needs a reason of 5 to 500 characters.')
     from .trading import governance
@@ -261,11 +266,11 @@ def approve_version(version_id: UUID, payload: dict, response: Response, user: P
         validate_parameters(before['algorithm'], before['parameters'])
         # The evidence policy (Stage 4): a backtest of these exact parameters with enough trades, history, costs and an
         # out-of-sample check — or a recorded exception where the profile allows one.
-        evidence, used_exception = governance.approval_evidence(db, version_id, user.username, exception)
+        evidence, used_exception = governance.approval_evidence(db, version_id, actor, exception)
         after = db.execute("UPDATE cfg_strategy_versions SET state='APPROVED', approved_by=%s, approved_at=now(), evidence=%s, "
                            'approval_exception=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *',
-                           (user.username, Jsonb(evidence), used_exception, version_id)).fetchone()
-        store.audit(db, user.username, 'APPROVE', 'strategy version', version_id, before, after,
+                           (actor, Jsonb(evidence), used_exception, version_id)).fetchone()
+        store.audit(db, actor, 'APPROVE', 'strategy version', version_id, before, after,
                     f'Approved by exception: {used_exception}' if used_exception else 'Approved on evidence')
         return store.clean(after)
 
@@ -317,6 +322,13 @@ BLOCKERS = {
 }
 
 
+def shadow(row: dict) -> bool:
+    """0.72.0: a shadow run — paper mode and signal-only hand-off — may run a DRAFT version: its decisions are recorded,
+    never ordered (trading.signals.process and trading.handoff.execute refuse orders for a version that is not approved)."""
+    from .trading import handoff
+    return (row.get('mode') or 'PAPER') == 'PAPER' and handoff.policy(row)['handoff'] == 'SIGNAL_ONLY'
+
+
 def readiness(row: dict, account: dict, controls: dict) -> list[str]:
     """Every reason this deployment cannot send orders now, in order of the trading flow."""
     blockers: list[str] = []
@@ -324,7 +336,7 @@ def readiness(row: dict, account: dict, controls: dict) -> list[str]:
         blockers.append('DEPLOYMENT_NOT_ACTIVE')
     if row['strategy_status'] != 'ACTIVE':
         blockers.append('STRATEGY_RETIRED')
-    if row['version_state'] != 'APPROVED':
+    if row['version_state'] != 'APPROVED' and not (row['version_state'] == 'DRAFT' and shadow(row)):
         blockers.append('VERSION_NOT_APPROVED')
     if row['instrument_status'] != 'ACTIVE':
         blockers.append('INSTRUMENT_INACTIVE')

@@ -113,6 +113,20 @@ class Handoff(tt.Trading):
         with self.connect() as db:
             self.assertIsNone(runtime.realign_reason(db, manual_dep, 'SHORT'), 'a decision waiting for a person is never retried by itself')
 
+    def test_waiting_decision_of_a_version_no_longer_approved_is_not_executed(self):
+        """0.72.0: a waiting decision is executed only while its version is approved (a draft never orders)."""
+        a, _ins, dep, start = self.setup_signal('EU_UNAP')
+        self.policy(dep['id'], handoff='APPROVE', approval_minutes=15)
+        self.bars(a['id'], series(41, True)[40:], start + timedelta(minutes=5 * 40))
+        runtime.cycle(NOW)
+        it = self.ok(self.alice.get('/api/trading/execution/flow?outcome=PENDING'))['items'][0]
+        with self.connect() as db:
+            db.execute("UPDATE cfg_strategy_versions SET state='DRAFT' WHERE id=%s", (dep['strategy_version_id'],))
+        with patch.object(handoff, '_now', return_value=NOW + timedelta(minutes=1)):
+            r = self.alice.post(f"/api/trading/execution/decisions/{it['id']}/execute", json={})
+        self.assertEqual(r.status_code, 409); self.assertIn('only an approved version orders', r.text)
+        self.assertEqual(self.ok(self.alice.get('/api/trading/orders'))['items'], [])
+
     def test_signal_only_and_auto_limit_terms(self):
         a, ins, dep, start = self.setup_signal('EU_SO')
         self.policy(dep['id'], handoff='SIGNAL_ONLY')

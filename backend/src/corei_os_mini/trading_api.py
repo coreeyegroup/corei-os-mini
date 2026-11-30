@@ -387,6 +387,21 @@ def desk_delete(desk_id: UUID, version: int = Query(ge=1), user: Principal = Dep
     return Response(status_code=204, headers={'Cache-Control': 'no-store'})
 
 
+@router.get('/desks/{desk_id}/pipeline')
+def desk_pipeline(desk_id: UUID, response: Response, user: Principal = Depends(current_user)):
+    """0.72.0: each desk strategy's stage (draft → backtested → approved → paper record) and its next step."""
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(desks.pipeline(db, user, desk_id))
+
+
+@router.post('/desks/{desk_id}/promote')
+def desk_promote(desk_id: UUID, payload: desks.PromoteIn, response: Response, user: Principal = Depends(current_user)):
+    """0.72.0: one pipeline step for a desk strategy — BACKTEST (Trading ops / Risk approver) or APPROVE (Risk approver)."""
+    _no_store(response)
+    return _j(desks.promote(user, desk_id, payload))
+
+
 @router.post('/desks/{desk_id}/validate')
 def desk_validate(desk_id: UUID, response: Response, staged: bool = False, user: Principal = Depends(current_user)):
     _no_store(response)

@@ -29,6 +29,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  let savedWorkspaces=null;
  const desks=[];
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
+ const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
+  items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
+   unmet:['trades: 0 trades (need ≥ 30). Backtest a longer period.'],live_unmet:[],backtest:null,exception_allowed:true}]};
  const deskCat={sources:[{id:'c1',code:'VTM_L3',environment:'DEMO',purpose:'BOTH',status:'ACTIVE'}],instruments:[{id:'i1',symbol:'EURUSD',status:'ACTIVE',asset_class:'FX'}],
    strategies:[{id:'st1',code:'EMA_FAST',name:'EMA fast',status:'ACTIVE',approved_version_id:'v1',approved_version:1,timeframe:'M5',versions:[{id:'v1',number:1,state:'APPROVED',timeframe:'M5'}]}],
    accounts:[{id:'a1',code:'VTM_A',environment:'DEMO',purpose:'BOTH',status:'ACTIVE',trading_permission:'TRADING'},{id:'a2',code:'LIVE_A',environment:'LIVE',purpose:'BOTH',status:'ACTIVE',trading_permission:'TRADING'}],
@@ -231,6 +234,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/start')){Object.assign(d,{state:'RUNNING',state_reason:body.reason,state_by:'alice',version:d.version+1});return ok({...d,result:{activated:body.adopt,held:[],watched:[],created:[]}});}
      if(url.endsWith('/pause')){Object.assign(d,{state:'PAUSED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{paused:['dep-x']}});}
      if(url.endsWith('/stop')){Object.assign(d,{state:'STOPPED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{cancelled:[],cancel_failed:[],unknown:['o-unknown'],close_orders:[{order_id:'o9',state:'FILLED'}],close_failed:[]}});}
+     if(url.endsWith('/pipeline'))return ok(deskPipe);
+     if(url.endsWith('/promote')){const it=deskPipe.items[0];if(body.step==='APPROVE')Object.assign(it,{state:'APPROVED',stage:'APPROVED',next:'PAPER_RECORD',unmet:[],live_unmet:['paper days: 0 day(s) of paper trading (need ≥ 10).']});
+       else it.backtest={id:'bt1',at:new Date().toISOString(),metrics:{}};return ok(it);}
      if(url.endsWith('/test'))return ok(null);
      if(url.includes('/results/runs'))return ok({items:d.state==='STOPPED'&&!calls.some(c=>c.url.endsWith('/start'))?[]:[{deployment_id:'dep-x',role:'ADOPTED',status:d.state==='RUNNING'?'ACTIVE':'PAUSED',strategy_code:'EMA_FAST',version_number:1,timeframe:'M5',symbol:'EURUSD',account_code:'VTM_A',environment:'DEMO',handoff:'APPROVE'}]});
      if(url.includes('/results/'))return ok({items:[]});
@@ -681,11 +687,21 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  button('Add').click();await settle(8);
  const libCalls=calls.slice(libStart).filter(c=>c.method==='POST');
  assert.deepEqual(libCalls.find(c=>c.url.endsWith('/trading/desks/library-strategy')).body,{kind:'SUPERTREND',timeframe:'M5'},'through the desk\'s own endpoint');
- assert.match($$('.dk-col')[1].textContent,/LIB_SUPERTREND_M5.*draft: cannot run until a version is approved/);
+ assert.match($$('.dk-col')[1].textContent,/LIB_SUPERTREND_M5.*draft: runs as a shadow \(no orders\) until approved/,'Observe runs a draft as a shadow');
  assert.ok([...$$('.dk-col')[1].querySelectorAll('.dk-radio')].find(x=>x.textContent.includes('LIB_SUPERTREND_M5')).querySelector('input').checked,'ticked on the desk');
  pick(1,'LIB_SUPERTREND_M5');await settle(2);
  deskCat.strategies.splice(deskCat.strategies.findIndex(x=>x.code==='LIB_SUPERTREND_M5'),1);
  console.log('PASS: desk: a strategy-library signal is added to a workspace desk as LIB_<FORMULA>_<TF> with a draft version, and ticked.');
+ // 0.72.0: the strategy pipeline backtests and approves a desk strategy through the desk's own endpoint.
+ const pipe=()=>$('[aria-label="Strategy pipeline"]');const pbtn=t=>[...pipe().querySelectorAll('button')].find(b=>b.textContent===t);
+ assert.match(pipe().textContent,/LIB_SUPERTREND_M5.*v1 · draft.*trades: 0 trades/);
+ fill(pipe().querySelectorAll('input')[1],'2');await settle();
+ pbtn('Backtest').click();await settle(6);
+ assert.deepEqual(calls.findLast(c=>c.url.endsWith('/promote')).body,{strategy_id:'lib-SUPERTREND',step:'BACKTEST',days:null,spread_ticks:2,commission_per_lot:'0'});
+ promptAnswer='shadow reviewed';pbtn('Approve').click();await settle(6);
+ assert.deepEqual(calls.findLast(c=>c.url.endsWith('/promote')).body,{strategy_id:'lib-SUPERTREND',step:'APPROVE',version:1,exception:'shadow reviewed'});
+ assert.match(pipe().textContent,/v1 · approved.*paper days.*Run on Paper: set Output → Paper/);
+ console.log('PASS: desk: the strategy pipeline shows each stage and what is still needed; Backtest and Approve (by exception, with a reason) go through the desk.');
  pick(2,'Broker DEMO');await settle(2);
  assert.ok(!$$('.dk-col')[2].textContent.includes('LIVE_A · live'),'Broker DEMO offers DEMO accounts only');
  assert.match($$('.dk-col')[2].textContent,/DEMO order sending is off/,'order sending is shown, never switched here');

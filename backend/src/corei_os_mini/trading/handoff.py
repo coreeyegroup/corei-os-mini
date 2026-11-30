@@ -109,12 +109,12 @@ def pend(db, sig, dep, *, target, current, want, stop, take, q, note, now) -> di
     return {'state': 'PENDING', 'intent': store.clean(it)}
 
 
-def record(db, sig, dep, *, target, current, want, stop, take, q, note) -> dict:
+def record(db, sig, dep, *, target, current, want, stop, take, q, note, reasons=None) -> dict:
     from . import signals
     delta = want - current
     side = 'BUY' if delta > 0 else 'SELL'
     it = _insert(db, sig, dep, target=target, current=current, want=want, outcome='RECORDED', handoff='SIGNAL_ONLY', side=side, qty=abs(delta),
-                 terms=order_terms(policy(dep), side, q, _tick(db, dep)), stop=stop, take=take, q=q, note=note, expires_at=None)
+                 terms=order_terms(policy(dep), side, q, _tick(db, dep)), stop=stop, take=take, q=q, note=note, expires_at=None, reasons=reasons)
     signals._set(db, sig['id'], 'ACTED', 'execution', f'recorded only (signal-only deployment): would {side.lower()} {abs(delta).normalize()}')
     return {'state': 'RECORDED', 'intent': store.clean(it)}
 
@@ -156,6 +156,8 @@ def execute(actor: str, intent_id: UUID, data: ExecuteIn) -> dict:
         if not deps or deps[0]['status'] != 'ACTIVE':
             raise HTTPException(409, 'The deployment is not active: resume it (Strategies) or decline this decision.')
         dep = deps[0]
+        if dep['version_state'] != 'APPROVED':
+            raise HTTPException(409, f"{dep['strategy_code']} v{dep['version_number']} is {dep['version_state'].lower()}: only an approved version orders.")
         sig = dict(db.execute('SELECT * FROM tr_signals WHERE id=%s', (str(it['signal_id']),)).fetchone())
         working = db.execute('SELECT client_order_id, state FROM oms_orders WHERE deployment_id=%s AND state = ANY(%s) LIMIT 1',
                              (str(dep['id']), list(oms.OPEN))).fetchone()

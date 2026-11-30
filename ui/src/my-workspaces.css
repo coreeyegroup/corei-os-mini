@@ -104,7 +104,7 @@ button.mw-panel-heading {
 .dk-tabs .dk-dot.warn { color: var(--warn, #c98a00); }
 .dk-tabs .dk-dot.off { color: var(--muted, #788290); }
 .dk-new select { margin-left: 4px; }
-.dk-empty, .dk-panel, .dk-col, .dk-staged, .dk-ready, .dk-today { border: 1px solid var(--line, #788290); border-radius: 4px; padding: 8px; min-width: 0; }
+.dk-empty, .dk-panel, .dk-col, .dk-staged, .dk-ready, .dk-today, .dk-pipe { border: 1px solid var(--line, #788290); border-radius: 4px; padding: 8px; min-width: 0; }
 .dk-empty { display: grid; gap: 8px; justify-items: start; max-width: 70ch; }
 .dk-desk { display: grid; gap: 8px; min-width: 0; }
 .dk-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
@@ -274,3 +274,7 @@ button.link { background: none; border: none; padding: 0; text-decoration: under
 .wc-hint { margin: 0; padding: 3px 8px; font-size: 12px; color: var(--accent); }
 .wc-foot { padding: 3px 8px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
 .dk-lib { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; }
+
+/* 0.72.0 strategy pipeline */
+.dk-pipe h4 { margin: 0 0 6px; }
+.dk-unmet { margin: 0; padding-left: 16px; font-size: 0.85em; }
