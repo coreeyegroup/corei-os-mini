@@ -112,7 +112,7 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
         <small className={dirty?'dk-warn':'cfg-note'} aria-live="polite">{dirty?'Unsaved changes — Start runs the saved revision':'Saved revision '+revision}</small>
         {dirty&&onSave&&<button disabled={saving} onClick={onSave}>{saving?'Saving…':'Save'}</button>}
         <button disabled={locked||!eligible} onClick={()=>void action('validate')}>Validate scan</button>
-        <button className="primary" disabled={locked||dirty||!saved||!eligible||!!runError} onClick={()=>void action('start')}>Start scan</button>
+        <button className={dirty ? undefined : 'primary'} disabled={locked||dirty||!saved||!eligible||!!runError} onClick={()=>void action('start')}>Start scan</button>
         <button disabled={busy||!running} onClick={()=>void action('cancel')}>Stop scan</button>
         <button disabled={busy||dirty||!current||!(['FAILED','CANCELLED'].includes(current.status)||retryable)} onClick={()=>void action('resume')}>{retryable?'Retry failed pairs':'Resume saved scan'}</button>
       </div></header>
@@ -158,6 +158,7 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
         {' '}<button className="link" onClick={()=>openScanRun(current.id)}>Open this run in Studio ↗</button></p>
       {totals&&<p className="mw-totals" role="status">Requested <b>{current.total}</b> · evaluated <b>{totals.checked}</b> · signals <b>{totals.signals}</b> · no trigger <b>{totals.no_trigger}</b> · blocked before evaluation <b>{totals.blocked}</b> · errors <b>{totals.errors}</b>
         {current.status==='COMPLETED'&&totals.checked<current.total?<span className="dk-warn"> · {current.total-totals.checked} pair(s) without a result</span>:null}</p>}
+      {groups.length>0&&current.mode==='strategy'&&<p className="cfg-note">Ranking basis: best signal strength (0–100) within each strategy. Strength is measured differently by each strategy and is not a probability; trade ideas rank by expected R instead.</p>}
       {groups.length>0&&<div className="mw-results-scroll"><table aria-label="Scan summary"><thead><tr><th>{current.mode==='strategy'?'Strategy':'Instrument'}</th><th>Checked</th><th>Signals</th><th>No trigger</th><th>Blocked</th><th>Errors</th>
         {current.mode==='strategy'&&<><th>Best strength</th><th>Strongest instrument(s)</th></>}{current.mode!=='strategy'&&<th>Strategies signalling</th>}</tr></thead>
         <tbody>{groups.map((g:Row)=><tr key={g.scope}><td><button className="link" onClick={()=>{setFilter('');setPage(0);}}>{g.scope}</button></td><td>{g.checked}</td><td>{g.signals}</td><td>{g.no_trigger}</td><td>{g.blocked}</td><td>{g.errors}</td>

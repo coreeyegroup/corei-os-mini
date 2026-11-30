@@ -6,7 +6,7 @@ import { api, Field } from './Configuration';
 import FloatingWindow from './FloatingWindow';
 import SourceBoard, { HEALTH } from './SourceBoard';
 import { SignIn } from './Infrastructure';
-import { digitsOf, goto, useSection } from './nav';
+import { digitsOf, goto, takePlan, useSection } from './nav';
 import { StageBar, Workspace } from './StageShell';
 import { Formulas } from './SignalLibrary';
 import { SubWorkspace } from './SubWorkspace';
@@ -138,6 +138,9 @@ function Plans({ canEdit }: { canEdit: boolean }) {
   const [instruments] = useLoad<Row>('config/instruments');
   const [open, setOpen] = useState<Row | null>(null), [view, setView] = useState<'matrix' | 'list'>('list');
   const items: Row[] = plans?.items ?? [];
+  const [focusPlan, setFocusPlan] = useState<string | null>(() => takePlan());   // 0.76.0: a problem or alert opened this plan
+  useEffect(() => { const on = () => setFocusPlan(takePlan()); window.addEventListener('corei-plan-focus', on); return () => window.removeEventListener('corei-plan-focus', on); }, []);
+  useEffect(() => { const p = focusPlan && items.find(x => x.id === focusPlan); if (p) { setOpen(p); setFocusPlan(null); } }, [focusPlan, items]);
   const usedAccounts = [...new Map(items.map(p => [p.account_id, p.account_name || p.account_code])).entries()];
   const usedInstruments = [...new Map(items.map(p => [p.instrument_id ?? `sym:${p.broker_symbol}`, p.instrument_symbol ?? p.broker_symbol])).entries()];
   return <>

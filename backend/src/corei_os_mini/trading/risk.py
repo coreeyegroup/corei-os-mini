@@ -99,7 +99,8 @@ def engage(actor: str, data: KillIn, automatic: bool = False, db=None) -> dict:
         store.audit(c, actor, 'ENGAGE_KILL_SWITCH', 'kill_switch', row['id'], None, dict(row), data.reason)
         try:
             from .. import alerts
-            alerts.enqueue(c, 'KILL_SWITCH', 'CRITICAL', f'Kill switch engaged: {data.scope.lower()}', f'{data.reason} (by {actor})')
+            alerts.enqueue(c, 'KILL_SWITCH', 'CRITICAL', f'Kill switch engaged: {data.scope.lower()}', f'{data.reason} (by {actor})',
+                           {'kill_switch_id': row['id'], 'scope': data.scope, 'target_id': data.target_id})
         except Exception:  # noqa: BLE001 - an alert must never stop the switch
             pass
         return dict(row)

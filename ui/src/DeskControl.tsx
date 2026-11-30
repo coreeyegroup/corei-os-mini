@@ -457,7 +457,7 @@ function IdeasBoard({ desk, ver }: { desk: Row; ver: number }) {
   return <details className="dk-pipe dk-ideas" aria-label="Trade ideas" open={open} onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}>
     <summary><b>Trade ideas</b> <small>trend on every timeframe · each strategy's plan and odds · read-only</small></summary>
     {open && !board && !error && <p role="status">Measuring…</p>}
-    {error && <p className="cfg-error">{String(error)}</p>}
+    {error && <p role="alert" className="cfg-error">{String(error)}</p>}
     {(board?.instruments ?? []).map((ins: Row) => <section key={ins.instrument_id} className="dk-idea">
       <h4>{ins.symbol}{ins.note ? <small className="dk-warn"> · {ins.note}</small> : null}</h4>
       {ins.mtf && <p className="dk-mtf">{(ins.mtf.now ?? []).map((t: Row) => <span key={t.timeframe} className={`dk-check ${st(t.state)}`}>{t.timeframe} {t.strength > 0 ? '+' : ''}{t.strength} {t.state}</span>)}
@@ -516,7 +516,7 @@ function Pick({ title, hint, items, value, onChange, search, ordered, max }: {
   }, [items, q, value]);
   return <div className="dk-field"><span>{title} <small className={full ? 'dk-warn' : undefined}>{value.length}{max != null ? ` of at most ${max}` : ''} selected{hint ? ` · ${hint}` : ''}</small></span>
     {search && <input type="search" aria-label={`Search ${title.toLowerCase()}`} placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />}
-    <div className="dk-list">{shown.length ? shown.map(([id, label, note]) => <label key={id} className="dk-radio">
+    <div className="dk-list">{shown.length ? shown.map(([id, label, note]) => <label key={id} className="dk-radio" title={note ? `${label} · ${note}` : label}>
       <input type="checkbox" checked={value.includes(id)} disabled={full && !value.includes(id)} onChange={() => onChange(toggle(value, id))} />
       {label}{ordered && value.includes(id) ? <small> · {value.indexOf(id) === 0 ? 'primary' : `backup ${value.indexOf(id)}`}</small> : null}
       {note && <small> · {note}</small>}</label>) : <small>None available.</small>}</div></div>;

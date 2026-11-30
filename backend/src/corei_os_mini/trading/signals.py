@@ -102,8 +102,10 @@ def validate(db, sig: dict, dep: dict, now: datetime, cfg: dict, q: dict | None)
             window = int(intel_engine.settings().get('event_window_minutes') or 30)   # Market intelligence › Engine settings
             near = workspace.event_risk(dep['instrument_symbol'], dep.get('base_currency'), dep.get('quote_currency'), now, window,
                                         workspace.events(now - timedelta(minutes=window), now + timedelta(minutes=window)), market)
-        except Exception:  # noqa: BLE001 - no calendar yet
-            near = []
+        except Exception as exc:  # noqa: BLE001 - 0.76.0: an unreadable calendar is unknown evidence, not "no events"
+            near = None
+            reasons.append(f'EVENT_CHECK_UNAVAILABLE: the economic calendar could not be read ({type(exc).__name__}); '
+                           'block-on-event cannot be confirmed')
         if near:
             reasons.append('EVENT_RISK: ' + ', '.join(f"{e['currency']} {e['title']}" for e in near)[:200])
     if sig['strength'] < int(cfg.get('min_strength') or 0):

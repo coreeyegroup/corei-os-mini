@@ -217,6 +217,13 @@ def step():
                 UPDATE studio_scan_runs SET status='FAILED', failure=%s, updated_at=now()
                 WHERE id=%s AND updated_at=%s AND status IN ('QUEUED','RUNNING')
             """, ('Evaluation stopped. Retry to continue from the last saved instrument.', *claimed))
+            try:   # 0.76.0: a failed run is an alert that opens the run (and its saved cursor) by id
+                from . import alerts
+                with db.transaction():
+                    alerts.enqueue(db, 'TRADING', 'WARNING', 'Scan run stopped', f'Run {claimed[0]} stopped at a saved instrument; retry continues from there.',
+                                   {'run_id': claimed[0]})
+            except Exception:  # noqa: BLE001 - an alert must never stop the queue
+                log.debug('scan failure alert skipped', exc_info=True)
         return True
 
 

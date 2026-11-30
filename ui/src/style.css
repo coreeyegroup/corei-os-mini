@@ -812,3 +812,10 @@ footer .dot.ready {background:#a2f1cb;}
  .capabilities .tag {display:inline;}
  .bottom-tabs {overflow:auto;}
 }
+
+/* 0.76.0 (U05 / 4.1.4): a visible keyboard focus everywhere, and controls big enough to hit on touch and narrow screens. */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
+@media (pointer: coarse), (max-width: 700px) {
+  :where(button, select, input:not([type=checkbox]):not([type=radio])) { min-height: 32px; }
+  :where(input[type=checkbox], input[type=radio]) { width: 18px; height: 18px; }
+}

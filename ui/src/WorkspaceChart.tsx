@@ -336,7 +336,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
       {!path && <p className="wc-empty">Choose a symbol to chart.</p>}
       {failed && <p className="wc-empty">Chart drawing is not available in this browser ({failed}). Settings still apply.</p>}
     </div>
-    <footer className="wc-foot">{error ? <span className="cfg-error">{error}</span>
+    <footer className="wc-foot">{error ? <span role="alert" className="cfg-error">{error}</span>
       : data ? <>{data.bars.length} bars{count < 5000 ? ' · scroll left for older' : ''} · bars from {String(data.source).toLowerCase().replace(/_/g, ' ')}
         {data.quote ? ` · bid ${data.quote.bid} ask ${data.quote.ask}` : ''}</> : path ? 'Loading…' : ''}</footer>
   </div>;

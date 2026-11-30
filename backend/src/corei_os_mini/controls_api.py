@@ -319,9 +319,11 @@ def overview(response: Response, user: Principal = Depends(current_user)):
         backup = db.execute("SELECT ok, error, started_at FROM md_backups WHERE kind='DATABASE' ORDER BY id DESC LIMIT 1").fetchone()
         verify = db.execute("SELECT severity, detail FROM md_events WHERE kind='VERIFY' ORDER BY id DESC LIMIT 1").fetchone()
         archive = db.execute("SELECT severity, detail FROM md_events WHERE kind='ARCHIVE' ORDER BY id DESC LIMIT 1").fetchone()
-        plan_health = [dict(r) for r in db.execute("""SELECT h.state, h.detail, h.broker_symbol, p.code, p.purpose, a.code AS account_code
+        plan_health = [dict(r) for r in db.execute("""SELECT h.state, h.detail, h.broker_symbol, p.id AS plan_id, p.account_id, p.code, p.purpose, a.code AS account_code
             FROM md_plan_health h JOIN md_collection_plans p ON p.id=h.plan_id JOIN cfg_accounts a ON a.id=p.account_id
             WHERE p.status='ACTIVE'""").fetchall()]
+        failed_runs = [dict(r) for r in db.execute("""SELECT id, name, operator, failure, updated_at FROM studio_scan_runs
+            WHERE status='FAILED' AND updated_at > now() - interval '24 hours' ORDER BY updated_at DESC LIMIT 5""").fetchall()]
     live = sum(1 for c in collectors if c['state'] == 'CONNECTED')
     from .md.health import PROBLEMS, WORDS
     plan_states: dict[str, int] = {}
@@ -332,13 +334,14 @@ def overview(response: Response, user: Principal = Depends(current_user)):
             attention.append({'severity': 'CRITICAL' if h['purpose'] == 'TRADING_FEED' and h['state'] in ('INVALID_SYMBOL', 'ERROR') else 'WARNING',
                               'area': 'Market data', 'title': f"{h['code']} ({h['broker_symbol']}): {WORDS[h['state']][0].lower()}",
                               'detail': f"{h['detail'] or WORDS[h['state']][1]} {WORDS[h['state']][2]}".strip(),
-                              'goto': {'view': 'Market data', 'section': 'plans'}})
+                              'goto': {'view': 'Market data', 'section': 'plans'},
+                              'ref': {'plan_id': str(h['plan_id']), 'account_id': str(h['account_id']), 'symbol': h['broker_symbol']}})
     for c in collectors:
         if c.get('problem'):
             p = c['problem']
             attention.append({'severity': 'CRITICAL' if c['state'] == 'FAILED' else 'WARNING', 'area': 'Market data',
                               'title': f"{c['account_name'] or c['account_code']}: {p['title']}", 'detail': p['detail'],
-                              'goto': {'view': 'Market data', 'section': 'live'}})
+                              'goto': {'view': 'Market data', 'section': 'live'}, 'ref': {'account_id': str(c['account_id'])} if c.get('account_id') else None})
     stale_service = active_plans and not paused_all and (not collectors or all(
         (c['heartbeat_age_seconds'] or 1e9) > 90 for c in collectors))
     if stale_service:
@@ -346,6 +349,10 @@ def overview(response: Response, user: Principal = Depends(current_user)):
                           'detail': 'Active collection plans exist but no collector has reported in the last 90 seconds. '
                                     'On the server: sudo systemctl restart corei-os-mini-collector',
                           'goto': {'view': 'Infrastructure', 'section': 'health'}})
+    for run in failed_runs:   # 0.76.0: a stopped scan opens that run, where Retry continues from its saved instrument
+        attention.append({'severity': 'WARNING', 'area': 'Strategy Studio', 'title': f"Scan run stopped: {run['name'] or str(run['id'])[:8]}",
+                          'detail': f"{run['failure'] or 'Stopped.'} Started by {run['operator']}.",
+                          'goto': {'view': 'Strategy Studio', 'section': 'results'}, 'ref': {'run_id': str(run['id'])}})
     if paused_all:
         attention.append({'severity': 'WARNING', 'area': 'Market data', 'title': 'All market-data collection is paused',
                           'detail': 'Resume it under Market data › Controls.', 'goto': {'view': 'Market data', 'section': 'controls'}})

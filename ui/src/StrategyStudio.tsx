@@ -69,6 +69,9 @@ const starterDraft = JSON.stringify({
   ]
 }, null, 2);
 
+/** A result's identity within one run: instrument × strategy (each pair is evaluated once per run). */
+const pairKey = (row: Row) => `${row.instrument_symbol}|${row.strategy_code}`;
+
 function rows(value: { items?: Row[] }): Row[] {
   return Array.isArray(value?.items) ? value.items : [];
 }
@@ -198,7 +201,8 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
   const [group, setGroup] = useState(() => urlParam('group'));
   const [status, setStatus] = useState(() => urlParam('status') || 'SIGNAL');
   useEffect(() => { if (runId) { setUrlParam('group', group || null); setUrlParam('status', status === 'SIGNAL' ? null : status); } }, [runId, group, status]);
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState(() => Math.max(0, Number(urlParam('offset')) || 0));
+  const pendingPair = useRef(urlParam('pair'));   // 0.76.0: a link or refresh reopens the same result row on the same page
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [historyError, setHistoryError] = useState('');
@@ -242,6 +246,11 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
   useEffect(() => {
     setDetail(null);
   }, [runId, group, status, offset]);
+  useEffect(() => {
+    if (!runId) return;
+    setUrlParam('offset', offset ? String(offset) : null);
+    if (!pendingPair.current) setUrlParam('pair', detail ? pairKey(detail) : null);
+  }, [runId, offset, detail]);
 
   useEffect(() => {
     if (!compareId || compareId === runId) return;
@@ -261,14 +270,18 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
     if (status) params.set('status', status);
     setLoadingResults(true);
     api(scanRunsPath + '/' + runId + '/results?' + params).then(data => {
-      if (live) { setResults(rows(data)); setMore(Boolean(data.has_more)); setResultError(''); }
+      if (live) {
+        const items = rows(data);
+        setResults(items); setMore(Boolean(data.has_more)); setResultError('');
+        if (pendingPair.current) { const hit = items.find(item => pairKey(item) === pendingPair.current); pendingPair.current = ''; if (hit) setDetail(hit); }
+      }
     }).catch(error => { if (live) { setResults([]); setMore(false); setResultError(message(error)); } })
       .finally(() => { if (live) setLoadingResults(false); });
     return () => { live = false; };
   }, [runId, group, status, offset, current?.status, revision]);
 
   function open(id: string) {
-    setGroup(''); setOffset(0); setResults([]); setMore(false);
+    setGroup(''); setOffset(0); setResults([]); setMore(false); pendingPair.current = '';
     setActionError(''); setRunError(''); setResultError(''); selectRun(id);
   }
 
@@ -322,7 +335,7 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
       <progress className="studio-run-progress" aria-label="Scan progress" value={checked} max={current.total || 1} />
       {current.failure && <p role="alert" className="cfg-error-text">{current.failure}</p>}
       {actionError && <p role="alert" className="cfg-error-text">{actionError}</p>}
-      <p className="cfg-note">Strength is strategy-specific. Results are grouped by strategy and ordered by strength within each strategy.</p>
+      <p className="cfg-note">Ranking basis: signal strength 0–100, measured by each strategy its own way — compare it within one strategy, never across strategies, and never read it as a probability of profit. Results are grouped by strategy and ordered by strength within each strategy.</p>
       <StudioTable title="Run summary" items={current.summary} onGroup={value => { setGroup(value); setOffset(0); }}
         columns={[[current.mode === 'instrument' ? 'Instrument' : 'Strategy', 'scope'], ['Checked', 'checked'], ['Signals', 'signals'],
           ['Errors', 'errors'], ...(current.mode === 'instrument'
@@ -1264,7 +1277,7 @@ export default function StrategyStudio() {
             ? <p><strong>Strongest score</strong> · {String(strongest.strength)}/100 · {tiedForStrongest} tied matches</p>
             : <p><strong>Strongest match</strong> · {String(strongest.instrument_symbol)}
               {' · '}{String(strongest.strategy_code)}{' · '}{String(strongest.strength)}/100</p>)}
-          <p className="cfg-note">Strength is strategy-specific. Results are grouped by strategy and ordered by strength within each strategy.</p>
+          <p className="cfg-note">Ranking basis: signal strength 0–100, measured by each strategy its own way — compare it within one strategy, never across strategies, and never read it as a probability of profit. Results are grouped by strategy and ordered by strength within each strategy.</p>
           <p className="cfg-note">Trigger window · {scan.request.entry_lookback} closed bar(s). Entry and strength come from the trigger bar. The plan uses a {scan.request.stop_atr}× ATR14 stop and a {scan.request.reward_risk}R target. </p>
           <StudioTable title="Ranked signals" onInspect={setQuickDetail} items={rankedSignals.map((row, index) => ({ ...row, rank: comparable ? index + 1 : undefined,
             strategy_version: `${row.strategy_code} v${row.version}`,

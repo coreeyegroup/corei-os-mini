@@ -95,7 +95,8 @@ def _fill(db, order: dict, qty: Decimal, price: Decimal, q: dict | None, actor: 
                    (uuid4(), str(order['account_id']), f"overfill:{order['id']}:{deal_id or fill['id']}", str(order['instrument_id']),
                     format(D(order['quantity']).normalize(), 'f'), format(filled.normalize(), 'f'), format(excess.normalize(), 'f'),
                     json.dumps({'note': 'fills above the order quantity', 'order_id': str(order['id']), 'deal': deal_id, 'fill_id': str(fill['id'])})))
-        _alert(db, 'CRITICAL', 'Fill above the order quantity', f"Order {order['client_order_id']}: ordered {order['quantity']}, filled {filled}.")
+        _alert(db, 'CRITICAL', 'Fill above the order quantity', f"Order {order['client_order_id']}: ordered {order['quantity']}, filled {filled}.",
+               {'order_id': order['id'], 'account_id': order['account_id']})
     avg = price if not D(order['filled_qty']) else (D(order['avg_fill_price']) * D(order['filled_qty']) + price * qty) / filled
     to = 'FILLED' if filled >= D(order['quantity']) else 'PARTIALLY_FILLED'
     out = _move(db, order, to, actor, {'fill_qty': str(qty), 'price': str(price), 'slippage': str(slip) if slip is not None else None,
@@ -165,7 +166,8 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
     verdict = risk.check(db, order, deployment, at, q, flatten=flatten)
     if not verdict['approved']:
         order = _move(db, order, 'REJECTED', 'risk', {'reasons': verdict['reasons']}, reasons=json.dumps(verdict['reasons']))
-        _alert(db, 'WARNING', f"Order refused: {ins.get('symbol')} {side} {quantity.normalize()}", '; '.join(verdict['reasons'])[:1500])
+        _alert(db, 'WARNING', f"Order refused: {ins.get('symbol')} {side} {quantity.normalize()}", '; '.join(verdict['reasons'])[:1500],
+               {'order_id': order['id'], 'account_id': order['account_id'], 'symbol': ins.get('symbol')})
         return store.clean(order)
     if mode != 'PAPER':
         hold = _four_eyes(db, order, source)
@@ -173,7 +175,8 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
                                                       'held_for_approval': hold}, adapter=verdict['inputs'].get('adapter'), hold_for_approval=hold)
         if hold:
             _alert(db, 'WARNING', f"Order waits for a second person: {ins.get('symbol')} {side} {quantity.normalize()}",
-                   'A LIVE order needs a Risk approver other than the person who placed it (Execution › Orders › Waiting).')
+                   'A LIVE order needs a Risk approver other than the person who placed it (Execution › Orders › Waiting).',
+                   {'order_id': order['id'], 'account_id': order['account_id'], 'symbol': ins.get('symbol')})
         return store.clean(order)
     order = _move(db, order, 'APPROVED', 'risk', {'inputs': verdict['inputs']})
     order = _move(db, order, 'SUBMITTED', 'paper', {'adapter': 'PAPER'}, submitted_at=at)
@@ -229,10 +232,27 @@ def release(actor: str, order_id: UUID, reason: str) -> dict:
         return store.clean(row)
 
 
-def _alert(db, severity: str, title: str, body: str) -> None:
+def _api_order_event(db, actor: str, o: dict) -> None:
+    """0.76.0: an integration's order event is queued in the transaction that records the order (outbox), with the
+    same stable id the gateway uses — a crash after commit cannot lose it, a retry cannot double it."""
+    from ..integration import webhooks
+    cl = db.execute("SELECT id FROM int_clients WHERE 'api:' || code = %s", (actor,)).fetchone()
+    if not cl:
+        return
+    event = 'order.rejected' if o.get('state') == 'REJECTED' else 'order.submitted'
+    with db.transaction():   # savepoint: a webhook problem never stops an order
+        ins = db.execute('SELECT symbol FROM cfg_instruments WHERE id=%s', (str(o['instrument_id']),)).fetchone()
+        acc = db.execute('SELECT code FROM cfg_accounts WHERE id=%s', (str(o['account_id']),)).fetchone()
+        webhooks.emit(db, event, {'order_id': str(o['id']), 'state': o.get('state'), 'account': acc and acc['code'],
+                                  'instrument': ins and ins['symbol'], 'side': o.get('side'), 'quantity': str(o.get('quantity')),
+                                  'mode': 'PAPER' if o.get('mode') == 'PAPER' else 'DEMO'},
+                      client_id=cl['id'], event_id=webhooks.transition_id(event, str(o['id'])))
+
+
+def _alert(db, severity: str, title: str, body: str, refs: dict | None = None) -> None:
     try:
         from .. import alerts
-        alerts.enqueue(db, 'TRADING', severity, title, body)
+        alerts.enqueue(db, 'TRADING', severity, title, body, refs)
     except Exception:  # noqa: BLE001 - never stop an order path for an alert
         pass
 
@@ -519,6 +539,8 @@ def ticket(actor: str, data: TicketIn) -> dict:
                       routing=decision)
             if not o.get('duplicate'):
                 store.audit(db, actor, 'PLACE_ORDER', 'order', o['id'], None, o, data.reason)
+                if actor.startswith('api:'):
+                    _api_order_event(db, actor, o)
             out.append(o)
     if data.mode == 'BROKER':
         from . import execution

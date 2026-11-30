@@ -172,4 +172,6 @@ def allocate(actor: str, data: AllocateIn) -> dict:
                            (row['after'], actor, row['partition_id']))
             store.audit(db, actor, 'ALLOCATE_CAPITAL', 'account', data.account_id, None,
                         {'method': data.method, 'total': str(data.total), 'plan': [{k: str(v) for k, v in r.items()} for r in plan]}, data.reason)
-        return {'method': data.method, 'total': data.total, 'applied': data.apply, 'plan': plan}
+        # 0.76.0: rounding down to cents leaves a remainder; it is reported, never silently lost or spread.
+        residual = data.total - sum((r['after'] for r in plan), ZERO)
+        return {'method': data.method, 'total': data.total, 'applied': data.apply, 'plan': plan, 'residual': residual}
