@@ -215,7 +215,7 @@ function Runtime({ ctx }: { ctx: Ctx }) {
 
 function ParamInputs({ schema, value, change }: { schema: Row; value: Row; change: (v: Row) => void }) {
   const all: Row = schema?.properties ?? {}, blend = 'components' in all;
-  const props: Row = blend ? Object.fromEntries(Object.entries(all).filter(([k]) => !['components', 'entry', 'exit'].includes(k))) : all;
+  const props: Row = blend ? Object.fromEntries(Object.entries(all).filter(([k]) => !['components', 'entry', 'exit', 'gates'].includes(k))) : all;   // BlendEditor edits these
   return <><div className="st-params">{Object.entries(props).map(([k, p]: [string, any]) => {
     const enumOf = p.enum ?? p.anyOf?.find((x: Row) => x.enum)?.enum ?? (p.$ref ? undefined : undefined);
     const choices: string[] | undefined = p.type === 'array' ? p.items?.enum ?? p.items?.anyOf?.find((x: Row) => x.enum)?.enum : undefined;

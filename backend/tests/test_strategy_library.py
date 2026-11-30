@@ -146,3 +146,24 @@ def test_worked_example_for_a_library_formula():
     s, inputs = lib.compute('CCI', {}, BARS)[-1]
     text = signal_library.worked('CCI', lib.params_of('CCI', {}), s, inputs)
     assert f'{s:+.1f}' in text and 'cci =' in text
+
+
+READY_SIGNALS = [e for e in ENTRIES if e['role'] == 'SIGNAL' and lib.status(e)[0] == 'READY' and lib.warmup(e['code'], {}, 'M15') is not None]
+
+
+@pytest.mark.parametrize('e', READY_SIGNALS, ids=[e['code'] for e in READY_SIGNALS])
+def test_a_strategy_scores_on_the_warm_up_it_asks_for(e):
+    """0.71.2 regression: runtime, backtests and scans load algorithms.warmup() bars; with library defaults that window
+    must be enough for the formula to give a value (it was a guessed 78 bars, so long look-backs never scored)."""
+    p = {'timeframe': 'M15', 'components': [{'kind': e['code'], 'weight': 1}], 'entry': 30, 'exit': 5}
+    need = algorithms.warmup('SIGNAL_BLEND', p)
+    window = BARS[-(need + 2):] if need + 2 <= N else None
+    if window is None:
+        pytest.skip(f"{e['code']} needs {need} bars, more than the {N}-bar test series")
+    assert signal_library.compute(e['code'], {}, window)[-1] is not None, f"{e['code']}: no value on the deciding bar after the {need}-bar warm-up"
+
+
+def test_a_formula_without_values_on_the_timeframe_is_refused():
+    with pytest.raises(Exception, match='no value on D1'):
+        strategy_registry.validate_parameters('SIGNAL_BLEND', {'timeframe': 'D1', 'components': [{'kind': 'OPENING_RANGE_BREAKOUT', 'weight': 1}]})
+    assert lib.warmup('OPENING_RANGE_BREAKOUT', {}, 'M15') is not None and lib.warmup('TSMOM', {}, 'D1') > 252

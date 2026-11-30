@@ -17,6 +17,11 @@ so that 1,000+ can be added without touching the rest of the platform. Owner dec
 
 The chart in My workspaces draws any formula, including pair, benchmark and VIX formulas against a second symbol.
 
+Also (0.71.2): **My workspaces › desk › Processing › From the strategy library** adds any READY signal to a desk (reused
+or created as `LIB_<FORMULA>_<TF>` with a draft version; the desk runs it once a Risk approver approves the version), and
+the calculation-graph **Signal score** node offers every READY signal and filter. Warm-up (bars before the first value) is
+measured per formula on the strategy's timeframe, and a formula with no value on that timeframe is refused.
+
 ## Architecture
 
 ```

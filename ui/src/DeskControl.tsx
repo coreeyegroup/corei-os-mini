@@ -61,7 +61,7 @@ const err = (e: unknown) => (e as Error).message;
 
 export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
   const [list, listError, reloadList] = useData<{ items: Row[] }>('trading/desks', 10_000);
-  const [cat] = useData<Row>('trading/desks/catalogue', 60_000);
+  const [cat, , reloadCat] = useData<Row>('trading/desks/catalogue', 60_000);
   const routedKey = launchContext(window.location.search).section?.match(/^d-([0-9a-f]{32})$/)?.[1];
   const [selected, setSelected] = useState<string | null>(null);
   const [overview, setOverview] = useState(!routedKey);
@@ -95,7 +95,7 @@ export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
     <Msg error={error || listError} notice={notice} />
     {!list ? <p role="status">Loading workspaces…</p>
       : overview || !current ? <AllDesks items={items} open={id => { setSelected(id); setOverview(false); }} onCreate={() => void create('CUSTOM')} />
-        : <Desk key={current.id} desk={current} cat={cat} changed={reloadList} removed={() => { setOverview(true); setSelected(null); reloadList(); }} />}
+        : <Desk key={current.id} desk={current} cat={cat} reloadCat={reloadCat} changed={reloadList} removed={() => { setOverview(true); setSelected(null); reloadList(); }} />}
   </div>;
 }
 
@@ -119,7 +119,7 @@ function AllDesks({ items, open, onCreate }: { items: Row[]; open: (id: string) 
       <td><button onClick={() => open(d.id)}>Open</button></td></tr>; })}</tbody></table>;
 }
 
-function Desk({ desk, cat, changed, removed }: { desk: Row; cat: Row | null; changed: () => void; removed: () => void }) {
+function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row | null; reloadCat?: () => void; changed: () => void; removed: () => void }) {
   const editable: Cfg = desk.staged ?? desk.config;
   const [cfg, setCfg] = useState<Cfg>(editable);
   const [name, setName] = useState<string>(desk.name);
@@ -235,7 +235,7 @@ function Desk({ desk, cat, changed, removed }: { desk: Row; cat: Row | null; cha
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
       </fieldset>
       <fieldset className="dk-col" disabled={!!busy}><legend>02 · Processing</legend>
-        <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes}
+        <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes} reload={reloadCat}
           onChange={v => edit(c => { c.processing.strategies = v; return c; })} />
         <div className="dk-grid">
           <label>Sizing <select value={cfg.processing.sizing.method} onChange={e => edit(c => { c.processing.sizing = e.target.value === 'FIXED_QTY' ? { method: 'FIXED_QTY', quantity: '1' }
@@ -380,10 +380,24 @@ function Pick({ title, hint, items, value, onChange, search, ordered }: {
       {note && <small> · {note}</small>}</label>) : <small>None available.</small>}</div></div>;
 }
 
-function StrategyPick({ strategies, value, timeframes, onChange }: {
-  strategies: Row[]; value: Cfg['processing']['strategies']; timeframes: string[]; onChange: (v: Cfg['processing']['strategies']) => void;
+function StrategyPick({ strategies, value, timeframes, onChange, reload }: {
+  strategies: Row[]; value: Cfg['processing']['strategies']; timeframes: string[]; onChange: (v: Cfg['processing']['strategies']) => void; reload?: () => void;
 }) {
   const [q, setQ] = useState('');
+  // 0.71.2: any READY signal of the strategy library becomes a desk strategy (server: reused if LIB_<FORMULA>_<TF> exists, else
+  // created with a draft SIGNAL_BLEND version); it runs once a Risk approver approves the version, as every strategy.
+  const [lib] = useData<Row>('trading/signal-library/catalogue', 0);
+  const [kind, setKind] = useState(''), [ltf, setLtf] = useState(timeframes[0] ?? 'H1'), [lerr, setLerr] = useState(''), [lbusy, setLbusy] = useState(false);
+  const usable: Row[] = (lib?.items ?? []).filter((x: Row) => x.role === 'SIGNAL' && x.status === 'READY');
+  const addLib = async () => {
+    const x = usable.find(k => k.kind === kind); if (!x) return;
+    setLerr(''); setLbusy(true);
+    try {
+      const s: Row = await api('trading/desks/library-strategy', 'POST', { kind: x.kind, timeframe: ltf });   // the desk's own endpoint
+      if (!value.some(v => v.strategy_id === s!.id)) onChange([...value, { strategy_id: s!.id, version_id: null }]);
+      setKind(''); reload?.();
+    } catch (e) { setLerr((e as Error).message); } finally { setLbusy(false); }
+  };
   const f = q.trim().toLowerCase();
   const shown = strategies.filter(s => s.status === 'ACTIVE' || value.some(v => v.strategy_id === s.id))
     .filter(s => !f || `${s.code} ${s.name}`.toLowerCase().includes(f))
@@ -392,6 +406,13 @@ function StrategyPick({ strategies, value, timeframes, onChange }: {
   return <div className="dk-field"><span>Strategies <small>{value.length} selected · approved versions run</small></span>
     {drafts > 0 && <small className="cfg-note">{drafts} strateg{drafts === 1 ? 'y is' : 'ies are'} still draft. A Risk approver approves a version in <button className="link" onClick={() => goto('Strategies')}>Strategies ↗</button> (after a backtest or paper run), then it can run here.</small>}
     <input type="search" aria-label="Search strategies" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />
+    <div className="dk-lib" aria-label="From the strategy library"><small>From the strategy library ({usable.length})</small>
+      <select aria-label="Library strategy" value={kind} onChange={e => setKind(e.target.value)}><option value="">Choose a strategy…</option>
+        {[...new Set(usable.map(x => x.family))].map(f => <optgroup key={f} label={f}>{usable.filter(x => x.family === f).map(x =>
+          <option key={x.kind} value={x.kind}>{x.no}. {x.label}</option>)}</optgroup>)}</select>
+      <select aria-label="Library strategy timeframe" value={ltf} onChange={e => setLtf(e.target.value)}>{['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(t => <option key={t}>{t}</option>)}</select>
+      <button type="button" disabled={!kind || lbusy} onClick={() => void addLib()}>{lbusy ? 'Adding…' : 'Add'}</button>
+      {lerr && <small className="dk-warn">{lerr}</small>}</div>
     <div className="dk-list">{shown.map(s => { const pick = value.find(v => v.strategy_id === s.id);
       const chosen = pick?.version_id ? (s.versions ?? []).find((v: Row) => v.id === pick.version_id) : null;
       const tf = chosen?.timeframe ?? s.timeframe; const out = !!pick && !!timeframes.length && tf && !timeframes.includes(tf);
