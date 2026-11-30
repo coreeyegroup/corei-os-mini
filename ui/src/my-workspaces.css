@@ -278,3 +278,7 @@ button.link { background: none; border: none; padding: 0; text-decoration: under
 /* 0.72.0 strategy pipeline */
 .dk-pipe h4 { margin: 0 0 6px; }
 .dk-unmet { margin: 0; padding-left: 16px; font-size: 0.85em; }
+.dk-sel { border: 1px dashed var(--line, #788290); border-radius: 4px; padding: 6px; margin: 6px 0; }
+.dk-idea h4 { margin: 8px 0 4px; }
+.dk-mtf { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 0 0 4px; }
+.dk-check.ok { color: var(--ok, #2e9d5b); } .dk-check.bad { color: var(--bad, #d0453b); }

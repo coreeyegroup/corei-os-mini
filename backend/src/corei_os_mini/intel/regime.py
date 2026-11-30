@@ -14,6 +14,9 @@ Rules (version 1):
   TRANSITION             anything between, or a trend whose direction measures disagree
   WARMING_UP             fewer bars than MIN_BARS
   Volatility: ATR% rank among the last 100 bars: HIGH >= 80, LOW <= 20, else NORMAL.
+Trend strength (0.73.0): trend_strength() gives a signed −100…+100 from the same features — the sign from EMA20 vs
+EMA50, the size from ADX (0.5), the efficiency ratio (0.3) and the EMA gap in ATRs (0.2); a third of that when +DI/−DI
+disagree with the EMAs. ≥ +25 is an up trend, ≤ −25 a down trend (TREND_STATE).
 """
 from __future__ import annotations
 
@@ -66,3 +69,28 @@ def attention(f: dict, quality: float | None, spread: float | None) -> dict:
     score = 100 * q * cost * (0.5 * movement + 0.5 * direction)
     return {'score': round(score, 1), 'parts': {'quality': round(q, 2), 'spread_vs_atr': round(cost, 2),
                                                 'movement': round(movement, 2), 'direction': round(direction, 2)}}
+
+
+TREND_STATE = 25   # |trend strength| at or above this is a trend (0.73.0)
+
+
+def trend_strength(f: dict) -> int | None:
+    """Signed trend strength −100…+100 of one bar's features (0.73.0), or None while warming up."""
+    adx, e20, e50, atr = f.get('adx14'), f.get('ema20'), f.get('ema50'), f.get('atr14')
+    if adx is None or e20 is None or e50 is None:
+        return None
+    if e20 == e50:
+        return 0
+    sign = 1 if e20 > e50 else -1
+    gap = abs(e20 - e50) / atr if atr else 0.0
+    size = 0.5 * _clamp((adx - 15) / 25) + 0.3 * _clamp((f.get('er20') or 0.0) / 0.6) + 0.2 * _clamp(gap / 2)
+    pdi, mdi = f.get('plus_di') or 0.0, f.get('minus_di') or 0.0
+    if (pdi - mdi) * sign < 0:
+        size /= 3
+    return int(round(sign * 100 * size))
+
+
+def trend_state(strength: int | None) -> str | None:
+    if strength is None:
+        return None
+    return 'UP' if strength >= TREND_STATE else 'DOWN' if strength <= -TREND_STATE else 'FLAT'

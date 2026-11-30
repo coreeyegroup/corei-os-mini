@@ -202,8 +202,9 @@ def applicable(db, scopes: dict[str, str | None]) -> dict[str, dict]:
 
 # ---------- sizing ----------
 
-def size(db, dep: dict, price: Decimal, atr: float | None) -> tuple[Decimal | None, str]:
-    """Order quantity for a new position of a deployment, before rounding to the lot step; (None, reason) if not possible."""
+def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decimal | None = None) -> tuple[Decimal | None, str]:
+    """Order quantity for a new position of a deployment, before rounding to the lot step; (None, reason) if not possible.
+    stop_distance (0.73.0): a trade idea's own entry-to-stop distance, used by RISK_PCT instead of ATR × multiple."""
     s = dep.get('sizing') or {'method': 'FIXED_QTY', 'quantity': '1'}
     ins = instrument(db, dep['instrument_id'])
     contract = D(ins.get('contract_size')) or Decimal(1)
@@ -224,9 +225,13 @@ def size(db, dep: dict, price: Decimal, atr: float | None) -> tuple[Decimal | No
     if method == 'FIXED_NOTIONAL':
         per_unit = price * contract * rate
         return (D(s['notional']) * weight / per_unit if per_unit else None), f"notional {s['notional']} {eq['currency']} × weight {weight.normalize()}"
+    risk_amount = eq['equity'] * D(s['risk_pct']) / 100 * weight
+    if stop_distance:
+        per_unit = stop_distance * contract * rate
+        return (risk_amount / per_unit if per_unit else None), (f"{s['risk_pct']}% of {eq.get('basis', 'equity')} {eq['equity']:.2f} over the idea's stop {stop_distance}"
+                                                                + (f' × weight {weight.normalize()}' if weight != 1 else ''))
     if not atr:
         return None, 'ATR_UNKNOWN: the ATR of the strategy timeframe is not available yet'
-    risk_amount = eq['equity'] * D(s['risk_pct']) / 100 * weight
     per_unit = D(atr) * D(s['atr_multiple']) * contract * rate
     return (risk_amount / per_unit if per_unit else None), (f"{s['risk_pct']}% of {eq.get('basis', 'equity')} {eq['equity']:.2f} over {s['atr_multiple']}×ATR"
                                                             + (f' × weight {weight.normalize()}' if weight != 1 else ''))

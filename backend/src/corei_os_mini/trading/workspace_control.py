@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from .. import config_store as store
 from ..strategy_registry import Protect, Sizing, _deployment as registry_deployment
 from . import handoff, oms, risk
+from .ideas import Selection
 from .workspaces import Layouts, PREF_KEY, Timeframe
 
 Environment = Literal['OBSERVE', 'PAPER', 'DEMO', 'LIVE']
@@ -71,6 +72,7 @@ class ProcessingCfg(_Strict):
     sizing: Sizing = Field(default_factory=Sizing)
     protect: Protect = Field(default_factory=Protect)
     signal_expiry_bars: int = Field(2, ge=1, le=500)
+    selection: Selection = Field(default_factory=Selection)   # 0.73.0: what to pass, which one, when, how much
 
 
 class OutputCfg(_Strict):
@@ -353,6 +355,64 @@ def promote(user, desk_id: UUID, data: PromoteIn) -> dict:
     with store.transaction('read') as db:
         out = pipeline(db, user, desk_id)
     return next(i for i in out['items'] if i['strategy_id'] == str(data.strategy_id))
+
+
+# ---------- trade ideas (0.73.0): per instrument, the trend on every timeframe and each strategy's plan ----------
+
+def ideas_board(db, user, desk_id: UUID) -> dict:
+    """Per instrument of the desk: trend strength per timeframe and the probability of the combination; per strategy its
+    current position, strength, entry / stop / target / R:R, measured hit rate and expected R, and the selection verdict
+    (conflicts aside), ranked by expected R. Read-only: nothing is ordered or changed."""
+    from . import algorithms, ideas, runtime
+    from .common import data_source
+    desk = _row(db, desk_id, user)
+    cfg = _desk_cfg(desk)
+    sel = cfg.processing.selection
+    pl = plan(db, cfg, desk_id)
+    out: dict[str, dict] = {}
+    seen = set()
+    for r in pl['runs']:
+        k = (r['strategy_id'], r['instrument_id'])
+        if k in seen:
+            continue
+        seen.add(k)
+        m = db.execute('SELECT connection_id, account_id FROM cfg_symbol_mappings WHERE id=%s', (r['data_mapping_id'],)).fetchone()
+        src = data_source(db, {'data_connection_id': m['connection_id'], 'data_symbol': r['data_symbol'],
+                               'data_mapping_account': m['account_id'], 'account_id': r['account_id']}) if m else None
+        inst = out.setdefault(r['instrument_id'], {'instrument_id': r['instrument_id'], 'symbol': r['symbol'], 'source': src and list(src),
+                                                   'mtf': None, 'strategies': []})
+        if not src:
+            inst['note'] = 'No collection plan for this symbol on its data source (Market data).'
+            continue
+        v = db.execute('SELECT algorithm, parameters FROM cfg_strategy_versions WHERE id=%s', (r['version_id'],)).fetchone()
+        params = dict(v['parameters'] or {})
+        tf = params.get('timeframe', 'H1')
+        market = ideas.engine.market_of(db, src[0], src[1])
+        if inst['mtf'] is None:
+            inst['mtf'] = ideas.mtf(db, src[0], src[1], tf, sel.horizon_bars, market)
+        row = {'strategy_id': r['strategy_id'], 'code': r['strategy_code'], 'version': r['version_number'], 'version_state': r['version_state'],
+               'timeframe': tf}
+        bars, rows = runtime.series(db, src, tf)
+        if len(bars) < algorithms.warmup(v['algorithm'], params) + 2:
+            inst['strategies'].append({**row, 'position': None, 'note': f'warming up: {len(bars)} {tf} bars'})
+            continue
+        walk = algorithms.run(v['algorithm'], params, bars, rows)
+        at = next((i for i in range(len(walk) - 1, -1, -1) if walk[i]['change']), None)
+        pos = walk[-1]['target']
+        row.update({'position': pos, 'since_bars': (len(walk) - 1 - at) if at is not None else None,
+                    'strength': walk[at]['strength'] if at is not None else 0, 'reason': walk[at]['reason'] if at is not None else ''})
+        if pos in ('LONG', 'SHORT'):
+            dep = {'selection': sel.model_dump(), 'parameters': params, 'algorithm': v['algorithm'], 'instrument_id': r['instrument_id'],
+                   'account_id': r['account_id']}
+            idea = json.loads(json.dumps(ideas.build(db, dep, src, 'BUY' if pos == 'LONG' else 'SELL', row['strength'], bars, rows), default=str))
+            idea.pop('scorecard', None)
+            row['idea'] = idea
+            row['held'] = ideas.verdict(idea, sel) if sel.enabled else []
+        inst['strategies'].append(row)
+    for inst in out.values():
+        inst['strategies'].sort(key=lambda x: -((x.get('idea') or {}).get('expected_r') or -99))
+    return {'selection': sel.model_dump(), 'environment': cfg.output.environment, 'instruments': list(out.values()),
+            'checked_at': datetime.now(timezone.utc).isoformat()}
 
 
 # ---------- the plan: what a config implies, and every check ----------
@@ -809,15 +869,16 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
     env, mode = cfg.output.environment, mode_of(cfg.output.environment)
     execution = execution_of(cfg.output)
     sizing, protect = cfg.processing.sizing.model_dump(), cfg.processing.protect.model_dump(exclude_none=True)
+    sel = cfg.processing.selection.model_dump()
     wanted = set()
     for r in result['runs']:
         if r['action'] == 'CREATE':
             row = dict(db.execute("""INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id,
-                                         note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, status)
-                                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PROPOSED') RETURNING *""",
+                                         note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, selection, status)
+                                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PROPOSED') RETURNING *""",
                                   (uuid4(), r['strategy_id'], r['version_id'], r['instrument_id'], r['account_id'], r['data_mapping_id'],
                                    f"Workspace: {desk['name']}"[:1000], desk['config_by'], mode, Jsonb(sizing), cfg.processing.signal_expiry_bars,
-                                   Jsonb(protect), Jsonb(execution))).fetchone())
+                                   Jsonb(protect), Jsonb(execution), Jsonb(sel))).fetchone())
             store.audit(db, actor, 'PROPOSE', 'deployment', row['id'], None, row, f"Created by workspace {desk['name']}")
             db.execute("INSERT INTO ws_runs(workspace_id, deployment_id, role, added_by) VALUES (%s,%s,'OWNED',%s)", (str(desk['id']), str(row['id']), actor))
             out['created'].append(str(row['id']))
@@ -829,13 +890,14 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
             if r.get('role') == 'OWNED':
                 before = dict(db.execute('SELECT * FROM cfg_deployments WHERE id=%s FOR UPDATE', (dep_id,)).fetchone())
                 change = {'strategy_version_id': r['version_id'], 'data_mapping_id': r['data_mapping_id'], 'mode': mode,
-                          'sizing': sizing, 'signal_expiry_bars': cfg.processing.signal_expiry_bars, 'protect': protect, 'execution': execution}
+                          'sizing': sizing, 'signal_expiry_bars': cfg.processing.signal_expiry_bars, 'protect': protect, 'execution': execution,
+                          'selection': sel}
                 if any((str(before[k]) if k in ('strategy_version_id', 'data_mapping_id') else before[k]) != v for k, v in change.items()):
                     after = dict(db.execute("""UPDATE cfg_deployments SET strategy_version_id=%s, data_mapping_id=%s, mode=%s, sizing=%s,
-                                                  signal_expiry_bars=%s, protect=%s, execution=%s, version=version+1, updated_at=now()
+                                                  signal_expiry_bars=%s, protect=%s, execution=%s, selection=%s, version=version+1, updated_at=now()
                                                WHERE id=%s RETURNING *""",
                                             (r['version_id'], r['data_mapping_id'], mode, Jsonb(sizing), cfg.processing.signal_expiry_bars,
-                                             Jsonb(protect), Jsonb(execution), dep_id)).fetchone())
+                                             Jsonb(protect), Jsonb(execution), Jsonb(sel), dep_id)).fetchone())
                     store.audit(db, actor, 'UPDATE', 'deployment', dep_id, before, after, f"Workspace {desk['name']} settings applied")
                     out['updated'].append(dep_id)
         elif r['action'] == 'ADOPT' and r['deployment_id'] in adopt:
