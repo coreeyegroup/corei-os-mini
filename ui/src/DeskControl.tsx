@@ -235,7 +235,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
       </fieldset>
       <fieldset className="dk-col" disabled={!!busy}><legend>02 · Processing</legend>
-        <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes} reload={reloadCat}
+        <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes} reload={reloadCat} env={env}
           onChange={v => edit(c => { c.processing.strategies = v; return c; })} />
         <div className="dk-grid">
           <label>Sizing <select value={cfg.processing.sizing.method} onChange={e => edit(c => { c.processing.sizing = e.target.value === 'FIXED_QTY' ? { method: 'FIXED_QTY', quantity: '1' }
@@ -311,6 +311,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           void run('stop', () => api(`trading/desks/${desk.id}/stop`, 'POST', { version: ver, reason: r, policy: stopPolicy, confirm_close: confirmClose }),
             x => `Stopped. ${x.result.cancelled.length} order(s) cancelled, ${x.result.close_orders.length} closing order(s)${x.result.unknown.length ? `, ${x.result.unknown.length} order(s) with an unknown outcome need resolving in Execution` : ''}${x.result.cancel_failed.length + x.result.close_failed.length ? `, ${x.result.cancel_failed.length + x.result.close_failed.length} could not be done (see the log)` : ''}.`).then(x => { if (x) setPanel(''); }); }}>Stop</button></span>
     </section>}
+    <Pipeline desk={desk} ver={desk.version} changed={changed} reloadCat={reloadCat} />
     <div className="dk-today"><span>Runs {s.active ?? 0} active / {s.controlled ?? 0} controlled{s.watched ? ` · ${s.watched} watched` : ''}</span>
       <span>Today: {s.signals_today ?? 0} signals · {s.orders_today ?? 0} orders</span><span>{s.open_positions ?? 0} open position(s)</span>
       {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}>{s.approvals_waiting} approval(s) waiting ↗</button> : null}
@@ -340,6 +341,57 @@ function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
     timer.current = window.setTimeout(() => void api(`operator/prefs/${encodeURIComponent(key)}`, 'PUT', { value: v }).catch(e => setErr((e as Error).message)), 800);
   };
   return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change} /></>;
+}
+
+/** The strategy pipeline (0.72.0): each desk strategy's stage and its one next step — backtest on the desk's collected bars,
+ *  then approve on the evidence (or a recorded exception) — through the desk's own endpoints, under the Strategies rules. */
+function Pipeline({ desk, ver, changed, reloadCat }: { desk: Row; ver: number; changed: () => void; reloadCat?: () => void }) {
+  const [tick, setTick] = useState(0);
+  const [pipe] = useData<Row>(`trading/desks/${desk.id}/pipeline`, 30_000, [ver, tick]);
+  const [days, setDays] = useState(''), [spread, setSpread] = useState('0'), [commission, setCommission] = useState('0');
+  const [busy, setBusy] = useState(''), [msg, setMsg] = useState({ error: '', notice: '' });
+  if (!pipe?.items?.length) return null;
+  const step = async (it: Row, body: Row, done: string) => {
+    setBusy(it.strategy_id); setMsg({ error: '', notice: '' });
+    try { await api(`trading/desks/${desk.id}/promote`, 'POST', { strategy_id: it.strategy_id, ...body }); setMsg({ error: '', notice: done }); setTick(t => t + 1); changed(); reloadCat?.(); }
+    catch (e) { setMsg({ error: err(e), notice: '' }); } finally { setBusy(''); }
+  };
+  const backtest = (it: Row) => step(it, { step: 'BACKTEST', days: days ? Number(days) : null, spread_ticks: Number(spread) || 0, commission_per_lot: commission || '0' },
+    `${it.code}: backtest recorded as evidence.`);
+  const approve = (it: Row) => {
+    let exception: string | undefined;
+    if (it.unmet.length) {
+      if (!it.exception_allowed) return setMsg({ error: `The ${pipe.profile.toLowerCase()} profile allows no approval without evidence.`, notice: '' });
+      exception = window.prompt('Evidence is not met. Approve by exception? Reason for the audit log (at least 5 characters)')?.trim();
+      if (!exception || exception.length < 5) return;
+    }
+    return step(it, { step: 'APPROVE', version: it.version, exception }, `${it.code} v${it.number} approved: it can run on Paper.`);
+  };
+  const NEXT: Record<string, string> = { BACKTEST: 'Backtest', APPROVE: 'Approve', PAPER_RECORD: 'Run on Paper', READY: 'Ready', RETIRED: 'Retired' };
+  return <section className="dk-pipe" aria-label="Strategy pipeline">
+    <h4>Strategy pipeline <small>draft → backtest → approve → paper record → LIVE · evidence profile {plain(pipe.profile)}</small></h4>
+    <Msg error={msg.error} notice={msg.notice} />
+    <div className="dk-grid">
+      <label>History (days) <input inputMode="numeric" placeholder={String(Math.max(pipe.min_history_days ?? 0, 30))} value={days} onChange={e => setDays(e.target.value.replace(/\D/g, ''))} /></label>
+      <label>Spread (ticks){pipe.require_costs ? ' · required' : ''} <input inputMode="numeric" value={spread} onChange={e => setSpread(e.target.value.replace(/\D/g, ''))} /></label>
+      <Dec label="Commission per lot" v={commission} set={setCommission} />
+    </div>
+    {!pipe.source && <p className="cfg-note dk-warn">No collected bars for this workspace's instruments on its sources: start a collection plan in <button className="link" onClick={() => goto('Market data')}>Market data ↗</button> to backtest.</p>}
+    <table className="cfg-table"><thead><tr><th>Strategy</th><th>Version</th><th>Stage</th><th>Still needed</th><th>Next</th></tr></thead>
+      <tbody>{pipe.items.map((it: Row) => <tr key={it.strategy_id}>
+        <td><b>{it.code}</b> <small>{it.timeframe}</small></td>
+        <td>v{it.number} · {plain(it.state)}</td>
+        <td>{plain(it.stage)}{it.backtest ? <small> · tested {ago(it.backtest.at)}</small> : null}</td>
+        <td>{(it.state === 'APPROVED' ? it.live_unmet : it.unmet).length
+          ? <ul className="dk-unmet">{(it.state === 'APPROVED' ? it.live_unmet : it.unmet).map((u: string) => <li key={u}>{u}</li>)}</ul>
+          : <small>{it.state === 'APPROVED' ? 'LIVE evidence met' : 'Evidence met'}</small>}</td>
+        <td><span className="mw-actions">
+          {it.state === 'DRAFT' && <button disabled={!!busy || !pipe.source} onClick={() => void backtest(it)}>{busy === it.strategy_id ? 'Working…' : it.backtest ? 'Backtest again' : 'Backtest'}</button>}
+          {it.state === 'DRAFT' && <button className={it.next === 'APPROVE' ? 'primary' : ''} disabled={!!busy} onClick={() => void approve(it)}>Approve</button>}
+          {it.state !== 'DRAFT' && <small>{NEXT[it.next] ?? plain(it.next)}{it.next === 'PAPER_RECORD' && pipe.environment !== 'PAPER' ? ': set Output → Paper' : ''}</small>}</span></td>
+      </tr>)}</tbody></table>
+    <p className="cfg-note">Approving needs a Risk approver; backtests use this version's own parameters on the workspace's collected bars. A draft runs only in Observe (signals recorded, nothing ordered).</p>
+  </section>;
 }
 
 function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {
@@ -380,9 +432,10 @@ function Pick({ title, hint, items, value, onChange, search, ordered }: {
       {note && <small> · {note}</small>}</label>) : <small>None available.</small>}</div></div>;
 }
 
-function StrategyPick({ strategies, value, timeframes, onChange, reload }: {
-  strategies: Row[]; value: Cfg['processing']['strategies']; timeframes: string[]; onChange: (v: Cfg['processing']['strategies']) => void; reload?: () => void;
+function StrategyPick({ strategies, value, timeframes, onChange, reload, env }: {
+  strategies: Row[]; value: Cfg['processing']['strategies']; timeframes: string[]; onChange: (v: Cfg['processing']['strategies']) => void; reload?: () => void; env: string;
 }) {
+  const shadow = env === 'OBSERVE';   // 0.72.0: Observe runs a draft as a shadow — decisions recorded, never ordered
   const [q, setQ] = useState('');
   // 0.71.2: any READY signal of the strategy library becomes a desk strategy (server: reused if LIB_<FORMULA>_<TF> exists, else
   // created with a draft SIGNAL_BLEND version); it runs once a Risk approver approves the version, as every strategy.
@@ -403,8 +456,8 @@ function StrategyPick({ strategies, value, timeframes, onChange, reload }: {
     .filter(s => !f || `${s.code} ${s.name}`.toLowerCase().includes(f))
     .sort((a, b) => Number(!a.approved_version) - Number(!b.approved_version));
   const drafts = strategies.filter(s => s.status === 'ACTIVE' && !s.approved_version).length;
-  return <div className="dk-field"><span>Strategies <small>{value.length} selected · approved versions run</small></span>
-    {drafts > 0 && <small className="cfg-note">{drafts} strateg{drafts === 1 ? 'y is' : 'ies are'} still draft. A Risk approver approves a version in <button className="link" onClick={() => goto('Strategies')}>Strategies ↗</button> (after a backtest or paper run), then it can run here.</small>}
+  return <div className="dk-field"><span>Strategies <small>{value.length} selected · {shadow ? 'approved versions run; a draft runs as a shadow' : 'approved versions run'}</small></span>
+    {drafts > 0 && <small className="cfg-note">{drafts} strateg{drafts === 1 ? 'y is' : 'ies are'} still draft. {shadow ? 'In Observe a draft runs as a shadow (signals recorded, nothing ordered). ' : ''}Backtest and approve it in the Strategy pipeline below, then it runs on Paper.</small>}
     <input type="search" aria-label="Search strategies" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />
     <div className="dk-lib" aria-label="From the strategy library"><small>From the strategy library ({usable.length})</small>
       <select aria-label="Library strategy" value={kind} onChange={e => setKind(e.target.value)}><option value="">Choose a strategy…</option>
@@ -419,9 +472,9 @@ function StrategyPick({ strategies, value, timeframes, onChange, reload }: {
       return <div key={s.id} className="dk-strat"><label className="dk-radio"><input type="checkbox" checked={!!pick}
         onChange={() => onChange(pick ? value.filter(v => v.strategy_id !== s.id) : [...value, { strategy_id: s.id, version_id: null }])} />
         <b>{s.code}</b> <small>{s.name}{s.approved_version ? ` · v${s.approved_version} approved · ${s.timeframe ?? 'H1'}` : ''}</small>
-        {!s.approved_version && <small className="dk-warn"> · draft: cannot run until a version is approved</small>}</label>
+        {!s.approved_version && <small className="dk-warn"> · draft: {shadow ? 'runs as a shadow (no orders) until approved' : 'runs only in Observe until a version is approved'}</small>}</label>
         {pick && <select aria-label={`${s.code} version`} value={pick.version_id ?? ''} onChange={e => onChange(value.map(v => v.strategy_id === s.id ? { ...v, version_id: e.target.value || null } : v))}>
-          <option value="">Latest approved</option>{(s.versions ?? []).map((v: Row) => <option key={v.id} value={v.id} disabled={v.state !== 'APPROVED'}>v{v.number} · {plain(v.state)} · {v.timeframe ?? 'H1'}</option>)}</select>}
+          <option value="">{shadow ? 'Latest approved, else latest draft' : 'Latest approved'}</option>{(s.versions ?? []).map((v: Row) => <option key={v.id} value={v.id} disabled={v.state !== 'APPROVED' && !(shadow && v.state === 'DRAFT')}>v{v.number} · {plain(v.state)} · {v.timeframe ?? 'H1'}</option>)}</select>}
         {out && <small className="dk-warn"> runs on {tf}: add it to the timeframes or it is left out</small>}</div>; })}
       {!shown.length && <small>No strategies. <button className="link" onClick={() => goto('Strategies')}>Strategies ↗</button></small>}</div></div>;
 }

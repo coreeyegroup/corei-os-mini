@@ -8,7 +8,9 @@ hand-off, accounts, order type, stop policy); plan() — the runs the config imp
 fix; start() — create runs it owns and/or adopt existing deployments the operator confirmed; pause / resume / stop with
 the desk's stop policy (keep, cancel working orders, close its positions — the last asks to confirm); emergency stop
 through scoped kill switches; changes to a running desk are staged, reviewed and applied; results per desk; a saved
-per-user layout can be imported.
+per-user layout can be imported. 0.72.0: Observe runs a draft version as a shadow (recorded, never ordered); pipeline()
+and promote() show each desk strategy's stage and run its next step (backtest on the desk's bars, approval under the
+Strategies rules); the plan's readiness names scoped kill switches, accounts without limits and a missing alert channel.
 Responsibilities: one controller per deployment (database unique index); the same activation rules as Strategies
 (Risk approver; structural blockers hold a run; on LIVE a different person starts than the one who last changed the
 config); every deployment change and the desk change audited in the same transaction.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -256,6 +259,102 @@ def library_strategy(db, user, data: LibraryStrategyIn) -> dict:
     return {**store.clean(row), 'created': True}
 
 
+# ---------- the strategy pipeline (0.72.0): draft → backtest → evidence → approved, from the desk ----------
+
+class PromoteIn(_Strict):
+    strategy_id: UUID
+    step: Literal['BACKTEST', 'APPROVE']
+    days: int | None = Field(None, ge=1, le=3650)            # BACKTEST: history window; None = the evidence profile's minimum
+    spread_ticks: int = Field(0, ge=0, le=100000)            # BACKTEST: costs charged (the profile may require them)
+    commission_per_lot: Decimal = Field(Decimal(0), ge=0, max_digits=20, decimal_places=6)
+    version: int | None = Field(None, ge=1)                  # APPROVE: the strategy version's row version (stale-safe)
+    exception: str | None = Field(None, min_length=5, max_length=500)   # APPROVE without evidence, where the profile allows
+
+
+def _desk_cfg(desk: dict) -> Config:
+    return Config.model_validate(desk['staged'] or desk['config'])
+
+
+def _target_version(db, strategy_id: str, pinned) -> dict | None:
+    """The version the pipeline moves on: the pinned one, else the newest that is not retired."""
+    return db.execute("""SELECT v.*, s.code FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id
+                         WHERE v.strategy_id=%s AND (v.id=%s::uuid OR (%s::uuid IS NULL AND v.state <> 'RETIRED')) ORDER BY v.number DESC LIMIT 1""",
+                      (strategy_id, str(pinned) if pinned else None, str(pinned) if pinned else None)).fetchone()
+
+
+def _source(db, cfg: Config) -> dict | None:
+    """Where the desk's bars are collected (account + broker symbol) for a backtest: its instruments on its sources."""
+    r = db.execute("""SELECT p.account_id, p.broker_symbol FROM md_collection_plans p JOIN cfg_accounts a ON a.id=p.account_id
+                      WHERE p.instrument_id = ANY(%s) AND a.connection_id = ANY(%s) AND p.status <> 'ARCHIVED'
+                      ORDER BY array_position(%s::uuid[], a.connection_id), p.created_at LIMIT 1""",
+                   ([str(i) for i in cfg.input.instruments], [str(c) for c in cfg.input.sources], [str(c) for c in cfg.input.sources])).fetchone()
+    return {'account_id': str(r['account_id']), 'broker_symbol': r['broker_symbol']} if r else None
+
+
+def pipeline(db, user, desk_id: UUID) -> dict:
+    """Each desk strategy's stage, the evidence checks still unmet, and the one next step."""
+    from . import governance
+    desk = _row(db, desk_id, user)
+    cfg = _desk_cfg(desk)
+    src = _source(db, cfg)
+    items = []
+    for pick in cfg.processing.strategies:
+        v = _target_version(db, str(pick.strategy_id), pick.version_id)
+        if not v:
+            continue
+        ev = governance.evidence(db, v['id'])
+        unmet = [f"{c['code'].lower().replace('_', ' ')}: {c['found']} (need {c['need']}). {c['fix']}" for c in ev['checks'] if not c['ok']]
+        live_unmet = [f"{c['code'].lower().replace('_', ' ')}: {c['found']} (need {c['need']}). {c['fix']}" for c in ev['live_checks'] if not c['ok']]
+        nxt = ('RETIRED' if v['state'] == 'RETIRED' else 'PAPER_RECORD' if v['state'] == 'APPROVED' and live_unmet
+               else 'READY' if v['state'] == 'APPROVED' else 'APPROVE' if ev['ok_for_approval'] else 'BACKTEST')
+        items.append({'strategy_id': str(pick.strategy_id), 'code': v['code'], 'version_id': str(v['id']), 'number': v['number'],
+                      'version': v['version'], 'state': v['state'], 'stage': ev['stage'], 'timeframe': ev['timeframe'], 'next': nxt,
+                      'unmet': unmet, 'live_unmet': live_unmet, 'backtest': ev['backtest'],
+                      'exception_allowed': bool(ev['policy']['allow_exception'])})
+    pol = governance.evidence_policy(db)
+    return {'items': items, 'source': src, 'profile': pol['profile'], 'min_history_days': pol['min_history_days'],
+            'require_costs': pol['require_costs'], 'environment': cfg.output.environment}
+
+
+def promote(user, desk_id: UUID, data: PromoteIn) -> dict:
+    """One step for one desk strategy: BACKTEST (its own parameters on the desk's collected bars, costs charged) or APPROVE
+    (on evidence, or a recorded exception where the profile allows; the Risk approver role). Uses the same rules as Strategies."""
+    from datetime import timedelta
+    from . import backtest
+    from ..strategy_registry import approve
+    with store.transaction('read') as db:
+        desk = _row(db, desk_id, user)
+        cfg = _desk_cfg(desk)
+        pick = next((p for p in cfg.processing.strategies if p.strategy_id == data.strategy_id), None)
+        if not pick:
+            raise HTTPException(404, 'This strategy is not in the workspace.')
+        v = _target_version(db, str(pick.strategy_id), pick.version_id)
+        if not v:
+            raise HTTPException(422, 'This strategy has no version to promote.')
+        src = _source(db, cfg)
+        from . import governance
+        days = data.days or max(int(governance.evidence_policy(db)['min_history_days'] or 0), 30)
+    if data.step == 'BACKTEST':
+        if not user.has('TRADING_OPS', 'RISK_APPROVER'):
+            raise HTTPException(403, 'A backtest needs the Trading operations or Risk approver role.')
+        if not src:
+            raise HTTPException(422, 'No collected bars for this workspace: start a collection plan for one of its instruments on one of its sources (Market data).')
+        end = datetime.now(timezone.utc)   # the history window to read; not a trading decision
+        qty = cfg.processing.sizing.quantity if cfg.processing.sizing.method == 'FIXED_QTY' and cfg.processing.sizing.quantity else Decimal(1)
+        backtest.run(user.username, backtest.BacktestIn(strategy_version_id=v['id'], account_id=src['account_id'], broker_symbol=src['broker_symbol'],
+                                                        range_from=end - timedelta(days=days), range_to=end, quantity=qty,
+                                                        spread_ticks=data.spread_ticks, commission_per_lot=data.commission_per_lot))
+    else:
+        if not user.has('RISK_APPROVER'):
+            raise HTTPException(403, 'Approving a version needs the Risk approver role.')
+        if data.version is None:
+            raise HTTPException(422, 'Send the version you are approving (it may have changed).')
+        approve(user.username, v['id'], data.version, data.exception)
+    with store.transaction('read') as db:
+        out = pipeline(db, user, desk_id)
+    return next(i for i in out['items'] if i['strategy_id'] == str(data.strategy_id))
+
+
 # ---------- the plan: what a config implies, and every check ----------
 
 def plan(db, cfg: Config, desk_id=None) -> dict:
@@ -341,7 +440,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         if not (failing or waiting or missing):
             check('Market data', 'PASS', 'Every instrument has a live (or closed-market) feed')
 
-    # Strategies: approved versions only; timeframe must be one of the desk's.
+    # Strategies: approved versions; in Observe also a draft (0.72.0 shadow: its decisions are recorded, never ordered).
+    # The timeframe must be one of the desk's.
     strat_ids = [str(p.strategy_id) for p in cfg.processing.strategies]
     strategies = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, status FROM cfg_strategies WHERE id = ANY(%s)',
                                                              (strat_ids,)).fetchall()}
@@ -357,12 +457,14 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
             out_strats.append(f"{s['code'] if s else sid}: retired")
             continue
         mine = [v for v in versions.values() if str(v['strategy_id']) == sid]
-        v = versions.get(str(p.version_id)) if p.version_id else max((x for x in mine if x['state'] == 'APPROVED'), key=lambda x: x['number'], default=None)
+        latest = (lambda state: max((x for x in mine if x['state'] == state), key=lambda x: x['number'], default=None))
+        v = versions.get(str(p.version_id)) if p.version_id else latest('APPROVED') or (latest('DRAFT') if env == 'OBSERVE' else None)
         if not v or str(v['strategy_id']) != sid:
-            out_strats.append(f"{s['code']}: no approved version")
+            out_strats.append(f"{s['code']}: no approved version" + (' (Observe can run its draft as a shadow)' if latest('DRAFT') else ''))
             continue
-        if v['state'] != 'APPROVED':
-            out_strats.append(f"{s['code']} v{v['number']}: {v['state'].lower()}, not approved")
+        if v['state'] != 'APPROVED' and not (env == 'OBSERVE' and v['state'] == 'DRAFT'):
+            out_strats.append(f"{s['code']} v{v['number']}: {v['state'].lower()}, not approved"
+                              + (' (Observe can run it as a shadow; approve it in the Strategy pipeline below)' if v['state'] == 'DRAFT' else ''))
             continue
         tf = v['timeframe'] or 'H1'
         if cfg.input.timeframes and tf not in cfg.input.timeframes:
@@ -373,11 +475,16 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         check('Processing', 'FAIL', 'Choose at least one strategy', fix='Add strategies under Processing → Strategies.', view='Strategies')
     elif not chosen:
         check('Processing', 'FAIL', 'No strategy can run', '; '.join(out_strats),
-              'Approve a version in Strategies, or add its timeframe under Input → Timeframes.', 'Strategies')
+              'Backtest and approve it in the Strategy pipeline below (or run it in Observe first), or add its timeframe under Input → Timeframes.',
+              'Strategies')
     else:
-        check('Processing', 'WARN' if out_strats else 'PASS', f'Strategies · {len(chosen)} of {len(strat_ids)} approved and in scope',
-              ('Left out: ' + '; '.join(out_strats)) if out_strats else 'Each strategy runs on its approved version\'s own timeframe.',
-              'Approve the version in Strategies, or add its timeframe.' if out_strats else '', 'Strategies' if out_strats else '')
+        shadows = [f"{v['code']} v{v['number']}" for v in chosen.values() if v['state'] == 'DRAFT']
+        check('Processing', 'WARN' if out_strats else 'PASS', f'Strategies · {len(chosen)} of {len(strat_ids)} in scope'
+              + (f' · {len(shadows)} shadow' if shadows else ''),
+              '; '.join((['Left out: ' + '; '.join(out_strats)] if out_strats else [])
+                        + ([f"Shadow (draft, decisions recorded, never ordered): {', '.join(shadows)}"] if shadows else []))
+              or 'Each strategy runs on its approved version\'s own timeframe.',
+              'Backtest and approve it in the Strategy pipeline below, or add its timeframe.' if out_strats else '', 'Strategies' if out_strats else '')
 
     # Accounts: environment must match; order sending must be on for DEMO / LIVE (read only — never switched here).
     acc_ids = [str(a) for a in cfg.output.accounts]
@@ -412,7 +519,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
               'An authorised owner switches it on in Setup → Controls, or choose Observe or Paper.', 'Configuration')
     if usable_acc and data and chosen:
         from . import setup_gates
-        gates = setup_gates.check(db, 'PAPER' if mode == 'PAPER' else env, accounts=usable_acc, instruments=list(data), strategies=list(chosen))
+        gates = setup_gates.check(db, 'PAPER' if mode == 'PAPER' else env, accounts=usable_acc, instruments=list(data),
+                                  strategies=[sid for sid, v in chosen.items() if v['state'] == 'APPROVED'])   # a shadow draft orders nothing
         for b in gates['blocking']:
             check('Setup', 'FAIL', f"Setup gate: {b['name']} ({b['level'].lower()})", '; '.join(i['text'] for i in b['items'][:4]),
                   b['items'][0]['fix'] + (' Or ask for an override in Setup.' if b['level'] != 'HARD' else ' This gate is hard: no override.'), 'Setup')
@@ -436,8 +544,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
               'A different person must start this workspace than the one who last changed its settings; every LIVE order also follows the LIVE four-eyes policy.')
 
     # Risk: limits are inherited from the risk stage and can never be loosened here.
-    limits = db.execute('SELECT kind, scope FROM risk_limits WHERE enabled').fetchall()
-    kills = db.execute("SELECT scope FROM risk_kill_switches WHERE engaged").fetchall()
+    limits = db.execute('SELECT kind, scope, target_id FROM risk_limits WHERE enabled').fetchall()
+    kills = db.execute("SELECT scope, target_id, reason FROM risk_kill_switches WHERE engaged").fetchall()
     if any(k['scope'] == 'FIRM' for k in kills):
         check('Risk', 'WARN', 'The firm-wide kill switch is engaged', 'Runs start, but every order is refused until it is released.', view='Risk')
     if mode == 'BROKER' and not limits:
@@ -446,6 +554,15 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     else:
         check('Risk', 'PASS', f'Risk · {len(limits)} limit(s) apply',
               'Inherited from Risk; a workspace can never loosen them. Every order passes the pre-trade check.')
+    if env != 'OBSERVE':   # 0.72.0 readiness: what else stands between a decision and an order (Observe orders nothing)
+        covered = {str(x['target_id']) for x in limits if x['scope'] == 'ACCOUNT'}
+        bare = [accounts[a]['code'] for a in usable_acc if a not in covered]
+        if bare and not any(x['scope'] == 'FIRM' for x in limits) and not (mode == 'BROKER' and not limits):   # that case warned above
+            check('Risk', 'WARN', 'Accounts without a risk limit', f"No firm or account limit covers: {', '.join(bare)}.",
+                  'Set limits for them in Risk › Limits (or a firm-wide limit).', 'Risk')
+        if not db.execute("SELECT 1 FROM cfg_alert_channels WHERE status='ACTIVE' LIMIT 1").fetchone():
+            check('Risk', 'WARN', 'No alert channel', 'Kill switches, rejected orders and unknown order outcomes alert nobody.',
+                  'Add an e-mail, Telegram or webhook channel in Settings › Alerts.', 'Settings')
 
     # The runs: strategy × instrument × account, one deployment per combination.
     runs: list[dict] = []
@@ -466,7 +583,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         for sid, v in chosen.items():
             for i, m in data.items():
                 for a in usable_acc:
-                    base = {'strategy_id': sid, 'strategy_code': v['code'], 'version_id': str(v['id']), 'version_number': v['number'],
+                    base = {'strategy_id': sid, 'strategy_code': v['code'], 'version_id': str(v['id']), 'version_number': v['number'], 'version_state': v['state'],
                             'timeframe': v['timeframe'], 'instrument_id': i, 'symbol': instruments[i]['symbol'], 'account_id': a,
                             'account_code': accounts[a]['code'], 'data_mapping_id': str(m['id']), 'data_symbol': m['broker_symbol']}
                     if mode == 'BROKER' and (str(accounts[a]['connection_id']), i) not in trading:
@@ -517,6 +634,15 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
                   'Tick them in the Start window to run them from this workspace.')
         if not watched and not adoptable:
             check('Ownership', 'PASS', 'No other workspace controls these runs')
+    if env != 'OBSERVE':
+        in_scope = {'ACCOUNT': {a: accounts[a]['code'] for a in usable_acc}, 'INSTRUMENT': {i: instruments[i]['symbol'] for i in data},
+                    'STRATEGY': {sid: v['code'] for sid, v in chosen.items()},
+                    'DEPLOYMENT': {r['deployment_id']: f"{r['strategy_code']} × {r['symbol']} × {r['account_code']}" for r in runs if r.get('deployment_id')}}
+        held = [f"{k['scope'].lower()} {in_scope[k['scope']][str(k['target_id'])]}: {k['reason']}" for k in kills
+                if k['scope'] != 'FIRM' and str(k['target_id']) in in_scope.get(k['scope'], {})]
+        if held:
+            check('Risk', 'WARN', f'{len(held)} kill switch(es) hold orders here', '; '.join(held[:6]),
+                  'Fix the cause, then release it with a reason in Risk › Kill switches.', 'Risk')
     controllable = [r for r in runs if r['action'] in ('CREATE', 'KEEP', 'ADOPT')]
     if chosen and data and usable_acc and not controllable:
         why = '; '.join(f"{r['strategy_code']} × {r['symbol']} × {r['account_code']}: {r['reason']}" for r in runs[:6]) \

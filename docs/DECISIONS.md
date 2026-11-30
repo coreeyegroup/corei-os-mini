@@ -504,3 +504,26 @@ another 1000+ strategy it should capable … flexible, adoptable, scalable".
 7. Formula graphs exist for the 12 core formulas; the Calculations page keeps listing those (proposal: graphs for the rest).
 
 Status: accepted.
+
+## DEC-115 · Strategy pipeline on the desk: shadow drafts, backtest → approve, readiness (release 0.72.0, 30 Nov 2026)
+
+Owner, 30 Nov 2026: "we need complete workflow: collect data - generate signal using strategy - execute order … build".
+The end-to-end audit found the flow complete but disconnected: a library strategy became a draft that could not run
+anywhere (not even Observe), and backtest, evidence and approval sat on other screens.
+
+1. **Shadow**: a desk in Observe runs a DRAFT version (unpinned: latest approved, else latest draft). Its decisions are
+   recorded with a SHADOW reason, never ordered. Two barriers: deployment readiness allows a draft only on a shadow run
+   (paper mode + signal-only hand-off), and `signals.process` / `handoff.execute` refuse to order for any version that is
+   not approved, whatever the hand-off says. Paper, Demo and LIVE still need an approved version.
+2. **Pipeline on the desk**: `GET /trading/desks/{id}/pipeline` shows each desk strategy's stage, the evidence still unmet
+   and the one next step; `POST /trading/desks/{id}/promote` runs BACKTEST (the version's own parameters on the desk's
+   collected bars, costs as entered; Trading ops or Risk approver) or APPROVE (the same function as Strategies:
+   evidence or a recorded exception where the profile allows; Risk approver; audited). No new tables.
+3. **Stage-aware approval was already there** (governance: backtest evidence to approve, paper record before LIVE), so
+   the planned migration was not needed; nothing about the evidence profiles changed.
+4. **Readiness strip** adds read-only warnings on Paper/Demo/LIVE desks: kill switches scoped to the desk's accounts,
+   instruments, strategies or runs; accounts no firm or account limit covers; no active alert channel.
+
+Status: accepted. Not in this release: library-screen buttons for the same steps (the desk path covers the flow),
+board signals as strategy inputs, library sizing and stops, the pipeline trace, netting rules (Release 2 of the plan).
+

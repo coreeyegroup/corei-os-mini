@@ -15,7 +15,8 @@ Consumers: trading.runtime, trading_api.
 Architectural position: the output side of Stage 4 (a running strategy's signal and its decision), before risk (Stage
 5) and execution (Stage 7). How the decision reaches execution is the deployment's execution policy (trading.handoff):
 AUTO places the order now, APPROVE leaves it waiting in the execution queue, SIGNAL_ONLY records it. Manual signals are
-an operator's decision and are always placed.
+an operator's decision and are always placed — except that a version not approved (a 0.72.0 shadow draft) only ever
+records, whatever the policy or source.
 Note on time: a signal is stamped with its bar's close time (event time); the freshness of the live price is
 measured against the time of the decision, which is the only place the machine clock enters a decision.
 """
@@ -168,6 +169,10 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
     intent_id = uuid4()
     stop_loss, take_profit = protective_levels(dep, target, want, current, q, (sig.get('features') or {}).get('atr14'))
     pol = handoff.policy(dep)
+    if dep.get('version_state') != 'APPROVED':
+        # A shadow run of a draft version (0.72.0): recorded only, whatever the hand-off says — a draft never orders.
+        return handoff.record(db, sig, dep, target=target, current=current, want=want, stop=stop_loss, take=take_profit, q=q,
+                              note=note, reasons=[f"SHADOW: v{dep.get('version_number')} is {str(dep.get('version_state')).lower()}, not approved; recorded only"])
     if sig['source'] == 'RUNTIME' and pol['handoff'] == 'APPROVE':
         return handoff.pend(db, sig, dep, target=target, current=current, want=want, stop=stop_loss, take=take_profit, q=q, note=note, now=now)
     if sig['source'] == 'RUNTIME' and pol['handoff'] == 'SIGNAL_ONLY':

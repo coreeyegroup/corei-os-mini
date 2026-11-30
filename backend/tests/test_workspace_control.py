@@ -99,6 +99,97 @@ class WorkspaceControl(te.Execution):
         plan = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
         self.assertEqual([r['strategy_code'] for r in plan['runs']], ['LIB_SUPERTREND_M5'], 'once approved it runs on the desk')
 
+    def test_shadow_draft_then_promote_from_the_desk(self):
+        """0.72.0: a draft runs on an Observe desk as a shadow — its decisions are recorded and never ordered, even if its
+        hand-off is switched to automatic — and is left out of Paper until approved. The desk pipeline backtests it on the
+        desk's collected bars and approves it under the Strategies rules (roles, evidence or an exception, audit)."""
+        from datetime import timedelta
+        from corei_os_mini.trading import signals as sg
+        from corei_os_mini.trading.common import deployments
+        tt = importlib.import_module('test_trading') if importlib.util.find_spec('test_trading') else importlib.import_module('tests.test_trading')
+        connection, a, _b, ins = self.real_account('DEMO')
+        self.start(self.plan(a, ins, 'EU_SHADOW'))
+        self.bars(a['id'], tt.series(60, False), tt.NOW - timedelta(minutes=5 * 60))
+        s = self.ok(self.alice.post('/api/config/strategies', json={'code': 'WS_DRAFT', 'name': 'draft'}), 201)
+        v = self.ok(self.alice.post(f"/api/config/strategies/{s['id']}/versions",
+                                    json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 5}}), 201)
+        cfg = {'input': {'sources': [connection['id']], 'instruments': [ins['id']], 'timeframes': ['M5']},
+               'processing': {'strategies': [{'strategy_id': s['id']}]}, 'output': {'environment': 'PAPER', 'accounts': [a['id']]}}
+        paper = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
+        self.assertFalse(paper['ready'], 'a draft never runs on Paper')
+        self.assertIn('Observe can run its draft as a shadow', next(c for c in paper['checks'] if c['stage'] == 'Processing')['detail'])
+        cfg['output'] = {'environment': 'OBSERVE', 'accounts': [a['id']], 'handoff': 'AUTO'}
+        desk = self.ok(self.alice.post('/api/trading/desks', json={'name': 'Shadow desk', 'config': cfg}), 201)
+        plan = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/validate"))
+        self.assertTrue(plan['ready'], plan['checks'])
+        self.assertEqual([(r['action'], r['version_state']) for r in plan['runs']], [('CREATE', 'DRAFT')])
+        self.assertIn('1 shadow', next(c for c in plan['checks'] if c['stage'] == 'Processing')['title'])
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))
+        dep = self.deps()[0]
+        self.assertEqual((dep['status'], str(dep['strategy_version_id']), dep['execution']['handoff']), ('ACTIVE', v['id'], 'SIGNAL_ONLY'))
+        # Second barrier: a draft records only, even when its hand-off is switched to automatic behind the desk's back.
+        with self.connect() as db:
+            db.execute("""UPDATE cfg_deployments SET execution = execution || '{"handoff": "AUTO"}'::jsonb WHERE id=%s""", (dep['id'],))
+        with store.transaction('write') as db:
+            d = deployments(db, None, dep['id'])[0]
+            sig = sg.create(db, d, side='BUY', strength=80, bar_time=tt.NOW, timeframe='M5', features={'atr14': 0.002},
+                            explanation=['shadow buy'], source='RUNTIME', actor='runtime', price=None)
+            r = sg.process(db, sig, d, tt.NOW)
+        self.assertEqual(r['state'], 'RECORDED', r)
+        self.assertIn('SHADOW', r['intent']['reasons'][0])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM oms_orders').fetchone()['n'], 0, 'a draft never orders')
+        blockers = next(x for x in self.ok(self.alice.get('/api/config/deployments'))['items'] if x['id'] == str(dep['id']))['blockers']
+        self.assertIn('VERSION_NOT_APPROVED', blockers, 'outside a shadow, a draft is held again')
+
+        # The pipeline: stage and next step, then a backtest on the desk's bars, then approval.
+        self.ok(self.alice.put('/api/trading/governance/strategy_evidence',
+                               json={'profile': 'PROFESSIONAL', 'overrides': {}, 'reason': 'evidence gate on'}))
+        pipe = self.ok(self.alice.get(f"/api/trading/desks/{desk['id']}/pipeline"))
+        item = pipe['items'][0]
+        self.assertEqual((item['code'], item['state'], item['next'], item['backtest']), ('WS_DRAFT', 'DRAFT', 'BACKTEST', None))
+        self.assertEqual(pipe['source'], {'account_id': a['id'], 'broker_symbol': 'EURUSD'})
+        with self.connect() as db:
+            db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password) "
+                       "VALUES (%s,'dan','Dan',%s,ARRAY['TRADING_OPS'],false)", (uuid4(), hash_password(tmd.PASSWORD)))
+        dan = self.sign_in('dan')
+        body = {'strategy_id': s['id'], 'step': 'BACKTEST', 'days': 3650, 'spread_ticks': 2}
+        item = self.ok(dan.post(f"/api/trading/desks/{desk['id']}/promote", json=body))
+        self.assertIsNotNone(item['backtest'], 'the backtest is evidence of this exact version')
+        self.assertEqual(item['next'], 'BACKTEST', 'too short a test: still unmet')
+        self.assertTrue(any(u.startswith('trades') for u in item['unmet']), item['unmet'])
+        approve = {'strategy_id': s['id'], 'step': 'APPROVE', 'version': item['version']}
+        self.assertEqual(dan.post(f"/api/trading/desks/{desk['id']}/promote", json=approve).status_code, 403, 'approval needs a Risk approver')
+        refused = self.bob.post(f"/api/trading/desks/{desk['id']}/promote", json=approve)
+        self.assertEqual(refused.status_code, 422); self.assertIn('evidence', refused.text)
+        other = self.ok(self.alice.post('/api/config/strategies', json={'code': 'WS_ELSEWHERE', 'name': 'x'}), 201)
+        self.assertEqual(self.bob.post(f"/api/trading/desks/{desk['id']}/promote", json={**approve, 'strategy_id': other['id']}).status_code, 404)
+        item = self.ok(self.bob.post(f"/api/trading/desks/{desk['id']}/promote", json={**approve, 'exception': 'shadow reviewed; paper next'}))
+        self.assertEqual((item['state'], item['next']), ('APPROVED', 'PAPER_RECORD'))
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT reason FROM cfg_audit_log WHERE action='APPROVE' AND entity='strategy version'").fetchone()['reason'],
+                             'Approved by exception: shadow reviewed; paper next')
+        cfg['output']['environment'] = 'PAPER'
+        self.assertEqual([r['version_state'] for r in self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))['runs']], ['APPROVED'],
+                         'once approved it runs on Paper')
+
+    def test_readiness_names_scoped_kill_switches_limits_and_alerts(self):
+        """0.72.0: the desk's readiness strip names a kill switch on its account, accounts no limit covers, and a missing
+        alert channel — read-only warnings with the screen that fixes each."""
+        desk, cfg, (_c, a, _b, _ins, _s, _v) = self.setup_desk('PAPER')
+        self.ok(self.alice.post('/api/trading/risk/kill-switches', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'reason': 'desk check'}), 201)
+        titles = {c['title']: c for c in self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))['checks']}
+        self.assertIn('desk check', titles['1 kill switch(es) hold orders here']['detail'])
+        self.assertEqual(titles['Accounts without a risk limit']['view'], 'Risk')
+        self.assertEqual(titles['No alert channel']['status'], 'WARN')
+        self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'kind': 'MAX_ORDER_QTY', 'value': '5',
+                                                                  'reason': 'cap the desk'}), 201)
+        cfg['output']['environment'] = 'OBSERVE'
+        titles = {c['title'] for c in self.ok(self.alice.post('/api/trading/desks/plan', json={**cfg, 'output': {**cfg['output'], 'environment': 'PAPER'}}))['checks']}
+        self.assertNotIn('Accounts without a risk limit', titles)
+        observe = {c['title'] for c in self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))['checks']}
+        self.assertFalse(observe & {'1 kill switch(es) hold orders here', 'No alert channel'}, 'Observe orders nothing: no order warnings')
+
     def test_observe_records_signals_only(self):
         desk, _cfg, _ = self.setup_desk('OBSERVE', handoff='AUTO')
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))
