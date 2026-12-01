@@ -94,6 +94,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
    blockers:["The last GitHub check failed: [Errno 2] No such file or directory: 'runuser'"],acknowledgements:[{code:'RESTART',text:'Restart.'}],history:[],manual_commands:['git fetch origin'],status:null,log:''};
  sw.fetch=async(url,o={})=>{const j=b=>({ok:true,status:200,json:async()=>b});
    if(url.includes('/config/overview'))return j(JSON.parse(JSON.stringify(overview)));
+   if(url.endsWith('/trading/desks'))return j({items:[{id:'11111111-2222-3333-4444-555555555555',name:'Gold desk',state:'RUNNING',template:'INSTRUMENT',config:{input:{sources:[],instruments:[],timeframes:[]},processing:{strategies:[]},output:{environment:'DEMO',environments:['PAPER','DEMO'],handoff:'AUTO',accounts:[]}},summary:{open_positions:2},attention:[]}]});
    if(url.includes('/trading/topbar'))return j({kill_switches:{ACCOUNT:1},desks:{RUNNING:2,PAUSED:1},unknown_orders:1,approvals_waiting:0,server_time:'2026-11-26T05:00:00Z'});
    if(url.includes('/operator/prefs')){if(o.method==='PUT')prefPuts.push([url.split('/prefs/')[1],JSON.parse(o.body).value]);return j({});}
    if(url.includes('/operator/logout')){loggedOut++;return j({});}
@@ -172,6 +173,16 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  assert.deepEqual([...mdSide.querySelectorAll('.sb-row')].map(b=>b.textContent.trim()),
    [...sw.document.querySelectorAll('.view > div:not([hidden]) .sw-tab button[role=tab]')].map(b=>b.textContent),'side bar = sub-tabs');
  assert.ok(![...sw.document.querySelectorAll('.sb-title')].some(t=>/Trading flow|Problems/.test(t.textContent)));
+ // 0.80.0: the My Workspaces explorer lists every desk (state, environments, open positions), research layouts, search and + New.
+ sq('nav.activity [aria-label="My Workspaces"]').click();for(let i=0;i<10;i++)await tick();
+ {const pane=t=>[...sw.document.querySelectorAll('.sb-pane')].find(p=>p.querySelector('.sb-title')?.textContent===t);
+  assert.ok(pane('Deployment desks'),'desks pane');
+  assert.match(pane('Deployment desks').textContent,/Gold desk.*PAPER\+DEMO · 2 open/);
+  assert.ok(pane('Research workspaces'),'research pane');
+  const q=sw.document.querySelector('[aria-label="Search workspaces"]');Object.getOwnPropertyDescriptor(sw.HTMLInputElement.prototype,'value').set.call(q,'zzz');q.dispatchEvent(new sw.Event('input',{bubbles:true}));for(let i=0;i<4;i++)await tick();
+  assert.match(pane('Deployment desks').textContent,/No match/);
+  assert.ok(sw.document.querySelector('[aria-label="New workspace from the explorer"] option[value="desk:SCANNER"]'),'+ New by template');}
+ console.log('PASS: My Workspaces explorer: desks with state and environments, research layouts, search, + New by template.');
  // Every stage: its side bar and its sub-tabs list the same items in the same order.
  for(const v of ['Signals','Strategies','Risk','Portfolio','Execution','Post-trade']){
    sq(`nav.activity [aria-label="${v}"]`).click();for(let i=0;i<8;i++)await tick();

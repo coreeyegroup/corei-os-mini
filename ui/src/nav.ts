@@ -365,3 +365,19 @@ export function openRef(ref?: Ref | null, label = ''): boolean {
   if (ref.plan_id) { openPlan(ref.plan_id); return true; }
   return false;
 }
+
+/* 0.80.0 My Workspaces explorer: "+ New" from the side bar. The request waits here until the desk list or the research
+ * layouts are on screen (they may mount after the event), then the one that matches takes it. */
+export type NewWorkspace = { kind: 'desk' | 'layout'; template: string };
+let pendingNew: NewWorkspace | null = null;
+export function requestNew(req: NewWorkspace) {
+  pendingNew = req;
+  goto('My Workspaces', req.kind === 'desk' ? 'desks' : 'layouts');
+  window.dispatchEvent(new CustomEvent('corei-new-workspace', { detail: req }));
+}
+export function takeNew(kind: NewWorkspace['kind']): NewWorkspace | null {
+  if (pendingNew?.kind !== kind) return null;
+  const r = pendingNew; pendingNew = null; return r;
+}
+/* The research layouts as the page holds them (saved or not), for the explorer; null until the page has loaded them. */
+export const layoutsShown: { items: { number: number; name: string; template?: string; mode?: string; symbol?: string; saved: boolean }[] | null; active: number | null } = { items: null, active: null };

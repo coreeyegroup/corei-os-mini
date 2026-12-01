@@ -218,6 +218,37 @@ class WorkspaceControl(te.Execution):
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM oms_orders').fetchone()['n'], 0, 'the board orders nothing')
 
+    def test_several_environments_each_account_runs_in_its_own(self):
+        """0.80.0: a desk may choose several environments; each account runs in the highest chosen one it can (its own
+        DEMO / LIVE, else Paper, else Observe), and the plan says which."""
+        desk, cfg, (_c, a, _b, _ins, _s, _v) = self.setup_desk('PAPER')
+        def plan(envs):
+            return self.ok(self.alice.post('/api/trading/desks/plan', json={**cfg, 'output': {**cfg['output'], 'environments': envs}}))
+        p = plan(['PAPER', 'DEMO'])
+        self.assertEqual((p['environment'], p['environments'], p['runs'][0]['environment'], p['runs'][0]['mode']), ('DEMO', ['PAPER', 'DEMO'], 'DEMO', 'BROKER'))
+        self.assertIn('DEMO order sending is off', {c['title'] for c in p['checks'] if c['status'] == 'FAIL'}, 'read, never switched')
+        p = plan(['OBSERVE', 'LIVE'])   # a DEMO account with LIVE chosen: not LIVE, it falls back to Observe
+        self.assertEqual((p['environment'], p['runs'][0]['environment']), ('LIVE', 'OBSERVE'))
+        self.ok(self.alice.post('/api/trading/desks/plan', json={**cfg, 'output': {**cfg['output'], 'environments': ['PAPER', 'PAPER']}}), 422)
+        self.assertEqual(self.desk(desk['id'])['config']['output']['environments'], ['PAPER'], 'older settings read as one environment')
+        upd = self.ok(self.alice.put(f"/api/trading/desks/{desk['id']}", json={'version': desk['version'], 'name': desk['name'],
+                                                                             'config': {**cfg, 'output': {**cfg['output'], 'environments': ['OBSERVE', 'PAPER'], 'handoff': 'AUTO'}}}))
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': upd['version']}))
+        dep = self.deps()[0]
+        self.assertEqual((dep['mode'], dep['execution']['handoff']), ('PAPER', 'AUTO'), 'Paper beats Observe for an account that can do both')
+
+    def test_confirmation_timeframes_reach_each_run(self):
+        """0.80.0: per strategy, the timeframes that must agree; its own timeframe is dropped (it adds nothing)."""
+        desk, cfg, (_c, _a, _b, _ins, s, _v) = self.setup_desk('PAPER')
+        cfg['processing']['strategies'] = [{'strategy_id': s['id'], 'confirm': ['M5', 'H1', 'D1']}]
+        p = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
+        self.assertEqual(p['runs'][0]['confirm'], ['H1', 'D1'])
+        self.assertTrue(any('confirmed on H1, D1' in c['detail'] for c in p['checks']), p['checks'])
+        self.ok(self.alice.post('/api/trading/desks/plan', json={**cfg, 'processing': {'strategies': [{'strategy_id': s['id'], 'confirm': ['H1', 'H1']}]}}), 422)
+        upd = self.ok(self.alice.put(f"/api/trading/desks/{desk['id']}", json={'version': desk['version'], 'name': desk['name'], 'config': cfg}))
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': upd['version']}))
+        self.assertEqual(self.deps()[0]['selection']['confirm'], ['H1', 'D1'])
+
     def test_observe_records_signals_only(self):
         desk, _cfg, _ = self.setup_desk('OBSERVE', handoff='AUTO')
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))
@@ -374,7 +405,7 @@ class WorkspaceControl(te.Execution):
         desk = self.ok(self.alice.post('/api/trading/desks/import/1'), 201)
         self.assertEqual((desk['name'], desk['config']['input']['sources'], desk['config']['input']['instruments'],
                           desk['config']['processing']['strategies'], desk['config']['output']['accounts']),
-                         ('EUR desk', [connection['id']], [ins['id']], [{'strategy_id': s['id'], 'version_id': None}], [a['id']]))
+                         ('EUR desk', [connection['id']], [ins['id']], [{'strategy_id': s['id'], 'version_id': None, 'confirm': []}], [a['id']]))
         self.ok(self.alice.post('/api/trading/desks/import/1'), 409)
         self.assertTrue(self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/validate"))['ready'])
 

@@ -740,14 +740,28 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(ideasTxt,/EURUSD.*M5 \+48 UP.*H1 \+31 UP.*H4 -8 FLAT.*up 61.7% \/ down 36.7% over 10 bars \(120 times\)/);
  assert.match(ideasTxt,/EMA_FAST.*LONG.*1\.08010.*1\.07850.*strategy line.*1\.08330.*2\.00.*57\.1% · 42 \(trend up\).*0\.41.*61\.7%/);
  console.log('PASS: desk: selection policy (what to pass, which, when, how much) in Processing; trade ideas show trend per timeframe, odds and each strategy\'s entry/stop/target.');
- pick(2,'Broker DEMO');await settle(2);
- assert.ok(!$$('.dk-col')[2].textContent.includes('LIVE_A · live'),'Broker DEMO offers DEMO accounts only');
+ // 0.80.0: every output field is on screen (disabled with the reason when it does not apply), as the guide lists them.
+ {const ap=[...$$('.dk-col')[2].querySelectorAll('label')].find(l=>l.textContent.startsWith('Approval window'));
+  assert.ok(ap&&ap.querySelector('input').disabled&&/Observe orders nothing/.test(ap.textContent),'the Approval window is shown in Observe, disabled, with why');
+  assert.ok($('[aria-label="What happens to a decision"]')&&$('[aria-label="What happens to a decision"] input').disabled,'hand-off shown in Observe, disabled');}
+ pick(2,'Broker DEMO');await settle(2);pick(2,'Observe');await settle(2);
+ assert.ok(!$$('.dk-col')[2].textContent.includes('LIVE_A · live'),'Broker DEMO alone offers DEMO accounts only');
  assert.match($$('.dk-col')[2].textContent,/DEMO order sending is off/,'order sending is shown, never switched here');
  pick(2,'Paper');await settle(2);
+ assert.match($$('.dk-col')[2].textContent,/LIVE_A · live · runs on paper/,'Paper + DEMO: each account says where it runs');
+ assert.match($$('.dk-col')[2].textContent,/VTM_A · demo · runs on demo/);
+ pick(2,'Broker DEMO');await settle(2);
+ assert.ok([...$$('.dk-col')[2].querySelectorAll('[aria-label="Environment"] input')].find(i=>i.checked).disabled,'the last environment cannot be unticked');
  assert.match($$('.dk-col')[2].textContent,/LIVE_A · live/,'a paper book can sit on any account');
+ // 0.80.0: per strategy, other timeframes that must agree (the strategy runs on its own).
+ {const cg=$('[aria-label="EMA_FAST confirm on"]');assert.ok(cg,'confirmation timeframes per strategy');
+  assert.match(cg.textContent,/Runs on M5 · confirm on/);assert.ok(![...cg.querySelectorAll('label')].some(l=>l.textContent==='M5'),'not its own timeframe');
+  [...cg.querySelectorAll('label')].find(l=>l.textContent==='H1').querySelector('input').click();await settle(2);}
  pick(2,'VTM_A');await settle(2);pick(2,'Ask me to approve');await settle(16);
  assert.ok(calls.some(c=>c.url.endsWith('/trading/desks/plan')),'unsaved settings are checked live');
  assert.match($('.dk-ready').textContent,/1\/1 instruments × 1\/1 strategies × 1\/1 accounts · M5/);
+ {const body=calls.findLast(c=>c.url.endsWith('/trading/desks/plan')).body;
+  assert.deepEqual([body.output.environments,body.output.environment,body.processing.strategies.find(x=>x.confirm?.length)?.confirm],[['PAPER'],'PAPER',['H1']]);}
  assert.match($('.dk-ready').textContent,/Next step: Settings look ready\. Press Start/);
  const startBtn=[...w.document.querySelectorAll('button')].find(b=>/^Start (observing|deployments)…$/.test(b.textContent));
  assert.ok(!button('Validate').disabled&&!startBtn.disabled,'unsaved changes never block Validate or Start');
@@ -863,16 +877,20 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('.wc').textContent,/Chart drawing is not available in this browser/,'no canvas in the test browser: settings still work');
  $$('[aria-label="Chart 1 timeframe"] button').find(b=>b.textContent==='M15').click();await settle(6);
  assert.match(chartData().url,/timeframe=M15/);
- button('Indicators (0)').click();await settle(3);
+ $('.wc [aria-label="Indicators (0)"]').click();await settle(3);
+ assert.ok($('[aria-label="Quick add"]'),'quick add of the common indicators');
  fill($('[aria-label="Add indicator"]'),'EMA_TREND');await settle(6);
  assert.deepEqual(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies')).map(x=>[x.kind,x.params.fast]),[['EMA_TREND',9]],'studies are computed by the server');
  fill($('[aria-label="EMA_TREND fast"]'),'12');await settle(6);
  assert.equal(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies'))[0].params.fast,12);
- assert.match($('[aria-label="Data window"]').textContent,/EMA trend: ema_fast 1\.08 · score 12\.5.*Signal BUY 70 · EMA_FAST.*Fill BUY 0\.10 @ 1\.08059/);
- button('Signals & trades').click();await settle(3);
+ assert.match($('[aria-label="Data window"]').textContent,/EMA trend: ema_fast 1\.08 · score 12\.5.*Signal BUY 70 · EMA_FAST.*Fill BUY 0\.1 @ 1\.08059/);
+ $('.wc [aria-label="Signals & trades"]').click();await settle(3);
+ assert.ok($('[aria-label="Signals and trades"]').textContent.includes('refused and rejected too'),'refused markers are a choice (off by default)');
+ assert.equal($('.wc [aria-label="Show labels"]').getAttribute('aria-pressed'),'false','markers carry no text by default (MT5)');
+
  $$('[aria-label="Signals and trades"] input').find(i=>i.parentElement.textContent.includes('EMA_FAST')).click();await settle(6);
  assert.equal(new URL(chartData().url,'https://x').searchParams.get('deployments'),'dep-1','filter by strategy run');
- button('Two side by side').click();await settle(4);
+ $('[aria-label="Two side by side"]').click();await settle(4);
  assert.ok($('[aria-label="Chart 2 source"]'),'a second chart');
  $$('.wc-links input')[0].click();await settle(2);
  fill($('[aria-label="Chart 1 source"]'),'a1|XAUUSD');await settle(6);

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CATS, catId } from './SettingsView';
 import { api } from './Configuration';
 import type { View } from './layout';
-import { current, digitsOf, DESTINATIONS, goto, gotoTable, INTEL_GROUPS, openRef, openSetupItem, SETUP_GROUPS, setupRowOf, stageSections, type Overview } from './nav';
+import { current, digitsOf, DESTINATIONS, goto, gotoTable, INTEL_GROUPS, layoutsShown, openRef, openSetupItem, requestNew, SETUP_GROUPS, setupRowOf, stageSections, type Overview } from './nav';
 import { FlowList } from './Pipeline';
 import { stageOf } from './flow';
 
@@ -147,11 +147,78 @@ function TablesList() {
     {!data && <div className="sb-empty">Administrators only</div>}</>;
 }
 
+/* 0.80.0 My Workspaces explorer (MT5 "Navigator"): every deployment desk with its state, environments and today's
+ * activity, and every research / execution-intelligence layout; search; "+ New" by template. New desks appear on the next
+ * poll or at once on 'corei-workspaces-changed'; layouts as the page holds them (unsaved ones marked). */
+const DESK_TEMPLATES: [string, string][] = [['CUSTOM', 'Custom desk'], ['INSTRUMENT', 'Instrument desk'], ['SCANNER', 'Strategy scanner'],
+  ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk']];
+const ENV_SHORT: Record<string, string> = { OBSERVE: 'OBS', PAPER: 'PAPER', DEMO: 'DEMO', LIVE: 'LIVE' };
+function WorkspaceExplorer() {
+  const [tick, setTick] = useState(0);
+  const [desks, setDesks] = useState<Row[] | null>(null);
+  const [layouts, setLayouts] = useState(layoutsShown.items);
+  const [q, setQ] = useState('');
+  const section = useCurrent('My Workspaces');
+  useEffect(() => {
+    let alive = true;
+    const load = () => { if (document.visibilityState !== 'hidden') api('trading/desks').then(d => { if (alive) setDesks(d?.items ?? []); }).catch(() => {}); };
+    load();
+    const t = window.setInterval(load, 10_000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [tick]);
+  useEffect(() => {
+    const changed = () => setTick(x => x + 1), shown = () => setLayouts(layoutsShown.items ? [...layoutsShown.items] : null);
+    window.addEventListener('corei-workspaces-changed', changed); window.addEventListener('corei-layouts', shown);
+    return () => { window.removeEventListener('corei-workspaces-changed', changed); window.removeEventListener('corei-layouts', shown); };
+  }, []);
+  const f = q.trim().toLowerCase();
+  const hit = (...t: (string | undefined)[]) => !f || t.join(' ').toLowerCase().includes(f);
+  const order: Record<string, number> = { RUNNING: 0, PAUSED: 1, STOPPED: 2 };
+  const shownDesks = (desks ?? []).filter(d => hit(d.name, d.template, d.state)).sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || a.name.localeCompare(b.name));
+  const shownLayouts = (layouts ?? []).filter(l => hit(l.name, l.symbol, l.template));
+  const envs = (d: Row) => (d.config?.output?.environments?.length ? d.config.output.environments : [d.config?.output?.environment]).filter(Boolean).map((e: string) => ENV_SHORT[e] ?? e).join('+');
+  const newSelect = <select className="sb-new" aria-label="New workspace from the explorer" value="" onChange={e => { const v = e.target.value; if (!v) return;
+      const [kind, template] = v.split(':'); requestNew({ kind: kind as 'desk' | 'layout', template }); }}>
+    <option value="">+ New…</option>
+    <optgroup label="Deployment desk">{DESK_TEMPLATES.map(([v, l]) => <option key={v} value={`desk:${v}`}>{l}</option>)}</optgroup>
+    <optgroup label="Research workspace"><option value="layout:RESEARCH">Research desk (chart, scan, stages)</option><option value="layout:EXECUTION">Execution intelligence</option></optgroup></select>;
+  return <>
+    <Pane title="My Workspaces" actions={newSelect}>
+      <input className="sb-filter" type="search" placeholder="Search workspaces" aria-label="Search workspaces" value={q} onChange={e => setQ(e.target.value)} />
+      <button className={`sb-row ${section === 'desks' ? 'selected' : ''}`} onClick={() => goto('My Workspaces', 'desks')}><span className="sb-grow">All deployment desks</span><span className="sb-meta">{desks?.length ?? ''}</span></button>
+    </Pane>
+    <Pane title="Deployment desks" count={desks ? `${desks.filter(d => d.state === 'RUNNING').length}/${desks.length}` : undefined}>
+      {shownDesks.map(d => { const key = `d-${d.id.replaceAll('-', '')}`, s = d.summary ?? {}; return <button key={d.id} className={`sb-row ${section === key ? 'selected' : ''}`}
+        title={`${d.name} · ${String(d.state).toLowerCase()}${d.template ? ` · ${String(d.template).toLowerCase().replace('_', '-')}` : ''}${d.attention?.length ? ` · ${d.attention.join('; ')}` : ''}`}
+        onClick={() => goto('My Workspaces', key)}>
+        <span className={`sb-dot ${d.state === 'RUNNING' ? 'ok' : d.state === 'PAUSED' ? 'warn' : ''}`} aria-label={String(d.state).toLowerCase()} />
+        <span className="sb-grow">{d.name}</span>
+        {d.attention?.length ? <span className="sb-meta warn" title={d.attention.join('; ')}>!{d.attention.length}</span> : null}
+        <span className="sb-meta">{envs(d)}{s.open_positions ? ` · ${s.open_positions} open` : ''}</span></button>; })}
+      {desks && !shownDesks.length && <div className="sb-empty">{f ? 'No match' : 'No desks yet: + New…'}</div>}
+    </Pane>
+    <Pane title="Research workspaces" count={layouts ? layouts.length : undefined}>
+      {shownLayouts.map(l => { const key = `workspace-${l.number}`; return <button key={l.number} className={`sb-row ${section === key || (layoutsShown.active === l.number && section?.startsWith('workspace-')) ? 'selected' : ''}`}
+        title={`${l.name || `Workspace ${l.number}`}${l.saved ? '' : ' · not saved yet'}`} onClick={() => goto('My Workspaces', key)}>
+        <span className="sb-icon" aria-hidden="true">{l.template === 'EXECUTION' ? '⚡' : '▤'}</span>
+        <span className="sb-grow">{l.name || `Workspace ${l.number}`}{l.saved ? '' : ' *'}</span>
+        <span className="sb-meta">{[l.symbol, l.mode].filter(Boolean).join(' · ')}</span></button>; })}
+      {layouts == null ? <button className="sb-row" onClick={() => goto('My Workspaces', 'layouts')}><span className="sb-grow">Open research workspaces</span></button>
+        : !shownLayouts.length && <div className="sb-empty">{f ? 'No match' : 'None yet: + New…'}</div>}
+    </Pane>
+    <Pane title="Go to" initiallyOpen={false}>
+      <button className="sb-row" onClick={() => goto('Overview')}>Platform overview</button>
+      <button className="sb-row" onClick={() => goto('Strategies')}>Strategies</button>
+      <button className="sb-row" onClick={() => goto('Risk')}>Risk</button>
+    </Pane>
+  </>;
+}
+
 export default function Sidebar({ view, overview }: { view: View; overview: Overview | null }) {
   const problems = overview?.attention.length ?? 0;
   // A domain's side bar lists that domain's own items — the same names and order as its sub-tabs — then its own tools.
   // The main workspaces (stages, Setup, System) are in the rail and the main tabs, not repeated here.
-  if (view === 'My Workspaces') return <Pane title="My Workspaces"><button className="sb-row" onClick={() => goto('Overview')}>Platform overview</button></Pane>;
+  if (view === 'My Workspaces') return <WorkspaceExplorer />;
   if (view === 'Market data') return <>
     <Pane title="Market data"><StageTree view="Market data" /></Pane>
     <Pane title="Market watch"><MarketWatch /></Pane>

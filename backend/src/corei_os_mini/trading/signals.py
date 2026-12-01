@@ -174,6 +174,10 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
                 held.append(clash)
         if held:
             return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='selection')
+    elif opening and sig['source'] == 'RUNTIME' and sel.confirm:   # 0.80.0: confirmation timeframes, policy off
+        held = ideas.confirmed(idea, sel)
+        if held:
+            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='selection')
     want, note = ZERO, ''
     if target != 'FLAT':
         if (target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0):
