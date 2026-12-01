@@ -1,0 +1,154 @@
+"""Execution intelligence (release 0.78.0): market, signal and strategy intelligence fused into one decision.
+
+Evidence for: each fusion method on known inputs; the formula language refuses look-ahead, unknown names and true/false
+results; support/resistance from confirmed swing pivots and daily floor pivots, merged into zones; the plan's stop on
+the far side of structure and targets at levels then R multiples, nearest first; calibration counts one position at a
+time and never an unfinished one; on stored bars the API returns the decision with every input's contribution, the
+plan, the levels and the measured odds, the same fingerprint twice, and refuses unknown/draft strategies and too little
+history; profiles are versioned and audited; a workspace keeps the Execution template and its recipe.
+"""
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import unittest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from fastapi import HTTPException
+
+tt = importlib.import_module('test_trading') if importlib.util.find_spec('test_trading') else importlib.import_module('tests.test_trading')
+from corei_os_mini.trading import execution_intel as ei  # noqa: E402
+
+UTC = timezone.utc
+NOW = tt.NOW
+
+
+def S(**series):
+    n = len(next(iter(series.values())))
+    base = {k: [None] * n for k in ('mi_trend', 'mi_regime', 'mi_htf', 'mi_vol', 'mi_score', 'si_score', 'st_score')}
+    base.update(series)
+    return base
+
+
+class Pure(unittest.TestCase):
+    def test_methods(self):
+        s = S(mi_trend=[60.0], mi_score=[60.0], si_xx=[40.0], si_score=[40.0], st_yy=[-100.0], st_score=[-100.0])
+        p = ei.Profile(signals=['XX'], strategies=['YY'])
+        self.assertEqual(ei.fuse(p, s, 0, None), (0.0, 0))                                   # (60 + 40 − 100) / 3
+        self.assertEqual(ei.fuse(p.model_copy(update={'weight_st': '0'}), s, 0, None)[0], 50.0)
+        maj = ei.fuse(p.model_copy(update={'method': 'MAJORITY'}), s, 0, None)
+        self.assertAlmostEqual(maj[0], 100 / 3, places=3)
+        self.assertEqual(maj[1], 67, 'two of three voters agree with BUY')
+        self.assertEqual(ei.fuse(p.model_copy(update={'method': 'UNANIMOUS'}), s, 0, None)[0], 0.0, 'one dissent → no call')
+        s2 = S(mi_trend=[60.0], si_xx=[40.0], st_yy=[100.0], mi_score=[60.0], si_score=[40.0], st_score=[100.0])
+        self.assertAlmostEqual(ei.fuse(p.model_copy(update={'method': 'UNANIMOUS'}), s2, 0, None)[0], 200 / 3, places=3)
+        f = p.model_copy(update={'method': 'FORMULA', 'formula': 'if(mi_trend > 50, si_xx + st_yy * 0, -100) * 3'})
+        self.assertEqual(ei.fuse(f, s, 0, ei.check_formula(f))[0], 100.0, 'clamped to +100')
+
+    def test_formula_is_safe(self):
+        for text, why in (('mi_trend[t+1]', 'future'), ('os.system', 'Unexpected'), ('si_nope', 'nope'), ('mi_trend > 0', 'number')):
+            with self.assertRaises(HTTPException) as e:
+                ei.check_formula(ei.Profile(method='FORMULA', formula=text))
+            self.assertEqual(e.exception.status_code, 422)
+        with self.assertRaises(ValueError):
+            ei.Profile(method='FORMULA')
+
+    def test_levels_and_plan(self):
+        tick = Decimal('0.00001')
+        t0 = datetime(2026, 11, 2, tzinfo=UTC)
+        highs = [1.10, 1.11, 1.12, 1.11, 1.10, 1.09, 1.08, 1.09, 1.10, 1.11, 1.10, 1.10, 1.10]
+        bars = [{'bar_time': t0 + timedelta(hours=i), 'open': h - 0.005, 'high': h, 'low': h - 0.01, 'close': h - 0.005} for i, h in enumerate(highs)]
+        rows = [{'atr14': 0.01}] * len(bars)
+        daily = [{'high': 1.13, 'low': 1.07, 'close': 1.10}]
+        lv = ei.levels(bars, rows, ei.Profile(pivot_bars=2, level_lookback=50), daily, tick)
+        self.assertIn('swing high', lv['resistances'][0]['from'] + lv['resistances'][1]['from'])
+        self.assertTrue(any('swing low' in z['from'] for z in lv['supports']))
+        self.assertEqual(lv['pivots']['P'], Decimal('1.10000'))
+        self.assertTrue(all(z['price'] < Decimal('1.095') for z in lv['supports']) and all(z['price'] > Decimal('1.095') for z in lv['resistances']))
+        pl = ei.plan('BUY', Decimal('1.09500'), 0.01, lv, ei.Profile(), tick)
+        self.assertLess(pl['stop'], pl['entry'])
+        self.assertTrue(pl['entry'] < pl['target1'] <= pl['target2'])
+        self.assertEqual(pl['rr'], round(float((pl['target1'] - pl['entry']) / pl['risk']), 2))
+        sell = ei.plan('SELL', Decimal('1.09500'), 0.01, lv, ei.Profile(stop='ATR', target='R', target_r='2'), tick)
+        self.assertEqual((sell['stop'], sell['target1'], sell['target2']), (Decimal('1.11000'), Decimal('1.06500'), Decimal('1.03500')))
+
+    def test_calibration_one_position_at_a_time(self):
+        n = 120
+        bars = [{'close': 1 + 0.001 * i, 'high': 1 + 0.001 * i + 0.0005, 'low': 1 + 0.001 * i - 0.0005} for i in range(n)]
+        rows = [{'atr14': 0.001}] * n
+        scores = [80.0] * n
+        cal = ei.calibrate(bars, rows, scores, ei.Profile(stop_atr='1', horizon_bars=5, min_score=30), 2.0)
+        band = cal['bands'][0]
+        self.assertEqual((band['side'], band['band'], band['hit_rate']), ('BUY', '70–100', 100.0))
+        self.assertEqual(band['trades'], len(range(ei.MIN_BARS, n - 1, 3)) - 0, 'each trade takes 2 bars to reach +2 R; the next starts after it')
+        self.assertEqual(ei.odds(cal, 'BUY', 80.0, ei.Profile(min_samples=1))['probability'], 100.0)
+        self.assertTrue(ei.odds(cal, 'SELL', -80.0, ei.Profile())['thin'])
+
+
+class Desk(tt.Trading):
+    """Stored bars, an approved strategy and a builtin signal, through the API."""
+
+    def setup_ei(self, tag):
+        connection, (a, _b, _c), ins = self.setup_accounts()
+        self.start(self.plan(a, ins, tag))
+        strat, _ver, _dep = self.deploy(connection, a, ins, sizing={'method': 'FIXED_QTY', 'quantity': '0.10'})
+        closes = [1.1000 + 0.0004 * i + (0.0015 if i % 9 == 4 else -0.0010 if i % 9 == 7 else 0) for i in range(220)]
+        self.bars(a['id'], closes, NOW - timedelta(minutes=5 * 221))
+        sig = next(d['code'] for d in self.ok(self.alice.get('/api/trading/signal-library/definitions'))['items'] if d.get('status', 'ACTIVE') == 'ACTIVE')
+        return a, ins, strat, sig
+
+    def test_decision_plan_levels_and_odds(self):
+        a, ins, strat, sig = self.setup_ei('EU_EI1')
+        prof = {'timeframe': 'M5', 'signals': [sig], 'strategies': [strat['code']], 'min_score': 20}
+        body = {'account_id': a['id'], 'symbol': 'EURUSD', 'instrument_id': ins['id'], 'profile': prof}
+        out = self.ok(self.alice.post('/api/trading/ei/evaluate', json=body))
+        self.assertIn(out['decision'], ('BUY', 'SELL', 'WAIT'))
+        self.assertEqual(out['bars'], 220)
+        names = {c['name'] for c in out['components']}
+        self.assertTrue({'mi_trend', 'si_' + sig.lower(), 'st_' + strat['code'].lower()} <= names, names)
+        self.assertGreater(out['score'], 0, 'a steady rise reads as up')
+        pl = out['plan']
+        buy = pl['side'] == 'BUY'
+        self.assertEqual(Decimal(pl['stop']) < Decimal(pl['entry']), buy)
+        self.assertEqual(Decimal(pl['target1']) > Decimal(pl['entry']), buy)
+        self.assertTrue(out['levels']['supports'] or out['levels']['resistances'])
+        self.assertIn('now', out['calibration'])
+        self.assertEqual(self.ok(self.alice.post('/api/trading/ei/evaluate', json=body))['input_fingerprint'], out['input_fingerprint'])
+        # Formula method, and the refusals.
+        f = self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'method': 'FORMULA', 'formula': '-1 * mi_score'}}))
+        self.assertLess(f['score'], 0)
+        self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'method': 'FORMULA', 'formula': 'mi_trend[t+1]'}}), 422)
+        self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'strategies': ['NOT_THERE']}}), 422)
+        self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'timeframe': 'D1'}}), 409)
+        self.assertTrue(self.ok(self.alice.post('/api/trading/ei/check', json={**prof, 'method': 'FORMULA', 'formula': 'mi_score'}))['ok'])
+        cat = self.ok(self.alice.get('/api/trading/ei/catalogue'))
+        self.assertIn('mi_htf', cat['inputs'])
+        self.assertIn('if', cat['functions'])
+
+    def test_profiles_versioned_audited_and_workspace_template(self):
+        body = {'code': 'TREND_CONFLUENCE', 'name': 'Trend confluence', 'profile': {'method': 'MAJORITY', 'min_agreement': 60}, 'reason': 'first recipe'}
+        p = self.ok(self.alice.post('/api/trading/ei/profiles', json=body), 201)
+        self.ok(self.alice.post('/api/trading/ei/profiles', json=body), 409)
+        self.ok(self.alice.put(f"/api/trading/ei/profiles/{p['id']}", json={**body, 'version': 9}), 409)
+        p2 = self.ok(self.alice.put(f"/api/trading/ei/profiles/{p['id']}", json={**body, 'profile': {'method': 'WEIGHTED'}, 'version': 1, 'reason': 'weighted is calmer'}))
+        self.assertEqual((p2['version'], p2['profile']['method']), (2, 'WEIGHTED'))
+        self.ok(self.alice.post('/api/trading/ei/profiles', json={**body, 'code': 'BAD_FORMULA', 'profile': {'method': 'FORMULA', 'formula': 'x['}}), 422)
+        with self.connect() as db:
+            acts = [r['action'] for r in db.execute("SELECT action FROM cfg_audit_log WHERE entity='ei_profile' ORDER BY id").fetchall()]
+        self.assertEqual(acts, ['CREATE_EI_PROFILE', 'UPDATE_EI_PROFILE'])
+        self.ok(self.alice.post(f"/api/trading/ei/profiles/{p['id']}/archive", json={'reason': 'replaced by v3'}))
+        self.assertEqual(self.ok(self.alice.get('/api/trading/ei/profiles'))['items'], [])
+        panels = [{'id': k} for k in ('market', 'intelligence', 'signals', 'strategy', 'risk', 'execution', 'portfolio', 'posttrade')]
+        item = {'number': 1, 'name': 'EI', 'mode': 'PAPER', 'timeframe': 'H1', 'panels': panels, 'template': 'EXECUTION',
+                'ei': {'profile_id': p['id'], 'recipe': {'method': 'FORMULA', 'formula': 'mi_score'}, 'mi_timeframes': ['H1', 'D1']}}
+        saved = self.ok(self.alice.put('/api/trading/workspaces', json={'revision': 0, 'next_number': 2, 'active': 1, 'items': [item]}))
+        self.assertEqual((saved['items'][0]['template'], saved['items'][0]['ei']['recipe']['formula']), ('EXECUTION', 'mi_score'))
+
+
+# Only the tests defined here run in this class; the fixture's own tests run in test_trading.py.
+for _name in [n for n in dir(Desk) if n.startswith('test_') and n not in vars(Desk)]:
+    setattr(Desk, _name, None)
+
+if __name__ == '__main__':
+    unittest.main()

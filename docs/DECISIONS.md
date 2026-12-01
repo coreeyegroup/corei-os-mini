@@ -642,3 +642,41 @@ The pre-LIVE refusal reached the screen as one joined sentence of rule codes, an
 
 Rules are unchanged: limits cannot be waived, LIVE is still refused until met, LIVE is still switched on by a person.
 SOLO mode keeps the second-person step (owner choice not given; the safer default kept, as proposed).
+
+## DEC-121 · Execution intelligence and its workspace template (release 0.78.0, 1 Dec 2026)
+
+Owner, 1 Dec 2026: a new workspace template — graphs; market data (broker and instrument); market, signal and strategy
+intelligence in detail with multiple selection; and execution intelligence that combines the three into the execution
+signal (buy/sell, entry, stop loss, targets, resistance/support) with probability, an editable code space, and a
+professional approach benchmarked on leading practice.
+
+**Benchmark (what leading practice does at this step)**
+
+| Reference | What it does well | How | Evidence | COREI: adopt / adapt / leave out |
+|---|---|---|---|---|
+| QuantConnect LEAN algorithm framework | Separates prediction from combination: alpha models emit insights (direction, magnitude, confidence, period); a portfolio-construction model combines several alphas; risk and execution follow | Fixed module contracts; multi-alpha streams named per model | LEAN docs (Alpha key concepts, Framework overview) | **Adopt** the layering: 3.1–3.3 are the "alphas", 4 is the combining stage, risk/execution stay separate. **Leave out** auto-trading from the combiner. |
+| Meta-labeling (López de Prado, AFML ch. 3) | A second stage decides *whether* to act on a direction and how much; triple-barrier outcomes measure it | Primary model → side; secondary → probability → size | AFML; Hudson & Thames; MQL5 series | **Adapt** without a trained model: the recipe is replayed with stop/target/time barriers and its hit rate per side and score band is the probability shown. A trained secondary model is a later option. |
+| Institutional alpha/forecast combining (Inside the Black Box; Quantitative Portfolio Management; FactSet, BlackRock, MSCI notes) | Combine many weak, partly independent forecasts rather than trust one | Equal/static weights, IR-based weights, regime-aware ML blends | Cited texts | **Adopt** weighted, majority and unanimous blends and per-group weights now; **planned**: weights from measured IC/IR per instrument. |
+| TradingView Pine strategies / MT5 EAs | Trader-editable logic; pivots and S/R levels; SL/TP mapped to structure; multi-timeframe via closed higher bars (no repaint) | Scripting language; `request.security` without look-ahead | Pine docs and public scripts | **Adapt**: the editable formula uses COREI's safe expression language (no eval, look-ahead cannot be written), floor pivots + confirmed swing pivots, higher timeframes only after their bar closes. **Leave out** arbitrary user code on the server. |
+
+**Decision**
+- `trading/execution_intel.py`: inputs per bar (mi_trend, mi_regime, mi_htf, mi_vol, si_<code>, st_<code>, group scores),
+  fusion (WEIGHTED / MAJORITY / UNANIMOUS / FORMULA), gates (score, agreement, measured hit rate with minimum trades,
+  reward:risk), S/R zones, plan (entry, stop, two targets with their sources, on the tick), calibration replay, input
+  fingerprint. Read-only: it never sends, sizes or approves.
+- Profiles (`ei_profiles`, migration 058) stored with versions, audited, archived not deleted.
+- `/api/trading/ei/{catalogue,check,evaluate,profiles}`.
+- Workspace template EXECUTION (`template`, `ei` on the workspace): 1 Graphs (plan drawn as lines) · 2 Market data ·
+  3.1 Market intelligence (timeframes chosen) · 3.2 Signal intelligence (multi-select, score per timeframe) · 3.3 Strategy
+  (multi-select, approved versions) · 4 Execution intelligence (recipe, formula editor with input tokens and Check,
+  profiles, Evaluate → decision, contributions, plan, levels, odds, next step).
+
+**Unseen core (hypotheses to validate)**
+- The probability is only as good as the history: few trades → flagged "thin" and the band falls back to all trades on
+  the side; validate by comparing shown hit rates with paper outcomes over the next 100 decisions.
+- Overlap between inputs (e.g. trend strength and an EMA signal) double-counts one view; the contributions table shows
+  it, and IC-based weights are the planned fix.
+- Replay is gross of costs; add the desk's `cost_ticks` before trusting thin edges.
+
+**Options preserved / next**: bind a profile as a desk's decision gate (through approval, like strategy versions);
+weights learned from measured IC; a trained secondary (meta-label) model; costs in the replay.

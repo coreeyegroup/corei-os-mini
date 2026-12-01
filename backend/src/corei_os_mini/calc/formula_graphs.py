@@ -241,6 +241,21 @@ def _strategy_entries() -> list[dict]:
         F('st_drift', 'Drift', ['live_win=41: live win rate %', 'bt_win=55: backtest win rate %', 'live_pf=1.05: live profit factor', 'bt_pf=1.6: backtest profit factor', 'tol=20: tolerance %',
                                  'live_avg=3: live average trade', 'bt_avg=12: backtest average trade'],
           ['f = 1 - tol / 100 # tolerance factor', 'drift = live_win < bt_win * f or live_pf < bt_pf * f or (live_avg < 0 and 0 < bt_avg) # DRIFT'], code='trading/strategy_health.py'),
+        # 0.78.0: execution intelligence
+        F('ei_inputs', 'EI inputs', ['regime_conf=0.8: regime confidence', 'trend_up=1: 1 in an up-trend, −1 down, 0 otherwise', 'mi_trend=62: trend strength', 'h4=40: H4 trend strength', 'd1=20: D1 trend strength'],
+          ['mi_regime = 100 * regime_conf * trend_up # market state input', 'mi_htf = (h4 + d1) / 2 # higher-timeframe trend', 'mi_score = (mi_trend + mi_regime + mi_htf) / 3 # market group'],
+          feeds=('ei_fusion',), code='trading/execution_intel.py: inputs'),
+        F('ei_fusion', 'EI fusion', ['mi_score=60.7: market group', 'si_score=44: signal group', 'st_score=100: strategy group', 'w_mi=1: weight', 'w_si=1: weight', 'w_st=1: weight'],
+          ['score = (w_mi * mi_score + w_si * si_score + w_st * st_score) / (w_mi + w_si + w_st) # WEIGHTED fused score'], feeds=('ei_decision',), code='trading/execution_intel.py: fuse'),
+        F('ei_decision', 'EI decision', ['score=68.2: fused score', 'min_score=30: min |score|', 'agree=80: agreement %', 'min_agree=60: min agreement %'],
+          ['buy = score >= min_score and agree >= min_agree # BUY', 'sell = score <= -min_score and agree >= min_agree # SELL'], code='trading/execution_intel.py: evaluate'),
+        F('ei_levels', 'Support / resistance', ['h=1.0920: previous day high', 'l=1.0840: previous day low', 'c=1.0890: previous day close'],
+          ['p = (h + l + c) / 3 # pivot', 'r1 = 2 * p - l # R1', 's1 = 2 * p - h # S1', 'r2 = p + (h - l) # R2', 's2 = p - (h - l) # S2'], feeds=('ei_plan',), code='trading/execution_intel.py: levels'),
+        F('ei_plan', 'EI plan', ['entry=1.08850: entry', 'support=1.08700: nearest support', 'atr=0.00100: ATR', 'resistance=1.09150: next resistance'],
+          ['stop = support - atr / 10 # stop beyond support (long)', 'risk = entry - stop # risk', 'target1 = resistance # target at the next level', 'rr = (target1 - entry) / risk # reward : risk'],
+          feeds=('ei_odds',), code='trading/execution_intel.py: plan'),
+        F('ei_odds', 'EI measured odds', ['wins=36: replayed trades that hit the target first', 'trades=64: replayed trades', 'sum_r=26.2: Σ R of the replayed trades'],
+          ['hit_rate = 100 * wins / trades # measured hit rate %', 'expected_r = sum_r / trades # average R'], code='trading/execution_intel.py: calibrate'),
     ]
 
 

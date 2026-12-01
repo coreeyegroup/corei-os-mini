@@ -32,6 +32,7 @@ from .operator_auth import Principal, current_user, require_operator, require_ro
 from .trading import (algorithms, algos, backtest, brokers, copytrade, handoff, quickstart, execution, oms, optimise, partitions, portfolio, posttrade, risk, runtime, signals,
                       signal_library, strategy_health, strategy_lib, var, workspace_control as desks, workspaces, governance, setup_gates, paper)
 from . import formulas
+from .trading import execution_intel as ei
 from .trading.common import settings as read_settings
 
 router = APIRouter(prefix='/api/trading', tags=['trading'])
@@ -1546,3 +1547,74 @@ def quickstart_options(response: Response, _: str = Depends(require_operator)):
 @router.post('/quickstart', status_code=201)
 def quickstart_start(payload: dict, user: Principal = Depends(_ops)):
     return _j(quickstart.start(user, parse(quickstart.QuickIn, payload)))
+
+
+# ---------- execution intelligence (0.78.0) ----------
+
+class EiEvaluateIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: UUID
+    symbol: str = Field(min_length=1, max_length=64)
+    instrument_id: UUID | None = None
+    profile: ei.Profile
+
+
+class EiArchiveIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.get('/ei/catalogue')
+def ei_catalogue(response: Response, _: str = Depends(require_operator)):
+    """What a recipe can use: inputs, the formula functions, methods and defaults."""
+    _no_store(response)
+    from .calc import expr
+    return {'inputs': ei.BASE_INPUTS, 'functions': {k: v['doc'] for k, v in expr.FUNCTIONS.items()},
+            'methods': {'WEIGHTED': 'Weighted mean of the three groups (market, signals, strategies)',
+                        'MAJORITY': 'Each input votes BUY, SELL or nothing; score = (buy − sell) ÷ voters × 100',
+                        'UNANIMOUS': 'Only when every input votes the same way; score = their mean strength',
+                        'FORMULA': 'Your own formula over the named inputs (safe language: arithmetic, comparisons, if, min, max …)'},
+            'defaults': ei.Profile().model_dump(), 'example_formula': '0.4 * mi_score + 0.3 * si_score + 0.3 * st_score'}
+
+
+@router.post('/ei/check')
+def ei_check(payload: ei.Profile, _: str = Depends(require_operator)):
+    """Check a recipe (and its formula) without running it."""
+    x = ei.check_formula(payload)
+    return {'ok': True, 'inputs': sorted(ei.names(payload)), 'lookback': x.lookback if x else 0, 'uses': sorted(x.used) if x else []}
+
+
+@router.post('/ei/evaluate')
+def ei_evaluate(payload: EiEvaluateIn, response: Response, _: str = Depends(require_operator)):
+    """The execution decision for one instrument and source now: read-only, sends nothing."""
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(ei.evaluate(db, payload.profile, payload.account_id, payload.symbol, payload.instrument_id))
+
+
+@router.get('/ei/profiles')
+def ei_profiles(response: Response, _: str = Depends(require_operator)):
+    _no_store(response)
+    with store.transaction('read') as db:
+        return {'items': _j(ei.list_profiles(db))}
+
+
+@router.post('/ei/profiles', status_code=201)
+def ei_profile_create(payload: ei.ProfileIn, response: Response, user: Principal = Depends(_ops_or_risk)):
+    _no_store(response)
+    with store.transaction('create') as db:
+        return _j(ei.save(db, user.username, payload))
+
+
+@router.put('/ei/profiles/{profile_id}')
+def ei_profile_update(profile_id: UUID, payload: ei.ProfileIn, response: Response, user: Principal = Depends(_ops_or_risk)):
+    _no_store(response)
+    with store.transaction('update') as db:
+        return _j(ei.save(db, user.username, payload, profile_id))
+
+
+@router.post('/ei/profiles/{profile_id}/archive')
+def ei_profile_archive(profile_id: UUID, payload: EiArchiveIn, user: Principal = Depends(_ops_or_risk)):
+    with store.transaction('update') as db:
+        ei.archive(db, user.username, profile_id, payload.reason)
+    return {'archived': True}

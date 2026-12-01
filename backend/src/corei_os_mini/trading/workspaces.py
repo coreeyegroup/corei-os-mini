@@ -106,6 +106,16 @@ class ChartSettings(WorkspaceModel):
     charts: Annotated[list[ChartPane], Field(min_length=1, max_length=4)] = Field(default_factory=lambda: [ChartPane()])
 
 
+from .execution_intel import Profile  # noqa: E402  (0.78.0)
+
+
+class WorkspaceEi(WorkspaceModel):
+    """0.78.0: the Execution intelligence template's selection — the stored recipe it started from and the recipe as edited."""
+    profile_id: UUID | None = None
+    recipe: 'Profile | None' = None
+    mi_timeframes: list[Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']] = Field(default_factory=lambda: ['M15', 'H1', 'H4', 'D1'], max_length=7)
+
+
 class Workspace(WorkspaceModel):
     number: int = Field(ge=1)
     name: str = Field(max_length=80)
@@ -121,6 +131,8 @@ class Workspace(WorkspaceModel):
     mapping_accounts: list[UUID] = Field(default_factory=list)
     chart: ChartSettings | None = None
     arrangement: Literal['CHART_FIRST', 'SCAN_FIRST'] = 'CHART_FIRST'   # 0.75.0: chart above the scan desk, or the scan desk first
+    template: Literal['RESEARCH', 'EXECUTION'] = 'RESEARCH'   # 0.78.0: research desk, or the Execution intelligence layout
+    ei: WorkspaceEi | None = None
 
 
 class Layouts(WorkspaceModel):

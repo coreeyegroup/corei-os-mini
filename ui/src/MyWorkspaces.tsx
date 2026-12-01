@@ -9,6 +9,7 @@ import WorkspaceMapping from './WorkspaceMapping';
 import DeskControl from './DeskControl';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
 import { Info } from './Info';
+import ExecutionWorkspace, { type EiSelection } from './ExecutionWorkspace';
 import './my-workspaces.css';
 
 const labels = {
@@ -23,7 +24,7 @@ const timeframes = ['S1', 'M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN1
 type Scope = { mode: Mode; timeframe: string; account: string | null; instrument: string | null;
   deployment: string | null; source: string | null; symbol: string };
 type Workspace = Scope & { number: number; name: string; panels: Panel[]; scan?: ScanConfig | null; mapping_accounts?: string[]; chart?: ChartSettings | null;
-  arrangement?: 'CHART_FIRST' | 'SCAN_FIRST' };
+  arrangement?: 'CHART_FIRST' | 'SCAN_FIRST'; template?: 'RESEARCH' | 'EXECUTION'; ei?: EiSelection | null };
 type Layouts = { revision: number; next_number: number; active: number; items: Workspace[] };
 const panelIds = Object.keys(labels) as PanelId[];
 function linkedWorkspace() {
@@ -148,9 +149,9 @@ function SavedWorkspaces() {
     setState({ dirty: true, saving: false, error: '', notice: '' });
   };
   const patch = (values: Partial<Workspace>) => change({ ...data, items: data.items.map(w => w.number === current.number ? { ...w, ...values } : w) });
-  const add = (duplicate: boolean) => {
+  const add = (duplicate: boolean, template: 'RESEARCH' | 'EXECUTION' = 'RESEARCH') => {
     const number = data.next_number;
-    const item = duplicate ? { ...current, number } : newWorkspace(number);
+    const item = duplicate ? { ...current, number } : { ...newWorkspace(number), template, name: template === 'EXECUTION' ? 'Execution intelligence' : '' };
     setLinked({ number: null, panels: [], decision: undefined });
     change({ ...data, next_number: number + 1, active: number, items: [...data.items, item] });
   };
@@ -177,6 +178,7 @@ function SavedWorkspaces() {
       <h2>My Workspaces</h2>
       <span className="mw-actions">
         <button disabled={state.saving} onClick={() => add(false)}>+ New workspace</button>
+        <button disabled={state.saving} onClick={() => add(false, 'EXECUTION')} title="Graphs · market data · market, signal and strategy intelligence · execution intelligence">+ Execution intelligence workspace</button>
         <button disabled={state.saving} aria-expanded={customize} onClick={() => setCustomize(v => !v)}>Customize</button>
         <button className={state.dirty ? 'primary' : undefined} disabled={!state.dirty || state.saving} onClick={() => void save()}>{state.saving ? 'Saving…' : 'Save workspaces'}</button>
       </span>
@@ -192,6 +194,8 @@ function SavedWorkspaces() {
       <legend>Customize {title(current)}</legend>
       <div className="mw-actions">
         <label>Workspace name <input maxLength={80} value={current.name} onChange={e => patch({ name: e.target.value })} /></label>
+        <label>Template <select aria-label="Workspace template" value={current.template ?? 'RESEARCH'} onChange={e => patch({ template: e.target.value as 'RESEARCH' | 'EXECUTION' })}>
+          <option value="RESEARCH">Research desk (chart, scan, stages)</option><option value="EXECUTION">Execution intelligence</option></select></label>
         <button onClick={() => add(true)}>Duplicate workspace</button>
         <button disabled={data.items.length <= 1} onClick={remove}>Remove workspace</button>
       </div>
@@ -203,6 +207,7 @@ function SavedWorkspaces() {
       </select></label>
       <PanelOptions panels={current.panels} onChange={panels => patch({ panels })} />
     </fieldset>}
+    {current.template === 'EXECUTION' ? <ExecutionWorkspace key={`ei-${current.number}`} w={current} patch={patch} locked={state.saving} /> : <>
     <ScanScopeBar config={current.scan} disabled={state.saving} onChange={scan => patch({ scan })}
       focus={(current.chart?.charts?.[0]?.symbol) || current.symbol || ''}
       arrangement={current.arrangement ?? 'CHART_FIRST'} onArrangement={arrangement => patch({ arrangement })} />
@@ -225,6 +230,7 @@ function SavedWorkspaces() {
         setDecisionId={id => setSelectedDecisions(previous => ({ ...previous, [current.number]: id || undefined }))} />
     </WorkspaceControl>
     {current.arrangement === 'SCAN_FIRST' && chartEl}
+    </>}
   </section>;
 }
 
