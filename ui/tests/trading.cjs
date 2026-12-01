@@ -26,7 +26,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const workspacePending={id:pendingWorkspaceDecision,deployment_id:'dep-2',symbol:'EURUSD',strategy_code:'TREND',
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
- let savedWorkspaces=null;
+ const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
  const desks=[];
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
@@ -154,7 +154,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      entry:'1.0860',stop_loss:'1.0840',take_profit:'1.0900',reason:'EMA rules matched'
    }],has_more:false});
    if(/\/studio\/scan-runs\/batch-\d+$/.test(url))return ok(savedRuns.find(run=>url.endsWith('/'+run.id)));
-   if(url.includes('/intel/instrument/a1/EURUSD?'))return ok({snapshots:[],history:[],timeframe:'H1'});
+   if(!eiMode&&url.includes('/intel/instrument/a1/EURUSD?'))return ok({snapshots:[],history:[],timeframe:'H1'});
    if(url.endsWith('/intel/watchlists'))return ok({items:[{id:'test-watchlist',name:'Research FX',items:[{account_id:'a1',broker_symbol:'EURUSD'},{account_id:'a1',broker_symbol:'UNCOLLECTED'}]}]});
    if(url.endsWith('/studio/signal-scan')&&method==='POST'){
      const candidate={bar_time:now,strategy_code:'EMA_EXISTING',version:2,account_code:'VTM_A',broker_symbol:'EURUSD',
@@ -257,6 +257,24 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
    if(chartPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl1',account_id:'a1',broker_symbol:'EURUSD',account_name:'VTM demo',instrument_id:'i1',status:'ACTIVE'},
      {id:'pl2',account_id:'a1',broker_symbol:'XAUUSD',account_name:'VTM demo',instrument_id:'i2',status:'ACTIVE'}]});
+   // 0.78.0 Execution intelligence workspace
+   if(eiMode&&url.endsWith('/intel/instruments'))return ok({items:[{id:'i1',symbol:'EURUSD',name:'Euro / US dollar',asset_class:'FX',sources:1}]});
+   if(eiMode&&url.includes('/intel/sources/i1'))return ok({instrument:{id:'i1',symbol:'EURUSD'},sources:[{account_id:'a1',broker_symbol:'EURUSD',account_code:'VTM_A',provider_name:'VTMarkets'}]});
+   if(eiMode&&url.includes('/intel/instrument/a1/EURUSD'))return ok({timeframe:'H1',history:[],snapshots:[{timeframe:'H1',regime:'TREND_UP',confidence:0.8,volatility:'NORMAL',features:{adx14:31.2,rsi14:61,ema20:1.09,ema50:1.08}},
+     {timeframe:'D1',regime:'RANGE',confidence:0.5,volatility:'LOW',features:{adx14:14,rsi14:52,ema20:1.07,ema50:1.08}}]});
+   if(eiMode&&url.includes('/trading/signal-library/instrument'))return ok({broker_symbol:'EURUSD',timeframes:['H1','D1'],signals:['EMA_TREND'],cells:{EMA_TREND:{H1:{score:'44'},D1:{score:'-5'}}},consensus:{},overall:{}});
+   if(url.endsWith('/trading/ei/catalogue'))return ok({inputs:{mi_trend:'Trend',mi_score:'Market group',si_score:'Signals',st_score:'Strategies'},functions:{if:'if',min:'min'},
+     methods:{WEIGHTED:'Weighted mean of the three groups',FORMULA:'Your own formula'},defaults:{},example_formula:'0.4 * mi_score'});
+   if(url.endsWith('/trading/ei/profiles')&&method==='POST'){eiCalls.push(['profile',body]);return ok({id:'eip1',code:body.code,name:body.name,version:1,profile:body.profile},201);}
+   if(url.endsWith('/trading/ei/profiles'))return ok({items:eiCalls.some(c=>c[0]==='profile')?[{id:'eip1',code:'TREND_CONFLUENCE',name:'Trend confluence',version:1,profile:{method:'FORMULA',formula:'mi_score'}}]:[]});
+   if(url.endsWith('/trading/ei/check')){eiCalls.push(['check',body]);return ok({ok:true,uses:['mi_score','si_ema_trend'],lookback:0});}
+   if(url.endsWith('/trading/ei/evaluate')){eiCalls.push(['evaluate',body]);return ok({symbol:'EURUSD',timeframe:'H1',bar_time:'2026-11-18T09:00:00Z',bars:500,input_fingerprint:'abc123',close:'1.08500',
+     decision:'BUY',side_considered:'BUY',score:58.2,agreement:80,holds:[],method:'FORMULA',groups:{mi:70,si:44,st:100},
+     components:[{name:'mi_trend',group:'mi',value:70,vote:'BUY',weight:'1'},{name:'si_ema_trend',group:'si',value:44,vote:'BUY',weight:'1'},{name:'st_ema_fast',group:'st',value:100,vote:'BUY',weight:'1'}],
+     market:{regime:'TREND_UP',volatility:'NORMAL'},plan:{side:'BUY',entry:'1.08500',entry_from:'market (last close)',stop:'1.08300',stop_from:'beyond swing low at 1.0832',target1:'1.08800',target1_from:'swing high',
+       target2:'1.09100',target2_from:'daily R1',risk:'0.00200',risk_atr:1.4,rr:1.5},levels:{resistances:[{price:'1.08800',touches:2,from:['swing high']},{price:'1.09100',touches:1,from:['daily R1']}],
+       supports:[{price:'1.08320',touches:3,from:['swing low']}],pivots:{}},calibration:{rr:1.5,stop_atr:1.5,horizon_bars:20,bands:[{side:'BUY',band:'50–70',trades:64,hit_rate:56.3,avg_r:0.41}],
+       now:{trades:64,probability:56.3,expected_r:0.41,basis:'BUY with score 50–70',thin:false}},score_history:[{score:10},{score:30},{score:58.2}],notes:[]});}
    if(url.endsWith('/trading/workspaces')&&method==='PUT'){
      savedWorkspaces={...body,revision:body.revision+1};return ok(savedWorkspaces);
    }
@@ -1283,6 +1301,41 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  // 0.76.0: a problem opens the exact record it names (here the stopped run), not only its screen.
  $$('.dense-table tr').find(r=>r.textContent.includes('Scan run stopped')).click();await settle(8);
  assert.equal(new URL(w.location.href).searchParams.get('run'),'run-stopped-1');
+ // 0.78.0: Execution intelligence template: graphs, market data, 3.1–3.3 with multi-select, and the fused decision.
+ eiMode=true;await go('My Workspaces');await settle(4);
+ button('+ Execution intelligence workspace').click();await settle(4);
+ for(const h of ['1 · Graphs','2 · Market data · broker and instrument','3.1 · Market intelligence','3.2 · Signal intelligence','3.3 · Strategy','4 · Execution intelligence'])
+   assert.ok($$('.ei-block h3').some(x=>x.textContent===h),h);
+ fill($('[aria-label="EI instrument"]'),'i1');await settle(4);
+ fill($('[aria-label="EI source"]'),'a1|EURUSD');await settle(6);
+ assert.match($('[aria-label="Market state per timeframe"]').textContent,/H1trend up80%/);
+ $$('[aria-label="3.2 Signal intelligence"] .ei-multi-list input')[0].click();await settle(4);
+ assert.match($('[aria-label="Signal scores per timeframe"]').textContent,/EMA_TREND44/);
+ fill($('[aria-label="How to combine"]')||$$('.ei-core select')[1],'FORMULA');await settle(2);
+ fill($('[aria-label="EI formula"]'),'0.5 * mi_score');await settle(1);
+ $$('.ei-token').find(b=>b.textContent==='si_ema_trend').click();await settle(1);
+ assert.equal($('[aria-label="EI formula"]').value,'0.5 * mi_score si_ema_trend');
+ fill($('[aria-label="EI formula"]'),'0.5 * mi_score + 0.5 * si_ema_trend');await settle(1);
+ button('Check formula').click();await settle(4);
+ assert.match($('.ei-formula').textContent,/Formula OK · uses mi_score, si_ema_trend/);
+ button('Evaluate').click();await settle(6);
+ const ev=eiCalls.find(c=>c[0]==='evaluate')[1];
+ assert.deepEqual([ev.account_id,ev.symbol,ev.instrument_id,ev.profile.method,ev.profile.formula,ev.profile.signals],['a1','EURUSD','i1','FORMULA','0.5 * mi_score + 0.5 * si_ema_trend',['EMA_TREND']]);
+ const res=$('[aria-label="Execution decision"]');
+ assert.equal(res.querySelector('.ei-call').textContent,'BUY');
+ assert.match($('[aria-label="Trade plan"]').textContent,/Entry1\.08500.*Stop loss1\.08300.*Target 11\.08800.*Target 21\.09100.*Reward : risk1\.5/);
+ assert.match($('[aria-label="Support and resistance"]').textContent,/R21\.09100.*R11\.08800.*Now1\.08500.*S11\.08320/);
+ assert.match($('[aria-label="Measured odds"]').textContent,/Hit rate56\.3%.*Expected R0\.41.*Trades64/);
+ assert.match(res.textContent,/This is a decision, not an order/);
+ button('Draw the plan on the chart').click();await settle(3);
+ fill($('[aria-label="Profile code"]'),'TREND_CONFLUENCE');fill($('[aria-label="Profile name"]'),'Trend confluence');fill($('[aria-label="Profile reason"]'),'first recipe');await settle(1);
+ button('Save as new profile').click();await settle(6);
+ assert.equal(eiCalls.find(c=>c[0]==='profile')[1].profile.formula,'0.5 * mi_score + 0.5 * si_ema_trend');
+ button('Save workspaces').click();await settle(6);
+ const eiw=savedWorkspaces.items.find(x=>x.template==='EXECUTION');
+ assert.deepEqual([eiw.ei.profile_id,eiw.ei.recipe.signals,eiw.instrument,eiw.symbol],['eip1',['EMA_TREND'],'i1','EURUSD']);
+ assert.deepEqual(eiw.chart.charts[0].drawings.filter(d=>d.id.startsWith('ei-')).map(d=>d.text),['Entry','Stop','T1','T2','R1','R2','S1']);
+ console.log('PASS: execution intelligence workspace: graphs, market data, market/signal/strategy intelligence with multi-select, a checked formula, the fused decision with plan, levels and odds, drawn on the chart and saved.');
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
  console.log('PASS: home shows how COREI works: eight stages with live figures and the user\'s path.');

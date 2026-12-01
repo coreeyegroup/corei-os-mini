@@ -1,0 +1,485 @@
+"""Execution intelligence (release 0.78.0): market, signal and strategy intelligence fused into one execution decision —
+BUY / SELL / WAIT with entry, stop, targets, support and resistance, and the measured odds behind it.
+
+Why it exists: COREI had each layer on its own — market state (regime, trend per timeframe), a signal library, strategies,
+trade ideas per strategy — but nothing combined them into the one call a trader acts on, and nothing said how often that
+combined call had worked. Leading frameworks separate the same layers (LEAN: alpha models emit insights with direction
+and confidence, a portfolio-construction model combines them; meta-labeling: a second stage decides whether to act on a
+direction and how much), and desks combine weak forecasts rather than trust one. This is that combining stage, as a
+transparent, editable recipe a trader can read.
+Purpose:
+  - Profile: the recipe — timeframe; which inputs (market state, higher-timeframe trend, chosen signals, chosen
+    strategies); how to combine them (WEIGHTED groups, MAJORITY vote, UNANIMOUS, or a FORMULA written in the safe
+    calc expression language over named inputs); gates (score, agreement, measured probability, reward-to-risk); how to
+    place entry, stop and targets (market or at a level; structure or ATR; levels or R multiples).
+  - evaluate(): every input as a series over the stored closed bars (point-in-time: a higher timeframe counts only once
+    its bar has closed), the fused score per bar, the decision on the last bar with each input's contribution, support
+    and resistance (confirmed swing pivots and the previous day's floor pivots, merged into zones), the trade plan
+    (exact Decimals on the tick) and a calibration: the same recipe replayed over history, one position at a time, with
+    stop and target barriers — hit rate and average R for the same side and score band.
+  - Profiles stored with versions and audited (save()).
+Must never: send, size or approve an order (it is decision support; desks, risk and order sending stay in charge); run
+user code (formulas go through calc.expr: no eval, no attributes, no look-ahead); use a bar the decision could not have
+seen; carry money in float (prices are Decimals on the tick; scores, probabilities and R are statistics).
+Dependencies: trading.ideas (closed-bar history, timeframe order), intel.regime, trading.signal_library,
+trading.algorithms, calc.expr, trading.common. Consumers: trading_api (/api/trading/ei/*), the Execution intelligence
+workspace template.
+Architectural position: between strategy intelligence (Stage 4) and risk/execution (Stages 5–7), as research and
+decision support.
+"""
+from __future__ import annotations
+
+import hashlib
+from bisect import bisect_right
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .. import config_store as store
+from ..calc import expr as E
+from ..intel import engine, regime
+from . import algorithms, ideas, signal_library
+from .common import D, instrument, quantize
+
+TF = Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
+Code = Annotated[str, StringConstraints(pattern=r'^[A-Z0-9_]{2,40}$')]
+Dec = Annotated[str, StringConstraints(pattern=r'^\d+(\.\d{1,6})?$')]
+BUCKETS = ((0, 50), (50, 70), (70, 101))
+MIN_BARS = 60
+
+# The names a formula may use (each −100…+100 unless noted), shown in the editor.
+BASE_INPUTS = {
+    'mi_trend': 'Trend strength on the chosen timeframe (−100 down … +100 up)',
+    'mi_regime': 'Market state: +confidence×100 in an up-trend, −… in a down-trend, 0 in a range or transition',
+    'mi_htf': 'Average trend strength of the higher timeframes (H4, D1 …), closed bars only',
+    'mi_vol': 'Volatility rank 0…100 (ATR% percentile of the last 100 bars)',
+    'mi_score': 'Market intelligence group: mean of mi_trend, mi_regime, mi_htf',
+    'si_score': 'Signal intelligence group: mean of the chosen signals',
+    'st_score': 'Strategy group: mean of the chosen strategies (+100 long, −100 short, 0 flat)',
+}
+
+
+class Profile(BaseModel):
+    """The execution-intelligence recipe. Defaults give a sensible weighted blend of whatever is selected."""
+    model_config = ConfigDict(extra='forbid')
+    timeframe: TF = 'H1'
+    use_regime: bool = True
+    use_htf: bool = True
+    signals: list[Code] = Field(default_factory=list, max_length=30)
+    strategies: list[Code] = Field(default_factory=list, max_length=30)
+    method: Literal['WEIGHTED', 'MAJORITY', 'UNANIMOUS', 'FORMULA'] = 'WEIGHTED'
+    formula: str | None = Field(None, max_length=2000)
+    weight_mi: Dec = '1'
+    weight_si: Dec = '1'
+    weight_st: Dec = '1'
+    vote_threshold: int = Field(20, ge=0, le=100, description='An input votes only when |value| reaches this')
+    min_score: int = Field(30, ge=1, le=100, description='|fused score| needed for BUY or SELL')
+    min_agreement: int = Field(0, ge=0, le=100, description='% of voting inputs that must agree with the side')
+    min_probability: int = Field(0, ge=0, le=100, description='Measured hit rate (%) needed, from the calibration')
+    min_rr: Dec = '0'
+    entry: Literal['MARKET', 'LEVEL'] = 'MARKET'
+    stop: Literal['STRUCTURE', 'ATR'] = 'STRUCTURE'
+    stop_atr: Dec = '1.5'
+    target: Literal['LEVELS', 'R'] = 'LEVELS'
+    target_r: Dec = '2'
+    pivot_bars: int = Field(3, ge=2, le=20, description='Bars each side that confirm a swing high or low')
+    level_lookback: int = Field(300, ge=50, le=3000)
+    horizon_bars: int = Field(20, ge=1, le=500, description='Bars a replayed trade may stay open')
+    min_samples: int = Field(30, ge=1, le=10000)
+
+    @model_validator(mode='after')
+    def _check(self):
+        if self.method == 'FORMULA' and not (self.formula or '').strip():
+            raise ValueError('The FORMULA method needs a formula.')
+        if len(set(self.signals)) != len(self.signals) or len(set(self.strategies)) != len(self.strategies):
+            raise ValueError('Each signal and strategy may be chosen once.')
+        return self
+
+
+def names(p: Profile) -> dict[str, str]:
+    """Every input name a formula may use for this selection (alias → 'num')."""
+    out = {k: 'num' for k in BASE_INPUTS}
+    out.update({'si_' + c.lower(): 'num' for c in p.signals})
+    out.update({'st_' + c.lower(): 'num' for c in p.strategies})
+    return out
+
+
+def check_formula(p: Profile) -> E.Expression | None:
+    if p.method != 'FORMULA':
+        return None
+    try:
+        x = E.parse(p.formula or '', names(p))
+    except E.ExprError as e:
+        raise HTTPException(422, f'Formula: {e}') from e
+    if x.kind != 'num':
+        raise HTTPException(422, 'Formula: the result must be a number (the fused score −100…+100), not true/false.')
+    return x
+
+
+def _px(d: Decimal) -> str:
+    return format(d.normalize(), 'f')
+
+
+def _mean(vs) -> float | None:
+    vs = [v for v in vs if v is not None]
+    return sum(vs) / len(vs) if vs else None
+
+
+# ---------- inputs ----------
+
+def _strategy_rows(db, codes: list[str]) -> dict[str, dict]:
+    if not codes:
+        return {}
+    rows = db.execute("""SELECT s.code, s.applies_to, v.number, v.algorithm, v.parameters FROM cfg_strategies s LEFT JOIN LATERAL (
+            SELECT number, algorithm, parameters FROM cfg_strategy_versions WHERE strategy_id=s.id AND state='APPROVED' ORDER BY number DESC LIMIT 1
+        ) v ON true WHERE s.code = ANY(%s) AND s.status='ACTIVE'""", (codes,)).fetchall()
+    found = {r['code']: dict(r) for r in rows}
+    missing = [c for c in codes if c not in found]
+    if missing:
+        raise HTTPException(422, f"Unknown or retired strategy: {', '.join(missing)}.")
+    draft = [c for c in codes if not found[c]['algorithm']]
+    if draft:
+        raise HTTPException(422, f"No approved version yet: {', '.join(draft)} (approve a version, or leave it out).")
+    return found
+
+
+def _signal_defs(db, codes: list[str]) -> dict[str, dict]:
+    if not codes:
+        return {}
+    defs = {d['code']: d for d in signal_library.definitions(db, active_only=True)}
+    missing = [c for c in codes if c not in defs]
+    if missing:
+        raise HTTPException(422, f"Unknown or inactive signal: {', '.join(missing)}.")
+    return {c: defs[c] for c in codes}
+
+
+def _htf(db, account_id, symbol, p: Profile, base_ends: list, market) -> list:
+    """Mean trend strength of the higher timeframes at each base bar's close (point-in-time)."""
+    higher = [tf for tf in ideas.MTF_TFS if ideas.ORDER[tf] > ideas.ORDER[p.timeframe]]
+    series = []
+    for tf in higher:
+        bars, rows = ideas.history(db, account_id, symbol, tf, market)
+        if len(bars) < ideas.MIN_TF_BARS:
+            continue
+        ends = [engine.bar_end(b['bar_time'], tf, market) for b in bars]
+        series.append((ends, [regime.trend_strength(r) for r in rows]))
+    out = []
+    for t in base_ends:
+        vals = []
+        for ends, st in series:
+            j = bisect_right(ends, t) - 1
+            if j >= 0 and st[j] is not None:
+                vals.append(st[j])
+        out.append(_mean(vals))
+    return out
+
+
+def inputs(db, p: Profile, account_id, symbol: str, market) -> tuple[list[dict], list[dict], dict[str, list], list[str]]:
+    bars, rows = ideas.history(db, account_id, symbol, p.timeframe, market)
+    if len(bars) < MIN_BARS:
+        raise HTTPException(409, f'{len(bars)} closed {p.timeframe} bars for {symbol}; at least {MIN_BARS} are needed. '
+                                 'Next: collect or backfill history in Market data.')
+    defs, strats = _signal_defs(db, p.signals), _strategy_rows(db, p.strategies)
+    n, notes = len(bars), []
+    s: dict[str, list] = {'mi_trend': [regime.trend_strength(r) for r in rows]}
+    if p.use_regime:
+        reg = []
+        for i, r in enumerate(rows):
+            c = regime.classify(r, i + 1)
+            reg.append(None if c['regime'] == 'WARMING_UP' else 100 * c['confidence'] if c['regime'] == 'TREND_UP'
+                       else -100 * c['confidence'] if c['regime'] == 'TREND_DOWN' else 0.0)
+        s['mi_regime'] = reg
+    else:
+        s['mi_regime'] = [None] * n
+    if p.use_htf:
+        s['mi_htf'] = _htf(db, account_id, symbol, p, [engine.bar_end(b['bar_time'], p.timeframe, market) for b in bars], market)
+        if all(v is None for v in s['mi_htf']):
+            notes.append('No higher-timeframe history yet: mi_htf is empty.')
+    else:
+        s['mi_htf'] = [None] * n
+    s['mi_vol'] = [r.get('atr_pct_rank100') for r in rows]
+    for code, d in defs.items():
+        ser = signal_library.score_series(d, bars, p.timeframe)
+        s['si_' + code.lower()] = [x[0] if x else None for x in ser]
+    for code, st in strats.items():
+        if st.get('applies_to') and symbol.upper() not in st['applies_to']:
+            notes.append(f'{code} is set to run only on {", ".join(st["applies_to"])}; shown here for research.')
+        walk = algorithms.run(st['algorithm'], st['parameters'], bars, rows)
+        s['st_' + code.lower()] = [100.0 if w['target'] == 'LONG' else -100.0 if w['target'] == 'SHORT' else 0.0 for w in walk]
+    s['mi_score'] = [_mean([s['mi_trend'][i], s['mi_regime'][i], s['mi_htf'][i]]) for i in range(n)]
+    si = [k for k in s if k.startswith('si_') and k != 'si_score']
+    st_ = [k for k in s if k.startswith('st_') and k != 'st_score']
+    s['si_score'] = [_mean([s[k][i] for k in si]) for i in range(n)]
+    s['st_score'] = [_mean([s[k][i] for k in st_]) for i in range(n)]
+    return bars, rows, s, notes
+
+
+def components(s: dict[str, list]) -> list[str]:
+    """The individual voting inputs (groups and mi_vol are not votes)."""
+    return [k for k in s if k not in ('mi_vol', 'mi_score', 'si_score', 'st_score')]
+
+
+# ---------- fusion ----------
+
+def fuse(p: Profile, s: dict[str, list], i: int, x: E.Expression | None) -> tuple[float | None, int]:
+    """The fused score −100…+100 on bar i, and the agreement % of the voting inputs with its side."""
+    comps = [(k, s[k][i]) for k in components(s) if s[k][i] is not None]
+    votes = [(1 if v >= p.vote_threshold else -1 if v <= -p.vote_threshold else 0) for _k, v in comps]
+    if p.method == 'WEIGHTED':
+        parts = [(float(p.weight_mi), s['mi_score'][i]), (float(p.weight_si), s['si_score'][i]), (float(p.weight_st), s['st_score'][i])]
+        parts = [(w, v) for w, v in parts if w > 0 and v is not None]
+        score = sum(w * v for w, v in parts) / sum(w for w, _ in parts) if parts else None
+    elif p.method == 'MAJORITY':
+        score = 100.0 * (votes.count(1) - votes.count(-1)) / len(votes) if votes else None
+    elif p.method == 'UNANIMOUS':
+        score = None if not votes else (_mean([abs(v) for _k, v in comps]) * votes[0] if votes[0] and all(v == votes[0] for v in votes) else 0.0)
+    else:
+        v = x.at(s, i) if x else None
+        score = None if v is None else float(v)
+    if score is None:
+        return None, 0
+    score = max(-100.0, min(100.0, score))
+    side = 1 if score > 0 else -1 if score < 0 else 0
+    agree = round(100 * sum(1 for v in votes if v == side and side) / len(votes)) if votes else 0
+    return score, agree
+
+
+# ---------- levels ----------
+
+def levels(bars: list[dict], rows: list[dict], p: Profile, daily: list[dict], tick: Decimal) -> dict:
+    """Support and resistance zones from confirmed swing pivots (pivot_bars each side) and the previous day's floor pivots."""
+    n, L = len(bars), p.pivot_bars
+    atr = rows[-1].get('atr14') or 0.0
+    close = D(str(bars[-1]['close']))
+    raw: list[tuple[Decimal, str]] = []
+    hi = [D(str(b['high'])) for b in bars]
+    lo = [D(str(b['low'])) for b in bars]
+    for j in range(max(L, n - p.level_lookback), n - L):
+        if hi[j] == max(hi[j - L:j + L + 1]):
+            raw.append((hi[j], 'swing high'))
+        if lo[j] == min(lo[j - L:j + L + 1]):
+            raw.append((lo[j], 'swing low'))
+    pivots = {}
+    if daily:
+        d = daily[-1]
+        H, Lw, C = D(str(d['high'])), D(str(d['low'])), D(str(d['close']))
+        P = (H + Lw + C) / 3
+        pivots = {'P': P, 'R1': 2 * P - Lw, 'S1': 2 * P - H, 'R2': P + (H - Lw), 'S2': P - (H - Lw), 'PDH': H, 'PDL': Lw}
+        raw += [(v, f'daily {k}') for k, v in pivots.items()]
+    zone = D(str(atr)) * Decimal('0.25') if atr else close * Decimal('0.0005')
+    zones: list[dict] = []
+    for price, kind in sorted(raw):
+        if zones and price - zones[-1]['hi'] <= zone:
+            z = zones[-1]
+            z['prices'].append(price)
+            z['hi'] = price
+            z['kinds'].add(kind)
+        else:
+            zones.append({'prices': [price], 'hi': price, 'kinds': {kind}})
+    out = [{'price': quantize(sum(z['prices']) / len(z['prices']), tick), 'touches': len(z['prices']), 'from': sorted(z['kinds'])} for z in zones]
+    return {'supports': sorted([z for z in out if z['price'] < close], key=lambda z: -z['price'])[:5],
+            'resistances': sorted([z for z in out if z['price'] > close], key=lambda z: z['price'])[:5],
+            'pivots': {k: quantize(v, tick) for k, v in pivots.items()}}
+
+
+def plan(side: str, close: Decimal, atr: float, lv: dict, p: Profile, tick: Decimal) -> dict:
+    """Entry, stop and two targets for a side, each with where it came from."""
+    buy, a = side == 'BUY', D(str(atr))
+    near, far = (lv['supports'], lv['resistances']) if buy else (lv['resistances'], lv['supports'])
+    entry, entry_src = close, 'market (last close)'
+    if p.entry == 'LEVEL' and near and abs(close - near[0]['price']) <= a:
+        entry, entry_src = near[0]['price'], f"level {_px(near[0]['price'])} ({', '.join(near[0]['from'])})"
+    entry = quantize(entry, tick)
+    stop, stop_src = None, 'ATR'
+    if p.stop == 'STRUCTURE':
+        for z in near:
+            dist = (entry - z['price']) if buy else (z['price'] - entry)
+            if a * Decimal('0.3') <= dist + a / 10 <= a * 4:
+                stop, stop_src = (z['price'] - a / 10) if buy else (z['price'] + a / 10), f"beyond {', '.join(z['from'])} at {_px(z['price'])}"
+                break
+    if stop is None:
+        stop = entry - a * D(p.stop_atr) if buy else entry + a * D(p.stop_atr)
+        stop_src = f'{p.stop_atr} × ATR'
+    stop = quantize(stop, tick)
+    risk = abs(entry - stop)
+    if risk <= 0:
+        return {}
+    targets: list[tuple[Decimal, str]] = []
+    if p.target == 'LEVELS':
+        for z in far:
+            if abs(z['price'] - entry) >= risk / 2 and ((z['price'] > entry) == buy):
+                targets.append((z['price'], ', '.join(z['from'])))
+            if len(targets) == 2:
+                break
+    k = len(targets)
+    for m in (1, 2)[k:]:
+        r = D(p.target_r) * m
+        targets.append((entry + risk * r if buy else entry - risk * r, f'{r.normalize()} R'))
+    targets.sort(key=lambda t: abs(t[0] - entry))
+    t1, t2 = (quantize(t[0], tick) for t in targets[:2])
+    return {'side': side, 'entry': entry, 'entry_from': entry_src, 'stop': stop, 'stop_from': stop_src,
+            'target1': t1, 'target1_from': targets[0][1], 'target2': t2, 'target2_from': targets[1][1],
+            'risk': risk, 'risk_atr': round(float(risk / a), 2) if a else None, 'rr': round(float(abs(t1 - entry) / risk), 2)}
+
+
+# ---------- calibration ----------
+
+def calibrate(bars, rows, scores: list, p: Profile, rr: float) -> dict:
+    """The recipe replayed over history, one position at a time: stop = stop_atr × ATR, target = rr × stop, at most
+    horizon_bars; a bar that touches both counts as a loss. Per side and score band: trades, hit rate, average R."""
+    stats: dict[tuple, list] = {}
+    n, i = len(bars), MIN_BARS
+    rr = max(0.25, min(rr or float(p.target_r), 20.0))
+    k = float(p.stop_atr)
+    while i < n - 1:
+        sc, atr = scores[i], rows[i].get('atr14')
+        if sc is None or abs(sc) < p.min_score or not atr:
+            i += 1
+            continue
+        buy = sc > 0
+        entry = float(bars[i]['close'])
+        sd = k * atr
+        stop, target = (entry - sd, entry + rr * sd) if buy else (entry + sd, entry - rr * sd)
+        r, j = None, i + 1
+        last = min(n - 1, i + p.horizon_bars)
+        while j <= last:
+            h, lw = float(bars[j]['high']), float(bars[j]['low'])
+            if (lw <= stop) if buy else (h >= stop):
+                r = -1.0
+                break
+            if (h >= target) if buy else (lw <= target):
+                r = rr
+                break
+            j += 1
+        if r is None:
+            if i + p.horizon_bars > n - 1:
+                break                      # not finished yet: not counted
+            j = last
+            r = ((float(bars[j]['close']) - entry) / sd) * (1 if buy else -1)
+        band = next(b for b in BUCKETS if b[0] <= abs(sc) < b[1])
+        st = stats.setdefault(('BUY' if buy else 'SELL', band), [0, 0, 0.0])
+        st[0] += 1
+        st[1] += r >= rr
+        st[2] += r
+        i = j + 1
+    rows_out = [{'side': side, 'band': f'{b[0]}–{min(b[1], 100)}', 'trades': v[0], 'hit_rate': round(100 * v[1] / v[0], 1),
+                 'avg_r': round(v[2] / v[0], 2)} for (side, b), v in sorted(stats.items(), key=lambda kv: (kv[0][0], kv[0][1]))]
+    return {'rr': rr, 'stop_atr': k, 'horizon_bars': p.horizon_bars, 'bands': rows_out, '_stats': stats}
+
+
+def odds(cal: dict, side: str, score: float, p: Profile) -> dict:
+    stats = cal['_stats']
+    band = next(b for b in BUCKETS if b[0] <= abs(score) < b[1])
+    v = stats.get((side, band), [0, 0, 0.0])
+    basis = f'{side} with score {band[0]}–{min(band[1], 100)}'
+    if v[0] < p.min_samples:
+        allv = [x for (s, _b), x in stats.items() if s == side]
+        v = [sum(x[0] for x in allv), sum(x[1] for x in allv), sum(x[2] for x in allv)]
+        basis = f'every {side} at |score| ≥ {p.min_score} (the band alone has too few)'
+    return {'trades': v[0], 'probability': round(100 * v[1] / v[0], 1) if v[0] else None, 'expected_r': round(v[2] / v[0], 2) if v[0] else None,
+            'basis': basis, 'thin': v[0] < p.min_samples}
+
+
+# ---------- the decision ----------
+
+def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID | None) -> dict:
+    x = check_formula(p)
+    market = engine.market_of(db, str(account_id), symbol)
+    bars, rows, s, notes = inputs(db, p, account_id, symbol, market)
+    ins = instrument(db, instrument_id) if instrument_id else {}
+    tick = D(ins.get('tick_size')) if ins.get('tick_size') else Decimal('0.00001')
+    n = len(bars)
+    fused = [fuse(p, s, i, x) for i in range(n)]
+    scores = [f[0] for f in fused]
+    score, agree = fused[-1]
+    close = quantize(D(str(bars[-1]['close'])), tick)
+    atr = rows[-1].get('atr14')
+    daily = ideas.history(db, account_id, symbol, 'D1', market)[0] if p.timeframe != 'D1' else bars[:-1]
+    lv = levels(bars, rows, p, daily, tick)
+    side = 'BUY' if score is not None and score >= p.min_score else 'SELL' if score is not None and score <= -p.min_score else None
+    look_side = side or ('BUY' if (score or 0) >= 0 else 'SELL')
+    pl = plan(look_side, close, atr, lv, p, tick) if atr else {}
+    cal = calibrate(bars, rows, scores, p, pl.get('rr') or float(p.target_r))
+    od = odds(cal, look_side, score or 0.0, p)
+    holds = []
+    if score is None:
+        holds.append('No score yet: the chosen inputs are still warming up.')
+    elif side is None:
+        holds.append(f'|score| {abs(score):.0f} is below {p.min_score}.')
+    if side and agree < p.min_agreement:
+        holds.append(f'Only {agree}% of the voting inputs agree (needs {p.min_agreement}%).')
+    if side and p.min_probability and (od['probability'] is None or od['probability'] < p.min_probability or od['thin']):
+        holds.append(f"Measured hit rate {od['probability']}% on {od['trades']} trades (needs {p.min_probability}% on at least {p.min_samples}).")
+    if side and pl and Decimal(str(pl['rr'])) < D(p.min_rr):
+        holds.append(f"Reward-to-risk {pl['rr']} is below {p.min_rr}.")
+    if side and not pl:
+        holds.append('No ATR yet: entry, stop and targets cannot be placed.')
+    decision = side if side and not holds else 'WAIT'
+    weights = {'mi': p.weight_mi, 'si': p.weight_si, 'st': p.weight_st}
+    comps = [{'name': k, 'group': k[:2], 'value': None if s[k][-1] is None else round(s[k][-1], 1),
+              'vote': None if s[k][-1] is None else ('BUY' if s[k][-1] >= p.vote_threshold else 'SELL' if s[k][-1] <= -p.vote_threshold else '—'),
+              'weight': weights.get(k[:2])} for k in components(s)]
+    snap = regime.classify(rows[-1], n)
+    fp = hashlib.sha256(''.join(f"{b['bar_time'].isoformat()}{b['open']}{b['high']}{b['low']}{b['close']}" for b in bars).encode()).hexdigest()[:16]
+    return {
+        'symbol': symbol, 'account_id': str(account_id), 'instrument_id': str(instrument_id) if instrument_id else None,
+        'timeframe': p.timeframe, 'bar_time': bars[-1]['bar_time'], 'bars': n, 'input_fingerprint': fp, 'close': close, 'atr': atr,
+        'decision': decision, 'side_considered': look_side, 'score': None if score is None else round(score, 1), 'agreement': agree,
+        'holds': holds, 'method': p.method,
+        'groups': {g: (None if s[g + '_score'][-1] is None else round(s[g + '_score'][-1], 1)) for g in ('mi', 'si', 'st')},
+        'components': comps,
+        'market': {'regime': snap['regime'], 'volatility': snap['volatility'], 'confidence': snap['confidence'], 'reasons': snap['reasons']},
+        'plan': pl if pl else None, 'levels': lv,
+        'calibration': {**{k: v for k, v in cal.items() if k != '_stats'}, 'now': od},
+        'score_history': [{'bar_time': bars[i]['bar_time'], 'score': None if scores[i] is None else round(scores[i], 1)} for i in range(max(0, n - 200), n)],
+        'notes': notes,
+    }
+
+
+# ---------- stored profiles ----------
+
+class ProfileIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    code: str = Field(min_length=2, max_length=40, pattern=r'^[A-Z][A-Z0-9_]+$')
+    name: str = Field(min_length=1, max_length=120)
+    profile: Profile
+    reason: str = Field(min_length=5, max_length=500)
+    version: int | None = Field(None, ge=1, description='The version being replaced (required when updating)')
+
+
+def list_profiles(db) -> list[dict]:
+    return [store.clean(r) for r in db.execute("SELECT * FROM ei_profiles WHERE status='ACTIVE' ORDER BY code").fetchall()]
+
+
+def save(db, actor: str, data: ProfileIn, profile_id: UUID | None = None) -> dict:
+    """Create or replace a profile (a new version); the formula is checked first; audited in the same transaction."""
+    check_formula(data.profile)
+    body = Jsonb(data.profile.model_dump())
+    if profile_id is None:
+        if db.execute('SELECT 1 FROM ei_profiles WHERE code=%s', (data.code,)).fetchone():
+            raise HTTPException(409, f'A profile named {data.code} exists already: open it to change it.')
+        row = db.execute('INSERT INTO ei_profiles(id, code, name, profile, created_by, updated_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
+                         (uuid4(), data.code, data.name, body, actor, actor)).fetchone()
+        store.audit(db, actor, 'CREATE_EI_PROFILE', 'ei_profile', row['id'], None, store.clean(row), data.reason)
+        return store.clean(row)
+    before = db.execute('SELECT * FROM ei_profiles WHERE id=%s FOR UPDATE', (str(profile_id),)).fetchone()
+    if not before or before['status'] != 'ACTIVE':
+        raise HTTPException(404, 'Profile not found.')
+    if data.version != before['version']:
+        raise HTTPException(409, f"Someone saved this profile meanwhile (version {before['version']}): reload it, then save again.")
+    row = db.execute('UPDATE ei_profiles SET name=%s, profile=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s RETURNING *',
+                     (data.name, body, actor, str(profile_id))).fetchone()
+    store.audit(db, actor, 'UPDATE_EI_PROFILE', 'ei_profile', row['id'], store.clean(before), store.clean(row), data.reason)
+    return store.clean(row)
+
+
+def archive(db, actor: str, profile_id: UUID, reason: str) -> None:
+    before = db.execute("SELECT * FROM ei_profiles WHERE id=%s AND status='ACTIVE' FOR UPDATE", (str(profile_id),)).fetchone()
+    if not before:
+        raise HTTPException(404, 'Profile not found.')
+    db.execute("UPDATE ei_profiles SET status='ARCHIVED', updated_by=%s, updated_at=now() WHERE id=%s", (actor, str(profile_id)))
+    store.audit(db, actor, 'ARCHIVE_EI_PROFILE', 'ei_profile', profile_id, store.clean(before), None, reason)

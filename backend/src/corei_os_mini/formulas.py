@@ -90,6 +90,22 @@ STAGE4_SIZING = [
       code='trading/strategy_health.py'),
 ]
 
+# 0.78.0: execution intelligence — market, signal and strategy intelligence fused into one decision.
+STAGE4_EXECUTION_INTEL = [
+    F(name='EI inputs', equation='mi_trend = signed trend strength;  mi_regime = ±100 × regime confidence (0 in range/transition);  mi_htf = mean trend strength of the closed higher-timeframe bars;  si_<code> = signal score;  st_<code> = +100 long / −100 short / 0 flat',
+      variables='groups: mi_score, si_score, st_score = mean of their inputs', code='trading/execution_intel.py: inputs'),
+    F(name='EI fusion', equation='WEIGHTED: Σ wᵍ·groupᵍ ÷ Σ wᵍ;  MAJORITY: 100·(buy votes − sell votes) ÷ voters;  UNANIMOUS: mean |input| when every vote agrees, else 0;  FORMULA: your expression, clamped to ±100',
+      variables='a vote = sign(input) when |input| ≥ vote threshold;  agreement = voters on the side ÷ voters', code='trading/execution_intel.py: fuse'),
+    F(name='EI decision', equation='BUY if score ≥ min score, SELL if ≤ −min score;  held back (WAIT) when agreement, measured hit rate (with enough trades) or reward:risk is below its minimum',
+      code='trading/execution_intel.py: evaluate'),
+    F(name='Support / resistance', equation='swing high at j: high[j] = max(high[j−k … j+k]) (confirmed k bars later);  floor pivots of the previous day: P = (H+L+C)/3, R1 = 2P−L, S1 = 2P−H, R2 = P+(H−L), S2 = P−(H−L);  levels within 0.25 ATR merge into a zone',
+      code='trading/execution_intel.py: levels'),
+    F(name='EI plan', equation='entry = last close, or the nearest level within 1 ATR;  stop = 0.1 ATR beyond the nearest level 0.3–4 ATR away, else k·ATR;  targets = the next levels at least ½ risk away, else R multiples;  reward:risk = |T1 − entry| ÷ |entry − stop| (prices rounded to the tick)',
+      code='trading/execution_intel.py: plan'),
+    F(name='EI measured odds', equation='replay: at each bar with |score| ≥ min, one position at a time: stop = k·ATR, target = R·stop, at most H bars (both touched in one bar = loss);  hit rate and mean R per side and |score| band (0–50, 50–70, 70–100), gross of costs',
+      code='trading/execution_intel.py: calibrate'),
+]
+
 STAGE5 = [
     F(name='Kill switches', equation='any engaged switch of the firm, account, strategy, instrument or deployment refuses new risk (closing orders pass)', code='trading/risk.py: check'),
     F(name='Limits (tightest of firm, account, strategy, instrument, deployment)', equation='order qty ≤ MAX_ORDER_QTY;  |position after| ≤ MAX_POSITION_QTY;  working orders < MAX_OPEN_ORDERS;  orders in the last 60 s < MAX_ORDERS_PER_MINUTE',
@@ -148,5 +164,5 @@ def all_formulas() -> dict:
              for k, v in algorithms.ALGORITHMS.items()]
     sigs = [F(name=f"{v['label']} ({k})", equation=v['equation'], notes=v['detail'], variables=', '.join(f'{a} = {b}' for a, b in v['defaults'].items()),
               code=f'trading/signal_library.py · {k}') for k, v in signal_library.KINDS.items()]   # the other library formulas: Strategies › Strategy library
-    return {'Market data': STAGE1, 'Intelligence': STAGE2, 'Signals': sigs + STAGE3_EXTRA, 'Strategies': algos + STAGE3_GATE + STAGE4_SIZING, 'Risk': STAGE5,
+    return {'Market data': STAGE1, 'Intelligence': STAGE2, 'Signals': sigs + STAGE3_EXTRA, 'Strategies': algos + STAGE3_GATE + STAGE4_SIZING + STAGE4_EXECUTION_INTEL, 'Risk': STAGE5,
             'Portfolio': STAGE6, 'Execution': STAGE7, 'Post-trade': STAGE8}
