@@ -21,6 +21,7 @@ import { useData, type Row } from './StageShell';
 import WorkspaceChart, { defaultChart, type ChartSettings, type Drawing } from './WorkspaceChart';
 import { NextStep } from './NextStep';
 import { goto } from './nav';
+import ExecutePanel from './ExecutePanel';
 
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 export type Recipe = Record<string, any>;
@@ -70,8 +71,9 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
   const [catalogue] = useData<Row>('trading/ei/catalogue', 0);
   const [profiles, , reloadProfiles] = useData<Row>('trading/ei/profiles', 0);
   const [result, setResult] = useState<Row | null>(null), [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [exec, setExec] = useState(false);   // 0.79.0: the plan's order ticket, inline
   const [check, setCheck] = useState(''), [save, setSave] = useState({ code: '', name: '', reason: '' });
-  useEffect(() => { setResult(null); }, [account, symbol]);
+  useEffect(() => { setResult(null); setExec(false); }, [account, symbol]);
   const profile = (profiles?.items ?? []).find((p: Row) => p.id === sel.profile_id);
   const run = async (key: string, fn: () => Promise<void>) => { setBusy(key); setError(''); setNotice(''); try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(''); } };
   const evaluate = () => run('eval', async () => {
@@ -241,9 +243,13 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
         {result.calibration?.bands?.length > 0 && <details><summary>Replay by side and score band</summary><table className="cfg-table compact"><thead><tr><th>Side</th><th>|Score|</th><th>Trades</th><th>Hit rate</th><th>Avg R</th></tr></thead>
           <tbody>{result.calibration.bands.map((b: Row) => <tr key={b.side + b.band}><td>{b.side}</td><td>{b.band}</td><td>{b.trades}</td><td>{b.hit_rate}%</td><td>{b.avg_r}</td></tr>)}</tbody></table></details>}
         {result.notes?.map((n: string) => <p key={n} className="cfg-note">{n}</p>)}
-        <NextStep tone={result.decision === 'WAIT' ? 'wait' : 'todo'} text={result.decision === 'WAIT' ? 'No trade now. Re-evaluate on the next bar, or adjust the recipe.'
-          : 'This is a decision, not an order. To trade it, put the strategy on a desk (My Workspaces › desk) or place a ticket in Execution; risk checks every order.'}
-          action={result.decision === 'WAIT' ? undefined : 'Open Execution'} onAction={() => goto('Execution')} />
+        <NextStep tone={result.decision === 'WAIT' ? 'wait' : 'todo'} text={result.decision === 'WAIT' ? 'No trade now. Re-evaluate on the next bar, or adjust the recipe — or trade it anyway, by hand.'
+          : 'This is a decision, not an order yet. Execute it here (the ticket is filled from the plan), or put the strategy on a desk. Risk checks every order.'}
+          action={result.decision === 'WAIT' ? 'Trade it anyway' : 'Execute this plan'} onAction={() => setExec(true)} />
+        {exec && result.plan && <ExecutePanel title={`Execute · ${result.decision === 'WAIT' ? `${result.plan.side} (against WAIT)` : result.decision} ${result.symbol}`}
+          onClose={() => setExec(false)} preset={{ instrument_id: w.instrument, account_id: account, side: result.plan.side,
+            order_type: String(result.plan.entry_from).startsWith('level') ? 'LIMIT' : 'MARKET', limit_price: result.plan.entry, stop_loss: result.plan.stop,
+            take_profit: result.plan.target1, reason: `Execution intelligence ${result.decision} · score ${result.score} · ${result.timeframe} ${new Date(result.bar_time).toISOString().slice(0, 16)}` }} />}
         <small className="cfg-note">Inputs fingerprint {result.input_fingerprint} · {result.bars} closed bars.</small>
       </div>}
     </section>

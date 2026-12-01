@@ -689,3 +689,18 @@ a SIGNAL formula on collected data can be ticked as a signal (`si_lib_<code>`, i
 (`st_lib_<code>`, the one-formula blend a desk creates, entry 40 / exit 10) straight away for research; filters,
 structure, sizing and portfolio formulas and formulas needing uncollected data are listed with the reason they cannot be
 ticked. Desks unchanged: a strategy still runs only through an approved version.
+
+## DEC-122 · Execution open in every workspace template (release 0.79.0, 1 Dec 2026)
+
+Owner, 1 Dec 2026: "in each template we need option open for execution". Each template ended at "open Execution".
+
+| Template | Execution now |
+|---|---|
+| Execution intelligence | **Execute this plan** (or **Trade it anyway** on WAIT): the ticket is filled from the plan — account, instrument, side, market or limit at the level, stop-loss, take-profit, a reason naming the decision. |
+| Research workspace | **Execute** / **Trade by hand** on every scan result (filled from the row), and **Execute focused instrument**. |
+| Deployment desks (Custom, Instrument, Scanner, Multi-strategy, Account, Research, Execution) | **Execute by hand** in the desk header, limited to the desk's own accounts and instruments; automatic hand-off is unchanged. The Research desk is labelled "signals; execute by hand". |
+
+One shared inline ticket (`ui/src/ExecutePanel.tsx`) over the existing `POST /api/trading/orders`: paper in one press, a
+real order only on a second confirming press (LIVE in red), its own idempotent ticket key, stop-loss/take-profit sent
+with real orders only, the result linked to the order, and "Open the full ticket" for routing and time-in-force. Nothing
+bypasses the risk check, kill switches, the order-sending switch or the LIVE second-person rule (all server-side).
