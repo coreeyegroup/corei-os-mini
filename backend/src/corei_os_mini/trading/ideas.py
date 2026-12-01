@@ -69,6 +69,9 @@ class Selection(BaseModel):
     max_hold_bars: int = Field(50, ge=1, le=1000)
     size_by_confidence: bool = False
     cost_ticks: int = Field(0, ge=0, le=100000, description='Round-trip spread + commission + slippage, in ticks, charged to every replayed trade')
+    # 0.80.0: per strategy, the other timeframes whose trend must agree before an entry (an EA reading other timeframes).
+    # Checked whether or not the policy above is enabled; exits and reductions always pass.
+    confirm: list[Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']] = Field(default_factory=list, max_length=4)
 
 
 def selection(dep_or_cfg: dict | None) -> Selection:
@@ -102,9 +105,10 @@ def _pct(a: int, n: int) -> float | None:
     return round(100 * a / n, 1) if n else None
 
 
-def mtf(db, account_id, symbol: str, base_tf: str, horizon: int = 10, market: str | None = None) -> dict:
-    """Trend strength per timeframe now, the combination of trend states, and what that combination was followed by."""
-    tfs = sorted(set(MTF_TFS) | {base_tf}, key=ORDER.get)
+def mtf(db, account_id, symbol: str, base_tf: str, horizon: int = 10, market: str | None = None, extra=()) -> dict:
+    """Trend strength per timeframe now, the combination of trend states, and what that combination was followed by.
+    extra: confirmation timeframes of the strategy, read as well."""
+    tfs = sorted(set(MTF_TFS) | {base_tf} | {t for t in extra if t in ORDER}, key=ORDER.get)
     data = {}
     for tf in tfs:
         bars, rows = history(db, account_id, symbol, tf, market)
@@ -348,7 +352,7 @@ def build(db, dep: dict, src: tuple, side: str, strength: int, bars: list[dict] 
     sc = scorecard(db, dep['algorithm'], params, account_id, symbol, sel, market, tick)
     here = sc['by_regime'].get(now_regime)
     basis, st = ('regime', here) if here and here['n'] >= sel.min_samples else ('all', sc['all'])
-    m = mtf(db, account_id, symbol, tf, sel.horizon_bars, market)
+    m = mtf(db, account_id, symbol, tf, sel.horizon_bars, market, sel.confirm)
     p_dir = m['p_up'] if side == 'BUY' else m['p_down']
     prob = st['win_pct']
     confidence = int(round(0.5 * strength + 0.5 * (prob if prob is not None else strength)))
@@ -360,6 +364,19 @@ def build(db, dep: dict, src: tuple, side: str, strength: int, bars: list[dict] 
             'score_model': sc['model'], 'unfilled': sc['unfilled'],
             'mtf': {k: m[k] for k in ('base', 'horizon', 'now', 'combo', 'samples', 'p_up', 'p_down', 'avg_move_atr')},
             'mtf_probability': p_dir, 'confidence': confidence}
+
+
+def confirmed(idea: dict | None, sel: Selection) -> list[str]:
+    """Why the strategy's confirmation timeframes hold this entry back (empty: every one agrees, or none is set).
+    A timeframe without enough bars holds it back: no confirmation is not a yes."""
+    if not sel.confirm:
+        return []
+    if not idea or idea.get('error'):
+        return [f"CONFIRM_NO_IDEA: {(idea or {}).get('error') or 'no trade plan for this decision'}"]
+    want = 'UP' if idea['side'] == 'BUY' else 'DOWN'
+    state = {x['timeframe']: x['state'] for x in (idea.get('mtf') or {}).get('now') or []}
+    bad = [f"{tf} {state.get(tf, 'no data')}" for tf in sel.confirm if state.get(tf) != want]
+    return [f"CONFIRM_TIMEFRAMES: {', '.join(bad)} (each must be {want})"] if bad else []
 
 
 def verdict(idea: dict | None, sel: Selection) -> list[str]:
@@ -387,7 +404,7 @@ def verdict(idea: dict | None, sel: Selection) -> list[str]:
         if p is None or p < sel.mtf_min_probability:
             why.append(f"SELECT_MTF_PROBABILITY: {idea['mtf'].get('combo') or 'this combination'} moved the trade way {p if p is not None else '—'}% "
                        f"of {idea['mtf'].get('samples', 0)} times, below {sel.mtf_min_probability}%")
-    return why
+    return why + confirmed(idea, sel)
 
 
 def conflict(db, dep: dict, side: str) -> str | None:

@@ -704,3 +704,38 @@ One shared inline ticket (`ui/src/ExecutePanel.tsx`) over the existing `POST /ap
 real order only on a second confirming press (LIVE in red), its own idempotent ticket key, stop-loss/take-profit sent
 with real orders only, the result linked to the order, and "Open the full ticket" for routing and time-in-force. Nothing
 bypasses the risk check, kill switches, the order-sending switch or the LIVE second-person rule (all server-side).
+
+## DEC-123 · Several environments, confirmation timeframes, the workspace explorer, MT5-style chart (release 0.80.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: the output fields on screen did not match the guide (e.g. the Approval window); allow several
+environments; "why only one timeframe"; the My Workspaces explorer was empty; blank space under the tabs; the chart
+should follow MT5.
+
+- **Output fields always on screen.** The hand-off and the Approval window are shown in every environment, disabled
+  with the reason ("Observe orders nothing", "used with Ask me to approve"), so the screen and the guide list the
+  same fields.
+- **Several environments per desk** (`output.environments`, 1–4; `environment` is kept as the highest chosen, so every
+  reader of one environment still works, and older settings read as one). Each account runs in the highest chosen
+  environment it can: its own DEMO / LIVE when chosen, else Paper, else Observe. Each run carries its environment and
+  mode; order sending, setup gates and the LIVE rules are checked per environment used. LIVE stays off unless chosen,
+  and all LIVE gates still apply. Shortcut: Resume and the LIVE second-person rule use the desk's highest environment
+  (stricter for a Paper run of a desk that also has LIVE).
+- **Multi-timeframe, the professional way (as an MT5 EA reads other timeframes).** A strategy runs on its approved
+  version's timeframe, because its backtest and paper evidence are for that timeframe; another entry timeframe is
+  another version with its own evidence (one deployment per strategy × instrument × account). Per strategy, up to 4
+  **confirmation timeframes** (`confirm`) must show the trade's trend (UP for a buy, DOWN for a sell) before an entry;
+  a timeframe without enough bars holds the entry back. Checked with the selection policy on or off; exits and
+  reductions always pass. Its own timeframe is dropped from the list.
+- **Explorer** (side bar, MT5 Navigator): every deployment desk with state, environments, open positions and
+  attention; every research / execution-intelligence layout (unsaved ones marked *); search; "+ New" by template. A new
+  desk appears at once.
+- **Density**: the page title sits in the workspace tab row; tighter gaps; readiness shows one line per warning or
+  failure, passed checks fold into a count, the long text on hover; the three columns share one height.
+- **Chart**: icon toolbars with tooltips; 10 px in-chart text; markers without labels by default (a toggle; the data
+  window has the detail); refused / rejected markers hidden unless asked; prices to the symbol's digits and
+  quantities without trailing zeros; quick add of common indicators; a one-line OHLC + indicator legend when the
+  data window is off; style, volume, grid and data window as toolbar toggles.
+
+**Not done (proposals):** an MT5-style bottom Toolbox (Trade / History / Journal) docked under the chart; one-click
+trading from the chart; dragging SL/TP lines; running one strategy on two entry timeframes at once (needs one
+deployment per timeframe: a schema change).

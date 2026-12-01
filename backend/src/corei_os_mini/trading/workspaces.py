@@ -73,6 +73,8 @@ class ChartMarkers(WorkspaceModel):
     fills: bool = True
     positions: bool = True
     all_accounts: bool = True   # trades of the instrument on every account, or only on the chart's account
+    labels: bool = False        # 0.80.0: text on the markers (off: MT5-style marks, detail in the data window)
+    refused: bool = False       # 0.80.0: refused decisions and rejected signals drawn as well
 
 
 class ChartPane(WorkspaceModel):

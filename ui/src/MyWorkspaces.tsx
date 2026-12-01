@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { api } from './Configuration';
 import { SignIn } from './Infrastructure';
-import { goto, openAccountView, openDeployment, openOrder, openOrderRisk, openScanEvidence, openScopedTicket } from './nav';
+import { goto, layoutsShown, openAccountView, openDeployment, openOrder, openOrderRisk, openScanEvidence, openScopedTicket, takeNew } from './nav';
 import { Msg, useData, when, type Row } from './StageShell';
 import { launchContext, usePublishRoute } from './workspaceLinks';
 import WorkspaceControl, { ScanScopeBar, type ScanConfig } from './WorkspaceControl';
@@ -80,7 +80,9 @@ function WorkspaceHome() {
   const [tab, setTabState] = useState(initialTab);
   const setTab = (t: 'desks' | 'layouts') => { setTabState(t); try { window.localStorage.setItem(TAB_KEY, t); } catch { /* storage may be unavailable */ } };
   useEffect(() => {   // 0.74.0: a link to My Workspaces › desks / layouts opens that kind
-    const on = (e: Event) => { const d = (e as CustomEvent).detail; if (d?.view === 'My Workspaces' && (d.section === 'desks' || d.section === 'layouts')) setTab(d.section); };
+    const on = (e: Event) => { const d = (e as CustomEvent).detail; if (d?.view !== 'My Workspaces') return;
+      if (d.section === 'desks' || /^d-[0-9a-f]{32}$/.test(d.section ?? '')) setTab('desks');   // 0.80.0: the explorer
+      else if (d.section === 'layouts' || /^workspace-\d+$/.test(d.section ?? '')) setTab('layouts'); };
     window.addEventListener('corei-goto', on);
     return () => window.removeEventListener('corei-goto', on);
   }, []);
@@ -89,9 +91,8 @@ function WorkspaceHome() {
     <SavedWorkspaces />
   </>;
   return <section className="my-workspaces">
-    <header className="cfg-head page-head"><h1>My workspaces</h1>
-      <Info label="About My workspaces">Choose input, processing and output; Validate; Start, Pause or Stop. Every order still passes the risk check.</Info></header>
-    <DeskControl onLayouts={() => setTab('layouts')} />
+    <DeskControl onLayouts={() => setTab('layouts')} lead={<span className="dk-lead"><h1>My workspaces</h1>
+      <Info label="About My workspaces">Choose input, processing and output; Validate; Start, Pause or Stop. Every order still passes the risk check.</Info></span>} />
   </section>;
 }
 
@@ -127,6 +128,17 @@ function SavedWorkspaces() {
       .catch(e => { if (current) setState(s => ({ ...s, error: e.message })); });
     return () => { current = false; };
   }, [loadKey]);
+  useEffect(() => {   // 0.80.0: the explorer lists the layouts as held here (unsaved ones marked) and opens one
+    layoutsShown.items = data ? data.items.map(w => ({ number: w.number, name: w.name, template: w.template, mode: w.mode, symbol: w.symbol, saved: savedNumbers.includes(w.number) })) : null;
+    layoutsShown.active = active ?? null;
+    window.dispatchEvent(new Event('corei-layouts'));
+  }, [data, savedNumbers, active]);
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent).detail; const n = Number(String(d?.section ?? '').match(/^workspace-([1-9]\d*)$/)?.[1]);
+      if (d?.view === 'My Workspaces' && Number.isSafeInteger(n)) setLinked({ number: n, panels: [], decision: undefined }); };
+    window.addEventListener('corei-goto', on);
+    return () => window.removeEventListener('corei-goto', on);
+  }, []);
   useEffect(() => {
     if (!state.dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -137,6 +149,17 @@ function SavedWorkspaces() {
     if (state.dirty && !window.confirm('Discard unsaved workspace changes and reload saved layouts?')) return;
     setData(null); setState({ dirty: false, saving: false, error: '', notice: '' }); setLoadKey(n => n + 1);
   };
+  useEffect(() => {   // 0.80.0: "+ New" research / execution-intelligence workspace from the explorer
+    const on = () => { if (!data) return; const r = takeNew('layout'); if (!r) return;
+      const number = data.next_number, template = r.template === 'EXECUTION' ? 'EXECUTION' : 'RESEARCH';
+      setLinked({ number: null, panels: [], decision: undefined });
+      setData({ ...data, next_number: number + 1, active: number,
+        items: [...data.items, { ...newWorkspace(number), template, name: template === 'EXECUTION' ? 'Execution intelligence' : '' }] });
+      setState({ dirty: true, saving: false, error: '', notice: 'New workspace added: Save workspaces to keep it.' }); };
+    on();
+    window.addEventListener('corei-new-workspace', on);
+    return () => window.removeEventListener('corei-new-workspace', on);
+  }, [data]);
   if (!data) return <section className="my-workspaces">
     <h2>My Workspaces</h2><Msg error={state.error} />
     {state.error ? <button onClick={reload}>Retry loading workspaces</button> : <p role="status">Loading saved workspaces…</p>}

@@ -11,9 +11,9 @@
  * Architectural position: UI over /api/trading/desks.
  */
 import ExecutePanel from './ExecutePanel';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
-import { goto, openScanRun } from './nav';
+import { goto, openScanRun, takeNew } from './nav';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
@@ -50,28 +50,33 @@ const SEL: Sel = { enabled: false, min_strength: 0, min_probability: 0, min_samp
   size_by_confidence: false, cost_ticks: 0 };
 type Cfg = {
   input: { sources: string[]; instruments: string[]; timeframes: string[] };
-  processing: { strategies: { strategy_id: string; version_id: string | null }[]; signal_expiry_bars: number; selection?: Sel;
+  processing: { strategies: { strategy_id: string; version_id: string | null; confirm?: string[] }[]; signal_expiry_bars: number; selection?: Sel;
     sizing: { method: string; quantity?: string | null; risk_pct?: string | null; atr_multiple?: string | null; notional?: string | null };
     protect: { stop_atr?: string | null; take_atr?: string | null } };
-  output: { environment: string; handoff: string; accounts: string[]; order_type: string; approval_minutes: number; stop_policy: string };
+  output: { environment: string; environments?: string[]; handoff: string; accounts: string[]; order_type: string; approval_minutes: number; stop_policy: string };
 };
 const blank = (): Cfg => ({
   input: { sources: [], instruments: [], timeframes: [] },
   processing: { strategies: [], signal_expiry_bars: 2, sizing: { method: 'FIXED_QTY', quantity: '1' }, protect: {} },
-  output: { environment: 'OBSERVE', handoff: 'APPROVE', accounts: [], order_type: 'MARKET', approval_minutes: 10, stop_policy: 'KEEP' },
+  output: { environment: 'OBSERVE', environments: ['OBSERVE'], handoff: 'APPROVE', accounts: [], order_type: 'MARKET', approval_minutes: 10, stop_policy: 'KEEP' },
 });
 const templateCfg = (t: string): Cfg => {
   const c = blank();
   if (t === 'RESEARCH') c.output.handoff = 'SIGNAL_ONLY';
-  if (t === 'EXECUTION') { c.output.environment = 'PAPER'; c.output.handoff = 'AUTO'; }
-  if (t === 'ACCOUNT' || t === 'MULTI_STRATEGY' || t === 'INSTRUMENT') c.output.environment = 'PAPER';
+  if (t === 'EXECUTION') { c.output.environment = 'PAPER'; c.output.environments = ['PAPER']; c.output.handoff = 'AUTO'; }
+  if (t === 'ACCOUNT' || t === 'MULTI_STRATEGY' || t === 'INSTRUMENT') { c.output.environment = 'PAPER'; c.output.environments = ['PAPER']; }
   return c;
 };
+/** 0.80.0: the chosen environments (older settings: the one environment), lowest first; the server's rule for an account. */
+const RANK = ['OBSERVE', 'PAPER', 'DEMO', 'LIVE'];
+const envsOf = (o: Cfg['output']) => (o.environments?.length ? o.environments : [o.environment]).slice().sort((a, b) => RANK.indexOf(a) - RANK.indexOf(b));
+const envFor = (envs: string[], accountEnv: string) => (accountEnv === 'DEMO' || accountEnv === 'LIVE') && envs.includes(accountEnv) ? accountEnv
+  : envs.includes('PAPER') ? 'PAPER' : envs.includes('OBSERVE') ? 'OBSERVE' : null;
 const toggle = (list: string[], v: string) => list.includes(v) ? list.filter(x => x !== v) : [...list, v];
 const plain = (v?: string) => String(v ?? '').toLowerCase().replaceAll('_', ' ');
 const err = (e: unknown) => (e as Error).message;
 
-export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
+export default function DeskControl({ onLayouts, lead }: { onLayouts: () => void; lead?: ReactNode }) {
   const [list, listError, reloadList] = useData<{ items: Row[] }>('trading/desks', 10_000);
   const [cat, , reloadCat] = useData<Row>('trading/desks/catalogue', 60_000);
   const routedKey = launchContext(window.location.search).section?.match(/^d-([0-9a-f]{32})$/)?.[1];
@@ -80,6 +85,21 @@ export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
   const items = list?.items ?? [];
   useEffect(() => {   // a copied link opens the same workspace (section d-<id without dashes>; the router allows 40 characters)
     if (routedKey && !selected && list) { const hit = list.items.find(d => d.id.replaceAll('-', '') === routedKey); if (hit) setSelected(hit.id); else setOverview(true); }
+  }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // 0.80.0: the explorer opens a desk (d-<id>) or the overview (desks)
+    const on = (e: Event) => { const d = (e as CustomEvent).detail; if (d?.view !== 'My Workspaces') return;
+      if (d.section === 'desks') { setOverview(true); return; }
+      const key = String(d.section ?? '').match(/^d-([0-9a-f]{32})$/)?.[1];
+      const hit = key && list?.items.find(x => x.id.replaceAll('-', '') === key);
+      if (hit) { setSelected(hit.id); setOverview(false); setNotice(''); setError(''); } };
+    window.addEventListener('corei-goto', on);
+    return () => window.removeEventListener('corei-goto', on);
+  }, [list]);
+  useEffect(() => {   // 0.80.0: "+ New" in the explorer (taken once the list is here)
+    const on = () => { if (!list) return; const r = takeNew('desk'); if (r) void create(r.template); };
+    on();
+    window.addEventListener('corei-new-workspace', on);
+    return () => window.removeEventListener('corei-new-workspace', on);
   }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = items.find(d => d.id === selected) ?? null;
   usePublishRoute('My Workspaces', overview || !current ? 'desks' : `d-${current.id.replaceAll('-', '')}`, '', !!list);
@@ -91,11 +111,12 @@ export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
     try {
       const d = await api('trading/desks', 'POST', { name, template, config: templateCfg(template) });
       setSelected(d.id); setOverview(false); setNotice(`Created “${d.name}”. Choose its input, processing and output, then Validate.`); setError('');
-      reloadList();
+      reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed'));
     } catch (e) { setError(err(e)); }
   };
   return <div className="dk">
     <nav className="mw-tabs dk-tabs" aria-label="Workspaces">
+      {lead}
       <button aria-current={overview ? 'page' : undefined} onClick={() => setOverview(true)}>All workspaces</button>
       {items.map(d => <button key={d.id} aria-current={!overview && d.id === selected ? 'page' : undefined}
         onClick={() => { setSelected(d.id); setOverview(false); setNotice(''); setError(''); }}>
@@ -107,7 +128,7 @@ export default function DeskControl({ onLayouts }: { onLayouts: () => void }) {
     <Msg error={error || listError} notice={notice} />
     {!list ? <p role="status">Loading workspaces…</p>
       : overview || !current ? <AllDesks items={items} open={id => { setSelected(id); setOverview(false); }} onCreate={() => void create('CUSTOM')} />
-        : <Desk key={current.id} desk={current} cat={cat} reloadCat={reloadCat} changed={reloadList} removed={() => { setOverview(true); setSelected(null); reloadList(); }} />}
+        : <Desk key={current.id} desk={current} cat={cat} reloadCat={reloadCat} changed={() => { reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} removed={() => { setOverview(true); setSelected(null); reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} />}
   </div>;
 }
 
@@ -125,7 +146,7 @@ function AllDesks({ items, open, onCreate }: { items: Row[]; open: (id: string) 
       <td>{pill(d.state, STATE_CLS[d.state])}{d.state_reason && <><br /><small>{d.state_reason}</small></>}</td>
       <td>{c.input.sources.length} source(s) · {c.input.instruments.length} instrument(s){c.input.timeframes.length ? ` · ${c.input.timeframes.join(', ')}` : ''}</td>
       <td>{c.processing.strategies.length} strateg{c.processing.strategies.length === 1 ? 'y' : 'ies'}</td>
-      <td>{ENVS.find(e => e[0] === c.output.environment)?.[1]} · {plain(c.output.environment === 'OBSERVE' ? 'SIGNAL_ONLY' : c.output.handoff)} · {c.output.accounts.length} account(s)</td>
+      <td>{envsOf(c.output).map(e => ENVS.find(x => x[0] === e)?.[1]).join(' + ')} · {plain(c.output.environment === 'OBSERVE' ? 'SIGNAL_ONLY' : c.output.handoff)} · {c.output.accounts.length} account(s)</td>
       <td>{s.signals_today ?? 0} signals · {s.orders_today ?? 0} orders · {s.open_positions ?? 0} open</td>
       <td>{d.attention?.length ? d.attention.join('; ') : '—'}</td>
       <td><button onClick={() => open(d.id)}>Open</button></td></tr>; })}</tbody></table>;
@@ -187,9 +208,13 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   };
   const startable = desk.state !== 'RUNNING';
   const adoptable = (check?.runs ?? []).filter((r: Row) => r.action === 'ADOPT');
-  const env = cfg.output.environment;
+  const envs = envsOf(cfg.output), env = envs[envs.length - 1];   // env: the highest chosen
   const accounts: Row[] = cat?.accounts ?? [];
-  const usableAccount = (a: Row) => a.purpose !== 'MARKET_DATA' && (env === 'OBSERVE' || env === 'PAPER' || a.environment === env);
+  const usableAccount = (a: Row) => a.purpose !== 'MARKET_DATA' && !!envFor(envs, a.environment);
+  const setEnvs = (next: string[]) => edit(c => { const list = next.slice().sort((a, b) => RANK.indexOf(a) - RANK.indexOf(b));
+    c.output.environments = list; c.output.environment = list[list.length - 1];
+    c.output.accounts = c.output.accounts.filter(id => { const a = accounts.find(x => x.id === id); return !a || !!envFor(list, a.environment); }); return c; });
+  const approvalOff = env === 'OBSERVE' ? 'Observe orders nothing' : cfg.output.handoff !== 'APPROVE' ? 'used with “Ask me to approve”' : '';
   const s = desk.summary ?? {};
   return <section className="dk-desk" aria-label={`Workspace ${desk.name}`}>
     <header className="dk-head">
@@ -244,7 +269,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           value={cfg.input.sources} onChange={v => edit(c => { c.input.sources = v; return c; })} ordered />
         <Pick max={200} title="Instruments" search items={(cat?.instruments ?? []).filter((r: Row) => r.status === 'ACTIVE' || cfg.input.instruments.includes(r.id)).map((r: Row) => [r.id, r.symbol, r.asset_class ?? ''])}
           value={cfg.input.instruments} onChange={v => edit(c => { c.input.instruments = v; return c; })} />
-        <div className="dk-field"><span>Timeframes <small>(empty: each strategy's own)</small></span><div className="dk-chips">
+        <div className="dk-field"><span>Timeframes <small>(filter: only strategies running on these · empty: each strategy's own · confirmations are set per strategy in Processing)</small></span><div className="dk-chips">
           {TIMEFRAMES.map(tf => <label key={tf} className="dk-chip"><input type="checkbox" checked={cfg.input.timeframes.includes(tf)}
             onChange={() => edit(c => { c.input.timeframes = toggle(c.input.timeframes, tf); return c; })} />{tf}</label>)}</div></div>
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
@@ -269,21 +294,22 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Evaluated on each bar close of the strategy's timeframe. Risk limits are inherited from Risk and can never be loosened here. <button className="link" onClick={() => goto('Strategy Studio')}>Strategy Studio ↗</button> <button className="link" onClick={() => goto('Risk')}>Risk ↗</button></p>
       </fieldset>
       <fieldset className="dk-col" disabled={!!busy}><legend>03 · Output</legend>
-        <div className="dk-field" role="radiogroup" aria-label="Environment"><span>Environment</span>
-          {ENVS.map(([v, l, note]) => { const off = (v === 'DEMO' || v === 'LIVE') && !cat?.controls?.[v]?.trading_enabled; return <label key={v} className="dk-radio">
-            <input type="radio" name={`env-${desk.id}`} checked={env === v} onChange={() => edit(c => { c.output.environment = v; c.output.accounts = c.output.accounts.filter(id => { const a = accounts.find(x => x.id === id); return !a || v === 'OBSERVE' || v === 'PAPER' || a.environment === v; }); return c; })} />
+        <div className="dk-field" role="group" aria-label="Environment"><span>Environment <small>(one or more · each account runs in the highest it can)</small></span>
+          {ENVS.map(([v, l, note]) => { const off = (v === 'DEMO' || v === 'LIVE') && !cat?.controls?.[v]?.trading_enabled; const on = envs.includes(v); return <label key={v} className="dk-radio">
+            <input type="checkbox" checked={on} disabled={on && envs.length === 1} title={on && envs.length === 1 ? 'At least one environment' : undefined}
+              onChange={() => setEnvs(on ? envs.filter(x => x !== v) : [...envs, v])} />
             <b>{l}</b> <small>{note}{v === 'LIVE' ? liveRule(check?.approval) : ''}{off ? ` · ${v} order sending is off` : ''}</small></label>; })}</div>
-        {env !== 'OBSERVE' && <div className="dk-field" role="radiogroup" aria-label="What happens to a decision"><span>What happens to a decision</span>
-          {HANDOFFS.map(([v, l]) => <label key={v} className="dk-radio"><input type="radio" name={`ho-${desk.id}`} checked={cfg.output.handoff === v}
-            onChange={() => edit(c => { c.output.handoff = v; return c; })} /> {l}</label>)}</div>}
-        <Pick max={20} title="Accounts" hint={env === 'OBSERVE' || env === 'PAPER' ? 'Runs are booked here; nothing is sent to the broker.' : `${env} accounts only.`}
-          items={accounts.filter(a => usableAccount(a) || cfg.output.accounts.includes(a.id)).map(a => [a.id, `${a.code} · ${plain(a.environment)}`, a.trading_permission === 'DISABLED' ? 'trading off' : ''])}
+        <div className="dk-field" role="radiogroup" aria-label="What happens to a decision"><span>What happens to a decision {env === 'OBSERVE' && <small>(Observe: signal only)</small>}</span>
+          {HANDOFFS.map(([v, l]) => <label key={v} className="dk-radio"><input type="radio" name={`ho-${desk.id}`} disabled={env === 'OBSERVE'} checked={env === 'OBSERVE' ? v === 'SIGNAL_ONLY' : cfg.output.handoff === v}
+            onChange={() => edit(c => { c.output.handoff = v; return c; })} /> {l}</label>)}</div>
+        <Pick max={20} title="Accounts" hint={envs.filter(e => e === 'DEMO' || e === 'LIVE').length ? `${envs.join(' + ')}: a DEMO or LIVE account runs there when chosen; any other runs on ${envs.includes('PAPER') ? 'Paper' : envs.includes('OBSERVE') ? 'Observe' : 'nothing'}.` : 'Runs are booked here; nothing is sent to the broker.'}
+          items={accounts.filter(a => usableAccount(a) || cfg.output.accounts.includes(a.id)).map(a => [a.id, `${a.code} · ${plain(a.environment)}`, [envs.length > 1 && envFor(envs, a.environment) ? `runs on ${plain(envFor(envs, a.environment)!)}` : '', a.trading_permission === 'DISABLED' ? 'trading off' : ''].filter(Boolean).join(' · ')])}
           value={cfg.output.accounts} onChange={v => edit(c => { c.output.accounts = v; return c; })} />
         <div className="dk-grid">
           <label>Order type <select value={cfg.output.order_type} onChange={e => edit(c => { c.output.order_type = e.target.value; return c; })}>
             <option value="MARKET">Market</option><option value="LIMIT">Limit (marketable)</option></select></label>
-          {cfg.output.handoff === 'APPROVE' && env !== 'OBSERVE' && <label>Approval window (min) <input type="number" min={1} max={1440} value={cfg.output.approval_minutes}
-            onChange={e => edit(c => { c.output.approval_minutes = Math.max(1, Math.min(1440, Number(e.target.value) || 1)); return c; })} /></label>}
+          <label title={approvalOff ? `Not used now: ${approvalOff}` : undefined}>Approval window (min){approvalOff && <small> · {approvalOff}</small>} <input type="number" min={1} max={1440} disabled={!!approvalOff} value={cfg.output.approval_minutes}
+            onChange={e => edit(c => { c.output.approval_minutes = Math.max(1, Math.min(1440, Number(e.target.value) || 1)); return c; })} /></label>
           <label>When you press Stop <select value={cfg.output.stop_policy} onChange={e => edit(c => { c.output.stop_policy = e.target.value; return c; })}>
             {STOPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
         </div>
@@ -490,16 +516,22 @@ function IdeasBoard({ desk, ver }: { desk: Row; ver: number }) {
 }
 
 function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {
+  const [all, setAll] = useState(false);
   if (!check) return <p className="dk-ready">Readiness: checking…</p>;
   const c = check.coverage;
   const next = check.checks.find((x: Row) => x.status === 'FAIL');
+  // 0.80.0: one line per item, the long text on hover (title); passed checks fold into a count unless opened.
+  const clip = (t: string, n = 160) => t.length > n ? `${t.slice(0, n - 1)}…` : t;
+  const nextText = next ? [next.detail, next.fix].filter(Boolean).join(' ') : '';
+  const passed = check.checks.filter((x: Row) => x.status === 'PASS').length;
   return <div className="dk-ready" aria-label="Readiness">
-    <p className={`dk-next ${next ? 'fail' : 'pass'}`} role="status"><b>Next step:</b>{' '}
-      {next ? <>{next.title}{next.detail ? ` — ${next.detail}` : ''}{next.fix ? ` ${next.fix}` : ''} {next.view ? <button className="primary" onClick={() => goto(next.view)}>Fix it in {next.view} →</button>
+    <p className={`dk-next ${next ? 'fail' : 'pass'}`} role="status" title={next ? `${next.title} — ${nextText}` : undefined}><b>Next step:</b>{' '}
+      {next ? <>{next.title}{nextText ? ` — ${clip(nextText)}` : ''} {next.view ? <button className="primary" onClick={() => goto(next.view)}>Fix it in {next.view} →</button>
         : <small className="cfg-note">(change it in the {next.stage} column of this desk, then Validate)</small>}</>
         : dirty ? 'Settings look ready. Press Start (your changes are saved first).' : check.ready ? 'Ready. Press Start to confirm and run.' : 'Validate to check again.'}</p>
-    {check.checks.map((x: Row, i: number) => <span key={i} className={`dk-check ${x.status.toLowerCase()}`} title={[x.detail, x.fix].filter(Boolean).join(' — ')}>
+    {check.checks.filter((x: Row) => all || x.status !== 'PASS').map((x: Row, i: number) => <span key={i} className={`dk-check ${x.status.toLowerCase()}`} title={[x.title, x.detail, x.fix].filter(Boolean).join(' — ')}>
       {MARK[x.status]} {x.stage} · {x.title}</span>)}
+    {passed > 0 && <button type="button" className="link dk-check pass" aria-expanded={all} onClick={() => setAll(v => !v)}>{all ? 'Hide passed' : `✓ ${passed} passed`}</button>}
     <span className="dk-cover">{c.instruments[0]}/{c.instruments[1]} instruments × {c.strategies[0]}/{c.strategies[1]} strategies × {c.accounts[0]}/{c.accounts[1]} accounts
       {c.timeframes.length ? ` · ${c.timeframes.join(', ')}` : ''} → {c.create + c.keep + c.adopt} run(s){c.watch ? `, ${c.watch} watched` : ''}{c.skip ? `, ${c.skip} skipped` : ''}</span>
   </div>;
@@ -528,6 +560,8 @@ function Pick({ title, hint, items, value, onChange, search, ordered, max }: {
       {label}{ordered && value.includes(id) ? <small> · {value.indexOf(id) === 0 ? 'primary' : `backup ${value.indexOf(id)}`}</small> : null}
       {note && <small> · {note}</small>}</label>) : <small>None available.</small>}</div></div>;
 }
+
+const CONFIRM_TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 
 function StrategyPick({ strategies, value, timeframes, onChange, reload, env }: {
   strategies: Row[]; value: Cfg['processing']['strategies']; timeframes: string[]; onChange: (v: Cfg['processing']['strategies']) => void; reload?: () => void; env: string;
@@ -572,7 +606,11 @@ function StrategyPick({ strategies, value, timeframes, onChange, reload, env }: 
         {!s.approved_version && <small className="dk-warn"> · draft: {shadow ? 'runs as a shadow (no orders) until approved' : 'runs only in Observe until a version is approved'}</small>}</label>
         {pick && <select aria-label={`${s.code} version`} value={pick.version_id ?? ''} onChange={e => onChange(value.map(v => v.strategy_id === s.id ? { ...v, version_id: e.target.value || null } : v))}>
           <option value="">{shadow ? 'Latest approved, else latest draft' : 'Latest approved'}</option>{(s.versions ?? []).map((v: Row) => <option key={v.id} value={v.id} disabled={v.state !== 'APPROVED' && !(shadow && v.state === 'DRAFT')}>v{v.number} · {plain(v.state)} · {v.timeframe ?? 'H1'}</option>)}</select>}
-        {out && <small className="dk-warn"> runs on {tf}: add it to the timeframes or it is left out</small>}</div>; })}
+        {out && <small className="dk-warn"> runs on {tf}: add it to the timeframes or it is left out</small>}
+        {pick && <span className="dk-confirm" role="group" aria-label={`${s.code} confirm on`}><small>Runs on <b>{tf ?? 'H1'}</b> · confirm on</small>
+          {CONFIRM_TFS.filter(t => t !== (tf ?? 'H1')).map(t => { const on = (pick.confirm ?? []).includes(t); return <label key={t} className="dk-chip" title={`Enter only when the ${t} trend agrees`}>
+            <input type="checkbox" checked={on} disabled={!on && (pick.confirm ?? []).length >= 4}
+              onChange={() => onChange(value.map(v => v.strategy_id === s.id ? { ...v, confirm: toggle(v.confirm ?? [], t) } : v))} />{t}</label>; })}</span>}</div>; })}
       {!shown.length && <small>No strategies. <button className="link" onClick={() => goto('Strategies')}>Strategies ↗</button></small>}</div></div>;
 }
 

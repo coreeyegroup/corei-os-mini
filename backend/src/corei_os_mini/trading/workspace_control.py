@@ -63,9 +63,22 @@ class InputCfg(_Strict):
     timeframes: list[Timeframe] = Field(default_factory=list, max_length=10)  # empty: any strategy timeframe
 
 
+ConfirmTf = Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
+RANK = {'OBSERVE': 0, 'PAPER': 1, 'DEMO': 2, 'LIVE': 3}
+
+
 class StrategyPick(_Strict):
     strategy_id: UUID
     version_id: UUID | None = None   # None: the latest approved version
+    # 0.80.0: other timeframes whose trend must agree before an entry. The strategy itself runs on its version's timeframe
+    # (the one its backtest and paper evidence are for); another entry timeframe is another version.
+    confirm: list[ConfirmTf] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode='after')
+    def _once(self) -> 'StrategyPick':
+        if len(set(self.confirm)) != len(self.confirm):
+            raise ValueError('Each confirmation timeframe can be chosen once.')
+        return self
 
 
 class ProcessingCfg(_Strict):
@@ -77,12 +90,30 @@ class ProcessingCfg(_Strict):
 
 
 class OutputCfg(_Strict):
-    environment: Environment = 'OBSERVE'
+    environment: Environment = 'OBSERVE'   # the highest of environments (kept for every reader of one environment)
+    # 0.80.0: several environments at once. Each account runs in the highest chosen environment it can: a DEMO or LIVE
+    # account in its own environment when chosen, else Paper, else Observe. Empty (older settings): [environment].
+    environments: list[Environment] = Field(default_factory=list, max_length=4)
     handoff: Handoff = 'APPROVE'
     accounts: list[UUID] = Field(default_factory=list, max_length=20)
     order_type: Literal['MARKET', 'LIMIT'] = 'MARKET'
     approval_minutes: int = Field(10, ge=1, le=1440)
     stop_policy: StopPolicy = 'KEEP'
+
+    @model_validator(mode='after')
+    def _envs(self) -> 'OutputCfg':
+        if len(set(self.environments)) != len(self.environments):
+            raise ValueError('Each environment can be chosen once.')
+        self.environments = sorted(self.environments or [self.environment], key=RANK.get)
+        self.environment = self.environments[-1]
+        return self
+
+
+def env_for(envs: list[str], account_env: str | None) -> str | None:
+    """The environment an account runs in: its own DEMO / LIVE when chosen, else Paper, else Observe; None: none fits."""
+    if account_env in ('DEMO', 'LIVE') and account_env in envs:
+        return account_env
+    return next((e for e in ('PAPER', 'OBSERVE') if e in envs), None)
 
 
 class Config(_Strict):
@@ -131,8 +162,8 @@ def mode_of(env: str) -> str:
     return 'PAPER' if env in ('OBSERVE', 'PAPER') else 'BROKER'
 
 
-def execution_of(out: OutputCfg) -> dict:
-    return {**handoff.DEFAULT, 'handoff': 'SIGNAL_ONLY' if out.environment == 'OBSERVE' else out.handoff,
+def execution_of(out: OutputCfg, env: str | None = None) -> dict:
+    return {**handoff.DEFAULT, 'handoff': 'SIGNAL_ONLY' if (env or out.environment) == 'OBSERVE' else out.handoff,
             'order_type': out.order_type, 'approval_minutes': out.approval_minutes}
 
 
@@ -396,7 +427,7 @@ def ideas_board(db, user, desk_id: UUID) -> dict:
         tf = params.get('timeframe', 'H1')
         market = ideas.engine.market_of(db, src[0], src[1])
         if inst['mtf'] is None:
-            inst['mtf'] = ideas.mtf(db, src[0], src[1], tf, sel.horizon_bars, market)
+            inst['mtf'] = ideas.mtf(db, src[0], src[1], tf, sel.horizon_bars, market, r.get('confirm', []))
         row = {'strategy_id': r['strategy_id'], 'code': r['strategy_code'], 'version': r['version_number'], 'version_state': r['version_state'],
                'timeframe': tf}
         bars, rows = runtime.series(db, src, tf)
@@ -409,17 +440,23 @@ def ideas_board(db, user, desk_id: UUID) -> dict:
         row.update({'position': pos, 'since_bars': (len(walk) - 1 - at) if at is not None else None,
                     'strength': walk[at]['strength'] if at is not None else 0, 'reason': walk[at]['reason'] if at is not None else ''})
         if pos in ('LONG', 'SHORT'):
-            dep = {'selection': sel.model_dump(), 'parameters': params, 'algorithm': v['algorithm'], 'instrument_id': r['instrument_id'],
+            dep = {'selection': {**sel.model_dump(), 'confirm': r.get('confirm', [])}, 'parameters': params, 'algorithm': v['algorithm'], 'instrument_id': r['instrument_id'],
                    'account_id': r['account_id']}
             idea = json.loads(json.dumps(ideas.build(db, dep, src, 'BUY' if pos == 'LONG' else 'SELL', row['strength'], bars, rows), default=str))
             idea.pop('scorecard', None)
             row['idea'] = idea
-            row['held'] = ideas.verdict(idea, sel) if sel.enabled else []
+            run_sel = ideas.selection(dep['selection'])
+            row['held'] = ideas.verdict(idea, run_sel) if sel.enabled else ideas.confirmed(idea, run_sel)
         inst['strategies'].append(row)
     for inst in out.values():
         inst['strategies'].sort(key=_by_expected_r)
     return {'selection': sel.model_dump(), 'environment': cfg.output.environment, 'instruments': list(out.values()),
             'checked_at': datetime.now(timezone.utc).isoformat()}
+
+
+ENV_WORDS = {'OBSERVE': 'Observe: decisions are recorded as signals only; nothing is ordered.',
+             'PAPER': 'Paper: orders are simulated by COREI at live prices; nothing reaches a broker.',
+             'DEMO': 'Broker DEMO: real orders to the demo account.', 'LIVE': 'LIVE: real orders with real money.'}
 
 
 # ---------- the plan: what a config implies, and every check ----------
@@ -430,7 +467,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     def check(stage, status, title, detail='', fix='', view=''):
         checks.append({'stage': stage, 'status': status, 'title': title, 'detail': detail, 'fix': fix, 'view': view})
 
-    env = cfg.output.environment
+    env = cfg.output.environment   # the highest chosen; envs: all of them
+    envs = cfg.output.environments
     mode = mode_of(env)
     from .. import platform_mode
     operating = platform_mode.get(db)['operating']
@@ -542,7 +580,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         if cfg.input.timeframes and tf not in cfg.input.timeframes:
             out_strats.append(f"{s['code']} v{v['number']}: runs on {tf}, not one of this workspace's timeframes")
             continue
-        chosen[sid] = {**v, 'code': s['code'], 'timeframe': tf, 'applies_to': s.get('applies_to')}
+        chosen[sid] = {**v, 'code': s['code'], 'timeframe': tf, 'applies_to': s.get('applies_to'),
+                       'confirm': [t for t in p.confirm if t != tf]}
     if not strat_ids:
         check('Processing', 'FAIL', 'Choose at least one strategy', fix='Add strategies under Processing → Strategies.', view='Strategies')
     elif not chosen:
@@ -555,7 +594,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
               + (f' · {len(shadows)} shadow' if shadows else ''),
               '; '.join((['Left out: ' + '; '.join(out_strats)] if out_strats else [])
                         + ([f"Shadow (draft, decisions recorded, never ordered): {', '.join(shadows)}"] if shadows else []))
-              or 'Each strategy runs on its approved version\'s own timeframe.',
+              or ('Each strategy runs on its approved version\'s own timeframe.'
+                  + ''.join(f" {v['code']}: {v['timeframe']}, confirmed on {', '.join(v['confirm'])}." for v in chosen.values() if v['confirm'])),
               'Backtest and approve it in the Strategy pipeline below, or add its timeframe.' if out_strats else '', 'Strategies' if out_strats else '')
 
     # Accounts: environment must match; order sending must be on for DEMO / LIVE (read only — never switched here).
@@ -563,44 +603,53 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     accounts = {str(r['id']): dict(r) for r in db.execute(
         """SELECT a.id, a.code, a.status, a.trading_permission, a.connection_id, c.environment, c.purpose
            FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id = ANY(%s)""", (acc_ids,)).fetchall()}
-    usable_acc, bad_acc = [], []
+    usable_acc, bad_acc, acc_env = [], [], {}
     for a in acc_ids:
         r = accounts.get(a)
+        e = env_for(envs, r['environment']) if r else None
         why = ('not found' if not r else 'market-data-only connection' if r['purpose'] == 'MARKET_DATA' else 'inactive' if r['status'] != 'ACTIVE'
-               else f"a {r['environment']} account" if env in ('DEMO', 'LIVE') and r['environment'] != env else '')
-        if env in ('DEMO', 'LIVE') and r and not why and r['trading_permission'] == 'DISABLED':
+               else f"a {r['environment']} account" if e is None else '')
+        if e in ('DEMO', 'LIVE') and r and not why and r['trading_permission'] == 'DISABLED':
             why = 'trading permission disabled'
-        (bad_acc.append(f"{r['code'] if r else a}: {why}") if why else usable_acc.append(a))
+        if why:
+            bad_acc.append(f"{r['code'] if r else a}: {why}")
+        else:
+            usable_acc.append(a)
+            acc_env[a] = e
+    used_envs = sorted(set(acc_env.values()), key=RANK.get)
     if not acc_ids:
         check('Output', 'FAIL', 'Choose at least one account',
               'Every run is booked to an account' + (' (Observe and Paper send nothing to it).' if mode == 'PAPER' else '.'),
               'Add an account under Output → Accounts.')
     elif not usable_acc:
-        check('Output', 'FAIL', f'No account can be used for {env.title()}', '; '.join(bad_acc),
+        check('Output', 'FAIL', f"No account can be used for {' / '.join(e.title() for e in envs)}", '; '.join(bad_acc),
               'Choose an account of the right environment, or change the environment.', 'Configuration')
     else:
         check('Output', 'WARN' if bad_acc else 'PASS', f"Accounts · {', '.join(accounts[a]['code'] for a in usable_acc)}",
               ('Left out: ' + '; '.join(bad_acc)) if bad_acc else
-              {'OBSERVE': 'Observe: decisions are recorded as signals only; nothing is ordered.',
-               'PAPER': 'Paper: orders are simulated by COREI at live prices; nothing reaches a broker.',
-               'DEMO': 'Broker DEMO: real orders to the demo account.', 'LIVE': 'LIVE: real orders with real money.'}[env])
+              (ENV_WORDS[used_envs[0]] if len(used_envs) == 1 else
+               ' '.join(f"{ENV_WORDS[e]} ({', '.join(accounts[a]['code'] for a in usable_acc if acc_env[a] == e)})" for e in used_envs)))
     controls = store.execution_controls(db)
-    if env in ('DEMO', 'LIVE') and not controls.get(env, {}).get('trading_enabled'):
-        check('Output', 'FAIL', f'{env} order sending is off',
-              'LIVE order sending is an owner control; a workspace never turns it on.' if env == 'LIVE' else 'DEMO order sending is off in Controls.',
-              'An authorised owner switches it on in Setup → Controls, or choose Observe or Paper.', 'Configuration')
+    for be in (e for e in envs if e in ('DEMO', 'LIVE')):
+        if not controls.get(be, {}).get('trading_enabled'):
+            check('Output', 'FAIL', f'{be} order sending is off',
+                  'LIVE order sending is an owner control; a workspace never turns it on.' if be == 'LIVE' else 'DEMO order sending is off in Controls.',
+                  'An authorised owner switches it on in Setup → Controls, or choose Observe or Paper.', 'Configuration')
     if usable_acc and data and chosen:
         from . import setup_gates
-        gates = setup_gates.check(db, 'PAPER' if mode == 'PAPER' else env, accounts=usable_acc, instruments=list(data),
-                                  strategies=[sid for sid, v in chosen.items() if v['state'] == 'APPROVED'])   # a shadow draft orders nothing
-        for b in gates['blocking']:
-            check('Setup', 'FAIL', f"Setup gate: {b['name']} ({b['level'].lower()})", '; '.join(i['text'] for i in b['items'][:4]),
-                  b['items'][0]['fix'] + (' Or ask for an override in Setup.' if b['level'] != 'HARD' else ' This gate is hard: no override.'), 'Setup')
-        for w in gates['warnings']:
-            check('Setup', 'WARN', f"Setup gate: {w['name']}", '; '.join(i['text'] for i in w['items'][:4]), w['items'][0]['fix'], 'Setup')
-        for o in gates['overridden']:
-            check('Setup', 'WARN', f"Setup gate: {o['name']} overridden until {str(o['until'])[:16]}",
-                  '; '.join(i['text'] for i in o['items'][:4]))
+        for ge in dict.fromkeys('PAPER' if mode_of(e) == 'PAPER' else e for e in used_envs):   # one gate run per environment
+            tag = f" · {ge.title()}" if len(used_envs) > 1 else ''
+            gates = setup_gates.check(db, ge, accounts=[a for a in usable_acc if (mode_of(acc_env[a]) == 'PAPER') == (ge == 'PAPER')
+                                                        and (ge == 'PAPER' or acc_env[a] == ge)], instruments=list(data),
+                                      strategies=[sid for sid, v in chosen.items() if v['state'] == 'APPROVED'])   # a shadow draft orders nothing
+            for b in gates['blocking']:
+                check('Setup', 'FAIL', f"Setup gate: {b['name']} ({b['level'].lower()}){tag}", '; '.join(i['text'] for i in b['items'][:4]),
+                      b['items'][0]['fix'] + (' Or ask for an override in Setup.' if b['level'] != 'HARD' else ' This gate is hard: no override.'), 'Setup')
+            for w in gates['warnings']:
+                check('Setup', 'WARN', f"Setup gate: {w['name']}{tag}", '; '.join(i['text'] for i in w['items'][:4]), w['items'][0]['fix'], 'Setup')
+            for o in gates['overridden']:
+                check('Setup', 'WARN', f"Setup gate: {o['name']} overridden until {str(o['until'])[:16]}{tag}",
+                      '; '.join(i['text'] for i in o['items'][:4]))
     if env == 'LIVE':
         from . import readiness
         live = readiness.live_policy(db)
@@ -663,10 +712,13 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
                     not_applicable.append(f"{v['code']} × {instruments[i]['symbol']}")
                     continue
                 for a in usable_acc:
+                    renv = acc_env[a]
+                    rmode = mode_of(renv)
                     base = {'strategy_id': sid, 'strategy_code': v['code'], 'version_id': str(v['id']), 'version_number': v['number'], 'version_state': v['state'],
-                            'timeframe': v['timeframe'], 'instrument_id': i, 'symbol': instruments[i]['symbol'], 'account_id': a,
-                            'account_code': accounts[a]['code'], 'data_mapping_id': str(m['id']), 'data_symbol': m['broker_symbol']}
-                    if mode == 'BROKER' and (str(accounts[a]['connection_id']), i) not in trading:
+                            'timeframe': v['timeframe'], 'confirm': v['confirm'], 'instrument_id': i, 'symbol': instruments[i]['symbol'], 'account_id': a,
+                            'account_code': accounts[a]['code'], 'data_mapping_id': str(m['id']), 'data_symbol': m['broker_symbol'],
+                            'environment': renv, 'mode': rmode}
+                    if rmode == 'BROKER' and (str(accounts[a]['connection_id']), i) not in trading:
                         no_trade.append(f"{instruments[i]['symbol']} on {accounts[a]['code']}")
                         continue
                     e = existing.get((sid, i, a))
@@ -681,12 +733,12 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
                     elif e['desk_id']:
                         runs.append({**base, 'action': 'WATCH', 'deployment_id': str(e['id']), 'controlled_by': e['desk_name'],
                                      'reason': f"Runs in “{e['desk_name']}”: only one workspace may control it; watched here"})
-                    elif e['mode'] != mode and e['mode'] == 'BROKER' and (e['broker_open'] or e['broker_orders']):
+                    elif e['mode'] != rmode and e['mode'] == 'BROKER' and (e['broker_open'] or e['broker_orders']):
                         runs.append({**base, 'action': 'WATCH', 'deployment_id': str(e['id']),
                                      'reason': 'An existing broker deployment with an open broker position or working order: close them '
                                                'before it can move to paper; watched here'})
-                    elif e['mode'] != mode:
-                        target = {'PAPER': 'paper', 'BROKER': f"broker {env}"}[mode]
+                    elif e['mode'] != rmode:
+                        target = {'PAPER': 'paper', 'BROKER': f"broker {renv}"}[rmode]
                         runs.append({**base, 'action': 'ADOPT', 'deployment_id': str(e['id']), 'status': e['status'],
                                      'switch_mode': True, 'from_mode': e['mode'],
                                      'reason': f"An existing {e['mode'].lower()} deployment outside any workspace: adopt it and move it to "
@@ -737,7 +789,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     checks.sort(key=lambda c: (['Setup', 'Input', 'Market data', 'Processing', 'Risk', 'Output', 'Ownership'].index(c['stage']), order[c['status']]))
     return {
         'checks': checks, 'runs': runs, 'approval': approval, 'ready': not any(c['status'] == 'FAIL' for c in checks) and bool(controllable),
-        'environment': env, 'mode': mode, 'handoff': execution_of(cfg.output)['handoff'],
+        'environment': env, 'environments': envs, 'account_environments': {a: acc_env[a] for a in usable_acc},
+        'mode': mode, 'handoff': execution_of(cfg.output)['handoff'],
         'coverage': {'instruments': [len(data), len(ins_ids)], 'strategies': [len(chosen), len(strat_ids)],
                      'accounts': [len(usable_acc), len(acc_ids)], 'timeframes': sorted({v['timeframe'] for v in chosen.values()}),
                      'create': sum(r['action'] == 'CREATE' for r in runs), 'keep': sum(r['action'] == 'KEEP' for r in runs),
@@ -890,12 +943,13 @@ def _activate(db, dep_id, actor: str, reason: str, env: str) -> str | None:
 def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[str], activate: bool, reason: str) -> dict:
     """Make the desk's runs match its plan: create, update, adopt, watch, and let go of runs no longer in it."""
     out = {'created': [], 'adopted': [], 'watched': [], 'activated': [], 'held': [], 'released': [], 'updated': []}
-    env, mode = cfg.output.environment, mode_of(cfg.output.environment)
-    execution = execution_of(cfg.output)
     sizing, protect = cfg.processing.sizing.model_dump(), cfg.processing.protect.model_dump(exclude_none=True)
-    sel = cfg.processing.selection.model_dump()
+    base_sel = cfg.processing.selection.model_dump()
     wanted = set()
     for r in result['runs']:
+        env, mode = r['environment'], r['mode']   # 0.80.0: each run in its account's environment
+        execution = execution_of(cfg.output, env)
+        sel = {**base_sel, 'confirm': r.get('confirm', [])}
         if r['action'] == 'CREATE':
             row = dict(db.execute("""INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id,
                                          note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, selection, status)
