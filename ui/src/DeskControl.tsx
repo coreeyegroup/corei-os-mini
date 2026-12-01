@@ -10,6 +10,7 @@
  * Dependencies: Configuration.api, StageShell helpers, nav.goto, workspaceLinks. Consumers: MyWorkspaces.
  * Architectural position: UI over /api/trading/desks.
  */
+import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './Configuration';
 import { goto, openScanRun } from './nav';
@@ -35,7 +36,7 @@ const STOPS: [string, string][] = [
   ['CLOSE_POSITIONS', "Stop, cancel orders and close this workspace's positions (asks again)"],
 ];
 const TEMPLATES: [string, string][] = [['CUSTOM', 'Custom'], ['INSTRUMENT', 'Instrument desk'], ['SCANNER', 'Strategy scanner'],
-  ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (no orders)'], ['EXECUTION', 'Execution desk']];
+  ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk']];
 const TABS = ['runs', 'signals', 'decisions', 'orders', 'positions', 'log'] as const;
 const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PAUSED: 'warn', STOPPED: 'off' };
 const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
@@ -140,7 +141,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const [check, setCheck] = useState<Row | null>(desk.last_check ?? null);
-  const [panel, setPanel] = useState<'' | 'start' | 'stop' | 'review'>('');
+  const [panel, setPanel] = useState<'' | 'start' | 'stop' | 'review' | 'execute'>('');
   const [review, setReview] = useState<Row | null>(null);
   const [adopt, setAdopt] = useState<string[]>([]);
   const [stopPolicy, setStopPolicy] = useState<string>(editable.output.stop_policy);
@@ -205,6 +206,9 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         {startable && desk.state === 'STOPPED' && <button className="primary" disabled={!!busy || !!desk.staged}
           title={dirty ? 'Saves your changes, checks them, then asks you to confirm' : 'Checks every stage, then asks you to confirm'}
           onClick={() => { setPanel('start'); setAdopt([]); void validate(); }}>{env === 'OBSERVE' ? 'Start observing…' : 'Start deployments…'}</button>}
+        {/* 0.79.0: every desk template can also execute by hand, on its own accounts and instruments */}
+        <button disabled={!!busy} title="An order by hand on this desk's accounts and instruments; risk-checked like every order"
+          onClick={() => setPanel(panel === 'execute' ? '' : 'execute')}>Execute by hand</button>
         <details className="dk-more"><summary>More</summary>
           <button className="danger" disabled={desk.state === 'STOPPED' || !!busy} onClick={() => {
             const r = reason('Emergency stop: every run of this workspace gets a kill switch and pauses. Releasing is done in Risk. Reason?');
@@ -286,6 +290,8 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
       </fieldset>
     </div>
+    {panel === 'execute' && <ExecutePanel title={`Execute by hand · ${desk.name}`} onClose={() => setPanel('')}
+      accountIds={cfg.output.accounts} instrumentIds={cfg.input.instruments} preset={{ reason: `By hand from desk ${desk.name}` }} />}
     {panel === 'start' && <section className="dk-panel" aria-label="Start workspace">
       <h4>Start “{desk.name}”?</h4>
       {check ? <Checks plan={check} /> : <p role="status">Validating…</p>}

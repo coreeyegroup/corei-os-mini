@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NextStep } from './NextStep';
+import ExecutePanel from './ExecutePanel';
 import { api } from './Configuration';
 import { goto, openCatalogueSearch, openScanRun } from './nav';
 import { Msg, useData, when, type Row } from './StageShell';
@@ -80,7 +81,7 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
   const current=job, running=current?.status==='QUEUED'||current?.status==='RUNNING';
   const [busy,setBusy]=useState(false), [error,setError]=useState('');
   const [readiness,setReadiness]=useState<{key:string;data:Row}|null>(null);
-  const [page,setPage]=useState(0), [filter,setFilter]=useState('');
+  const [page,setPage]=useState(0), [filter,setFilter]=useState(''), [execRow,setExecRow]=useState<Row|null>(null);
   const [results,resultError,reloadResults]=useData<Row>(current?.id?'trading/studio/scan-runs/'+current.id+'/results?offset='+page*50+(filter?'&status='+filter:''):null,running?3000:0);
   const [summary,,reloadSummary]=useData<Row>(current?.id?'trading/studio/scan-runs/'+current.id:null,running?3000:0);
   const totals=summary?.totals, groups:Row[]=summary?.summary??[], retryable=current?.status==='COMPLETED'&&(totals?.errors??0)>0;
@@ -178,11 +179,15 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
       <Msg error={current.failure}/>
       <div className="mw-actions"><label>Filter <select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">All</option><option>SIGNAL</option><option>WAIT</option><option>ERROR</option></select></label>
         <button disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous results</button><small>Page {page+1}</small><button disabled={!results?.has_more} onClick={()=>setPage(p=>p+1)}>Next results</button></div>
-      <div className="mw-results-scroll"><table aria-label="Scan results"><thead><tr>{['Instrument','Strategy','Version','TF','Source','Bar','Status','Strength','Side','Reason','Entry','Stop','Target'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <div className="mw-results-scroll"><table aria-label="Scan results"><thead><tr>{['Instrument','Strategy','Version','TF','Source','Bar','Status','Strength','Side','Reason','Entry','Stop','Target',''].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{(results?.items??[]).map((i:Row)=><tr key={i.instrument_symbol+':'+i.strategy_code}>{[i.instrument_symbol,i.strategy_code,
           i.version!=null?`v${i.version}${i.version_state&&i.version_state!=='APPROVED'?' (shadow draft)':''}`:null,i.timeframe,i.account_code?`${i.account_code} · ${i.broker_symbol??''}`:null,
-          i.bar_time?when(i.bar_time):null,i.blocked?'BLOCKED':i.status,i.strength,i.side,i.reason,i.entry,i.stop_loss,i.take_profit].map((v,k)=><td key={k}>{String(v??'—')}</td>)}</tr>)}</tbody></table>
+          i.bar_time?when(i.bar_time):null,i.blocked?'BLOCKED':i.status,i.strength,i.side,i.reason,i.entry,i.stop_loss,i.take_profit].map((v,k)=><td key={k}>{String(v??'—')}</td>)}
+          <td>{/* 0.79.0: any result can be executed by hand, pre-filled */}<button type="button" onClick={()=>setExecRow(i)}>{i.status==='SIGNAL'&&i.side?'Execute':'Trade by hand'}</button></td></tr>)}</tbody></table>
         {!results?.items?.length&&<p className="cfg-note">No results on this page yet.</p>}</div>
+      {execRow&&<ExecutePanel title={`Execute · ${execRow.instrument_symbol} · ${execRow.strategy_code}${execRow.side?` · ${execRow.side}`:''}`} onClose={()=>setExecRow(null)}
+        preset={{symbol:execRow.instrument_symbol,account_id:execRow.account_id,side:execRow.side==='SELL'||execRow.side==='SHORT'?'SELL':'BUY',
+          order_type:'MARKET',stop_loss:execRow.stop_loss??null,take_profit:execRow.take_profit??null,reason:`Research scan ${execRow.strategy_code} ${execRow.status} ${execRow.timeframe??''}`.trim()}}/>}
     </section>}
     <details className="mw-evidence" open><summary>Trading evidence · focused record</summary>{children}</details>
   </section>;

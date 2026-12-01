@@ -289,7 +289,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
     }
     if(url.endsWith('/scan/desk-scan/cancel')){deskScan={...deskScan,status:'CANCELLED'};return ok(deskScan);}
     if(url.endsWith('/scan/desk-scan/resume')){deskScan={...deskScan,status:'QUEUED'};return ok(deskScan);}
-    if(url.includes('/scan-runs/desk-scan/results?'))return ok({items:[],has_more:false});
+    if(url.includes('/scan-runs/desk-scan/results?'))return ok({items:[{instrument_symbol:'EURUSD',strategy_code:'EMA_FAST',version:1,timeframe:'M5',account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',
+      status:'SIGNAL',strength:70,side:'BUY',reason:'EMA cross',entry:'1.08500',stop_loss:'1.08300',take_profit:'1.08900'}],has_more:false});
     if(url.endsWith('/scan-runs/desk-scan'))return ok({...deskScan,summary:[{scope:'EURUSD',checked:2,signals:1,errors:0,blocked:1,no_trigger:0,strength:null,strongest:null,signal_strategies:['EMA_FAST']}],
       totals:{checked:2,signals:1,errors:0,blocked:1,no_trigger:0}});
     if(url.endsWith('/trading/workspaces/catalogue'))return ok({
@@ -750,6 +751,13 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('.dk-ready').textContent,/Next step: Settings look ready\. Press Start/);
  const startBtn=[...w.document.querySelectorAll('button')].find(b=>/^Start (observing|deployments)…$/.test(b.textContent));
  assert.ok(!button('Validate').disabled&&!startBtn.disabled,'unsaved changes never block Validate or Start');
+ // 0.79.0: every desk template can execute by hand, limited to its own accounts and instruments.
+ button('Execute by hand').click();await settle(4);
+ {const ex=$('[aria-label^="Execute by hand"]');assert.ok(ex,'the desk opens its execute panel');
+  assert.deepEqual([...ex.querySelectorAll('[aria-label="Execute account"] option')].map(o=>o.textContent).slice(1),['VTM_A · DEMO'],'only the desk\'s accounts');
+  assert.deepEqual([...ex.querySelectorAll('[aria-label="Execute instrument"] option')].map(o=>o.textContent).slice(1),['EURUSD'],'only the desk\'s instruments');
+  ex.querySelector('[aria-label="Close execute"]').click();await settle(2);}
+ console.log('PASS: desk templates: Execute by hand on the desk\'s own accounts and instruments.');
  startBtn.click();await settle(10);
  const saved=calls.findLast(c=>c.method==='PUT'&&c.url.includes('/trading/desks/'));
  assert.ok(saved,'Start saves the settings on screen first');
@@ -937,6 +945,17 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.match($('.mw-control').textContent,/Research workspace/);
   assert.ok(button('Open this run in Studio ↗'),'the exact run opens in Studio');
   console.log('PASS: research workspace: scope row, broker coverage, requested/evaluated/blocked/error counts, summary and the exact run.');
+  // 0.79.0: any scan result can be executed by hand, pre-filled from the row.
+  {const rowBtn=$$('[aria-label="Scan results"] button').find(b=>b.textContent==='Execute'||b.textContent==='Trade by hand');
+   assert.ok(rowBtn,"each scan result offers execution");rowBtn.click();await settle(4);
+   const ex=$('.exec-panel');assert.ok(ex);
+   assert.deepEqual(['Execute instrument','Execute account','Execute side','Execute stop loss','Execute take profit'].map(l=>ex.querySelector(`[aria-label="${l}"]`).value),
+     ['i1','a1','BUY','1.08300','1.08900'],'pre-filled from the row');
+   ex.querySelector('[aria-label="Close execute"]').click();await settle(2);
+   button('Execute focused instrument').click();await settle(3);
+   assert.ok($('.exec-panel [aria-label="Execute quantity"]'),'the research template executes the focused instrument');
+   button('Hide execute').click();await settle(2);}
+  console.log('PASS: research template: execute any scan result or the focused instrument by hand.');
   const mappedFilter=$$('.mw-account-choice input');
   assert.equal(mappedFilter.length,2);
   mappedFilter[1].click();await settle(4);
@@ -1337,7 +1356,28 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('[aria-label="Trade plan"]').textContent,/Entry1\.08500.*Stop loss1\.08300.*Target 11\.08800.*Target 21\.09100.*Reward : risk1\.5/);
  assert.match($('[aria-label="Support and resistance"]').textContent,/R21\.09100.*R11\.08800.*Now1\.08500.*S11\.08320/);
  assert.match($('[aria-label="Measured odds"]').textContent,/Hit rate56\.3%.*Expected R0\.41.*Trades64/);
- assert.match(res.textContent,/This is a decision, not an order/);
+ assert.match(res.textContent,/This is a decision, not an order yet/);
+ // 0.79.0: execute the plan inline, the ticket filled from it.
+ $$('button').find(b=>b.textContent.startsWith('Execute this plan')).click();await settle(4);
+ {const ex=$('.exec-panel');
+  assert.deepEqual(['Execute account','Execute instrument','Execute side','Execute type','Execute stop loss','Execute take profit'].map(l=>ex.querySelector(`[aria-label="${l}"]`).value),['a1','i1','BUY','MARKET','1.08300','1.08800']);
+  fill(ex.querySelector('[aria-label="Execute quantity"]'),'0.10');await settle(1);
+  const n0=calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST').length;
+  [...ex.querySelectorAll('button')].find(b=>b.textContent==='Place paper order').click();await settle(6);
+  const sent=calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST');
+  assert.equal(sent.length,n0+1);
+  const b=sent.at(-1).body;
+  assert.deepEqual([b.mode,b.account_id,b.instrument_id,b.side,b.quantity,b.order_type,b.stop_loss],['PAPER','a1','i1','BUY','0.10','MARKET',null],'paper: no broker stops attached');
+  assert.match(b.reason,/Execution intelligence BUY · score 58\.2/);
+  fill(ex.querySelector('[aria-label="Execute mode"]'),'BROKER');await settle(1);
+  [...ex.querySelectorAll('button')].find(b=>b.textContent==='Place real order').click();await settle(3);
+  assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST').length,n0+1,'a real order never goes on one press');
+  assert.match(ex.textContent,/Press again to confirm/);
+  [...ex.querySelectorAll('button')].find(b=>b.textContent==='Confirm: send the real order').click();await settle(6);
+  const rb=calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST').at(-1).body;
+  assert.deepEqual([rb.mode,rb.stop_loss,rb.take_profit],['BROKER','1.08300','1.08800']);
+  assert.notEqual(rb.ticket_key,b.ticket_key,'each order its own ticket key');
+  ex.querySelector('[aria-label="Close execute"]').click();await settle(2);}
  button('Draw the plan on the chart').click();await settle(3);
  fill($('[aria-label="Profile code"]'),'TREND_CONFLUENCE');fill($('[aria-label="Profile name"]'),'Trend confluence');fill($('[aria-label="Profile reason"]'),'first recipe');await settle(1);
  button('Save as new profile').click();await settle(6);

@@ -10,6 +10,7 @@ import DeskControl from './DeskControl';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
 import { Info } from './Info';
 import ExecutionWorkspace, { type EiSelection } from './ExecutionWorkspace';
+import ExecutePanel from './ExecutePanel';
 import './my-workspaces.css';
 
 const labels = {
@@ -99,6 +100,7 @@ function SavedWorkspaces() {
   const [savedNumbers, setSavedNumbers] = useState<number[]>([]);
   const [state, setState] = useState({ dirty: false, saving: false, error: '', notice: '' });
   const [loadKey, setLoadKey] = useState(0);
+  const [execFocused, setExecFocused] = useState(false);   // 0.79.0: execute the focused instrument by hand
   const [customize, setCustomize] = useState(false);
   const [linked, setLinked] = useState(linkedWorkspace);
   const [openPanels, setOpenPanels] = useState<Partial<Record<number, PanelId[]>>>(
@@ -208,6 +210,10 @@ function SavedWorkspaces() {
       <PanelOptions panels={current.panels} onChange={panels => patch({ panels })} />
     </fieldset>}
     {current.template === 'EXECUTION' ? <ExecutionWorkspace key={`ei-${current.number}`} w={current} patch={patch} locked={state.saving} /> : <>
+    <div className="mw-actions"><button type="button" onClick={() => setExecFocused(!execFocused)} title="An order by hand on the focused instrument; risk-checked like every order">
+      {execFocused ? 'Hide execute' : 'Execute focused instrument'}</button></div>
+    {execFocused && <ExecutePanel title={`Execute · ${current.symbol || 'focused instrument'}`} onClose={() => setExecFocused(false)}
+      preset={{ instrument_id: current.instrument, account_id: current.account, reason: `By hand from workspace ${current.name || current.number}` }} />}
     <ScanScopeBar config={current.scan} disabled={state.saving} onChange={scan => patch({ scan })}
       focus={(current.chart?.charts?.[0]?.symbol) || current.symbol || ''}
       arrangement={current.arrangement ?? 'CHART_FIRST'} onArrangement={arrangement => patch({ arrangement })} />
