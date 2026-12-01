@@ -178,6 +178,11 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         held = ideas.confirmed(idea, sel)
         if held:
             return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='selection')
+    if opening and sig['source'] == 'RUNTIME' and sel.decision:   # 0.82.0: the desk's engine / AI analyst / route
+        from . import decision
+        held = decision.gate(db, sig, dep, src, sel.decision)
+        if held:
+            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='decision')
     want, note = ZERO, ''
     if target != 'FLAT':
         if (target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0):

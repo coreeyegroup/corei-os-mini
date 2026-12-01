@@ -25,6 +25,7 @@ Architectural position: a workspace layer over Stages 3–8; feeds, engines, ris
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -38,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from .. import config_store as store
 from ..strategy_registry import Protect, Sizing, _deployment as registry_deployment
 from . import handoff, oms, risk
+from .decision import DecisionCfg, ai_status
 from .ideas import Selection
 from .workspaces import Layouts, PREF_KEY, Timeframe
 
@@ -61,6 +63,9 @@ class InputCfg(_Strict):
     sources: list[UUID] = Field(default_factory=list, max_length=10)        # data connections, first = primary
     instruments: list[UUID] = Field(default_factory=list, max_length=200)
     timeframes: list[Timeframe] = Field(default_factory=list, max_length=10)  # empty: any strategy timeframe
+    # 0.82.0: an instrument pinned to one data connection (its prices come only from there: no fall-back to the others).
+    # Not pinned: the first chosen source that carries it. A pinned connection need not be in `sources`.
+    pins: dict[UUID, UUID] = Field(default_factory=dict, max_length=200)
 
 
 ConfirmTf = Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
@@ -87,6 +92,7 @@ class ProcessingCfg(_Strict):
     protect: Protect = Field(default_factory=Protect)
     signal_expiry_bars: int = Field(2, ge=1, le=500)
     selection: Selection = Field(default_factory=Selection)   # 0.73.0: what to pass, which one, when, how much
+    decision: DecisionCfg = Field(default_factory=DecisionCfg)  # 0.82.0: engine recipe, AI analyst, route to execution
 
 
 class OutputCfg(_Strict):
@@ -261,6 +267,11 @@ def catalogue(db) -> dict:
             """SELECT a.id, a.code, a.name, a.status, a.trading_permission, c.code AS connection_code, c.environment, c.purpose
                FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id ORDER BY a.code""").fetchall()],
         'controls': {k: {'trading_enabled': v['trading_enabled']} for k, v in store.execution_controls(db).items()},
+        # 0.82.0: which connections carry each instrument's prices (for "from any source" or "pinned to one"), and the AI analyst
+        'feeds': {str(r['instrument_id']): r['connections'] for r in db.execute(
+            """SELECT instrument_id, json_agg(DISTINCT connection_id) AS connections FROM cfg_symbol_mappings
+               WHERE usage IN ('MARKET_DATA','BOTH') AND status='ACTIVE' GROUP BY instrument_id""").fetchall()},
+        'ai': ai_status(),
     }
 
 
@@ -290,6 +301,37 @@ def library_strategy(db, user, data: LibraryStrategyIn) -> dict:
                      "VALUES (%s,%s,1,'SIGNAL_BLEND',%s,%s,%s) RETURNING *",
                      (uuid4(), row['id'], Jsonb(parameters), f"From the strategy library: {e['no']}. {e['label']}", user.username)).fetchone()
     store.audit(db, user.username, 'CREATE', 'strategy version', ver['id'], None, ver, 'Draft from the strategy library')
+    return {**store.clean(row), 'created': True}
+
+
+class EngineStrategyIn(_Strict):
+    """0.82.0: the engine's chosen signals as a strategy that originates entries itself (after backtest and approval)."""
+    name: str = Field(min_length=3, max_length=80)
+    timeframe: Timeframe = 'H1'
+    components: list[dict] = Field(min_length=1, max_length=12)   # [{kind, weight}] from the strategy library
+    entry: float = Field(40, gt=0, le=100)
+    exit: float = Field(10, ge=0, lt=100)
+
+
+def engine_strategy(db, user, data: EngineStrategyIn) -> dict:
+    """A desk engine's signal blend as a governed strategy: created with a DRAFT SIGNAL_BLEND version (validated like any
+    version), audited; it originates orders only once backtested and approved, as every strategy (model governance)."""
+    from ..strategy_registry import validate_parameters
+    parameters = validate_parameters('SIGNAL_BLEND', {'timeframe': data.timeframe, 'entry': data.entry, 'exit': data.exit,
+                                                      'components': [{'kind': c.get('kind'), 'weight': c.get('weight', 1)} for c in data.components]})
+    digest = hashlib.sha256(json.dumps(parameters, sort_keys=True, default=str).encode()).hexdigest()[:6].upper()
+    code = f'ENG_{digest}_{data.timeframe}'
+    row = db.execute('SELECT * FROM cfg_strategies WHERE code=%s', (code,)).fetchone()
+    if row:
+        return {**store.clean(row), 'created': False}
+    row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status) VALUES (%s,%s,%s,%s,%s) RETURNING *',
+                     (uuid4(), code, data.name, 'Decision engine signal blend: ' + ', '.join(f"{c['kind']}×{c['weight']}" for c in parameters['components']),
+                      'ACTIVE')).fetchone()
+    store.audit(db, user.username, 'CREATE', 'strategy', row['id'], None, row, 'Created from a desk decision engine')
+    ver = db.execute("INSERT INTO cfg_strategy_versions(id, strategy_id, number, algorithm, parameters, notes, created_by) "
+                     "VALUES (%s,%s,1,'SIGNAL_BLEND',%s,%s,%s) RETURNING *",
+                     (uuid4(), row['id'], Jsonb(parameters), 'Draft from a desk decision engine', user.username)).fetchone()
+    store.audit(db, user.username, 'CREATE', 'strategy version', ver['id'], None, ver, 'Draft from a desk decision engine')
     return {**store.clean(row), 'created': True}
 
 
@@ -397,6 +439,52 @@ def _by_expected_r(row: dict) -> tuple:
     return (r is None, -(r or 0), row.get('code') or '')
 
 
+class DecideIn(_Strict):
+    config: Config | None = None          # the settings on screen (unsaved); None: the desk's saved settings
+    ask_ai: bool = False
+    instruments: list[UUID] = Field(default_factory=list, max_length=50)   # empty: every instrument with a price source
+
+
+def decision_board(db, user, desk_id: UUID, data: DecideIn) -> dict:
+    """0.82.0: per instrument, the collected intelligence (market state, signal and strategy scores), the engine's decision
+    with its plan and measured odds, and — when asked and the role is not off — the AI analyst's answer, each AI answer
+    recorded in tr_decisions. Nothing is ordered or changed."""
+    from . import decision as dec
+    desk = _row(db, desk_id, user)
+    cfg = data.config or _desk_cfg(desk)
+    pl = plan(db, cfg, desk_id)
+    want = {str(i) for i in data.instruments}
+    rows, asked = [], 0
+    for iid, f in pl['feeds'].items():
+        if want and iid not in want:
+            continue
+        p = db.execute("""SELECT p.account_id FROM md_collection_plans p JOIN cfg_accounts a ON a.id=p.account_id
+                          WHERE a.connection_id=%s AND p.broker_symbol=%s AND p.status <> 'ARCHIVED' ORDER BY p.created_at LIMIT 1""",
+                       (f['connection_id'], f['broker_symbol'])).fetchone()
+        src = (str(p['account_id']), f['broker_symbol']) if p else None   # the collected bars of that source
+        row = {'instrument_id': iid, 'symbol': f['symbol'], 'source': f['connection'], 'broker_symbol': f['broker_symbol'], 'pinned': f['pinned']}
+        if not src:
+            rows.append({**row, 'note': 'No collection plan for this symbol on its source (Market data).'})
+            continue
+        ask = data.ask_ai and asked < 10   # shortcut: at most 10 analyst calls a press, to bound cost and time
+        try:
+            r = dec.evaluate(db, cfg.processing.decision, src[0], src[1], iid, ask=ask)
+        except HTTPException as e:
+            rows.append({**row, 'note': str(e.detail)})
+            continue
+        asked += 1 if ask else 0
+        ev = r['engine']
+        if ask:
+            dec.record(db, actor=user.username, symbol=f['symbol'], cfg=cfg.processing.decision, outcome='INFO', reasons=[], ev=ev, ai=r['ai'],
+                       desk_id=desk_id, instrument_id=iid)
+        rows.append({**row, 'engine': {k: ev[k] for k in ('decision', 'score', 'agreement', 'holds', 'groups', 'components', 'market', 'plan',
+                                                          'bar_time', 'timeframe', 'close', 'method', 'input_fingerprint')},
+                     'odds': ev['calibration'].get('now'), 'levels': ev['levels'], 'ai': r['ai'],
+                     'verdict': {s: dec.verdict(cfg.processing.decision, s, ev, r['ai'] if ask else None) for s in ('BUY', 'SELL')}})
+    return {'route': cfg.processing.decision.route, 'ai_role': cfg.processing.decision.ai.role, 'ai_status': dec.ai_status(),
+            'timeframe': cfg.processing.decision.engine.timeframe, 'rows': rows, 'asked_ai': asked}
+
+
 def ideas_board(db, user, desk_id: UUID) -> dict:
     """Per instrument of the desk: trend strength per timeframe and the probability of the combination; per strategy its
     current position, strength, entry / stop / target / R:R, measured hit rate and expected R, and the selection verdict
@@ -476,17 +564,19 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     approval = {'operating': operating, 'live_start': 'SELF' if operating == 'SOLO' else 'SECOND_PERSON',
                 'source': 'Setup › Platform mode', 'live_orders': 'the LIVE four-eyes order policy (Risk › Limits)'}
     src_ids = [str(s) for s in cfg.input.sources]
+    pins = {str(k): str(v) for k, v in cfg.input.pins.items()}
     sources = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, status, purpose FROM cfg_connections WHERE id = ANY(%s)',
-                                                          (src_ids,)).fetchall()}
+                                                          (list(dict.fromkeys(src_ids + list(pins.values()))),)).fetchall()}
+    pin_ok = {c for c in set(pins.values()) if c in sources and sources[c]['status'] == 'ACTIVE' and sources[c]['purpose'] != 'TRADING'}
     usable_src = [s for s in src_ids if s in sources and sources[s]['status'] == 'ACTIVE' and sources[s]['purpose'] != 'TRADING']
     bad_src = [sources[s]['code'] if s in sources else s for s in src_ids if s not in usable_src]
-    if not src_ids:
+    if not src_ids and not pins:
         check('Input', 'FAIL', 'Choose at least one data source', 'Without a data source no run has prices or bars.',
               'Add a source under Input → Data sources.', 'Market data')
-    elif not usable_src:
+    elif not usable_src and not pin_ok:
         check('Input', 'FAIL', 'No usable data source', f"Inactive or trading-only: {', '.join(bad_src)}.",
               'Activate the connection in Setup, or choose another source.', 'Configuration')
-    else:
+    elif usable_src:
         check('Input', 'WARN' if bad_src else 'PASS', f"Sources · {', '.join(sources[s]['code'] for s in usable_src)}",
               f"Left out (inactive or trading-only): {', '.join(bad_src)}." if bad_src else 'First source is primary; the others are backups for instruments it does not carry.')
 
@@ -496,19 +586,32 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
     mappings: dict[str, dict] = {}
     for m in db.execute("""SELECT id, connection_id, instrument_id, broker_symbol FROM cfg_symbol_mappings
                            WHERE instrument_id = ANY(%s) AND connection_id = ANY(%s) AND usage IN ('MARKET_DATA','BOTH') AND status='ACTIVE'""",
-                        (ins_ids, usable_src)).fetchall():
+                        (ins_ids, list(set(usable_src) | pin_ok))).fetchall():
         mappings.setdefault(str(m['instrument_id']), {})[str(m['connection_id'])] = dict(m)
     data: dict[str, dict] = {}
-    no_map, inactive = [], []
+    no_map, inactive, pinned_bad = [], [], []
     for i in ins_ids:
         if i not in instruments or instruments[i]['status'] != 'ACTIVE':
             inactive.append(instruments.get(i, {}).get('symbol', i))
             continue
-        found = next((mappings[i][s] for s in usable_src if s in mappings.get(i, {})), None)
+        if i in pins:   # 0.82.0: pinned to one connection, no fall-back
+            found = mappings.get(i, {}).get(pins[i]) if pins[i] in pin_ok else None
+            if not found:
+                pc = sources.get(pins[i], {}).get('code', pins[i])
+                pinned_bad.append(f"{instruments[i]['symbol']} → {pc}" + ('' if pins[i] in pin_ok else ' (inactive or trading-only)'))
+        else:
+            found = next((mappings[i][s] for s in usable_src if s in mappings.get(i, {})), None)
         if found:
             data[i] = found
-        else:
+        elif i not in pins:
             no_map.append(instruments[i]['symbol'])
+    if pinned_bad:
+        check('Input', 'WARN', f'{len(pinned_bad)} pinned instrument(s) have no price on their pinned source', '; '.join(pinned_bad[:8]),
+              'Map the symbol on that connection in Setup → Symbols, or pin another source (Input → Instruments → source).', 'Configuration')
+    if pins and data:
+        n = sum(1 for i in data if i in pins)
+        if n:
+            check('Input', 'PASS', f'{n} instrument(s) pinned to a source', '; '.join(f"{instruments[i]['symbol']} → {sources[pins[i]]['code']}" for i in data if i in pins)[:400])
     if not ins_ids:
         check('Input', 'FAIL', 'Choose at least one instrument', fix='Add instruments under Input → Instruments.')
     elif not data:
@@ -597,6 +700,28 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
               or ('Each strategy runs on its approved version\'s own timeframe.'
                   + ''.join(f" {v['code']}: {v['timeframe']}, confirmed on {', '.join(v['confirm'])}." for v in chosen.values() if v['confirm'])),
               'Backtest and approve it in the Strategy pipeline below, or add its timeframe.' if out_strats else '', 'Strategies' if out_strats else '')
+
+    # 0.82.0 decision: the engine recipe must be valid; an AI role that can hold needs the analyst configured on the server.
+    dc = cfg.processing.decision
+    if dc.route != 'STRATEGY' or dc.ai.role != 'OFF':
+        from . import execution_intel
+        try:
+            execution_intel.check_formula(dc.engine)
+            words = {'STRATEGY': 'strategy signals go on; the engine and AI are recorded only',
+                     'ENGINE_CONFIRM': 'a strategy entry needs the engine on the same side',
+                     'ENGINE_AND_AI': 'a strategy entry needs the engine and the AI analyst on the same side'}[dc.route]
+            ins_used = len(dc.engine.signals) + len(dc.engine.library_signals) + len(dc.engine.strategies) + len(dc.engine.library_strategies)
+            check('Processing', 'PASS', f"Decision · {dc.route.replace('_', ' ').lower()} · AI {dc.ai.role.lower()}",
+                  f"{words}. Engine: {dc.engine.method.lower()}, |score| ≥ {dc.engine.min_score}, market"
+                  f"{' + higher timeframes' if dc.engine.use_htf else ''} + {ins_used} signal / strategy input(s). Exits always pass.")
+        except HTTPException as e:
+            check('Processing', 'FAIL', 'Decision engine formula is invalid', str(e.detail), 'Fix the formula under Processing → Decision engine.')
+        st = ai_status()
+        needs_ai = dc.route == 'ENGINE_AND_AI' or dc.ai.role in ('CONFIRM', 'VETO')
+        if (needs_ai or dc.ai.role == 'ADVISE') and not st['configured']:
+            check('Processing', 'FAIL' if needs_ai and dc.ai.on_failure == 'HOLD' else 'WARN', 'AI analyst is not configured on the server',
+                  st['why'] + ('. Every entry would be held (the desk holds on failure).' if needs_ai and dc.ai.on_failure == 'HOLD' else '. Entries go on without it.'),
+                  'The server owner sets COREI_AI_PROVIDER, COREI_AI_MODEL and COREI_AI_KEY_FILE, or choose AI: off.')
 
     # Accounts: environment must match; order sending must be on for DEMO / LIVE (read only — never switched here).
     acc_ids = [str(a) for a in cfg.output.accounts]
@@ -791,6 +916,9 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         'checks': checks, 'runs': runs, 'approval': approval, 'ready': not any(c['status'] == 'FAIL' for c in checks) and bool(controllable),
         'environment': env, 'environments': envs, 'account_environments': {a: acc_env[a] for a in usable_acc},
         'mode': mode, 'handoff': execution_of(cfg.output)['handoff'],
+        'feeds': {i: {'symbol': instruments[i]['symbol'], 'mapping_id': str(m['id']), 'connection_id': str(m['connection_id']),
+                      'connection': sources.get(str(m['connection_id']), {}).get('code'), 'broker_symbol': m['broker_symbol'], 'pinned': i in pins}
+                  for i, m in data.items()},
         'coverage': {'instruments': [len(data), len(ins_ids)], 'strategies': [len(chosen), len(strat_ids)],
                      'accounts': [len(usable_acc), len(acc_ids)], 'timeframes': sorted({v['timeframe'] for v in chosen.values()}),
                      'create': sum(r['action'] == 'CREATE' for r in runs), 'keep': sum(r['action'] == 'KEEP' for r in runs),
@@ -949,7 +1077,9 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
     for r in result['runs']:
         env, mode = r['environment'], r['mode']   # 0.80.0: each run in its account's environment
         execution = execution_of(cfg.output, env)
-        sel = {**base_sel, 'confirm': r.get('confirm', [])}
+        dc = cfg.processing.decision
+        sel = {**base_sel, 'confirm': r.get('confirm', []),
+               'decision': dc.model_dump(mode='json') if dc.route != 'STRATEGY' or dc.ai.role != 'OFF' else None}
         if r['action'] == 'CREATE':
             row = dict(db.execute("""INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id,
                                          note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, selection, status)

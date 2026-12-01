@@ -353,6 +353,14 @@ def desk_library_strategy(payload: desks.LibraryStrategyIn, response: Response, 
         return desks.library_strategy(db, user, payload)
 
 
+@router.post('/desks/engine-strategy')
+def desk_engine_strategy(payload: desks.EngineStrategyIn, response: Response, user: Principal = Depends(require_role('TRADING_OPS'))):
+    """0.82.0: the decision engine's signals as a draft strategy that originates entries once backtested and approved."""
+    _no_store(response)
+    with store.transaction('create') as db:
+        return desks.engine_strategy(db, user, payload)
+
+
 @router.post('/desks', status_code=201)
 def desk_create(payload: desks.DeskIn, response: Response, user: Principal = Depends(current_user)):
     _no_store(response)
@@ -394,6 +402,33 @@ def desk_pipeline(desk_id: UUID, response: Response, user: Principal = Depends(c
     _no_store(response)
     with store.transaction('read') as db:
         return _j(desks.pipeline(db, user, desk_id))
+
+
+@router.post('/desks/{desk_id}/decide')
+def desk_decide(desk_id: UUID, payload: desks.DecideIn, response: Response, user: Principal = Depends(current_user)):
+    """0.82.0: the Decision board — per instrument the intelligence collected, the engine's decision and (when asked) the
+    AI analyst's answer, recorded. Read-only for orders."""
+    _no_store(response)
+    with store.transaction('create') as db:
+        return _j(desks.decision_board(db, user, desk_id, payload))
+
+
+@router.get('/desks/{desk_id}/decisions')
+def desk_decisions(desk_id: UUID, response: Response, user: Principal = Depends(current_user)):
+    """0.82.0: the desk's decision log (engine and AI evaluations at run time and on the board), newest first."""
+    from .trading import decision
+    _no_store(response)
+    with store.transaction('read') as db:
+        desks._row(db, desk_id, user)
+        return _j({'items': decision.recent(db, desk_id)})
+
+
+@router.get('/decision/ai-status')
+def decision_ai_status(response: Response, user: Principal = Depends(current_user)):
+    """0.82.0: whether the AI analyst is configured on the server (provider and model; never the key)."""
+    from .trading import decision
+    _no_store(response)
+    return decision.ai_status()
 
 
 @router.get('/desks/{desk_id}/ideas')

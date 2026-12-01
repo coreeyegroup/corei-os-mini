@@ -249,6 +249,67 @@ class WorkspaceControl(te.Execution):
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': upd['version']}))
         self.assertEqual(self.deps()[0]['selection']['confirm'], ['H1', 'D1'])
 
+    def test_decision_engine_route_ai_and_append_only_log(self):
+        """0.82.0: the engine route and AI role reach each run; an AI role that would hold everything without a configured
+        analyst fails the plan; the gate holds an engine-routed entry the engine disagrees with, and records it append-only."""
+        from unittest import mock
+        from corei_os_mini.trading import decision as dec
+        desk, cfg, (_c, _a, _b, ins, _s, _v) = self.setup_desk('PAPER')
+        cfg['processing']['decision'] = {'route': 'ENGINE_CONFIRM', 'engine': {'timeframe': 'M5', 'min_score': 25}, 'ai': {'role': 'CONFIRM'}}
+        with mock.patch.dict('os.environ', {'COREI_AI_PROVIDER': '', 'COREI_AI_KEY': '', 'COREI_AI_KEY_FILE': ''}):
+            p = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
+            self.assertIn('AI analyst is not configured on the server', {c['title'] for c in p['checks'] if c['status'] == 'FAIL'})
+            self.assertFalse(self.ok(self.alice.get('/api/trading/decision/ai-status'))['configured'])
+        cfg['processing']['decision']['ai'] = {'role': 'OFF'}
+        p = self.ok(self.alice.post('/api/trading/desks/plan', json=cfg))
+        self.assertTrue(any(c['title'].startswith('Decision · engine confirm') for c in p['checks']), p['checks'])
+        bad = {**cfg, 'processing': {**cfg['processing'], 'decision': {'route': 'ENGINE_CONFIRM', 'engine': {'method': 'FORMULA', 'formula': 'nope +'}}}}
+        self.assertIn('Decision engine formula is invalid', {c['title'] for c in self.ok(self.alice.post('/api/trading/desks/plan', json=bad))['checks']})
+        upd = self.ok(self.alice.put(f"/api/trading/desks/{desk['id']}", json={'version': desk['version'], 'name': desk['name'], 'config': cfg}))
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': upd['version']}))
+        dep = self.deps()[0]
+        self.assertEqual(dep['selection']['decision']['route'], 'ENGINE_CONFIRM')
+        board = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/decide", json={}))
+        self.assertEqual((board['route'], len(board['rows'])), ('ENGINE_CONFIRM', 1))
+        ev = {'symbol': 'XAUUSD', 'timeframe': 'M5', 'bar_time': None, 'decision': 'SELL', 'score': -40.0, 'agreement': 70, 'holds': [],
+              'groups': {}, 'method': 'WEIGHTED', 'input_fingerprint': 'f'}
+        with self.connect() as db, mock.patch.object(dec.ei, 'evaluate', lambda *a, **k: ev):
+            held = dec.gate(db, {'id': str(uuid4()), 'side': 'BUY'}, {**dep, 'instrument_symbol': 'XAUUSD'}, (str(_a['id']), 'XAUUSD'), dep['selection']['decision'])
+            self.assertTrue(held and held[0].startswith('ENGINE: SELL'), held)
+            row = db.execute('SELECT * FROM tr_decisions ORDER BY created_at DESC LIMIT 1').fetchone()
+            self.assertEqual((row['outcome'], str(row['desk_id']), row['side']), ('HOLD', desk['id'], 'BUY'))
+            self.assertEqual(dec.gate(db, {'id': str(uuid4()), 'side': 'SELL'}, dep, (str(_a['id']), 'XAUUSD'), dep['selection']['decision']), [])
+            db.commit()
+        with self.connect() as db:
+            with self.assertRaises(Exception):
+                db.execute("UPDATE tr_decisions SET outcome='PASS'")
+        log = self.ok(self.alice.get(f"/api/trading/desks/{desk['id']}/decisions"))['items']
+        self.assertEqual([r['outcome'] for r in log], ['PASS', 'HOLD'])
+
+    def test_engine_signals_become_a_governed_strategy(self):
+        """0.82.0: the engine's signal blend becomes a draft SIGNAL_BLEND strategy (reused when identical), audited."""
+        body = {'name': 'Gold engine', 'timeframe': 'M5', 'components': [{'kind': 'SUPERTREND', 'weight': 2}, {'kind': 'EMA_TREND', 'weight': 1}], 'entry': 35}
+        made = self.ok(self.alice.post('/api/trading/desks/engine-strategy', json=body))
+        self.assertTrue(made['code'].startswith('ENG_') and made['code'].endswith('_M5') and made['created'])
+        self.assertEqual(self.ok(self.alice.post('/api/trading/desks/engine-strategy', json=body))['id'], made['id'])
+        vers = self.ok(self.alice.get(f"/api/config/strategies/{made['id']}/versions"))['items']
+        self.assertEqual([(v['state'], v['algorithm'], len(v['parameters']['components'])) for v in vers], [('DRAFT', 'SIGNAL_BLEND', 2)])
+
+    def test_instrument_pinned_to_one_source(self):
+        """0.82.0: a pinned instrument takes its prices only from its pinned connection (no fall-back)."""
+        desk, cfg, (c, _a, _b, ins, _s, _v) = self.setup_desk('PAPER')
+        p = self.ok(self.alice.post('/api/trading/desks/plan', json={**cfg, 'input': {**cfg['input'], 'pins': {ins['id']: c['id']}}}))
+        self.assertTrue(any(x['title'] == '1 instrument(s) pinned to a source' for x in p['checks']), p['checks'])
+        self.assertTrue(p['feeds'][ins['id']]['pinned'])
+        cat = self.ok(self.alice.get('/api/trading/desks/catalogue'))
+        self.assertIn(c['id'], cat['feeds'][ins['id']])
+        other, *_ = self.real_account('DEMO') if False else (None,)
+        with self.connect() as db:
+            other = db.execute("SELECT id FROM cfg_connections WHERE id <> %s LIMIT 1", (c['id'],)).fetchone()
+        if other:
+            p = self.ok(self.alice.post('/api/trading/desks/plan', json={**cfg, 'input': {**cfg['input'], 'pins': {ins['id']: str(other['id'])}}}))
+            self.assertNotIn(ins['id'], p['feeds'], 'no fall-back to the other sources')
+
     def test_observe_records_signals_only(self):
         desk, _cfg, _ = self.setup_desk('OBSERVE', handoff='AUTO')
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))

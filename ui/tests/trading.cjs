@@ -32,7 +32,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
    unmet:['trades: 0 trades (need ≥ 30). Backtest a longer period.'],live_unmet:[],backtest:null,exception_allowed:true}]};
- const deskCat={sources:[{id:'c1',code:'VTM_L3',environment:'DEMO',purpose:'BOTH',status:'ACTIVE'}],instruments:[{id:'i1',symbol:'EURUSD',status:'ACTIVE',asset_class:'FX'}],
+ const deskCat={feeds:{i1:['c1']},ai:{configured:false,why:'COREI_AI_PROVIDER is not set (anthropic or openai)'},sources:[{id:'c1',code:'VTM_L3',environment:'DEMO',purpose:'BOTH',status:'ACTIVE'}],instruments:[{id:'i1',symbol:'EURUSD',status:'ACTIVE',asset_class:'FX'}],
    strategies:[{id:'st1',code:'EMA_FAST',name:'EMA fast',status:'ACTIVE',approved_version_id:'v1',approved_version:1,timeframe:'M5',versions:[{id:'v1',number:1,state:'APPROVED',timeframe:'M5'}]}],
    accounts:[{id:'a1',code:'VTM_A',environment:'DEMO',purpose:'BOTH',status:'ACTIVE',trading_permission:'TRADING'},{id:'a2',code:'LIVE_A',environment:'LIVE',purpose:'BOTH',status:'ACTIVE',trading_permission:'TRADING'}],
    controls:{DEMO:{trading_enabled:false},LIVE:{trading_enabled:false}}};
@@ -237,6 +237,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/pause')){Object.assign(d,{state:'PAUSED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{paused:['dep-x']}});}
      if(url.endsWith('/stop')){Object.assign(d,{state:'STOPPED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{cancelled:[],cancel_failed:[],unknown:['o-unknown'],close_orders:[{order_id:'o9',state:'FILLED'}],close_failed:[]}});}
      if(url.endsWith('/pipeline'))return ok(deskPipe);
+     if(url.endsWith('/decide'))return ok({route:(body.config?.processing?.decision||{}).route||'STRATEGY',ai_role:'OFF',ai_status:{configured:false,why:'COREI_AI_PROVIDER is not set'},timeframe:'H1',asked_ai:0,
+       rows:[{instrument_id:'i1',symbol:'EURUSD',source:'VTM_L3',broker_symbol:'EURUSD',pinned:!!(body.config?.input?.pins||{}).i1,
+         engine:{decision:'BUY',score:52.5,agreement:75,holds:[],groups:{mi:40,si:60,st:100},components:[{name:'mi_trend',group:'mi',value:40,vote:'BUY'}],market:{regime:'TREND_UP',volatility:'NORMAL',confidence:70},
+           plan:{entry:'1.08500',stop:'1.08100',targets:['1.09300'],rr:2},bar_time:'2026-12-01T10:00:00Z',timeframe:'H1',close:'1.08500',method:'WEIGHTED'},
+         odds:{probability:58,trades:41},levels:{},ai:null,verdict:{BUY:[],SELL:['ENGINE: BUY (score 52.5); the entry needs SELL']}}]});
+     if(url.endsWith('/decisions'))return ok({items:[{id:'x1',created_at:'2026-12-01T10:00:00Z',symbol:'EURUSD',side:'SELL',route:'ENGINE_CONFIRM',ai_role:'OFF',engine:{decision:'BUY',score:52.5},ai:null,outcome:'HOLD',reasons:['ENGINE: BUY']}]});
      if(url.endsWith('/ideas'))return ok({selection:{enabled:!!(d.config.processing.selection||{}).enabled},environment:'OBSERVE',checked_at:'2026-11-30T10:00:00Z',instruments:[{instrument_id:'i1',symbol:'EURUSD',source:['a1','EURUSD'],
        mtf:{base:'M5',horizon:10,combo:'M5 UP · H1 UP · H4 FLAT',samples:120,p_up:61.7,p_down:36.7,now:[{timeframe:'M5',strength:48,state:'UP'},{timeframe:'H1',strength:31,state:'UP'},{timeframe:'H4',strength:-8,state:'FLAT'}]},
        strategies:[{strategy_id:'s1',code:'EMA_FAST',version:1,timeframe:'M5',position:'LONG',since_bars:3,strength:62,
@@ -736,6 +742,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(pipe().textContent,/v1 · approved.*paper days.*Run on Paper: set Output → Paper/);
  console.log('PASS: desk: the strategy pipeline shows each stage and what is still needed; Backtest and Approve (by exception, with a reason) go through the desk.');
  // 0.73.0: the selection policy is part of the desk's settings; the trade ideas board shows trend per timeframe and each plan.
+ $('[data-step="size"]').click();await settle(2);
  const selBox=$('[aria-label="Selection"]');selBox.querySelector('input[type=checkbox]').click();await settle(2);
  assert.match($('[aria-label="Selection"]').textContent,/Min hit rate %.*Timeframes must.*Entry.*Stop.*Target \(R\)/);
  const selSelect=lbl=>[...$('[aria-label="Selection"]').querySelectorAll('label')].find(l=>l.textContent.startsWith(lbl)).querySelector('select,input');
@@ -744,6 +751,30 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const ideasTxt=$('[aria-label="Trade ideas"]').textContent;
  assert.match(ideasTxt,/EURUSD.*M5 \+48 UP.*H1 \+31 UP.*H4 -8 FLAT.*up 61.7% \/ down 36.7% over 10 bars \(120 times\)/);
  assert.match(ideasTxt,/EMA_FAST.*LONG.*1\.08010.*1\.07850.*strategy line.*1\.08330.*2\.00.*57\.1% · 42 \(trend up\).*0\.41.*61\.7%/);
+ // 0.82.0: Processing is a pipeline; the engine reads market + signal + strategy intelligence; AI analyst; route; Decision board.
+ {const steps=[...$$('[aria-label="Processing steps"] button[data-step]')].map(b=>b.querySelector('.dd-sl').textContent);
+  assert.deepEqual(steps,['Strategies','Intelligence','Engine','AI analyst','Route','Sizing & selection']);
+  $('[data-step="intel"]').click();await settle(2);
+  assert.ok($('[aria-label="Intelligence collected"]')&&$('[aria-label="Choose signals"]'),'market + signal + strategy intelligence');
+  $('[aria-label="Use this desk\'s strategies as engine inputs"]').click();await settle(2);
+  $('[data-step="engine"]').click();await settle(2);
+  [...$$('[aria-label="Engine method"] button')].find(b=>b.textContent==='Majority').click();await settle(2);
+  $('[data-step="ai"]').click();await settle(2);
+  assert.match($('[aria-label="AI analyst"]').textContent,/not configured on the server.*COREI_AI_PROVIDER/,'the key never reaches the screen; status says why');
+  [...$$('[aria-label="AI role"] label')].find(l=>l.textContent.startsWith('Veto')).querySelector('input').click();await settle(2);
+  $('[data-step="route"]').click();await settle(2);
+  [...$$('[aria-label="Route"] label')].find(l=>l.textContent.includes('Strategy + engine')).querySelector('input').click();await settle(2);
+  assert.match($('[aria-label="Decision flow"]').textContent,/Strategy signal.*Engine agrees.*AI veto.*Risk check/);
+  $('button[aria-label="Decision board"]').click();await settle(4);
+  const bt=$('[aria-label="Decision board table"]');assert.ok(bt,'the board');
+  assert.match(bt.textContent,/EURUSD.*VTM_L3.*trend up.*40 · 60 · 100.*BUY.*52\.5.*58%.*1\.08500 · 1\.08100 · 1\.09300/);
+  const dec=calls.findLast(c=>c.url.endsWith('/decide')).body.config.processing.decision;
+  assert.deepEqual([dec.route,dec.engine.method,dec.ai.role,dec.engine.strategies.length>0],['ENGINE_CONFIRM','MAJORITY','VETO',true],'the board evaluates the settings on screen');
+  $('[role="dialog"][aria-label="Decision board"] .pw-close').click();await settle(2);
+  $('[data-step="strategies"]').click();await settle(2);}
+ // 0.82.0: price source per instrument: any chosen source, or pinned to one broker.
+ {const ps=$('[aria-label="EURUSD price source"]');assert.ok(ps,'price source per instrument');fill(ps,'c1');await settle(2);}
+ console.log('PASS: desk 0.82: processing pipeline (strategies, intelligence, engine, AI analyst, route, sizing), Decision board, price source per instrument.');
  console.log('PASS: desk: selection policy (what to pass, which, when, how much) in Processing; trade ideas show trend per timeframe, odds and each strategy\'s entry/stop/target.');
  // 0.80.0: every output field is on screen (disabled with the reason when it does not apply), as the guide lists them.
  {const ap=[...$$('.dk-col')[2].querySelectorAll('label')].find(l=>l.textContent.startsWith('Approval window'));
@@ -764,6 +795,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($$('.dk-col')[2].textContent,/LIVE_A · live/,'a paper book can sit on any account');
  $('[aria-label="Choose accounts"]').click();await settle(1);
  // 0.80.0: per strategy, other timeframes that must agree (the strategy runs on its own).
+ $('[data-step="strategies"]').click();await settle(2);
  {const cg=$('[aria-label="EMA_FAST confirm on"]');assert.ok(cg,'confirmation timeframes per strategy');
   assert.match(cg.textContent,/Runs on M5 · confirm on/);assert.ok(![...cg.querySelectorAll('label')].some(l=>l.textContent==='M5'),'not its own timeframe');
   [...cg.querySelectorAll('label')].find(l=>l.textContent==='H1').querySelector('input').click();await settle(2);}
@@ -900,6 +932,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
 
  $$('[aria-label="Signals and trades"] input').find(i=>i.parentElement.textContent.includes('EMA_FAST')).click();await settle(6);
  assert.equal(new URL(chartData().url,'https://x').searchParams.get('deployments'),'dep-1','filter by strategy run');
+ $('[role="dialog"][aria-label^="Signals & trades"] .pw-close').click();await settle(2);
  $('[aria-label="Two side by side"]').click();await settle(4);
  assert.ok($('[aria-label="Chart 2 source"]'),'a second chart');
  $('button[aria-label="Link charts"]').click();await settle(1);$('[aria-label="Link symbol"]').click();await settle(2);

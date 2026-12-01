@@ -72,6 +72,8 @@ class Selection(BaseModel):
     # 0.80.0: per strategy, the other timeframes whose trend must agree before an entry (an EA reading other timeframes).
     # Checked whether or not the policy above is enabled; exits and reductions always pass.
     confirm: list[Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']] = Field(default_factory=list, max_length=4)
+    # 0.82.0: the desk's decision settings (trading.decision.DecisionCfg: engine recipe, AI analyst, route), carried per run.
+    decision: dict | None = None
 
 
 def selection(dep_or_cfg: dict | None) -> Selection:
