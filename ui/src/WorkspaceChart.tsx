@@ -16,6 +16,10 @@
  * 0.80.0 (MT5 reference): icon toolbars with tooltips, small in-chart text, markers without labels by default (details in
  * the data window and on hover), refused / rejected markers hidden unless asked, a one-line OHLC legend, quick-add of the
  * common indicators, prices and quantities formatted to the symbol's digits.
+ * 0.81.0: SVG icons; one tidy toolbar row per chart (symbol, period, type, zoom, indicators, objects, view); indicators in a
+ * floating window (search, groups, applied list); signals & trades and drawings as dropdowns; zoom in / out; maximize a
+ * chart; One-Click Trading panel (SELL bid · lots · BUY ask) that opens the order ticket — the ticket still confirms
+ * and the server still risk-checks; nothing is sent from the chart itself.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -23,6 +27,9 @@ import {
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
 import { useData, type Row } from './StageShell';
+import { Icon } from './icons';
+import { ChooseList, Drop, FloatWin } from './Pickers';
+import ExecutePanel from './ExecutePanel';
 
 export type Study = { id: string; kind: string; params: Record<string, number>; lines: boolean; score: boolean; colour?: string | null; second?: string | null; third?: string | null };
 export type Drawing = { id: string; type: 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'text'; points: { t: number; p: string }[]; colour: string; text: string };
@@ -33,9 +40,9 @@ export type ChartSettings = { visible: boolean; layout: '1' | '2' | '2v' | '3' |
   link: { symbol: boolean; timeframe: boolean; crosshair: boolean; time: boolean }; charts: Pane[] };
 
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
-const LAYOUTS: [ChartSettings['layout'], string, number, string][] = [['1', 'One chart', 1, '▢'], ['2', 'Two side by side', 2, '◫'], ['2v', 'Two stacked', 2, '⊟'], ['3', 'Three', 3, '▥'], ['4', 'Four', 4, '⊞']];
-const TOOLS: [Drawing['type'] | '', string, string][] = [['', 'Cursor', '↖'], ['trend', 'Trend line', '╱'], ['ray', 'Ray', '⟋'], ['hline', 'Horizontal line', '─'], ['vline', 'Vertical line', '│'], ['rect', 'Rectangle', '▭'], ['text', 'Text', 'T']];
-const STYLES: [Pane['style'], string, string][] = [['candles', 'Candles', '🕯'], ['bars', 'Bars', '┤'], ['line', 'Line', '⌇'], ['area', 'Area', '◭']];
+const LAYOUTS: [ChartSettings['layout'], string, number, string][] = [['1', 'One chart', 1, 'layout1'], ['2', 'Two side by side', 2, 'layout2'], ['2v', 'Two stacked', 2, 'layout2v'], ['3', 'Three', 3, 'layout3'], ['4', 'Four', 4, 'layout4']];
+const TOOLS: [Drawing['type'] | '', string, string][] = [['', 'Cursor', 'cursor'], ['vline', 'Vertical line', 'vline'], ['hline', 'Horizontal line', 'hline'], ['trend', 'Trend line', 'trend'], ['ray', 'Ray', 'ray'], ['rect', 'Rectangle', 'rect'], ['text', 'Text', 'text']];
+const STYLES: [Pane['style'], string, string][] = [['bars', 'Bar chart', 'bars'], ['candles', 'Candlesticks', 'candles'], ['line', 'Line chart', 'line'], ['area', 'Area', 'area']];
 // Quick add (MT5 "Indicators" favourites): the first catalogue formula whose kind matches, in this order.
 const QUICK: [string, string][] = [['SMA', 'MA'], ['EMA', 'EMA'], ['BOLLINGER', 'BB'], ['RSI', 'RSI'], ['MACD', 'MACD'], ['ATR', 'ATR'], ['STOCH', 'Stoch'], ['SUPERTREND', 'ST']];
 /** A decimal text shown without trailing zeros (2.000000000000 → 2); a price to the symbol's digits. */
@@ -63,6 +70,7 @@ type Sync = { peers: Map<number, Peer>; busy: boolean };
 
 export default function WorkspaceChart({ value, onChange, disabled }: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean }) {
   const sync = useRef<Sync>({ peers: new Map(), busy: false }).current;
+  const [max, setMax] = useState<number | null>(null);   // a maximized chart window (MT5), not saved
   const n = LAYOUTS.find(l => l[0] === value.layout)?.[2] ?? 1;
   const set = (patch: Partial<ChartSettings>) => onChange({ ...value, ...patch });
   const setLayout = (layout: ChartSettings['layout']) => {
@@ -80,31 +88,38 @@ export default function WorkspaceChart({ value, onChange, disabled }: { value: C
   };
   return <section className="wc" aria-label="Workspace chart">
     <div className="wc-bar">
-      <b>Chart</b>
-      <button type="button" className="wc-ico" aria-label={value.visible ? 'Hide chart' : 'Show chart'} title={value.visible ? 'Hide chart' : 'Show chart'} aria-pressed={value.visible} onClick={() => set({ visible: !value.visible })}>{value.visible ? '▾' : '▸'}</button>
+      <button type="button" className="icon-btn" aria-label={value.visible ? 'Hide chart' : 'Show chart'} title={value.visible ? 'Hide chart' : 'Show chart'} aria-pressed={value.visible}
+        onClick={() => set({ visible: !value.visible })}><Icon name={value.visible ? 'chevron' : 'more'} /></button>
+      <b className="wc-title">Charts</b>
       {value.visible && <>
-        <span role="group" aria-label="Chart layout" className="wc-seg">{LAYOUTS.map(([id, label, , icon]) =>
-          <button key={id} type="button" className="wc-ico" title={label} aria-label={label} aria-pressed={value.layout === id} disabled={disabled} onClick={() => setLayout(id)}>{icon}</button>)}</span>
-        <span className="wc-links" aria-label="Link charts" title="Link the charts: a change on one applies to all">🔗
-          {([['symbol', 'Sym', 'Symbol'], ['timeframe', 'TF', 'Timeframe'], ['crosshair', '✛', 'Crosshair'], ['time', '⇔', 'Scroll & zoom']] as const).map(([k, short, long]) =>
-            <label key={k} title={`Link ${long.toLowerCase()}`}><input type="checkbox" aria-label={`Link ${long.toLowerCase()}`} disabled={disabled} checked={value.link[k]}
-              onChange={e => set({ link: { ...value.link, [k]: e.target.checked } })} />{short}</label>)}</span>
-        <span role="group" aria-label="Chart time zone" className="wc-seg">
+        <span role="group" aria-label="Chart layout" className="seg">{LAYOUTS.map(([id, label, , icon]) =>
+          <button key={id} type="button" className="icon-btn" title={label} aria-label={label} aria-pressed={value.layout === id} disabled={disabled} onClick={() => { setMax(null); setLayout(id); }}><Icon name={icon} /></button>)}</span>
+        <Drop title="Link charts" label={<><Icon name="link" /> Link{Object.values(value.link).filter(Boolean).length ? ` ${Object.values(value.link).filter(Boolean).length}` : ''}</>}>
+          <div className="drop-menu wc-links" aria-label="Link charts">{([['symbol', 'Symbol'], ['timeframe', 'Timeframe'], ['crosshair', 'Crosshair'], ['time', 'Scroll & zoom']] as const).map(([k, long]) =>
+            <label key={k} className="dk-radio"><input type="checkbox" aria-label={`Link ${long.toLowerCase()}`} disabled={disabled} checked={value.link[k]}
+              onChange={e => set({ link: { ...value.link, [k]: e.target.checked } })} /> {long}</label>)}
+            <small className="cfg-note">A change on one chart applies to every chart.</small></div></Drop>
+        <span className="push" />
+        <span role="group" aria-label="Chart time zone" className="seg" title="Times on the charts">
           <button type="button" title="Local time" aria-pressed={!value.utc} onClick={() => set({ utc: false })}>Local</button>
           <button type="button" title="UTC" aria-pressed={value.utc} onClick={() => set({ utc: true })}>UTC</button></span>
-        <select aria-label="Chart height" title="Chart height" value={value.height} onChange={e => set({ height: Number(e.target.value) })}>
-          {[...new Set([320, 420, 520, 680, 860, 1100, value.height])].sort((x, y) => x - y).map(h => <option key={h} value={h}>↕ {h}</option>)}</select>
+        <label className="wc-h" title="Chart height"><Icon name="height" /><select aria-label="Chart height" value={value.height} onChange={e => set({ height: Number(e.target.value) })}>
+          {[...new Set([320, 420, 520, 680, 860, 1100, value.height])].sort((x, y) => x - y).map(h => <option key={h} value={h}>{h} px</option>)}</select></label>
       </>}
     </div>
-    {value.visible && <div className={`wc-grid wc-l${value.layout}`} style={{ ['--wc-h' as string]: `${value.height}px` }}>
-      {value.charts.slice(0, n).map((p, i) => <ChartView key={i} index={i} pane={p} onPane={x => setPane(i, x)} utc={value.utc}
-        link={value.link} sync={sync} disabled={disabled} />)}
+    {value.visible && <div className={`wc-grid wc-l${max != null ? '1' : value.layout}`} style={{ ['--wc-h' as string]: `${value.height}px` }}>
+      {value.charts.slice(0, n).map((p, i) => max != null && max !== i ? null : <ChartView key={i} index={i} pane={p} onPane={x => setPane(i, x)} utc={value.utc}
+        link={value.link} sync={sync} disabled={disabled} maximized={max === i} onMax={n > 1 ? () => setMax(max === i ? null : i) : undefined} />)}
     </div>}
+    {value.visible && n > 1 && <nav className="wc-tabs" aria-label="Chart windows">{value.charts.slice(0, n).map((p, i) =>
+      <button key={i} type="button" aria-current={max === i ? 'page' : undefined} title={max === i ? 'Show all charts' : 'Maximize this chart'}
+        onClick={() => setMax(max === i ? null : i)}>{p.symbol || `Chart ${i + 1}`},{p.timeframe}</button>)}</nav>}
   </section>;
 }
 
-function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean;
-  link: ChartSettings['link']; sync: Sync; disabled?: boolean }) {
+function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, onMax }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean;
+  link: ChartSettings['link']; sync: Sync; disabled?: boolean; maximized?: boolean; onMax?: () => void }) {
+  const [oneClick, setOneClick] = useState(false), [lots, setLots] = useState('0.01'), [ticket, setTicket] = useState<'BUY' | 'SELL' | null>(null);
   const [plans] = useData<Row>('md/plans', 120_000);
   const [catalogue] = useData<Row>('trading/signal-library/catalogue', 0);
   const [extra, setExtra] = useState(0);                 // older history loaded by scrolling left (not saved)
@@ -115,7 +130,8 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
     count: String(count), studies, all_accounts: String(pane.markers.all_accounts), deployments: pane.deployments.join(',') })}` : null;
   const [raw, error] = useData<Row>(path, every);
   const data = Array.isArray(raw?.bars) ? raw : null;   // anything else is not chart data: show nothing rather than fail
-  const [panel, setPanel] = useState<'' | 'studies' | 'trades' | 'drawings'>('');
+  const [panel, setPanel] = useState<'' | 'studies'>('');
+  const [iq, setIq] = useState('');
   const [tool, setTool] = useState<Drawing['type'] | ''>(''), [colour, setColour] = useState('#f5a623'), [label, setLabel] = useState('');
   const [pending, setPending] = useState<{ t: number; p: string } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -157,7 +173,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
       : chart.addSeries(LineSeries, { color: '#2962ff', lineWidth: 2 });
     let vol: ISeriesApi<any> | undefined;
     if (pane.volume) { vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
-      chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } }); }
+      chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } }); }
     api.current = { chart, main, vol, lines: new Map(), priceLines: [], fitted: false };
     sync.peers.set(index, { chart, series: main, closeAt: t => { const i = barAt(unshift(t)); return i < 0 ? null : Number(now.current.bars[i]?.c); },
       hover: t => setHover(t == null ? null : barAt(unshift(t))) });
@@ -195,7 +211,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
     a.main.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 10 ** -digits } });
     a.main.setData(bars.map(b => pane.style === 'line' || pane.style === 'area' ? { time: ts(b), value: num(b.c) }
       : { time: ts(b), open: num(b.o), high: num(b.h), low: num(b.l), close: num(b.c) }));
-    a.vol?.setData(bars.map(b => ({ time: ts(b), value: num(b.v) || 0, color: num(b.c) >= num(b.o) ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)' })));
+    a.vol?.setData(bars.map(b => ({ time: ts(b), value: num(b.v) || 0, color: num(b.c) >= num(b.o) ? 'rgba(38,166,154,.22)' : 'rgba(239,83,80,.22)' })));
     let paneNo = 1;
     (data.studies ?? []).forEach((s: Row, si: number) => {
       const cfg = pane.studies.find(x => x.id === s.id); if (!cfg) return;
@@ -275,76 +291,90 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
   const evAt = (list: Row[] = []) => hb ? list.filter(e => barAt(sec(e.at)) === hi) : [];
   const kinds: Row[] = catalogue?.items ?? [];
   const setStudy = (id: string, s: Partial<Study>) => onPane({ ...pane, studies: pane.studies.map(x => x.id === id ? { ...x, ...s } : x) });
+  const zoom = (k: number) => { const ts = a?.chart.timeScale(); if (!ts) return; const bs = ts.options().barSpacing ?? 6; ts.applyOptions({ barSpacing: Math.max(1, Math.min(60, bs * k)) }); };
   return <div className="wc-chart">
     <header className="wc-head">
-      <select aria-label={`Chart ${index + 1} source`} disabled={disabled} value={pane.account && pane.symbol ? `${pane.account}|${pane.symbol}` : ''}
+      <select className="wc-sym" aria-label={`Chart ${index + 1} source`} title="Symbol" disabled={disabled} value={pane.account && pane.symbol ? `${pane.account}|${pane.symbol}` : ''}
         onChange={e => { const [account, symbol] = e.target.value.split('|'); setExtra(0); onPane({ ...pane, account: account || null, symbol: symbol ?? '' }); }}>
         <option value="">Choose a symbol…</option>
         {pane.account && pane.symbol && !sources.some(s => s.account_id === pane.account && s.broker_symbol === pane.symbol) && <option value={`${pane.account}|${pane.symbol}`}>{pane.symbol}</option>}
         {sources.map(s => <option key={s.id} value={`${s.account_id}|${s.broker_symbol}`}>{s.broker_symbol} · {s.account_name || s.account_code}</option>)}
       </select>
-      <span role="group" aria-label={`Chart ${index + 1} timeframe`} className="wc-seg">{TFS.map(t =>
-        <button key={t} type="button" aria-pressed={pane.timeframe === t} disabled={disabled} onClick={() => { setExtra(0); onPane({ ...pane, timeframe: t }); }}>{t}</button>)}</span>
-      <span role="group" aria-label={`Chart ${index + 1} style`} className="wc-seg">{STYLES.map(([v, l, icon]) =>
-        <button key={v} type="button" className="wc-ico" title={l} aria-label={l} aria-pressed={pane.style === v} disabled={disabled} onClick={() => onPane({ ...pane, style: v })}>{icon}</button>)}</span>
-      <span className="wc-sep" aria-hidden="true" />
-      <button type="button" className="wc-ico" aria-label={`Indicators (${pane.studies.length})`} title={`Indicators (${pane.studies.length})`} aria-pressed={panel === 'studies'} onClick={() => setPanel(panel === 'studies' ? '' : 'studies')}>ƒx<sup>{pane.studies.length || ''}</sup></button>
-      <button type="button" className="wc-ico" aria-label="Signals & trades" title="Signals, decisions, orders, fills, positions and the strategies shown" aria-pressed={panel === 'trades'} onClick={() => setPanel(panel === 'trades' ? '' : 'trades')}>⇅<sup>{pane.deployments.length || ''}</sup></button>
-      <button type="button" className="wc-ico" aria-label={`Drawings (${pane.drawings.length})`} title={`Drawings (${pane.drawings.length})`} aria-pressed={panel === 'drawings'} onClick={() => setPanel(panel === 'drawings' ? '' : 'drawings')}>✎<sup>{pane.drawings.length || ''}</sup></button>
-      <span role="group" aria-label={`Chart ${index + 1} drawing tool`} className="wc-seg wc-tools">{TOOLS.map(([t, l, icon]) =>
-        <button key={l} type="button" className="wc-ico" title={l} aria-label={l} aria-pressed={tool === t} disabled={disabled && !!t} onClick={() => { setTool(t); setPending(null); }}>{icon}</button>)}</span>
-      <span className="wc-sep" aria-hidden="true" />
-      <button type="button" className="wc-ico" aria-label="Show labels" title="Labels on the markers" aria-pressed={!!pane.markers.labels} disabled={disabled} onClick={() => onPane({ ...pane, markers: { ...pane.markers, labels: !pane.markers.labels } })}>Aa</button>
-      <button type="button" className="wc-ico" aria-label="Show data window" title="Data window (Ctrl+D in MT5)" aria-pressed={pane.data_window} disabled={disabled} onClick={() => onPane({ ...pane, data_window: !pane.data_window })}>▤</button>
-      <button type="button" className="wc-ico" aria-label="Volume" title="Volume" aria-pressed={pane.volume} disabled={disabled} onClick={() => onPane({ ...pane, volume: !pane.volume })}>▁▃</button>
-      <button type="button" className="wc-ico" aria-label="Grid" title="Grid" aria-pressed={pane.grid} disabled={disabled} onClick={() => onPane({ ...pane, grid: !pane.grid })}>#</button>
-      <button type="button" className="wc-ico" aria-label="Fit" title="Show all loaded bars" onClick={() => a?.chart.timeScale().fitContent()}>⤢</button>
-      <button type="button" className="wc-ico" aria-label="Now" title="Go to the newest bar" onClick={() => a?.chart.timeScale().scrollToRealTime()}>⇥</button>
+      <span role="group" aria-label={`Chart ${index + 1} timeframe`} className="seg wc-tf">{TFS.map(t =>
+        <button key={t} type="button" title={`Period ${t}`} aria-pressed={pane.timeframe === t} disabled={disabled} onClick={() => { setExtra(0); onPane({ ...pane, timeframe: t }); }}>{t}</button>)}</span>
+      <span role="group" aria-label={`Chart ${index + 1} style`} className="seg">{STYLES.map(([v, l, icon]) =>
+        <button key={v} type="button" className="icon-btn" title={l} aria-label={l} aria-pressed={pane.style === v} disabled={disabled} onClick={() => onPane({ ...pane, style: v })}><Icon name={icon} /></button>)}</span>
+      <span className="seg">
+        <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoom(1.25)}><Icon name="zoomIn" /></button>
+        <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoom(0.8)}><Icon name="zoomOut" /></button>
+        <button type="button" className="icon-btn" aria-label="Fit" title="Show all loaded bars" onClick={() => a?.chart.timeScale().fitContent()}><Icon name="fit" /></button>
+        <button type="button" className="icon-btn" aria-label="Now" title="Scroll to the newest bar" onClick={() => a?.chart.timeScale().scrollToRealTime()}><Icon name="now" /></button></span>
+      <button type="button" className="tb-btn" aria-label={`Indicators (${pane.studies.length})`} title="Indicators: add, change, remove" aria-pressed={panel === 'studies'}
+        onClick={() => setPanel(panel === 'studies' ? '' : 'studies')}><Icon name="indicators" /> Indicators{pane.studies.length ? <span className="badge">{pane.studies.length}</span> : null}</button>
+      <Drop title="Signals & trades" label={<><Icon name="trades" /> Trades{pane.deployments.length ? <span className="badge">{pane.deployments.length}</span> : null}</>}>
+        <div className="drop-menu wc-trades" aria-label="Signals and trades">
+          <div className="drop-cap">Show on the chart</div>
+          {(['signals', 'decisions', 'orders', 'fills', 'positions'] as const).map(k => <label key={k} className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers[k]}
+            onChange={e => onPane({ ...pane, markers: { ...pane.markers, [k]: e.target.checked } })} /> {k === 'positions' ? 'Open positions (entry, SL, TP)' : k[0].toUpperCase() + k.slice(1)}</label>)}
+          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /> refused and rejected too</label>
+          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /> labels on the markers</label>
+          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /> trades on every account (off: this account only)</label>
+          <div className="drop-cap">Strategies shown <small>(none ticked = all)</small></div>
+          {data && !(data.deployments ?? []).length ? <small className="cfg-note">No strategy runs on this instrument.</small>
+            : <ChooseList title="Strategies" value={pane.deployments} onChange={ids => onPane({ ...pane, deployments: ids })}
+              items={(data?.deployments ?? []).map((d: Row) => ({ id: d.id, label: d.strategy, note: `${d.account} · ${String(d.mode).toLowerCase()} · ${String(d.status).toLowerCase()}` }))} />}
+        </div></Drop>
+      <span role="group" aria-label={`Chart ${index + 1} drawing tool`} className="seg">{TOOLS.map(([t, l, icon]) =>
+        <button key={l} type="button" className="icon-btn" title={l} aria-label={l} aria-pressed={tool === t} disabled={disabled && !!t} onClick={() => { setTool(t); setPending(null); }}><Icon name={icon} /></button>)}</span>
+      <Drop title={`Drawings (${pane.drawings.length})`} align="right" label={<><Icon name="drawings" />{pane.drawings.length ? <span className="badge">{pane.drawings.length}</span> : null}</>}>
+        <div className="drop-menu" aria-label="Drawings">
+          <label className="dk-radio">Colour <input type="color" aria-label="Drawing colour" value={colour} onChange={e => setColour(e.target.value)} /></label>
+          <label className="dk-radio">Text <input aria-label="Drawing text" maxLength={120} value={label} placeholder="for the Text tool" onChange={e => setLabel(e.target.value)} /></label>
+          <div className="drop-cap">Objects on this chart</div>
+          {pane.drawings.map(d => <div key={d.id} className="drop-row"><span style={{ color: d.colour }}>■</span> {d.type}{d.text ? ` "${d.text}"` : ''} · {d.points.map(p => p.p).join(' → ')}
+            <span className="push" /><button type="button" className="icon-btn" aria-label={`Delete ${d.type}`} disabled={disabled} onClick={() => onPane({ ...pane, drawings: pane.drawings.filter(x => x.id !== d.id) })}><Icon name="close" size={12} /></button></div>)}
+          {pane.drawings.length > 0 ? <button type="button" disabled={disabled} onClick={() => onPane({ ...pane, drawings: [] })}>Delete all drawings</button> : <small className="cfg-note">None. Pick a tool, then click the chart: one click for a line or text, two for a trend line, ray or rectangle.</small>}
+        </div></Drop>
+      <span className="push" />
+      <span className="seg">
+        <button type="button" className="icon-btn" aria-label="Show labels" title="Labels on the markers" aria-pressed={!!pane.markers.labels} disabled={disabled} onClick={() => onPane({ ...pane, markers: { ...pane.markers, labels: !pane.markers.labels } })}><Icon name="labels" /></button>
+        <button type="button" className="icon-btn" aria-label="Show data window" title="Data window" aria-pressed={pane.data_window} disabled={disabled} onClick={() => onPane({ ...pane, data_window: !pane.data_window })}><Icon name="data" /></button>
+        <button type="button" className="icon-btn" aria-label="Volume" title="Volumes" aria-pressed={pane.volume} disabled={disabled} onClick={() => onPane({ ...pane, volume: !pane.volume })}><Icon name="volume" /></button>
+        <button type="button" className="icon-btn" aria-label="Grid" title="Grid" aria-pressed={pane.grid} disabled={disabled} onClick={() => onPane({ ...pane, grid: !pane.grid })}><Icon name="grid" /></button>
+        <button type="button" className="icon-btn" aria-label="One-click trading" title="One-Click Trading panel: SELL at bid, BUY at ask; opens the order ticket to confirm" aria-pressed={oneClick} onClick={() => setOneClick(v => !v)}><Icon name="trade" /></button>
+        {onMax && <button type="button" className="icon-btn" aria-label={maximized ? 'Restore' : 'Maximize'} title={maximized ? 'Show all charts' : 'Maximize this chart'} onClick={onMax}><Icon name={maximized ? 'restore' : 'maximize'} /></button>}</span>
     </header>
-    {panel === 'studies' && <div className="wc-panel" aria-label="Indicators">
-      <span role="group" aria-label="Quick add" className="wc-quick">{QUICK.map(([k, short]) => { const hit = kinds.find(x => String(x.kind).startsWith(k)); return hit ? <button key={k} type="button"
-        title={`Add ${hit.label}`} disabled={disabled || pane.studies.length >= 12} onClick={() => onPane({ ...pane, studies: [...pane.studies, { id: newId(), kind: hit.kind, params: { ...hit.defaults }, lines: true, score: false, colour: null }] })}>+{short}</button> : null; })}</span>
-      <label>Add indicator <select aria-label="Add indicator" disabled={disabled || pane.studies.length >= 12} value="" onChange={e => { const k = kinds.find(x => x.kind === e.target.value); if (k)
-        onPane({ ...pane, studies: [...pane.studies, { id: newId(), kind: k.kind, params: { ...k.defaults }, lines: true, score: false, colour: null }] }); }}>
-        <option value="">Choose…</option>{[...new Set(kinds.map(k => k.family))].map(f => <optgroup key={f} label={f}>
-          {kinds.filter(k => k.family === f).map(k => <option key={k.kind} value={k.kind}>{k.no ? `${k.no}. ` : ''}{k.label}{k.status === 'NEEDS_DATA' ? ` (needs ${k.needs.join(', ')})` : ''}</option>)}</optgroup>)}</select></label>
-      {pane.studies.map(s => <div key={s.id} className="wc-study">
-        <b>{kinds.find(k => k.kind === s.kind)?.label ?? s.kind}</b>
-        {Object.entries(s.params).map(([k, v]) => <label key={k}>{k} <input aria-label={`${s.kind} ${k}`} type="number" step="any" disabled={disabled} value={v}
-          onChange={e => setStudy(s.id, { params: { ...s.params, [k]: Number(e.target.value) } })} /></label>)}
-        <label><input type="checkbox" disabled={disabled} checked={s.lines} onChange={e => setStudy(s.id, { lines: e.target.checked })} /> lines</label>
-        <label><input type="checkbox" disabled={disabled} checked={s.score} onChange={e => setStudy(s.id, { score: e.target.checked })} /> score</label>
-        {kinds.find(k => k.kind === s.kind)?.data?.includes('second') && <input aria-label={`${s.kind} second symbol`} placeholder="second symbol" size={9} disabled={disabled}
-          value={s.second ?? ''} onChange={e => setStudy(s.id, { second: e.target.value.toUpperCase() || null })} />}
-        {kinds.find(k => k.kind === s.kind)?.data?.includes('third') && <input aria-label={`${s.kind} third symbol`} placeholder="third symbol" size={9} disabled={disabled}
-          value={s.third ?? ''} onChange={e => setStudy(s.id, { third: e.target.value.toUpperCase() || null })} />}
-        {(data?.studies ?? []).find((x: Row) => x.id === s.id)?.needs?.length ? <small className="cfg-error">needs {(data!.studies.find((x: Row) => x.id === s.id).needs).join(', ')}</small> : null}
-        <input type="color" aria-label={`${s.kind} colour`} disabled={disabled} value={s.colour ?? PALETTE[0]} onChange={e => setStudy(s.id, { colour: e.target.value })} />
-        <button type="button" disabled={disabled} onClick={() => onPane({ ...pane, studies: pane.studies.filter(x => x.id !== s.id) })}>Remove</button></div>)}
-      <small className="cfg-note">All {kinds.length} formulas of the strategy library (Strategies › Strategy library). Pair, benchmark and VIX formulas take a second symbol of the same account. Calculated on the server with the strategies' own formulas, on closed bars only (the forming bar has no value, as for a strategy).
-        Lines that are prices go on the chart; the others and the score (−100…+100) get a pane of their own.</small>
-    </div>}
-    {panel === 'trades' && <div className="wc-panel" aria-label="Signals and trades">
-      {(['signals', 'decisions', 'orders', 'fills', 'positions'] as const).map(k => <label key={k}><input type="checkbox" disabled={disabled} checked={pane.markers[k]}
-        onChange={e => onPane({ ...pane, markers: { ...pane.markers, [k]: e.target.checked } })} /> {k === 'positions' ? 'open positions (entry, SL, TP)' : k}</label>)}
-      <label><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /> refused and rejected too</label>
-      <label><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /> labels on the markers</label>
-      <label><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /> trades on every account (off: this account only)</label>
-      <fieldset><legend>Strategies (none ticked = all)</legend>
-        {(data?.deployments ?? []).map((d: Row) => <label key={d.id}><input type="checkbox" disabled={disabled} checked={pane.deployments.includes(d.id)}
-          onChange={e => onPane({ ...pane, deployments: e.target.checked ? [...pane.deployments, d.id] : pane.deployments.filter(x => x !== d.id) })} /> {d.strategy} · {d.account} · {String(d.mode).toLowerCase()} · {String(d.status).toLowerCase()}</label>)}
-        {data && !(data.deployments ?? []).length && <small className="cfg-note">No strategy runs on this instrument.</small>}</fieldset>
-    </div>}
-    {panel === 'drawings' && <div className="wc-panel" aria-label="Drawings">
-      <label>Colour <input type="color" aria-label="Drawing colour" value={colour} onChange={e => setColour(e.target.value)} /></label>
-      <label>Text <input aria-label="Drawing text" maxLength={120} value={label} placeholder="for the Text tool" onChange={e => setLabel(e.target.value)} /></label>
-      {pane.drawings.map(d => <div key={d.id} className="wc-study"><span style={{ color: d.colour }}>■</span> {d.type}{d.text ? ` "${d.text}"` : ''} · {d.points.map(p => p.p).join(' → ')}
-        <button type="button" disabled={disabled} onClick={() => onPane({ ...pane, drawings: pane.drawings.filter(x => x.id !== d.id) })}>Delete</button></div>)}
-      {pane.drawings.length > 0 && <button type="button" disabled={disabled} onClick={() => onPane({ ...pane, drawings: [] })}>Delete all drawings</button>}
-      <small className="cfg-note">Pick a tool, then click the chart: one click for a horizontal or vertical line and text, two for a trend line, ray or rectangle.</small>
-    </div>}
+    {panel === 'studies' && <FloatWin title={`Indicators · ${pane.symbol || 'chart'} ${pane.timeframe}`} width={720} onClose={() => setPanel('')}
+      footer={<><small>{pane.studies.length} of 12 on this chart · calculated on the server with the strategies' own formulas, closed bars only</small><span className="push" /><button type="button" className="primary" onClick={() => setPanel('')}>Done</button></>}>
+      <div className="wc-ind" aria-label="Indicators">
+        <section className="wc-ind-add"><div className="cl-bar"><span className="cl-search"><Icon name="search" size={14} /><input type="search" aria-label="Search indicators" placeholder={`Search ${kinds.length} indicators…`} value={iq} onChange={e => setIq(e.target.value)} /></span></div>
+          <span role="group" aria-label="Quick add" className="wc-quick">{QUICK.map(([k, short]) => { const hit = kinds.find(x => String(x.kind).startsWith(k)); return hit ? <button key={k} type="button"
+            title={`Add ${hit.label}`} disabled={disabled || pane.studies.length >= 12} onClick={() => onPane({ ...pane, studies: [...pane.studies, { id: newId(), kind: hit.kind, params: { ...hit.defaults }, lines: true, score: false, colour: null }] })}>+ {short}</button> : null; })}</span>
+          <div className="cl-list">{[...new Set(kinds.map(k => k.family))].map(f => { const list = kinds.filter(k => k.family === f && (!iq.trim() || `${k.label} ${k.kind} ${f}`.toLowerCase().includes(iq.trim().toLowerCase())));
+            return list.length ? <div key={f} className="cl-group"><div className="cl-ghead">{f} <small>{list.length}</small></div>
+              {list.map(k => <button key={k.kind} type="button" className="cl-add" data-kind={k.kind} disabled={disabled || pane.studies.length >= 12}
+                title={k.status === 'NEEDS_DATA' ? `Needs ${k.needs.join(', ')}` : `Add ${k.label}`} onClick={() => onPane({ ...pane, studies: [...pane.studies, { id: newId(), kind: k.kind, params: { ...k.defaults }, lines: true, score: false, colour: null }] })}>
+                <Icon name="plus" size={12} /> {k.no ? `${k.no}. ` : ''}{k.label}{k.status === 'NEEDS_DATA' ? <small> · needs {k.needs.join(', ')}</small> : null}</button>)}</div> : null; })}</div>
+        </section>
+        <section className="wc-ind-on"><div className="drop-cap">On this chart ({pane.studies.length})</div>
+          {!pane.studies.length && <small className="cfg-note">None yet: pick one on the left. Lines that are prices go on the chart; the others and the score (−100…+100) get a pane of their own.</small>}
+          {pane.studies.map(s => <div key={s.id} className="wc-study">
+            <div className="wc-study-h"><input type="color" aria-label={`${s.kind} colour`} disabled={disabled} value={s.colour ?? PALETTE[0]} onChange={e => setStudy(s.id, { colour: e.target.value })} />
+              <b>{kinds.find(k => k.kind === s.kind)?.label ?? s.kind}</b><span className="push" />
+              <button type="button" className="icon-btn" aria-label={`Remove ${s.kind}`} title="Remove" disabled={disabled} onClick={() => onPane({ ...pane, studies: pane.studies.filter(x => x.id !== s.id) })}><Icon name="close" size={12} /></button></div>
+            <div className="wc-study-p">{Object.entries(s.params).map(([k, v]) => <label key={k}>{k} <input aria-label={`${s.kind} ${k}`} type="number" step="any" disabled={disabled} value={v}
+              onChange={e => setStudy(s.id, { params: { ...s.params, [k]: Number(e.target.value) } })} /></label>)}
+              <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={s.lines} onChange={e => setStudy(s.id, { lines: e.target.checked })} /> lines</label>
+              <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={s.score} onChange={e => setStudy(s.id, { score: e.target.checked })} /> score</label>
+              {kinds.find(k => k.kind === s.kind)?.data?.includes('second') && <input aria-label={`${s.kind} second symbol`} placeholder="second symbol" size={9} disabled={disabled}
+                value={s.second ?? ''} onChange={e => setStudy(s.id, { second: e.target.value.toUpperCase() || null })} />}
+              {kinds.find(k => k.kind === s.kind)?.data?.includes('third') && <input aria-label={`${s.kind} third symbol`} placeholder="third symbol" size={9} disabled={disabled}
+                value={s.third ?? ''} onChange={e => setStudy(s.id, { third: e.target.value.toUpperCase() || null })} />}
+              {(data?.studies ?? []).find((x: Row) => x.id === s.id)?.needs?.length ? <small className="cfg-error">needs {(data!.studies.find((x: Row) => x.id === s.id).needs).join(', ')}</small> : null}</div></div>)}
+        </section>
+      </div></FloatWin>}
     {tool && <p className="wc-hint" role="status">{TOOLS.find(t => t[0] === tool)?.[1]}: {pending ? 'click the second point' : 'click the chart'} · <button type="button" className="link" onClick={() => { setTool(''); setPending(null); }}>stop drawing</button></p>}
-    <div className="wc-canvas">
+    <div className={`wc-canvas${oneClick && pane.symbol ? ' oct-on' : ''}`}>
       <div ref={box} className="wc-box" aria-label={`${pane.symbol || 'empty'} ${pane.timeframe} chart`} />
       {drawn && <svg className="wc-draw" width={w} height={h}>{drawn}</svg>}
       {pane.data_window && hb && <div className="wc-dw" aria-label="Data window">
@@ -358,9 +388,16 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled }: { index: 
       </div>}
       {!pane.data_window && hb && <div className="wc-legend" aria-label="Legend">{pane.symbol} · {pane.timeframe} O {px(hb.o, digits)} H {px(hb.h, digits)} L {px(hb.l, digits)} C {px(hb.c, digits)}
         {pane.studies.map((st, i) => <span key={st.id} style={{ color: st.colour ?? PALETTE[(i * 3) % PALETTE.length] }}> · {kinds.find(k => k.kind === st.kind)?.label ?? st.kind}({Object.values(st.params).join(',')})</span>)}</div>}
+      {oneClick && pane.symbol && <div className="wc-oct" role="group" aria-label="One-click trading">
+        <button type="button" className="oct-sell" title="Sell at bid: opens the ticket to confirm" onClick={() => setTicket('SELL')}><small>SELL</small><b>{data?.quote ? px(data.quote.bid, digits) : '—'}</b></button>
+        <input aria-label="Lots" title="Volume (lots)" inputMode="decimal" value={lots} onChange={e => setLots(e.target.value.replace(/[^0-9.]/g, ''))} />
+        <button type="button" className="oct-buy" title="Buy at ask: opens the ticket to confirm" onClick={() => setTicket('BUY')}><small>BUY</small><b>{data?.quote ? px(data.quote.ask, digits) : '—'}</b></button></div>}
       {!path && <p className="wc-empty">Choose a symbol to chart.</p>}
       {failed && <p className="wc-empty">Chart drawing is not available in this browser ({failed}). Settings still apply.</p>}
     </div>
+    {ticket && <FloatWin title={`New order · ${pane.symbol} · ${ticket}`} width={620} onClose={() => setTicket(null)}>
+      <ExecutePanel preset={{ symbol: pane.symbol, account_id: pane.account, side: ticket, quantity: lots || null, reason: `One-click from the ${pane.symbol} ${pane.timeframe} chart` }}
+        title={`Execute · ${pane.symbol}`} onClose={() => setTicket(null)} /></FloatWin>}
     <footer className="wc-foot">{error ? <span role="alert" className="cfg-error">{error}</span>
       : data ? <>{data.bars.length} bars{count < 5000 ? ' · scroll left for older' : ''} · bars from {String(data.source).toLowerCase().replace(/_/g, ' ')}
         {data.quote ? ` · bid ${px(data.quote.bid, digits)} ask ${px(data.quote.ask, digits)}` : ''}</> : path ? 'Loading…' : ''}</footer>

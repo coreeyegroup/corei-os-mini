@@ -704,10 +704,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  promptAnswer='Gold desk';button('Create a workspace').click();await settle(8);
  assert.deepEqual([calls.findLast(c=>c.url.endsWith('/trading/desks')&&c.method==='POST').body.name,calls.findLast(c=>c.url.endsWith('/trading/desks')&&c.method==='POST').body.template],['Gold desk','CUSTOM']);
  assert.match($('.dk-ready').textContent,/Next step: Choose at least one data source.*Add a source under Input/,'an empty desk says what to do first, without pressing Validate');
- const pick=(col,text)=>{const l=$$('.dk-col')[col].querySelectorAll('.dk-radio');const hit=[...l].find(x=>x.textContent.includes(text));assert.ok(hit,text);hit.querySelector('input').click();};
- pick(0,'VTM_L3');await settle(2);pick(0,'EURUSD');await settle(2);
+ // 0.81.0: lists are chosen in a dropdown / floating window: open the column's choosers when the item is not on the page, close them after.
+ const pick=async(col,text)=>{const c=()=>$$('.dk-col')[col];const find=()=>[...c().querySelectorAll('.dk-radio')].find(x=>x.textContent.includes(text));
+  let hit=find();if(!hit){for(const b of c().querySelectorAll('.ms-open[aria-expanded="false"]')){b.click();await settle(1);}hit=find();}
+  assert.ok(hit,text);hit.querySelector('input').click();await settle(1);
+  for(const b of c().querySelectorAll('.pw-close'))b.click();for(const b of c().querySelectorAll('.ms-open[aria-expanded="true"]'))b.click();await settle(1);};
+
+ await pick(0,'VTM_L3');await settle(2);await pick(0,'EURUSD');await settle(2);
  assert.match($$('.dk-col')[0].textContent,/VTM_L3 · demo · primary/);
- pick(1,'EMA_FAST');await settle(2);
+ await pick(1,'EMA_FAST');await settle(2);
  assert.ok($('[aria-label="EMA_FAST version"]'),'a picked strategy can pin a version');
  // 0.71.2: any library signal becomes a desk strategy (created once as LIB_<FORMULA>_<TF> with a draft version, then ticked).
  const libStart=calls.length;
@@ -717,7 +722,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual(libCalls.find(c=>c.url.endsWith('/trading/desks/library-strategy')).body,{kind:'SUPERTREND',timeframe:'M5'},'through the desk\'s own endpoint');
  assert.match($$('.dk-col')[1].textContent,/LIB_SUPERTREND_M5.*draft: runs as a shadow \(no orders\) until approved/,'Observe runs a draft as a shadow');
  assert.ok([...$$('.dk-col')[1].querySelectorAll('.dk-radio')].find(x=>x.textContent.includes('LIB_SUPERTREND_M5')).querySelector('input').checked,'ticked on the desk');
- pick(1,'LIB_SUPERTREND_M5');await settle(2);
+ await pick(1,'LIB_SUPERTREND_M5');await settle(2);
  deskCat.strategies.splice(deskCat.strategies.findIndex(x=>x.code==='LIB_SUPERTREND_M5'),1);
  console.log('PASS: desk: a strategy-library signal is added to a workspace desk as LIB_<FORMULA>_<TF> with a draft version, and ticked.');
  // 0.72.0: the strategy pipeline backtests and approves a desk strategy through the desk's own endpoint.
@@ -744,20 +749,25 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  {const ap=[...$$('.dk-col')[2].querySelectorAll('label')].find(l=>l.textContent.startsWith('Approval window'));
   assert.ok(ap&&ap.querySelector('input').disabled&&/Observe orders nothing/.test(ap.textContent),'the Approval window is shown in Observe, disabled, with why');
   assert.ok($('[aria-label="What happens to a decision"]')&&$('[aria-label="What happens to a decision"] input').disabled,'hand-off shown in Observe, disabled');}
- pick(2,'Broker DEMO');await settle(2);pick(2,'Observe');await settle(2);
+ await pick(2,'Broker DEMO');await settle(2);await pick(2,'Observe');await settle(2);
+ $('[aria-label="Choose accounts"]').click();await settle(1);
  assert.ok(!$$('.dk-col')[2].textContent.includes('LIVE_A · live'),'Broker DEMO alone offers DEMO accounts only');
  assert.match($$('.dk-col')[2].textContent,/DEMO order sending is off/,'order sending is shown, never switched here');
- pick(2,'Paper');await settle(2);
+ await pick(2,'Paper');await settle(2);
+ $('[aria-label="Choose accounts"]').click();await settle(1);
  assert.match($$('.dk-col')[2].textContent,/LIVE_A · live · runs on paper/,'Paper + DEMO: each account says where it runs');
  assert.match($$('.dk-col')[2].textContent,/VTM_A · demo · runs on demo/);
- pick(2,'Broker DEMO');await settle(2);
+ $('[aria-label="Choose accounts"]').click();await settle(1);
+ await pick(2,'Broker DEMO');await settle(2);
  assert.ok([...$$('.dk-col')[2].querySelectorAll('[aria-label="Environment"] input')].find(i=>i.checked).disabled,'the last environment cannot be unticked');
+ $('[aria-label="Choose accounts"]').click();await settle(1);
  assert.match($$('.dk-col')[2].textContent,/LIVE_A · live/,'a paper book can sit on any account');
+ $('[aria-label="Choose accounts"]').click();await settle(1);
  // 0.80.0: per strategy, other timeframes that must agree (the strategy runs on its own).
  {const cg=$('[aria-label="EMA_FAST confirm on"]');assert.ok(cg,'confirmation timeframes per strategy');
   assert.match(cg.textContent,/Runs on M5 · confirm on/);assert.ok(![...cg.querySelectorAll('label')].some(l=>l.textContent==='M5'),'not its own timeframe');
   [...cg.querySelectorAll('label')].find(l=>l.textContent==='H1').querySelector('input').click();await settle(2);}
- pick(2,'VTM_A');await settle(2);pick(2,'Ask me to approve');await settle(16);
+ await pick(2,'VTM_A');await settle(2);await pick(2,'Ask me to approve');await settle(16);
  assert.ok(calls.some(c=>c.url.endsWith('/trading/desks/plan')),'unsaved settings are checked live');
  assert.match($('.dk-ready').textContent,/1\/1 instruments × 1\/1 strategies × 1\/1 accounts · M5/);
  {const body=calls.findLast(c=>c.url.endsWith('/trading/desks/plan')).body;
@@ -879,7 +889,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(chartData().url,/timeframe=M15/);
  $('.wc [aria-label="Indicators (0)"]').click();await settle(3);
  assert.ok($('[aria-label="Quick add"]'),'quick add of the common indicators');
- fill($('[aria-label="Add indicator"]'),'EMA_TREND');await settle(6);
+ $('[data-kind="EMA_TREND"]').click();await settle(6);
  assert.deepEqual(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies')).map(x=>[x.kind,x.params.fast]),[['EMA_TREND',9]],'studies are computed by the server');
  fill($('[aria-label="EMA_TREND fast"]'),'12');await settle(6);
  assert.equal(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies'))[0].params.fast,12);
@@ -892,9 +902,22 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(new URL(chartData().url,'https://x').searchParams.get('deployments'),'dep-1','filter by strategy run');
  $('[aria-label="Two side by side"]').click();await settle(4);
  assert.ok($('[aria-label="Chart 2 source"]'),'a second chart');
- $$('.wc-links input')[0].click();await settle(2);
+ $('button[aria-label="Link charts"]').click();await settle(1);$('[aria-label="Link symbol"]').click();await settle(2);
  fill($('[aria-label="Chart 1 source"]'),'a1|XAUUSD');await settle(6);
  assert.equal($('[aria-label="Chart 2 source"]').value,'a1|XAUUSD','linked symbol follows on every chart');
+ // 0.81.0 MT5: maximize one chart window and restore; One-Click Trading opens the ticket (nothing is sent from the chart).
+ $('[aria-label="Maximize"]').click();await settle(3);
+ assert.ok(!$('[aria-label="Chart 2 source"]'),'one chart maximized');assert.ok($('[aria-label="Chart windows"]'),'chart window tabs');
+ $('[aria-label="Restore"]').click();await settle(3);assert.ok($('[aria-label="Chart 2 source"]'),'restored');
+ {const before=calls.filter(c=>c.method==='POST'&&c.url.includes('/trading/orders')).length;
+  $('button[aria-label="One-click trading"]').click();await settle(2);
+  assert.ok($('[role="group"][aria-label="One-click trading"] .oct-buy'),'SELL / lots / BUY panel');
+  $('[role="group"][aria-label="One-click trading"] .oct-buy').click();await settle(4);
+  assert.ok($('[role="dialog"][aria-label^="New order · XAUUSD · BUY"]'),'the ticket opens to confirm');
+  assert.equal(calls.filter(c=>c.method==='POST'&&c.url.includes('/trading/orders')).length,before,'nothing sent from the chart');
+  $('[role="dialog"] .pw-close').click();await settle(2);
+  assert.ok($('[aria-label="Zoom in"]')&&$('[aria-label="Zoom out"]'),'zoom in / out');}
+ console.log('PASS: chart (MT5): maximize / restore, chart window tabs, zoom, One-Click Trading opens the ticket and sends nothing.');
  button('Save workspaces').click();await settle(5);
  const savedChart=savedWorkspaces.items.find(x=>x.number===4).chart;
  assert.deepEqual([savedChart.layout,savedChart.link.symbol,savedChart.charts.length,savedChart.charts[0].timeframe,savedChart.charts[0].studies[0].params.fast,savedChart.charts[0].deployments],

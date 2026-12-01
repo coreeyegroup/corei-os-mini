@@ -739,3 +739,33 @@ should follow MT5.
 **Not done (proposals):** an MT5-style bottom Toolbox (Trade / History / Journal) docked under the chart; one-click
 trading from the chart; dragging SL/TP lines; running one strategy on two entry timeframes at once (needs one
 deployment per timeframe: a schema change).
+
+## DEC-124 · MT5-style workspace: chart first, pickers, one visual scale (release 0.81.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026 (with an MT5 screenshot): chart first, so whatever happens is seen at once; the chart's icons,
+sections and dropdowns need professional work; spacing and proportion should be as clear as MT5; the "More" menu was
+misaligned; Input and Output were short beside Processing; lists that work for 6–10 items break at 50–100+; some icons
+were too small to read; a trader works 10–12 hours a day in this window.
+
+- **Chart first** on every desk (under the header and the one-line readiness); settings, pipeline and results below.
+- **Chart**: one SVG icon set (16 px, same weight); one toolbar row per chart window — symbol, periods M1–D1, chart
+  type, zoom in / out, fit, scroll to newest, Indicators, Trades (dropdown), drawing tools, objects (dropdown), labels,
+  data window, volumes, grid, One-Click Trading, maximize / restore; chart window tabs under a multi-chart layout;
+  layouts, link (dropdown), time zone and height in the Charts bar.
+- **Indicators** in a movable window: search across all formulas, families as groups, quick add of the common ones,
+  and the applied list with parameters, colour, lines / score and remove.
+- **One-Click Trading panel** (SELL bid · lots · BUY ask, as MT5). Shortcut by design: a press opens the order ticket
+  pre-filled (symbol, account, side, lots) in a window; the ticket still asks to confirm, and the server still runs
+  the risk check, kill switches, order-sending switch and LIVE rules. Nothing is sent from the chart itself.
+- **Pickers** (`ui/src/Pickers.tsx`): chosen items stay on the page as removable chips; "Choose…" opens a dropdown
+  (≤ 15 items) or a movable floating window (more) with search, groups, All / Chosen / Not chosen, Tick shown / Clear,
+  the limit and counts. Used for data sources, instruments (grouped by asset class), accounts, strategies (only the
+  chosen ones are listed on the desk, with version and confirmation) and the chart's strategy filter.
+- **Desk layout**: column widths 1 : 1.55 : 1 (Processing wider), column title bars, "More" as a right-aligned menu,
+  the stop policy across the row.
+- **Visual system** (`ui/src/visual.css`, loaded last): 4 px spacing grid, 24 px controls, 16 px icons, one radius,
+  segmented buttons, badges, dropdown and window styles, thin scrollbars, tabular figures, a clear focus ring.
+
+**Not done (proposals):** one global MT5 toolbar acting on the active chart (today each chart window has its own row);
+an MT5 bottom Toolbox (Trade / History / Journal) docked under the chart; Market Watch drag-to-chart; applying the
+visual system screen by screen across Setup, Strategy Studio and the stages.
