@@ -7,6 +7,8 @@ combined call had worked. Leading frameworks separate the same layers (LEAN: alp
 and confidence, a portfolio-construction model combines them; meta-labeling: a second stage decides whether to act on a
 direction and how much), and desks combine weak forecasts rather than trust one. This is that combining stage, as a
 transparent, editable recipe a trader can read.
+0.78.1: any formula of the strategy library can be an input straight away — as a signal (its score) or as a strategy
+(the one-formula blend a desk would create) — for research, without adding or approving it first.
 Purpose:
   - Profile: the recipe — timeframe; which inputs (market state, higher-timeframe trend, chosen signals, chosen
     strategies); how to combine them (WEIGHTED groups, MAJORITY vote, UNANIMOUS, or a FORMULA written in the safe
@@ -71,6 +73,9 @@ class Profile(BaseModel):
     use_htf: bool = True
     signals: list[Code] = Field(default_factory=list, max_length=30)
     strategies: list[Code] = Field(default_factory=list, max_length=30)
+    # 0.78.1: any strategy-library formula, straight from the library (research needs no adding or approval)
+    library_signals: list[Code] = Field(default_factory=list, max_length=100)
+    library_strategies: list[Code] = Field(default_factory=list, max_length=100)
     method: Literal['WEIGHTED', 'MAJORITY', 'UNANIMOUS', 'FORMULA'] = 'WEIGHTED'
     formula: str | None = Field(None, max_length=2000)
     weight_mi: Dec = '1'
@@ -95,7 +100,7 @@ class Profile(BaseModel):
     def _check(self):
         if self.method == 'FORMULA' and not (self.formula or '').strip():
             raise ValueError('The FORMULA method needs a formula.')
-        if len(set(self.signals)) != len(self.signals) or len(set(self.strategies)) != len(self.strategies):
+        if any(len(set(x)) != len(x) for x in (self.signals, self.strategies, self.library_signals, self.library_strategies)):
             raise ValueError('Each signal and strategy may be chosen once.')
         return self
 
@@ -105,6 +110,8 @@ def names(p: Profile) -> dict[str, str]:
     out = {k: 'num' for k in BASE_INPUTS}
     out.update({'si_' + c.lower(): 'num' for c in p.signals})
     out.update({'st_' + c.lower(): 'num' for c in p.strategies})
+    out.update({'si_lib_' + c.lower(): 'num' for c in p.library_signals})
+    out.update({'st_lib_' + c.lower(): 'num' for c in p.library_strategies})
     return out
 
 
@@ -157,6 +164,21 @@ def _signal_defs(db, codes: list[str]) -> dict[str, dict]:
     return {c: defs[c] for c in codes}
 
 
+def _library(kinds: list[str]) -> dict[str, dict]:
+    """Library formulas usable as a direction: SIGNAL role, on data the platform collects (else a 422 that says why)."""
+    from . import strategy_lib
+    out = {}
+    for k in kinds:
+        e = strategy_lib.get(k)
+        if e['role'] != 'SIGNAL':
+            raise HTTPException(422, f"{k} is a {e['role'].lower()} formula: it does not give buy/sell on its own (use it inside a strategy).")
+        st, missing = strategy_lib.status(e)
+        if st != 'READY':
+            raise HTTPException(422, f"{k} needs data the platform does not collect yet ({', '.join(missing)}).")
+        out[k] = e
+    return out
+
+
 def _htf(db, account_id, symbol, p: Profile, base_ends: list, market) -> list:
     """Mean trend strength of the higher timeframes at each base bar's close (point-in-time)."""
     higher = [tf for tf in ideas.MTF_TFS if ideas.ORDER[tf] > ideas.ORDER[p.timeframe]]
@@ -184,6 +206,7 @@ def inputs(db, p: Profile, account_id, symbol: str, market) -> tuple[list[dict],
         raise HTTPException(409, f'{len(bars)} closed {p.timeframe} bars for {symbol}; at least {MIN_BARS} are needed. '
                                  'Next: collect or backfill history in Market data.')
     defs, strats = _signal_defs(db, p.signals), _strategy_rows(db, p.strategies)
+    lib_sig, lib_st = _library(p.library_signals), _library(p.library_strategies)
     n, notes = len(bars), []
     s: dict[str, list] = {'mi_trend': [regime.trend_strength(r) for r in rows]}
     if p.use_regime:
@@ -210,6 +233,15 @@ def inputs(db, p: Profile, account_id, symbol: str, market) -> tuple[list[dict],
             notes.append(f'{code} is set to run only on {", ".join(st["applies_to"])}; shown here for research.')
         walk = algorithms.run(st['algorithm'], st['parameters'], bars, rows)
         s['st_' + code.lower()] = [100.0 if w['target'] == 'LONG' else -100.0 if w['target'] == 'SHORT' else 0.0 for w in walk]
+    for code in lib_sig:   # the formula's own score, default parameters
+        ser = signal_library.compute(code, None, bars)
+        s['si_lib_' + code.lower()] = [x[0] if x else None for x in ser]
+    if lib_st:
+        from ..strategy_registry import validate_parameters
+    for code in lib_st:    # the library formula as a strategy: the same one-formula blend a desk creates (entry 40, exit 10)
+        params = validate_parameters('SIGNAL_BLEND', {'timeframe': p.timeframe, 'components': [{'kind': code, 'weight': 1}], 'entry': 40, 'exit': 10})
+        walk = algorithms.run('SIGNAL_BLEND', params, bars, rows)
+        s['st_lib_' + code.lower()] = [100.0 if w['target'] == 'LONG' else -100.0 if w['target'] == 'SHORT' else 0.0 for w in walk]
     s['mi_score'] = [_mean([s['mi_trend'][i], s['mi_regime'][i], s['mi_htf'][i]]) for i in range(n)]
     si = [k for k in s if k.startswith('si_') and k != 'si_score']
     st_ = [k for k in s if k.startswith('st_') and k != 'st_score']

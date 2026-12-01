@@ -122,6 +122,22 @@ class Desk(tt.Trading):
         self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'strategies': ['NOT_THERE']}}), 422)
         self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'timeframe': 'D1'}}), 409)
         self.assertTrue(self.ok(self.alice.post('/api/trading/ei/check', json={**prof, 'method': 'FORMULA', 'formula': 'mi_score'}))['ok'])
+        # 0.78.1: library formulas straight from the strategy library, as signals and as strategies.
+        lib = self.ok(self.alice.get('/api/trading/signal-library/catalogue'))['items']
+        ready = [x['kind'] for x in lib if x['role'] == 'SIGNAL' and x['status'] == 'READY']
+        self.assertGreaterEqual(len(ready), 50, 'most signal formulas run on bars alone')
+        lp = {**prof, 'library_signals': ready[:3], 'library_strategies': ready[3:5]}
+        lo = self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': lp}))
+        names = {c['name'] for c in lo['components']}
+        self.assertTrue({'si_lib_' + k.lower() for k in ready[:3]} | {'st_lib_' + k.lower() for k in ready[3:5]} <= names, names)
+        fx = self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**lp, 'method': 'FORMULA', 'formula': 'si_lib_' + ready[0].lower()}}))
+        self.assertIn('score', fx)
+        filt = next(x['kind'] for x in lib if x['role'] == 'FILTER')
+        need = next(x['kind'] for x in lib if x['role'] == 'SIGNAL' and x['status'] != 'READY')
+        for k, why in ((filt, 'does not give buy/sell'), (need, 'needs data')):
+            r = self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'library_signals': [k]}})
+            self.assertEqual(r.status_code, 422)
+            self.assertIn(why, r.json()['detail'])
         cat = self.ok(self.alice.get('/api/trading/ei/catalogue'))
         self.assertIn('mi_htf', cat['inputs'])
         self.assertIn('if', cat['functions'])

@@ -680,3 +680,12 @@ professional approach benchmarked on leading practice.
 
 **Options preserved / next**: bind a profile as a desk's decision gate (through approval, like strategy versions);
 weights learned from measured IC; a trained secondary (meta-label) model; costs in the replay.
+
+### DEC-121 addendum · release 0.78.1 (1 Dec 2026)
+
+Owner: "we designed 100+ strategies but I can see only 11". The Execution intelligence template listed only signal
+definitions (12 built in) and registered strategies. Now 3.2 and 3.3 also list every strategy-library formula (100):
+a SIGNAL formula on collected data can be ticked as a signal (`si_lib_<code>`, its score) or as a strategy
+(`st_lib_<code>`, the one-formula blend a desk creates, entry 40 / exit 10) straight away for research; filters,
+structure, sizing and portfolio formulas and formulas needing uncollected data are listed with the reason they cannot be
+ticked. Desks unchanged: a strategy still runs only through an approved version.
