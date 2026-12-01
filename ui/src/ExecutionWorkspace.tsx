@@ -27,21 +27,21 @@ export type Recipe = Record<string, any>;
 export type EiSelection = { profile_id?: string | null; recipe?: Recipe | null; mi_timeframes?: string[] };
 type W = { account: string | null; instrument: string | null; source: string | null; symbol: string; timeframe: string; chart?: ChartSettings | null; ei?: EiSelection | null };
 
-const DEFAULT: Recipe = { timeframe: 'H1', use_regime: true, use_htf: true, signals: [], strategies: [], method: 'WEIGHTED', formula: '', weight_mi: '1', weight_si: '1',
+const DEFAULT: Recipe = { timeframe: 'H1', use_regime: true, use_htf: true, signals: [], strategies: [], library_signals: [], library_strategies: [], method: 'WEIGHTED', formula: '', weight_mi: '1', weight_si: '1',
   weight_st: '1', vote_threshold: 20, min_score: 30, min_agreement: 0, min_probability: 0, min_rr: '0', entry: 'MARKET', stop: 'STRUCTURE', stop_atr: '1.5',
   target: 'LEVELS', target_r: '2', pivot_bars: 3, level_lookback: 300, horizon_bars: 20, min_samples: 30 };
 const clean = (r: Recipe) => ({ ...r, formula: r.method === 'FORMULA' ? r.formula : (r.formula || null) || null });
 const tone = (d?: string) => d === 'BUY' ? 'ei-buy' : d === 'SELL' ? 'ei-sell' : 'ei-wait';
 
-function Multi({ label, items, value, onChange, note }: { label: string; items: [string, string, string?][]; value: string[]; onChange: (v: string[]) => void; note?: string }) {
+function Multi({ label, items, value, onChange, note, max = 30 }: { label: string; items: [string, string, string?][]; value: string[]; onChange: (v: string[]) => void; note?: string; max?: number }) {
   const [q, setQ] = useState('');
   const shown = items.filter(([id, l]) => !q || (id + l).toLowerCase().includes(q.toLowerCase()));
   return <div className="ei-multi"><div className="ei-multi-head"><b>{label}</b> <small>{value.length} chosen{note ? ` · ${note}` : ''}</small>
     <input aria-label={`Search ${label}`} placeholder="Search" value={q} onChange={e => setQ(e.target.value)} />
-    <button type="button" onClick={() => onChange([...new Set([...value, ...shown.filter(x => !x[2]).map(x => x[0])])].slice(0, 30))}>All shown</button>
+    <button type="button" onClick={() => onChange([...new Set([...value, ...shown.filter(x => !x[2]).map(x => x[0])])].slice(0, max))}>All shown</button>
     <button type="button" onClick={() => onChange([])}>None</button></div>
     <div className="ei-multi-list">{shown.map(([id, l, off]) => <label key={id} title={off || l} className={off ? 'off' : undefined}>
-      <input type="checkbox" disabled={!!off && !value.includes(id)} checked={value.includes(id)} onChange={() => onChange(value.includes(id) ? value.filter(x => x !== id) : [...value, id].slice(0, 30))} />
+      <input type="checkbox" disabled={!!off && !value.includes(id)} checked={value.includes(id)} onChange={() => onChange(value.includes(id) ? value.filter(x => x !== id) : [...value, id].slice(0, max))} />
       <span>{id}</span> <small>{off || l}</small></label>)}{!shown.length && <small className="cfg-note">Nothing matches.</small>}</div></div>;
 }
 
@@ -66,6 +66,7 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
   const [defs] = useData<Row>('trading/signal-library/definitions', 0);
   const [matrix] = useData<Row>(account && symbol ? `trading/signal-library/instrument?account_id=${account}&symbol=${encodeURIComponent(symbol)}` : null, 30_000, [account, symbol]);
   const [strats] = useData<Row>('config/strategies', 0);
+  const [lib] = useData<Row>('trading/signal-library/catalogue', 0);   // 0.78.1: all strategy-library formulas, straight in
   const [catalogue] = useData<Row>('trading/ei/catalogue', 0);
   const [profiles, , reloadProfiles] = useData<Row>('trading/ei/profiles', 0);
   const [result, setResult] = useState<Row | null>(null), [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
@@ -101,15 +102,20 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
   const sigItems: [string, string, string?][] = (defs?.items ?? []).filter((d: Row) => (d.status ?? 'ACTIVE') === 'ACTIVE').map((d: Row) => [d.code, d.name ?? d.kind]);
   const stItems: [string, string, string?][] = (strats?.items ?? []).filter((s: Row) => s.status !== 'RETIRED').map((s: Row) =>
     [s.code, `${s.name}${s.latest_approved ? ` · v${s.latest_approved}` : ''}${s.applies_to?.length ? ` · runs on ${s.applies_to.join(', ')}` : ''}`, s.latest_approved ? undefined : 'no approved version (approve one in Strategies)']);
+  // Every library formula is listed; only buy/sell formulas on collected data can be ticked, the rest say why.
+  const libItems: [string, string, string?][] = (lib?.items ?? []).map((x: Row) => [x.kind, `${x.no}. ${x.label} · ${x.family}`,
+    x.role !== 'SIGNAL' ? `${String(x.role).toLowerCase()} formula: used inside a strategy, not buy/sell on its own` : x.status !== 'READY' ? `needs ${(x.needs ?? []).join(', ')} data` : undefined]);
+  const libReady = libItems.filter(x => !x[2]).length;
   const snaps: Row[] = (intel?.snapshots ?? []).filter((s: Row) => miTfs.includes(s.timeframe));
   const cells = matrix?.cells ?? {};
   const shownSignals = recipe.signals.length ? recipe.signals : [];
   const ready = !!(account && symbol);
   const next = !w.instrument ? 'Choose an instrument in 2 · Market data.' : !ready ? 'Choose the broker source for it in 2 · Market data.'
-    : !recipe.signals.length && !recipe.strategies.length ? 'Optional: choose signals (3.2) and strategies (3.3) to add their votes — market state alone also works.'
+    : !recipe.signals.length && !recipe.strategies.length && !recipe.library_signals.length && !recipe.library_strategies.length ? 'Optional: choose signals (3.2) and strategies (3.3) to add their votes — market state alone also works.'
     : !result ? 'Press Evaluate in 4 · Execution intelligence.' : '';
-  const names = useMemo(() => [...Object.keys(catalogue?.inputs ?? {}), ...recipe.signals.map((c: string) => 'si_' + c.toLowerCase()), ...recipe.strategies.map((c: string) => 'st_' + c.toLowerCase())],
-    [catalogue, recipe.signals, recipe.strategies]);
+  const names = useMemo(() => [...Object.keys(catalogue?.inputs ?? {}), ...recipe.signals.map((c: string) => 'si_' + c.toLowerCase()), ...recipe.strategies.map((c: string) => 'st_' + c.toLowerCase()),
+    ...recipe.library_signals.map((c: string) => 'si_lib_' + c.toLowerCase()), ...recipe.library_strategies.map((c: string) => 'st_lib_' + c.toLowerCase())],
+    [catalogue, recipe.signals, recipe.strategies, recipe.library_signals, recipe.library_strategies]);
   const num = (k: string, label: string, min = 0, max = 100) => <label>{label} <input type="number" min={min} max={max} value={recipe[k]} onChange={e => setRecipe({ [k]: Number(e.target.value) })} /></label>;
   const dec = (k: string, label: string) => <label>{label} <input inputMode="decimal" pattern="\d+(\.\d{1,6})?" value={recipe[k]} onChange={e => setRecipe({ [k]: e.target.value })} /></label>;
   const pick = (k: string, label: string, opts: [string, string][]) => <label>{label} <select aria-label={label} value={recipe[k]} onChange={e => setRecipe({ [k]: e.target.value })}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>;
@@ -153,7 +159,9 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
 
       {/* 3.2 · Signal intelligence */}
       <section className="ei-block" aria-label="3.2 Signal intelligence"><h3>3.2 · Signal intelligence</h3>
-        <Multi label="Signals" items={sigItems} value={recipe.signals} onChange={signals => setRecipe({ signals })} note="up to 30" />
+        <Multi label="Your signals" items={sigItems} value={recipe.signals} onChange={signals => setRecipe({ signals })} note="up to 30" />
+        <Multi label="Strategy library · as signals" items={libItems} value={recipe.library_signals} max={100} onChange={library_signals => setRecipe({ library_signals })}
+          note={`${libItems.length} formulas, ${libReady} usable now · score from −100 to +100`} />
         {ready && shownSignals.length > 0 && <div className="cfg-scroll"><table className="cfg-table compact" aria-label="Signal scores per timeframe"><thead><tr><th>Signal</th>{(matrix?.timeframes ?? []).map((t: string) => <th key={t}>{t}</th>)}</tr></thead>
           <tbody>{shownSignals.map((c: string) => <tr key={c}><td>{c}</td>{(matrix?.timeframes ?? []).map((t: string) => { const v = cells[c]?.[t]?.score;
             return <td key={t} className={v == null ? undefined : Number(v) >= 20 ? 'ei-buy' : Number(v) <= -20 ? 'ei-sell' : undefined} title={cells[c]?.[t]?.worked}>{v == null ? '—' : Math.round(Number(v))}</td>; })}</tr>)}</tbody></table></div>}
@@ -161,7 +169,9 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
 
       {/* 3.3 · Strategy */}
       <section className="ei-block" aria-label="3.3 Strategy"><h3>3.3 · Strategy</h3>
-        <Multi label="Strategies" items={stItems} value={recipe.strategies} onChange={strategies => setRecipe({ strategies })} note="approved versions only" />
+        <Multi label="Your strategies" items={stItems} value={recipe.strategies} onChange={strategies => setRecipe({ strategies })} note="approved versions" />
+        <Multi label="Strategy library · as strategies" items={libItems} value={recipe.library_strategies} max={100} onChange={library_strategies => setRecipe({ library_strategies })}
+          note={`${libReady} usable now · long/short/flat with entry 40, exit 10 · research only; a desk still needs an approved version`} />
       </section>
     </div>
 
