@@ -769,3 +769,52 @@ were too small to read; a trader works 10–12 hours a day in this window.
 **Not done (proposals):** one global MT5 toolbar acting on the active chart (today each chart window has its own row);
 an MT5 bottom Toolbox (Trade / History / Journal) docked under the chart; Market Watch drag-to-chart; applying the
 visual system screen by screen across Setup, Strategy Studio and the stages.
+
+## DEC-125 · Desk decision engine, AI analyst, route to execution, pinned price sources (release 0.82.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: Processing ignored market intelligence and signal intelligence ("then what is the use of building
+them?"); the decision-making part — collecting the intelligence for chosen instruments from chosen brokers and
+processing it into a trading decision — was missing; it needs a hard-coded part and an AI part, with a choice of which
+goes to execution. Input needs an instrument tied to a particular broker. Signals & trades on the chart should be a
+window like Indicators.
+
+How institutional desks do it (and what we adopt): the decision is layered — data → alpha (signals, strategies,
+market state) → a written combination rule → independent challenge → risk → execution — and every decision keeps its
+evidence (model-risk practice: a model is validated before it originates trades, monitored, and can be switched off;
+an AI/LLM is used as an analyst under human-set rules, never as the risk authority).
+
+- **Processing is a pipeline** with six steps: Strategies → Intelligence → Engine → AI analyst → Route → Sizing &
+  selection, each showing its current setting.
+- **Intelligence** (what the decision reads, per instrument, on its own price source, closed bars only): market
+  intelligence (regime, trend, volatility; higher timeframes), signal intelligence (any of the 100 strategy-library
+  formulas, chosen in a floating window), strategy intelligence (the desk's strategies as inputs).
+- **Engine (hard-coded, deterministic)** = the execution-intelligence recipe (`execution_intel.Profile`): weighted /
+  majority / unanimous / formula (safe expression language), gates (|score|, agreement, measured hit rate on enough
+  replayed trades, reward : risk), trade plan (entry, stop, targets). Same bars → same decision.
+- **AI analyst (optional)**: the evidence the desk chooses (market, signals, strategies, engine decision, levels, plan,
+  odds, bars) as JSON to the model the server owner configured; a strict JSON answer (decision, confidence, rationale,
+  risks, invalidation) or it counts as no answer. Role: Off / Advise (recorded, never blocks) / Confirm (must agree at
+  the confidence) / Veto (may only block an opposite call at the confidence); on failure: hold or go on.
+  Configuration is server-only, in `/etc/corei-os-mini/workstation.env`: `COREI_AI_PROVIDER` (anthropic | openai —
+  OpenAI-compatible endpoints), `COREI_AI_MODEL`, `COREI_AI_KEY_FILE` (a file outside the repository; or
+  `COREI_AI_KEY`), optional `COREI_AI_URL`, `COREI_AI_TIMEOUT` (seconds, default 20). The key is never sent to the
+  browser, logged, stored or put in a packet.
+- **Route (what may send an entry to execution)**: Strategy signals (engine and AI recorded as a shadow), Strategy +
+  engine, Strategy + engine + AI. Exits and reductions always pass; risk limits, kill switches, order-sending switches
+  and LIVE rules apply after, unchanged. **The engine as an originator**: "Make the engine a strategy" creates a
+  draft SIGNAL_BLEND strategy of the engine's signals, which must be backtested and approved like any strategy.
+- **Decision log** `tr_decisions` (migration 059, append-only by trigger): every run-time gate and every AI answer on
+  the board, with the engine summary, the AI answer (provider, model, packet hash, latency), outcome and reasons. A
+  replay reads the record; the AI is never asked again for the same decision.
+- **Decision board** (floating window): per instrument — source (pinned 📌), market state, group scores, engine
+  decision / score / agreement, measured odds, plan, the AI answer, whether a BUY / SELL entry would pass now; detail
+  per row; the log. "Ask the AI analyst" asks up to 10 instruments a press (cost bound) and records each answer.
+- **Price source per instrument**: any chosen source (first that carries it) or pinned to one connection, with no
+  fall-back; the plan says which instruments are pinned and warns when a pinned source lacks the symbol.
+- **Output** in three titled sections (where it runs; how a decision is handled; accounts and orders).
+- **Chart**: Signals & trades in a floating window like Indicators (marker kinds with counts, options, strategies).
+
+Shortcuts (recorded): the run-time AI call happens inside the signal's transaction with the configured timeout;
+Resume / second-person rules unchanged; the engine runs on its own decision timeframe, not each strategy's.
+**Not done (proposals):** AI answers cached per bar across desks; an AI "shadow scorecard" (hit rate of its calls vs
+the engine's) before it may confirm; Market Watch-style instrument browser per broker in Input.

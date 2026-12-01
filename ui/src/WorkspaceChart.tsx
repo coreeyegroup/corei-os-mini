@@ -130,7 +130,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     count: String(count), studies, all_accounts: String(pane.markers.all_accounts), deployments: pane.deployments.join(',') })}` : null;
   const [raw, error] = useData<Row>(path, every);
   const data = Array.isArray(raw?.bars) ? raw : null;   // anything else is not chart data: show nothing rather than fail
-  const [panel, setPanel] = useState<'' | 'studies'>('');
+  const [panel, setPanel] = useState<'' | 'studies' | 'trades'>('');
   const [iq, setIq] = useState('');
   const [tool, setTool] = useState<Drawing['type'] | ''>(''), [colour, setColour] = useState('#f5a623'), [label, setLabel] = useState('');
   const [pending, setPending] = useState<{ t: number; p: string } | null>(null);
@@ -311,19 +311,8 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
         <button type="button" className="icon-btn" aria-label="Now" title="Scroll to the newest bar" onClick={() => a?.chart.timeScale().scrollToRealTime()}><Icon name="now" /></button></span>
       <button type="button" className="tb-btn" aria-label={`Indicators (${pane.studies.length})`} title="Indicators: add, change, remove" aria-pressed={panel === 'studies'}
         onClick={() => setPanel(panel === 'studies' ? '' : 'studies')}><Icon name="indicators" /> Indicators{pane.studies.length ? <span className="badge">{pane.studies.length}</span> : null}</button>
-      <Drop title="Signals & trades" label={<><Icon name="trades" /> Trades{pane.deployments.length ? <span className="badge">{pane.deployments.length}</span> : null}</>}>
-        <div className="drop-menu wc-trades" aria-label="Signals and trades">
-          <div className="drop-cap">Show on the chart</div>
-          {(['signals', 'decisions', 'orders', 'fills', 'positions'] as const).map(k => <label key={k} className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers[k]}
-            onChange={e => onPane({ ...pane, markers: { ...pane.markers, [k]: e.target.checked } })} /> {k === 'positions' ? 'Open positions (entry, SL, TP)' : k[0].toUpperCase() + k.slice(1)}</label>)}
-          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /> refused and rejected too</label>
-          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /> labels on the markers</label>
-          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /> trades on every account (off: this account only)</label>
-          <div className="drop-cap">Strategies shown <small>(none ticked = all)</small></div>
-          {data && !(data.deployments ?? []).length ? <small className="cfg-note">No strategy runs on this instrument.</small>
-            : <ChooseList title="Strategies" value={pane.deployments} onChange={ids => onPane({ ...pane, deployments: ids })}
-              items={(data?.deployments ?? []).map((d: Row) => ({ id: d.id, label: d.strategy, note: `${d.account} · ${String(d.mode).toLowerCase()} · ${String(d.status).toLowerCase()}` }))} />}
-        </div></Drop>
+      <button type="button" className="tb-btn" aria-label="Signals & trades" title="Signals, decisions, orders, fills, positions and the strategies shown" aria-pressed={panel === 'trades'}
+        onClick={() => setPanel(panel === 'trades' ? '' : 'trades')}><Icon name="trades" /> Trades{pane.deployments.length ? <span className="badge">{pane.deployments.length}</span> : null}</button>
       <span role="group" aria-label={`Chart ${index + 1} drawing tool`} className="seg">{TOOLS.map(([t, l, icon]) =>
         <button key={l} type="button" className="icon-btn" title={l} aria-label={l} aria-pressed={tool === t} disabled={disabled && !!t} onClick={() => { setTool(t); setPending(null); }}><Icon name={icon} /></button>)}</span>
       <Drop title={`Drawings (${pane.drawings.length})`} align="right" label={<><Icon name="drawings" />{pane.drawings.length ? <span className="badge">{pane.drawings.length}</span> : null}</>}>
@@ -344,6 +333,24 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
         <button type="button" className="icon-btn" aria-label="One-click trading" title="One-Click Trading panel: SELL at bid, BUY at ask; opens the order ticket to confirm" aria-pressed={oneClick} onClick={() => setOneClick(v => !v)}><Icon name="trade" /></button>
         {onMax && <button type="button" className="icon-btn" aria-label={maximized ? 'Restore' : 'Maximize'} title={maximized ? 'Show all charts' : 'Maximize this chart'} onClick={onMax}><Icon name={maximized ? 'restore' : 'maximize'} /></button>}</span>
     </header>
+    {panel === 'trades' && <FloatWin title={`Signals & trades · ${pane.symbol || 'chart'} ${pane.timeframe}`} width={760} onClose={() => setPanel('')}
+      footer={<><small>{pane.deployments.length ? `${pane.deployments.length} strateg${pane.deployments.length === 1 ? 'y' : 'ies'} shown` : 'All strategies shown'} · markers are small and silent unless labels are on; hover or the data window gives the detail</small><span className="push" /><button type="button" className="primary" onClick={() => setPanel('')}>Done</button></>}>
+      <div className="wc-ind" aria-label="Signals and trades">
+        <section><div className="drop-cap">Show on the chart</div>
+          {([['signals', 'Signals', 'Strategy decisions BUY / SELL / FLAT (arrows)'], ['decisions', 'Decisions', 'What the desk did with each signal (dots)'], ['orders', 'Orders', 'Orders sent (squares)'],
+            ['fills', 'Fills', 'Executions at their price (arrows on the price)'], ['positions', 'Open positions', 'Entry, stop and target lines']] as const).map(([k, l, n]) =>
+            <label key={k} className={`dd-card ${pane.markers[k] ? 'on' : ''}`}><input type="checkbox" disabled={disabled} checked={pane.markers[k]} onChange={e => onPane({ ...pane, markers: { ...pane.markers, [k]: e.target.checked } })} />
+              <b>{l} <span className="badge">{(data?.events?.[k] ?? []).length}</span></b><small>{n}</small></label>)}
+          <div className="drop-cap">Options</div>
+          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /> refused and rejected too</label>
+          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /> labels on the markers</label>
+          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /> trades on every account (off: this chart's account only)</label>
+        </section>
+        <section className="wc-ind-on"><div className="drop-cap">Strategies shown <small>(none ticked = all)</small></div>
+          {data && !(data.deployments ?? []).length ? <small className="cfg-note">No strategy runs on this instrument.</small>
+            : <ChooseList title="Strategies" value={pane.deployments} onChange={ids => onPane({ ...pane, deployments: ids })}
+              items={(data?.deployments ?? []).map((d: Row) => ({ id: d.id, label: d.strategy, group: `${d.account} · ${String(d.mode).toLowerCase()}`, note: String(d.status).toLowerCase() }))} />}
+        </section></div></FloatWin>}
     {panel === 'studies' && <FloatWin title={`Indicators · ${pane.symbol || 'chart'} ${pane.timeframe}`} width={720} onClose={() => setPanel('')}
       footer={<><small>{pane.studies.length} of 12 on this chart · calculated on the server with the strategies' own formulas, closed bars only</small><span className="push" /><button type="button" className="primary" onClick={() => setPanel('')}>Done</button></>}>
       <div className="wc-ind" aria-label="Indicators">

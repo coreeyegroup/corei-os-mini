@@ -16,6 +16,7 @@ import { api } from './Configuration';
 import { goto, openScanRun, takeNew } from './nav';
 import { ChooseList, Drop, FloatWin, MultiSelect } from './Pickers';
 import { Icon } from './icons';
+import { AiStep, DecisionBoard, EngineStep, IntelStep, RouteStep, decisionOf, type Decision } from './DeskDecision';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
@@ -51,8 +52,8 @@ const SEL: Sel = { enabled: false, min_strength: 0, min_probability: 0, min_samp
   horizon_bars: 10, conflict: 'SKIP', entry: 'MARKET', pullback_atr: '0.5', stop: 'ATR', stop_atr: '1.5', structure_bars: 10, target_r: '2', max_hold_bars: 50,
   size_by_confidence: false, cost_ticks: 0 };
 type Cfg = {
-  input: { sources: string[]; instruments: string[]; timeframes: string[] };
-  processing: { strategies: { strategy_id: string; version_id: string | null; confirm?: string[] }[]; signal_expiry_bars: number; selection?: Sel;
+  input: { sources: string[]; instruments: string[]; timeframes: string[]; pins?: Record<string, string> };
+  processing: { strategies: { strategy_id: string; version_id: string | null; confirm?: string[] }[]; signal_expiry_bars: number; selection?: Sel; decision?: Decision;
     sizing: { method: string; quantity?: string | null; risk_pct?: string | null; atr_multiple?: string | null; notional?: string | null };
     protect: { stop_atr?: string | null; take_atr?: string | null } };
   output: { environment: string; environments?: string[]; handoff: string; accounts: string[]; order_type: string; approval_minutes: number; stop_policy: string };
@@ -71,6 +72,7 @@ const templateCfg = (t: string): Cfg => {
 };
 /** 0.80.0: the chosen environments (older settings: the one environment), lowest first; the server's rule for an account. */
 const RANK = ['OBSERVE', 'PAPER', 'DEMO', 'LIVE'];
+const STEPS: [string, string][] = [['strategies', 'Strategies'], ['intel', 'Intelligence'], ['engine', 'Engine'], ['ai', 'AI analyst'], ['route', 'Route'], ['size', 'Sizing & selection']];
 const envsOf = (o: Cfg['output']) => (o.environments?.length ? o.environments : [o.environment]).slice().sort((a, b) => RANK.indexOf(a) - RANK.indexOf(b));
 const envFor = (envs: string[], accountEnv: string) => (accountEnv === 'DEMO' || accountEnv === 'LIVE') && envs.includes(accountEnv) ? accountEnv
   : envs.includes('PAPER') ? 'PAPER' : envs.includes('OBSERVE') ? 'OBSERVE' : null;
@@ -181,6 +183,26 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     return () => clearTimeout(t);
   }, [cfg, dirty]);
   const edit = (f: (c: Cfg) => Cfg) => { setCfg(c => f(JSON.parse(JSON.stringify(c)) as Cfg)); setDirty(true); setMsg({ error: '', notice: '' }); };
+  // 0.82.0 Processing as a pipeline: strategies → intelligence → engine → AI analyst → route → sizing & selection.
+  const [step, setStep] = useState<string>('strategies'), [board, setBoard] = useState(false);
+  const dcs = decisionOf(cfg.processing.decision);
+  const setDec = (f: (d: Decision) => Decision) => edit(c => { c.processing.decision = f(decisionOf(c.processing.decision)); return c; });
+  const chosenCodes: string[] = cfg.processing.strategies.map(p => (cat?.strategies ?? []).find((s: Row) => s.id === p.strategy_id)?.code).filter(Boolean);
+  const stepNote = (k: string) => ({
+    strategies: `${cfg.processing.strategies.length} chosen`,
+    intel: `${dcs.engine.use_regime || dcs.engine.use_htf ? 'market · ' : ''}${dcs.engine.library_signals.length} signals · ${dcs.engine.strategies.length} strat.`,
+    engine: `${dcs.engine.method.toLowerCase()} · ≥${dcs.engine.min_score}`,
+    ai: dcs.ai.role === 'OFF' ? 'off' : `${dcs.ai.role.toLowerCase()} · ${dcs.ai.min_confidence}%`,
+    route: ({ STRATEGY: 'strategy', ENGINE_CONFIRM: '+ engine', ENGINE_AND_AI: '+ engine + AI' } as Record<string, string>)[dcs.route],
+    size: `${cfg.processing.sizing.method.toLowerCase().replace('_', ' ')}${cfg.processing.selection?.enabled ? ' · policy on' : ''}`,
+  } as Record<string, string>)[k];
+  const engineStrategy = async () => {
+    const r: Row = await api('trading/desks/engine-strategy', 'POST', { name: `${desk.name} engine`.slice(0, 80), timeframe: dcs.engine.timeframe,
+      components: dcs.engine.library_signals.slice(0, 12).map(kind => ({ kind, weight: 1 })), entry: dcs.engine.min_score, exit: Math.max(0, Math.min(dcs.engine.min_score - 1, 10)) });
+    reloadCat?.();
+    if (!cfg.processing.strategies.some(p => p.strategy_id === r.id)) edit(c => { c.processing.strategies = [...c.processing.strategies, { strategy_id: r.id, version_id: null }]; return c; });
+    return `${r.code} ${r.created ? 'created as a draft' : 'already exists'} and added to Strategies: backtest and approve it in the Strategy pipeline before it can trade.`;
+  };
   const run = async (label: string, f: () => Promise<any>, ok?: (r: any) => string) => {
     setBusy(label); setMsg({ error: '', notice: '' });
     try { const r = await f(); if (r && typeof r.version === 'number' && (r.id === desk.id || r.checks)) setVer(r.version); setMsg({ error: '', notice: ok ? ok(r) : '' }); changed(); return r; }
@@ -273,14 +295,32 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           value={cfg.input.sources} onChange={v => edit(c => { c.input.sources = v; return c; })} ordered />
         <Pick max={200} title="Instruments" grouped items={(cat?.instruments ?? []).filter((r: Row) => r.status === 'ACTIVE' || cfg.input.instruments.includes(r.id)).map((r: Row) => [r.id, r.symbol, r.asset_class ?? ''])}
           value={cfg.input.instruments} onChange={v => edit(c => { c.input.instruments = v; return c; })} />
+        {cfg.input.instruments.length > 0 && <div className="dk-field dd-pins" aria-label="Price source per instrument"><span>Price source per instrument <small>any: the first chosen source that carries it · or pin one broker</small></span>
+          <div className="dd-pin-list">{cfg.input.instruments.map(iid => { const ins = (cat?.instruments ?? []).find((r: Row) => r.id === iid); const carries: string[] = cat?.feeds?.[iid] ?? [];
+            const pin = cfg.input.pins?.[iid] ?? ''; const auto = cfg.input.sources.find(sid => carries.includes(sid));
+            return <label key={iid} className="dd-pin"><b>{ins?.symbol ?? iid.slice(0, 8)}</b>
+              <select aria-label={`${ins?.symbol ?? iid} price source`} value={pin} onChange={e => edit(c => { const p = { ...(c.input.pins ?? {}) }; if (e.target.value) p[iid] = e.target.value; else delete p[iid]; c.input.pins = p; return c; })}>
+                <option value="">Any · {auto ? (cat?.sources ?? []).find((x: Row) => x.id === auto)?.code : 'none of the chosen carries it'}</option>
+                {(cat?.sources ?? []).filter((x: Row) => carries.includes(x.id) || x.id === pin).map((x: Row) => <option key={x.id} value={x.id}>Only {x.code} · {plain(x.environment)}{x.status !== 'ACTIVE' ? ' (inactive)' : ''}</option>)}
+              </select>{!carries.length && <small className="dk-warn">no source carries it</small>}</label>; })}</div></div>}
         <div className="dk-field"><span>Timeframes <small>(filter: only strategies running on these · empty: each strategy's own · confirmations are set per strategy in Processing)</small></span><div className="dk-chips">
           {TIMEFRAMES.map(tf => <label key={tf} className="dk-chip"><input type="checkbox" checked={cfg.input.timeframes.includes(tf)}
             onChange={() => edit(c => { c.input.timeframes = toggle(c.input.timeframes, tf); return c; })} />{tf}</label>)}</div></div>
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
       </fieldset>
-      <fieldset className="dk-col" disabled={!!busy}><legend>02 · Processing</legend>
+      <fieldset className="dk-col dk-proc" disabled={!!busy}><legend>02 · Processing</legend>
+        <nav className="dd-steps" aria-label="Processing steps">{STEPS.map(([k, l], i) => <button key={k} type="button" data-step={k} aria-current={step === k ? 'step' : undefined} onClick={() => setStep(k)}>
+          <span className="dd-n">{i + 1}</span><span className="dd-sl">{l}</span><small>{stepNote(k)}</small></button>)}
+          <span className="push" /><button type="button" className="tb-btn" aria-label="Decision board" title="Per instrument: intelligence, engine decision, odds, plan and the AI analyst, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button></nav>
+        {step === 'strategies' && <>
         <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes} reload={reloadCat} env={env}
           onChange={v => edit(c => { c.processing.strategies = v; return c; })} />
+        </>}
+        {step === 'intel' && <IntelStep d={dcs} set={setDec} strategyCodes={chosenCodes} />}
+        {step === 'engine' && <EngineStep d={dcs} set={setDec} />}
+        {step === 'ai' && <AiStep d={dcs} set={setDec} status={cat?.ai} />}
+        {step === 'route' && <RouteStep d={dcs} set={setDec} onEngineStrategy={engineStrategy} />}
+        {step === 'size' && <>
         <div className="dk-grid">
           <label>Sizing <select value={cfg.processing.sizing.method} onChange={e => edit(c => { c.processing.sizing = e.target.value === 'FIXED_QTY' ? { method: 'FIXED_QTY', quantity: '1' }
             : e.target.value === 'RISK_PCT' ? { method: 'RISK_PCT', risk_pct: '0.5', atr_multiple: '2', quantity: null } : { method: 'FIXED_NOTIONAL', notional: '1000', quantity: null }; return c; })}>
@@ -295,17 +335,21 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             onChange={e => edit(c => { c.processing.signal_expiry_bars = Math.max(1, Math.min(500, Number(e.target.value) || 1)); return c; })} /></label>
         </div>
         <SelectionCfg sel={{ ...SEL, ...(cfg.processing.selection ?? {}) }} set={f => edit(c => { c.processing.selection = f({ ...SEL, ...(c.processing.selection ?? {}) }); return c; })} />
+        </>}
         <p className="cfg-note">Evaluated on each bar close of the strategy's timeframe. Risk limits are inherited from Risk and can never be loosened here. <button className="link" onClick={() => goto('Strategy Studio')}>Strategy Studio ↗</button> <button className="link" onClick={() => goto('Risk')}>Risk ↗</button></p>
       </fieldset>
       <fieldset className="dk-col" disabled={!!busy}><legend>03 · Output</legend>
+        <h5 className="dd-sec"><span className="dd-n">1</span> Where it runs</h5>
         <div className="dk-field" role="group" aria-label="Environment"><span>Environment <small>(one or more · each account runs in the highest it can)</small></span>
           {ENVS.map(([v, l, note]) => { const off = (v === 'DEMO' || v === 'LIVE') && !cat?.controls?.[v]?.trading_enabled; const on = envs.includes(v); return <label key={v} className="dk-radio">
             <input type="checkbox" checked={on} disabled={on && envs.length === 1} title={on && envs.length === 1 ? 'At least one environment' : undefined}
               onChange={() => setEnvs(on ? envs.filter(x => x !== v) : [...envs, v])} />
             <b>{l}</b> <small>{note}{v === 'LIVE' ? liveRule(check?.approval) : ''}{off ? ` · ${v} order sending is off` : ''}</small></label>; })}</div>
+        <h5 className="dd-sec"><span className="dd-n">2</span> How a decision is handled</h5>
         <div className="dk-field" role="radiogroup" aria-label="What happens to a decision"><span>What happens to a decision {env === 'OBSERVE' && <small>(Observe: signal only)</small>}</span>
           {HANDOFFS.map(([v, l]) => <label key={v} className="dk-radio"><input type="radio" name={`ho-${desk.id}`} disabled={env === 'OBSERVE'} checked={env === 'OBSERVE' ? v === 'SIGNAL_ONLY' : cfg.output.handoff === v}
             onChange={() => edit(c => { c.output.handoff = v; return c; })} /> {l}</label>)}</div>
+        <h5 className="dd-sec"><span className="dd-n">3</span> Accounts and orders</h5>
         <Pick max={20} title="Accounts" hint={envs.filter(e => e === 'DEMO' || e === 'LIVE').length ? `${envs.join(' + ')}: a DEMO or LIVE account runs there when chosen; any other runs on ${envs.includes('PAPER') ? 'Paper' : envs.includes('OBSERVE') ? 'Observe' : 'nothing'}.` : 'Runs are booked here; nothing is sent to the broker.'}
           items={accounts.filter(a => usableAccount(a) || cfg.output.accounts.includes(a.id)).map(a => [a.id, `${a.code} · ${plain(a.environment)}`, [envs.length > 1 && envFor(envs, a.environment) ? `runs on ${plain(envFor(envs, a.environment)!)}` : '', a.trading_permission === 'DISABLED' ? 'trading off' : ''].filter(Boolean).join(' · ')])}
           value={cfg.output.accounts} onChange={v => edit(c => { c.output.accounts = v; return c; })} />
@@ -320,6 +364,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
       </fieldset>
     </div>
+    {board && <DecisionBoard deskId={desk.id} config={cfg} aiOn={dcs.ai.role !== 'OFF' || dcs.route === 'ENGINE_AND_AI'} onClose={() => setBoard(false)} />}
     {panel === 'execute' && <ExecutePanel title={`Execute by hand · ${desk.name}`} onClose={() => setPanel('')}
       accountIds={cfg.output.accounts} instrumentIds={cfg.input.instruments} preset={{ reason: `By hand from desk ${desk.name}` }} />}
     {panel === 'start' && <section className="dk-panel" aria-label="Start workspace">
