@@ -14,6 +14,8 @@ import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { goto, openScanRun, takeNew } from './nav';
+import { ChooseList, Drop, FloatWin, MultiSelect } from './Pickers';
+import { Icon } from './icons';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
@@ -234,18 +236,18 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         {/* 0.79.0: every desk template can also execute by hand, on its own accounts and instruments */}
         <button disabled={!!busy} title="An order by hand on this desk's accounts and instruments; risk-checked like every order"
           onClick={() => setPanel(panel === 'execute' ? '' : 'execute')}>Execute by hand</button>
-        <details className="dk-more"><summary>More</summary>
+        <Drop className="dk-more" align="right" title="More actions" label={<><Icon name="more" /> More</>}>
           <button className="danger" disabled={desk.state === 'STOPPED' || !!busy} onClick={() => {
             const r = reason('Emergency stop: every run of this workspace gets a kill switch and pauses. Releasing is done in Risk. Reason?');
             if (r.length >= 5) void run('emergency', () => api(`trading/desks/${desk.id}/emergency`, 'POST', { reason: r }), x => `Emergency stop: ${x.result.kill_switches.length} kill switch(es) engaged.`);
           }}>Emergency stop</button>
           <label><input type="checkbox" checked={shared} onChange={e => { setShared(e.target.checked); setDirty(true); }} /> Shared with other operators</label>
-          <label>Name <input maxLength={80} value={name} onChange={e => { setName(e.target.value); setDirty(true); }} /></label>
+          <label className="dk-more-name">Name <input maxLength={80} value={name} onChange={e => { setName(e.target.value); setDirty(true); }} /></label>
           <button disabled={desk.state !== 'STOPPED' || !!busy} onClick={() => {
             if (window.confirm(`Delete “${desk.name}”? Its runs stay as paused deployments in Strategies.`))
               void run('delete', () => api(`trading/desks/${desk.id}?version=${ver}`, 'DELETE')).then(removed);
           }}>Delete workspace</button>
-        </details>
+        </Drop>
       </span>
     </header>
     <Msg error={msg.error} notice={msg.notice || (dirty ? (desk.state === 'STOPPED' ? 'Unsaved changes' : 'Unsaved changes: saving stages them for review') : '')} />
@@ -263,11 +265,13 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           void run('apply', () => api(`trading/desks/${desk.id}/apply`, 'POST', { version: ver, reason: r, adopt: [] }), () => 'Changes applied.').then(x => { if (x) setPanel(''); }); }}>Apply changes</button></span>
     </section>}
     <Readiness check={check} dirty={dirty} />
+    {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
+    <DeskChart desk={desk} cfg={cfg} />
     <div className="dk-cols">
       <fieldset className="dk-col" disabled={!!busy}><legend>01 · Input</legend>
         <Pick max={10} title="Data sources" hint="First is primary; others cover instruments it does not carry." items={(cat?.sources ?? []).map((r: Row) => [r.id, `${r.code} · ${plain(r.environment)}`, r.status !== 'ACTIVE' ? 'inactive' : ''])}
           value={cfg.input.sources} onChange={v => edit(c => { c.input.sources = v; return c; })} ordered />
-        <Pick max={200} title="Instruments" search items={(cat?.instruments ?? []).filter((r: Row) => r.status === 'ACTIVE' || cfg.input.instruments.includes(r.id)).map((r: Row) => [r.id, r.symbol, r.asset_class ?? ''])}
+        <Pick max={200} title="Instruments" grouped items={(cat?.instruments ?? []).filter((r: Row) => r.status === 'ACTIVE' || cfg.input.instruments.includes(r.id)).map((r: Row) => [r.id, r.symbol, r.asset_class ?? ''])}
           value={cfg.input.instruments} onChange={v => edit(c => { c.input.instruments = v; return c; })} />
         <div className="dk-field"><span>Timeframes <small>(filter: only strategies running on these · empty: each strategy's own · confirmations are set per strategy in Processing)</small></span><div className="dk-chips">
           {TIMEFRAMES.map(tf => <label key={tf} className="dk-chip"><input type="checkbox" checked={cfg.input.timeframes.includes(tf)}
@@ -310,7 +314,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             <option value="MARKET">Market</option><option value="LIMIT">Limit (marketable)</option></select></label>
           <label title={approvalOff ? `Not used now: ${approvalOff}` : undefined}>Approval window (min){approvalOff && <small> · {approvalOff}</small>} <input type="number" min={1} max={1440} disabled={!!approvalOff} value={cfg.output.approval_minutes}
             onChange={e => edit(c => { c.output.approval_minutes = Math.max(1, Math.min(1440, Number(e.target.value) || 1)); return c; })} /></label>
-          <label>When you press Stop <select value={cfg.output.stop_policy} onChange={e => edit(c => { c.output.stop_policy = e.target.value; return c; })}>
+          <label className="dk-wide">When you press Stop <select value={cfg.output.stop_policy} onChange={e => edit(c => { c.output.stop_policy = e.target.value; return c; })}>
             {STOPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
         </div>
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
@@ -363,7 +367,6 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
       {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}>{s.approvals_waiting} approval(s) waiting ↗</button> : null}
       {s.unknown_orders ? <button className="link" onClick={() => goto('Execution')}>{s.unknown_orders} unknown order(s) ↗</button> : null}
       {test && <span>Test run: {plain(test.status)} · {test.total} pair(s){test.pinned ? ' · exact versions and sources' : ''} <button className="link" onClick={() => openScanRun(test.id)}>open this run ↗</button></span>}</div>
-    <DeskChart desk={desk} cfg={cfg} />
     <nav className="mw-tabs" aria-label="Results">{TABS.map(t => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</nav>
     <Results desk={desk} tab={tab} />
   </section>;
@@ -543,22 +546,12 @@ function Checks({ plan }: { plan: Row }) {
     {x.fix && <div className="cfg-note">Fix: {x.fix} {x.view && <button className="link" onClick={() => goto(x.view)}>{x.view} ↗</button>}</div>}</li>)}</ul>;
 }
 
-function Pick({ title, hint, items, value, onChange, search, ordered, max }: {
-  title: string; hint?: string; items: [string, string, string][]; value: string[]; onChange: (v: string[]) => void; search?: boolean; ordered?: boolean; max?: number;
+function Pick({ title, hint, items, value, onChange, ordered, max, grouped }: {
+  title: string; hint?: string; items: [string, string, string][]; value: string[]; onChange: (v: string[]) => void; search?: boolean; ordered?: boolean; max?: number; grouped?: boolean;
 }) {
-  const full = max != null && value.length >= max;   // 0.75.0: the desk's limit, shown before selection, not refused after
-  const [q, setQ] = useState('');
-  const shown = useMemo(() => {
-    const f = q.trim().toLowerCase();
-    const list = f ? items.filter(i => i[1].toLowerCase().includes(f)) : items;
-    return [...list.filter(i => value.includes(i[0])), ...list.filter(i => !value.includes(i[0])).slice(0, 200)];
-  }, [items, q, value]);
-  return <div className="dk-field"><span>{title} <small className={full ? 'dk-warn' : undefined}>{value.length}{max != null ? ` of at most ${max}` : ''} selected{hint ? ` · ${hint}` : ''}</small></span>
-    {search && <input type="search" aria-label={`Search ${title.toLowerCase()}`} placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />}
-    <div className="dk-list">{shown.length ? shown.map(([id, label, note]) => <label key={id} className="dk-radio" title={note ? `${label} · ${note}` : label}>
-      <input type="checkbox" checked={value.includes(id)} disabled={full && !value.includes(id)} onChange={() => onChange(toggle(value, id))} />
-      {label}{ordered && value.includes(id) ? <small> · {value.indexOf(id) === 0 ? 'primary' : `backup ${value.indexOf(id)}`}</small> : null}
-      {note && <small> · {note}</small>}</label>) : <small>None available.</small>}</div></div>;
+  // 0.81.0: chosen items as chips; the full list in a dropdown (few) or a floating window with search and groups (many).
+  const list = useMemo(() => items.map(([id, label, note]) => ({ id, label, note: grouped ? undefined : note || undefined, group: grouped ? note || 'Other' : undefined })), [items, grouped]);
+  return <MultiSelect title={title} hint={hint} items={list} value={value} onChange={onChange} max={max} ordered={ordered} />;
 }
 
 const CONFIRM_TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
@@ -567,7 +560,7 @@ function StrategyPick({ strategies, value, timeframes, onChange, reload, env }: 
   strategies: Row[]; value: Cfg['processing']['strategies']; timeframes: string[]; onChange: (v: Cfg['processing']['strategies']) => void; reload?: () => void; env: string;
 }) {
   const shadow = env === 'OBSERVE';   // 0.72.0: Observe runs a draft as a shadow — decisions recorded, never ordered
-  const [q, setQ] = useState('');
+  const [choosing, setChoosing] = useState(false);
   // 0.71.2: any READY signal of the strategy library becomes a desk strategy (server: reused if LIB_<FORMULA>_<TF> exists, else
   // created with a draft SIGNAL_BLEND version); it runs once a Risk approver approves the version, as every strategy.
   const [lib] = useData<Row>('trading/signal-library/catalogue', 0);
@@ -582,14 +575,18 @@ function StrategyPick({ strategies, value, timeframes, onChange, reload, env }: 
       setKind(''); reload?.();
     } catch (e) { setLerr((e as Error).message); } finally { setLbusy(false); }
   };
-  const f = q.trim().toLowerCase();
-  const shown = strategies.filter(s => s.status === 'ACTIVE' || value.some(v => v.strategy_id === s.id))
-    .filter(s => !f || `${s.code} ${s.name}`.toLowerCase().includes(f))
-    .sort((a, b) => Number(!a.approved_version) - Number(!b.approved_version));
+  // 0.81.0: only the chosen strategies are listed here (with version and confirmation); the rest are in "Choose strategies…".
+  const shown = value.map(v => strategies.find(s => s.id === v.strategy_id)).filter(Boolean) as Row[];
   const drafts = strategies.filter(s => s.status === 'ACTIVE' && !s.approved_version).length;
   return <div className="dk-field"><span>Strategies <small className={value.length >= 100 ? "dk-warn" : undefined}>{value.length} of at most 100 selected · {shadow ? 'approved versions run; a draft runs as a shadow' : 'approved versions run'}</small></span>
     {drafts > 0 && <small className="cfg-note">{drafts} strateg{drafts === 1 ? 'y is' : 'ies are'} still draft. {shadow ? 'In Observe a draft runs as a shadow (signals recorded, nothing ordered). ' : ''}Backtest and approve it in the Strategy pipeline below, then it runs on Paper.</small>}
-    <input type="search" aria-label="Search strategies" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />
+    <div className="ms-head"><span className="push" /><button type="button" className="ms-open" aria-expanded={choosing} aria-label="Choose strategies" onClick={() => setChoosing(true)}><Icon name="plus" size={12} /> Choose strategies…</button></div>
+    {choosing && <FloatWin title="Choose strategies" width={640} onClose={() => setChoosing(false)}
+      footer={<><small>{value.length} chosen · approved versions run{shadow ? '; a draft runs as a shadow' : ''}</small><span className="push" /><button type="button" className="primary" onClick={() => setChoosing(false)}>Done</button></>}>
+      <ChooseList title="Strategies" max={100} value={value.map(v => v.strategy_id)}
+        items={strategies.filter(s => s.status === 'ACTIVE' || value.some(v => v.strategy_id === s.id)).map(s => ({ id: s.id, label: s.code,
+          note: `${s.name}${s.approved_version ? ` · v${s.approved_version} · ${s.timeframe ?? 'H1'}` : ' · draft'}`, group: s.approved_version ? 'Approved' : 'Draft (Observe: shadow)' }))}
+        onChange={ids => onChange(ids.map(id => value.find(v => v.strategy_id === id) ?? { strategy_id: id, version_id: null }))} /></FloatWin>}
     <div className="dk-lib" aria-label="From the strategy library"><small>From the strategy library ({usable.length})</small>
       <select aria-label="Library strategy" value={kind} onChange={e => setKind(e.target.value)}><option value="">Choose a strategy…</option>
         {[...new Set(usable.map(x => x.family))].map(f => <optgroup key={f} label={f}>{usable.filter(x => x.family === f).map(x =>
@@ -611,7 +608,7 @@ function StrategyPick({ strategies, value, timeframes, onChange, reload, env }: 
           {CONFIRM_TFS.filter(t => t !== (tf ?? 'H1')).map(t => { const on = (pick.confirm ?? []).includes(t); return <label key={t} className="dk-chip" title={`Enter only when the ${t} trend agrees`}>
             <input type="checkbox" checked={on} disabled={!on && (pick.confirm ?? []).length >= 4}
               onChange={() => onChange(value.map(v => v.strategy_id === s.id ? { ...v, confirm: toggle(v.confirm ?? [], t) } : v))} />{t}</label>; })}</span>}</div>; })}
-      {!shown.length && <small>No strategies. <button className="link" onClick={() => goto('Strategies')}>Strategies ↗</button></small>}</div></div>;
+      {!shown.length && <small className="ms-none">None chosen. {strategies.length ? 'Choose strategies… above.' : <button className="link" onClick={() => goto('Strategies')}>Strategies ↗</button>}</small>}</div></div>;
 }
 
 function Dec({ label, v, set }: { label: string; v?: string | null; set: (v: string) => void }) {

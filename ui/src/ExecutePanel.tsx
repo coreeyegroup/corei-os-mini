@@ -18,7 +18,7 @@ import { api } from './Configuration';
 import { useData, type Row } from './StageShell';
 import { openOrder, openScopedTicket } from './nav';
 
-export type Preset = { instrument_id?: string | null; symbol?: string | null; account_id?: string | null; side?: 'BUY' | 'SELL' | null;
+export type Preset = { instrument_id?: string | null; symbol?: string | null; account_id?: string | null; side?: 'BUY' | 'SELL' | null; quantity?: string | null;
   order_type?: 'MARKET' | 'LIMIT'; limit_price?: string | null; stop_loss?: string | null; take_profit?: string | null; reason?: string };
 
 const key = () => `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -31,7 +31,7 @@ export default function ExecutePanel({ preset, accountIds, instrumentIds, title 
   const instruments: Row[] = (instrumentsData?.items ?? []).filter((i: Row) => !instrumentIds?.length || instrumentIds.includes(i.id));
   const presetInstrument = preset.instrument_id ?? instruments.find(i => i.symbol === preset.symbol)?.id ?? '';
   const start = useMemo(() => ({ mode: 'PAPER', account_id: preset.account_id && accounts.some(a => a.id === preset.account_id) ? preset.account_id : '',
-    instrument_id: presetInstrument, side: preset.side ?? 'BUY', quantity: '', order_type: preset.order_type ?? 'MARKET', limit_price: preset.limit_price ?? '',
+    instrument_id: presetInstrument, side: preset.side ?? 'BUY', quantity: preset.quantity ?? '', order_type: preset.order_type ?? 'MARKET', limit_price: preset.limit_price ?? '',
     stop_loss: preset.stop_loss ?? '', take_profit: preset.take_profit ?? '', reason: preset.reason ?? '' }),
     // a new preset (another plan or row) starts a new ticket
     // eslint-disable-next-line react-hooks/exhaustive-deps
