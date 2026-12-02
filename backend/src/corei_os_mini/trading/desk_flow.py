@@ -26,7 +26,7 @@ def _f(v):
     return None if v is None else float(v)
 
 
-def flow(db, user, desk_id: UUID, config=None) -> dict:
+def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
     from . import workspace_control as wc
     desk = wc._row(db, desk_id, user)
     cfg = config or wc._desk_cfg(desk)
@@ -99,6 +99,18 @@ def flow(db, user, desk_id: UUID, config=None) -> dict:
                            WHERE desk_id=%s AND instrument_id=%s AND created_at >= %s""", (str(desk_id), iid, day)).fetchone()
         r['decision'] = {'pass': dc['pass'], 'hold': dc['hold'], 'last': {'outcome': dl['outcome'], 'side': dl['side'], 'engine': (dl['engine'] or {}).get('decision'),
                          'score': (dl['engine'] or {}).get('score'), 'ai': (dl['ai'] or {}).get('decision'), 'reasons': dl['reasons'][:2], 'at': str(dl['created_at'])} if dl else None}
+        # 0.87.0 live: the engine now on this instrument's source — confirmed (last closed bar) and provisional (forming bar,
+        # shown only, never ordered)
+        if live and s:
+            from fastapi import HTTPException
+            from . import decision_trace as dt
+            try:
+                tr = dt.trace(db, dec.engine, UUID(s[0]), s[1], UUID(iid), provisional=True, replay=False)
+                r['engine_now'] = {'confirmed': tr['confirmed'], 'provisional': tr['provisional']}
+            except HTTPException as e:
+                r['engine_now'] = {'error': str(e.detail)}
+        elif live:
+            r['engine_now'] = {'error': 'No price source collects this instrument yet, so the engine has no bars.'}
         totals['pass'] += dc['pass']
         totals['hold'] += dc['hold']
         # 6 risk

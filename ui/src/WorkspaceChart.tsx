@@ -18,10 +18,14 @@
  * common indicators, prices and quantities formatted to the symbol's digits.
  * 0.81.0: SVG icons; one tidy toolbar row per chart (symbol, period, type, zoom, indicators, objects, view); indicators in a
  * floating window (search, groups, applied list); signals & trades and drawings as dropdowns; zoom in / out; maximize a
- * chart; One-Click Trading panel (SELL bid · lots · BUY ask) that opens the order ticket — the ticket still confirms
+ * chart; 0.87.0 Decision indicator: the desk's decision recipe replayed on every closed bar (server: decision/trace) —
+ * each entry drawn with its entry, stop and targets as risk / reward boxes up to how it ended (stop, target 2, expired),
+ * the current plan on the last closed bar (solid) and on the forming bar (provisional, dashed), the score in its own
+ * pane; nothing is drawn by hand and nothing is sent; One-Click Trading panel (SELL bid · lots · BUY ask) that opens the order ticket — the ticket still confirms
  * and the server still risk-checks; nothing is sent from the chart itself.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { api as call } from './Configuration';
 import {
   AreaSeries, BarSeries, CandlestickSeries, createChart, createSeriesMarkers, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
@@ -36,7 +40,10 @@ export type Study = { id: string; kind: string; params: Record<string, number>; 
 export type Drawing = { id: string; type: 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'text'; points: { t: number; p: string }[]; colour: string; text: string };
 export type Pane = { account: string | null; symbol: string; timeframe: string; style: 'candles' | 'bars' | 'line' | 'area'; bars: number; studies: Study[];
   markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean; labels?: boolean; refused?: boolean; any_tf?: boolean };
-  deployments: string[]; simulate?: string[]; drawings: Drawing[]; volume: boolean; grid: boolean; data_window: boolean };
+  deployments: string[]; simulate?: string[]; drawings: Drawing[]; volume: boolean; grid: boolean; data_window: boolean; decision?: DecisionInd };
+/** 0.87.0: what the Decision indicator draws. tf 'chart': the recipe on this chart's timeframe; 'recipe': on its own. */
+export type DecisionInd = { on: boolean; boxes: boolean; plan: boolean; provisional: boolean; outcomes: boolean; score: boolean; labels: boolean; tf: 'chart' | 'recipe'; last: number };
+export const DECISION_DEFAULT: DecisionInd = { on: true, boxes: true, plan: true, provisional: true, outcomes: true, score: false, labels: true, tf: 'chart', last: 30 };
 export type ChartSettings = { visible: boolean; layout: '1' | '2' | '2v' | '3' | '4'; height: number; utc: boolean;
   link: { symbol: boolean; timeframe: boolean; crosshair: boolean; time: boolean }; charts: Pane[] };
 
@@ -70,7 +77,8 @@ const css = (name: string, fallback: string) => { try { return getComputedStyle(
 type Peer = { chart: IChartApi; series: ISeriesApi<any>; closeAt: (t: number) => number | null; hover: (t: number | null) => void };
 type Sync = { peers: Map<number, Peer>; busy: boolean };
 
-export default function WorkspaceChart({ value, onChange, disabled}: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean }) {
+export default function WorkspaceChart({ value, onChange, disabled, engine, engineName }: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean;
+  engine?: Row; engineName?: string }) {
   const sync = useRef<Sync>({ peers: new Map(), busy: false }).current;
   const [max, setMax] = useState<number | null>(null);   // a maximized chart window (MT5), not saved
   const n = LAYOUTS.find(l => l[0] === value.layout)?.[2] ?? 1;
@@ -111,7 +119,7 @@ export default function WorkspaceChart({ value, onChange, disabled}: { value: Ch
     </div>
     {value.visible && <div className={`wc-grid wc-l${max != null ? '1' : value.layout}`} style={{ ['--wc-h' as string]: `${value.height}px` }}>
       {value.charts.slice(0, n).map((p, i) => max != null && max !== i ? null : <ChartView key={i} index={i} pane={p} onPane={x => setPane(i, x)} utc={value.utc}
-        link={value.link} sync={sync} disabled={disabled} maximized={max === i} onMax={n > 1 ? () => setMax(max === i ? null : i) : undefined} />)}
+        link={value.link} sync={sync} disabled={disabled} maximized={max === i} onMax={n > 1 ? () => setMax(max === i ? null : i) : undefined} engine={engine} engineName={engineName} />)}
     </div>}
     {value.visible && n > 1 && <nav className="wc-tabs" aria-label="Chart windows">{value.charts.slice(0, n).map((p, i) =>
       <button key={i} type="button" aria-current={max === i ? 'page' : undefined} title={max === i ? 'Show all charts' : 'Maximize this chart'}
@@ -125,8 +133,8 @@ function SimPick({ value, onChange, disabled }: { value: string[]; onChange: (v:
   return disabled ? <small className="cfg-note">Read-only.</small> : <ChooseList title="Strategies" items={items} max={20} value={value} onChange={onChange} />;
 }
 
-function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, onMax }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean;
-  link: ChartSettings['link']; sync: Sync; disabled?: boolean; maximized?: boolean; onMax?: () => void }) {
+function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, onMax, engine, engineName }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean;
+  link: ChartSettings['link']; sync: Sync; disabled?: boolean; maximized?: boolean; onMax?: () => void; engine?: Row; engineName?: string }) {
   const [oneClick, setOneClick] = useState(false), [lots, setLots] = useState('0.01'), [ticket, setTicket] = useState<'BUY' | 'SELL' | null>(null);
   const [plans] = useData<Row>('md/plans', 120_000);
   const [catalogue] = useData<Row>('trading/signal-library/catalogue', 0);
@@ -139,7 +147,23 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     ...(pane.simulate?.length ? { simulate: pane.simulate.join(',') } : {}) })}` : null;
   const [raw, error] = useData<Row>(path, every);
   const data = Array.isArray(raw?.bars) ? raw : null;   // anything else is not chart data: show nothing rather than fail
-  const [panel, setPanel] = useState<'' | 'studies' | 'trades'>('');
+  const [panel, setPanel] = useState<'' | 'studies' | 'trades' | 'decision'>('');
+  // 0.87.0 Decision indicator: the recipe replayed by the server on this chart's source; refreshed with the chart.
+  const di: DecisionInd = { ...DECISION_DEFAULT, on: false, ...(pane.decision ?? {}) };
+  const setDi = (p: Partial<DecisionInd>) => onPane({ ...pane, decision: { ...di, ...p } });
+  const [trace, setTrace] = useState<Row | null>(null), [traceErr, setTraceErr] = useState('');
+  const traceKey = JSON.stringify([engine ?? {}, pane.account, pane.symbol, pane.timeframe, di.on, di.tf, di.provisional]);
+  useEffect(() => {
+    if (!di.on || !pane.account || !pane.symbol) { setTrace(null); return; }
+    let live = true;
+    const load = () => call('trading/decision/trace', 'POST', { engine: engine ?? {}, account_id: pane.account, symbol: pane.symbol,
+      ...(di.tf === 'chart' ? { timeframe: pane.timeframe } : {}), provisional: di.provisional })
+      .then((r: Row) => { if (live) { setTrace(r); setTraceErr(''); } }).catch((e: Error) => { if (live) setTraceErr(e.message); });
+    void load();
+    const t = window.setInterval(() => { if (document.visibilityState !== 'hidden') void load(); }, every);
+    return () => { live = false; window.clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [traceKey, every]);
   const [iq, setIq] = useState('');
   const [tool, setTool] = useState<Drawing['type'] | ''>(''), [colour, setColour] = useState('#f5a623'), [label, setLabel] = useState('');
   const [pending, setPending] = useState<{ t: number; p: string } | null>(null);
@@ -277,6 +301,35 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, structure, pane.markers]);
 
+  // 0.87.0 Decision indicator: the score in its own pane and the current plan's prices on the axis.
+  const planLines = useRef<any[]>([]);
+  useEffect(() => {
+    const a = api.current; if (!a) return;
+    planLines.current.forEach(l => { try { a.main.removePriceLine(l); } catch { /* the series was rebuilt */ } }); planLines.current = [];
+    const key = 'decision:score';
+    const old = a.lines.get(key);
+    if (!di.on || !di.score || !trace) { if (old) { a.chart.removeSeries(old); a.lines.delete(key); } }
+    else {
+      let ser = old;
+      if (!ser) { ser = a.chart.addSeries(LineSeries, { color: '#ffb300', lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: 'decision score' }, a.chart.panes().length); a.lines.set(key, ser); }
+      const by = new Map((trace.scores ?? []).map((x: Row) => [sec(x.t), x.score]));
+      ser.setData(bars.filter(b => !b.forming).map(b => { const v = by.get(sec(b.t)); return v == null ? { time: shift(sec(b.t)) as UTCTimestamp } : { time: shift(sec(b.t)) as UTCTimestamp, value: Number(v) }; }));
+    }
+    if (di.on && di.plan && trace) {
+      const cur = di.provisional && trace.provisional?.plan && trace.provisional.decision !== 'WAIT' ? trace.provisional : trace.confirmed;
+      const open = (trace.trades ?? []).find((t: Row) => t.outcome === 'OPEN' || t.outcome === 'WAITING');
+      const pl = open ?? (cur?.decision !== 'WAIT' ? cur?.plan : null);
+      if (pl) {
+        const tag = open ? 'open' : cur === trace.provisional ? 'prov.' : 'now';
+        const ln = (price: any, color: string, title: string, style: LineStyle) => { const v = Number(price); if (Number.isFinite(v)) planLines.current.push(a.main.createPriceLine({ price: v, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title })); };
+        const st = tag === 'prov.' ? LineStyle.Dashed : LineStyle.Solid;
+        ln(pl.entry, '#42a5f5', `Entry ${tag}`, st); ln(pl.stop, '#ef5350', 'SL', st); ln(pl.target1, '#26a69a', 'T1', st); ln(pl.target2, '#26a69a', 'T2', LineStyle.Dotted);
+      }
+    }
+    redraw(x => x + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trace, di.on, di.score, di.plan, di.provisional, structure, data]);
+
   // Drawing tools: a click on the chart sets the points; prices are kept as decimal text.
   useEffect(() => {
     const a = api.current; if (!a || !tool) return;
@@ -305,6 +358,34 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     if (d.type === 'ray' && x2 !== x1) { const k = (y2 - y1) / (x2 - x1), xe = x2 > x1 ? w : 0; return <line key={d.id} x1={x1} y1={y1} x2={xe} y2={y1 + k * (xe - x1)} stroke={c} />; }
     return <line key={d.id} x1={x1} y1={y1} x2={x2} y2={y2} stroke={c} />;
   });
+  // 0.87.0 Decision indicator: risk (entry→stop, red) and reward (entry→target 2, green) boxes from the entry bar to the bar
+  // that ended it; entry / T1 lines; a label with side, score and R:R; the outcome at the end. Open ones reach the last bar.
+  const xAt = (iso?: string | null) => { if (!iso) return null; const i = barAt(sec(iso)); return i < 0 ? null : X(times[i]); };
+  const plotW = a ? a.chart.timeScale().width() : w;   // the bars' area: boxes never run over the price axis
+  const lastX0 = times.length ? X(times[times.length - 1]) : null;
+  const lastX = lastX0 == null ? null : Math.min(lastX0, plotW - 70);
+  const OUT: Record<string, [string, string]> = { TARGET2: ['✓ T2', '#26a69a'], STOP: ['✗ SL', '#ef5350'], EXPIRED: ['⌛', '#9e9e9e'], NOT_FILLED: ['∅', '#9e9e9e'], OPEN: ['● open', '#42a5f5'], WAITING: ['… limit', '#42a5f5'] };
+  const decisionSvg = !a || !di.on || !trace ? null : (trace.trades ?? []).slice(-Math.max(1, di.last)).map((t: Row, k: number) => {
+    const x1 = xAt(t.at), x2 = t.exit_at ? xAt(t.exit_at) : lastX0 != null ? Math.min(lastX0 + 24, plotW - 4) : null;
+    const ye = Y(t.entry), ys = Y(t.stop), y1 = Y(t.target1), y2 = Y(t.target2);
+    if (x1 == null || x2 == null || ye == null || ys == null || y2 == null) return null;
+    const wd = Math.max(4, x2 - x1), buy = t.side === 'BUY', [otext, ocol] = OUT[t.outcome] ?? ['', '#9e9e9e'];
+    return <g key={`d${k}`} className="wc-dec" aria-label={`${t.side} at ${t.entry}: ${String(t.outcome).toLowerCase()}`}>
+      {di.boxes && <><rect x={x1} width={wd} y={Math.min(ye, ys)} height={Math.abs(ys - ye)} fill="#ef5350" fillOpacity={0.14} />
+        <rect x={x1} width={wd} y={Math.min(ye, y2)} height={Math.abs(y2 - ye)} fill="#26a69a" fillOpacity={0.14} /></>}
+      <line x1={x1} x2={x1 + wd} y1={ye} y2={ye} stroke="#42a5f5" strokeWidth={1.2} />
+      {y1 != null && <line x1={x1} x2={x1 + wd} y1={y1} y2={y1} stroke="#26a69a" strokeDasharray="3 3" />}
+      <line x1={x1} x2={x1 + wd} y1={ys} y2={ys} stroke="#ef5350" strokeWidth={1} />
+      <path d={buy ? `M${x1},${ye + 12} l-5,8 h10 z` : `M${x1},${ye - 12} l-5,-8 h10 z`} fill={buy ? '#26a69a' : '#ef5350'} />
+      {di.labels && <text x={x1 + 3} y={buy ? ys + 12 : ys - 4} fontSize={10} fill={buy ? '#26a69a' : '#ef5350'}>{t.side} {t.score} · R:R {t.rr}</text>}
+      {di.outcomes && otext && <text x={x1 + wd + 3} y={(t.exit_price ? Y(t.exit_price) : ye) ?? ye} fontSize={10} fill={ocol}>{otext}{t.outcome !== 'OPEN' && t.outcome !== 'WAITING' && t.outcome !== 'NOT_FILLED' ? ` ${t.r > 0 ? '+' : ''}${t.r}R` : ''}</text>}
+    </g>; });
+  const prov = a && di.on && di.provisional && trace?.provisional?.plan && trace.provisional.decision !== 'WAIT' && lastX != null ? trace.provisional : null;
+  const provSvg = prov && (() => { const pl = prov.plan, ye = Y(pl.entry), ys = Y(pl.stop), y2 = Y(pl.target2); if (ye == null || ys == null || y2 == null) return null;
+    const x1 = lastX! + 6, wd = 60; return <g className="wc-dec prov" aria-label={`Provisional ${prov.decision}`}>
+      <rect x={x1} width={wd} y={Math.min(ye, ys)} height={Math.abs(ys - ye)} fill="none" stroke="#ef5350" strokeDasharray="4 3" />
+      <rect x={x1} width={wd} y={Math.min(ye, y2)} height={Math.abs(y2 - ye)} fill="none" stroke="#26a69a" strokeDasharray="4 3" />
+      <text x={x1} y={Math.min(ye, ys, y2) - 4} fontSize={10} fill="#ffb300">{prov.decision} {prov.score} provisional</text></g>; })();
   const sources: Row[] = (plans?.items ?? []).filter((p: Row) => p.status !== 'ARCHIVED');
   const hb = hover != null && hover >= 0 ? bars[hover] : bars.at(-1);
   const hi = hover != null && hover >= 0 ? hover : bars.length - 1;
@@ -333,6 +414,8 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
         onClick={() => setPanel(panel === 'studies' ? '' : 'studies')}><Icon name="indicators" /> Indicators{pane.studies.length ? <span className="badge">{pane.studies.length}</span> : null}</button>
       <button type="button" className="tb-btn" aria-label="Signals & trades" title="Signals, decisions, orders, fills, positions and the strategies shown" aria-pressed={panel === 'trades'}
         onClick={() => setPanel(panel === 'trades' ? '' : 'trades')}><Icon name="trades" /> Trades{pane.deployments.length ? <span className="badge">{pane.deployments.length}</span> : null}</button>
+      <button type="button" className="tb-btn" aria-label="Decision indicator" title="Decision indicator: the decision recipe on every bar — entry, stop and targets drawn automatically, with how each ended"
+        aria-pressed={panel === 'decision'} onClick={() => setPanel(panel === 'decision' ? '' : 'decision')}><Icon name="trade" /> Decision{di.on ? <span className="badge">on</span> : null}</button>
       <span role="group" aria-label={`Chart ${index + 1} drawing tool`} className="seg">{TOOLS.map(([t, l, icon]) =>
         <button key={l} type="button" className="icon-btn" title={l} aria-label={l} aria-pressed={tool === t} disabled={disabled && !!t} onClick={() => { setTool(t); setPending(null); }}><Icon name={icon} /></button>)}</span>
       <Drop title={`Drawings (${pane.drawings.length})`} align="right" label={<><Icon name="drawings" />{pane.drawings.length ? <span className="badge">{pane.drawings.length}</span> : null}</>}>
@@ -378,6 +461,35 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
           {(data?.simulated ?? []).map((o: Row, k: number) => <div key={o.strategy_id} className="drop-row"><span style={{ color: SIM[k % SIM.length] }}>▲</span>
             <b>{o.code}</b> <small>{o.error ? <span className="dk-warn">{o.error}</span> : `v${o.version} ${String(o.state).toLowerCase()} · ${o.timeframe} · ${(o.marks ?? []).length} changes`}</small></div>)}
         </section></div></FloatWin>}
+    {panel === 'decision' && <FloatWin title={`Decision indicator · ${pane.symbol || 'chart'} ${di.tf === 'chart' ? pane.timeframe : trace?.timeframe ?? ''}`} width={760} onClose={() => setPanel('')}
+      footer={<><small>{engineName ?? 'Default recipe (market state only)'} · {trace?.gates ?? 'replayed on closed bars'}</small><span className="push" /><button type="button" className="primary" onClick={() => setPanel('')}>Done</button></>}>
+      <div className="wc-ind" aria-label="Decision indicator settings">
+        <section><div className="drop-cap">Show</div>
+          <label className={`dd-card ${di.on ? 'on' : ''}`}><input type="checkbox" disabled={disabled} checked={di.on} onChange={e => setDi({ on: e.target.checked })} /><b>Decision indicator</b><small>Every entry the recipe makes, drawn by itself</small></label>
+          {([['boxes', 'Risk / reward boxes', 'Entry → stop (red) and entry → target 2 (green)'], ['plan', 'Current plan on the price axis', 'Entry, SL, T1, T2 of the open or newest decision'],
+            ['provisional', 'Provisional (forming bar)', 'Dashed; shown only, never ordered'], ['outcomes', 'Outcome at the end', '✓ target 2 · ✗ stop · ⌛ expired, with R'],
+            ['labels', 'Labels', 'Side, score and reward : risk at the entry'], ['score', 'Score pane', 'The fused score −100…+100 under the chart']] as const).map(([k, l, n]) =>
+            <label key={k} className="dk-radio wc-opt"><input type="checkbox" disabled={disabled || !di.on} checked={!!di[k]} onChange={e => setDi({ [k]: e.target.checked } as Partial<DecisionInd>)} /><span>{l} <small>({n})</small></span></label>)}
+          <label className="dk-radio wc-opt"><span>Timeframe</span><select aria-label="Decision timeframe" disabled={disabled || !di.on} value={di.tf} onChange={e => setDi({ tf: e.target.value as DecisionInd['tf'] })}>
+            <option value="chart">This chart’s ({pane.timeframe})</option><option value="recipe">The recipe’s own ({String(engine?.timeframe ?? 'H1')})</option></select></label>
+          <label className="dk-radio wc-opt"><span>Entries drawn</span><select aria-label="Entries drawn" disabled={disabled || !di.on} value={di.last} onChange={e => setDi({ last: Number(e.target.value) })}>
+            {[10, 30, 100, 400].map(v => <option key={v} value={v}>last {v}</option>)}</select></label>
+        </section>
+        <section className="wc-ind-on"><div className="drop-cap">Now</div>
+          {!di.on ? <small className="cfg-note">Turn it on to replay the recipe on this chart.</small> : traceErr ? <p className="cfg-error" role="alert">{traceErr}</p> : !trace ? <small className="cfg-note">Replaying…</small> : <>
+            {(['confirmed', 'provisional'] as const).map(k => { const x = trace[k]; return x ? <div key={k} className={`wc-dnow ${k}`}>
+              <b>{k === 'confirmed' ? 'Last closed bar' : 'Forming bar (provisional)'}</b> <small>{fmtTime(sec(x.bar_time) * 1000).slice(0, -3)}</small><br />
+              <span className={`pill ${x.decision === 'BUY' ? 'ok' : x.decision === 'SELL' ? 'bad' : 'muted'}`}>{x.decision}</span> score {x.score ?? '—'} · agreement {x.agreement}%
+              {x.plan && <><br /><small>{x.side_considered} plan: entry {px(x.plan.entry, digits)} · SL {px(x.plan.stop, digits)} · T1 {px(x.plan.target1, digits)} · T2 {px(x.plan.target2, digits)} · R:R {x.plan.rr}</small></>}</div>
+              : k === 'provisional' && di.provisional ? <small key={k} className="cfg-note">No forming bar yet (no M1 bars after the last close).</small> : null; })}
+            <div className="drop-cap">Replayed on {trace.bars} bars</div>
+            <div className="wc-dstats">{([['Entries', trace.stats.trades], ['Reached T1', trace.stats.target1_rate == null ? '—' : `${trace.stats.target1_rate}%`], ['Won', trace.stats.win_rate == null ? '—' : `${trace.stats.win_rate}%`],
+              ['Average R', trace.stats.avg_r ?? '—'], ['T2 / SL / expired', `${trace.stats.targets} / ${trace.stats.stops} / ${trace.stats.expired}`]] as [string, any][]).map(([l, v]) => <span key={l}><small>{l}</small><b>{v}</b></span>)}</div>
+            <div className="dd-scroll"><table className="cfg-table wc-dlist" aria-label="Decision entries"><thead><tr><th>Entry</th><th>Side</th><th>Entry · SL · T1 · T2</th><th>Ended</th><th>R</th></tr></thead>
+              <tbody>{(trace.trades ?? []).slice(-12).reverse().map((t: Row) => <tr key={t.at}><td>{fmtTime(sec(t.at) * 1000).slice(0, -3)}</td><td className={t.side === 'BUY' ? 'ok' : 'bad'}>{t.side} {t.score}</td>
+                <td className="num">{px(t.entry, digits)} · {px(t.stop, digits)} · {px(t.target1, digits)} · {px(t.target2, digits)}</td><td>{(OUT[t.outcome] ?? [t.outcome])[0]}</td><td className="num">{t.r}</td></tr>)}</tbody></table></div>
+            {(trace.notes ?? []).map((nt: string) => <small key={nt} className="cfg-note">{nt}</small>)}</>}
+        </section></div></FloatWin>}
     {panel === 'studies' && <FloatWin title={`Indicators · ${pane.symbol || 'chart'} ${pane.timeframe}`} width={720} onClose={() => setPanel('')}
       footer={<><small>{pane.studies.length} of 12 on this chart · calculated on the server with the strategies' own formulas, closed bars only</small><span className="push" /><button type="button" className="primary" onClick={() => setPanel('')}>Done</button></>}>
       <div className="wc-ind" aria-label="Indicators">
@@ -410,7 +522,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     {tool && <p className="wc-hint" role="status">{TOOLS.find(t => t[0] === tool)?.[1]}: {pending ? 'click the second point' : 'click the chart'} · <button type="button" className="link" onClick={() => { setTool(''); setPending(null); }}>stop drawing</button></p>}
     <div className={`wc-canvas${oneClick && pane.symbol ? ' oct-on' : ''}`}>
       <div ref={box} className="wc-box" aria-label={`${pane.symbol || 'empty'} ${pane.timeframe} chart`} />
-      {drawn && <svg className="wc-draw" width={w} height={h}>{drawn}</svg>}
+      {(drawn || decisionSvg) && <svg className="wc-draw" width={w} height={h}>{decisionSvg}{provSvg}{drawn}</svg>}
       {pane.data_window && hb && <div className="wc-dw" aria-label="Data window">
         <b>{pane.symbol} · {pane.timeframe}</b> {utc ? `${new Date(sec(hb.t) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : fmtTime(sec(hb.t) * 1000).slice(0, -3)}{hb.forming ? ' · forming' : ''}<br />
         O <b>{px(hb.o, digits)}</b> H <b>{px(hb.h, digits)}</b> L <b>{px(hb.l, digits)}</b> C <b>{px(hb.c, digits)}</b>{hb.v != null ? <> V <b>{qty(hb.v)}</b></> : null}
@@ -419,6 +531,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
         {evAt(data?.events?.signals).map((s: Row) => <div key={s.id}>Signal {s.side} {s.strength} · {s.strategy} · {String(s.state).toLowerCase()}</div>)}
         {evAt(data?.events?.decisions).map((d: Row) => <div key={d.id}>Decision {d.target} · {String(d.outcome).toLowerCase()} · {d.strategy}</div>)}
         {evAt(data?.events?.fills).map((f: Row) => <div key={f.id}>Fill {f.side} {qty(f.quantity)} @ {px(f.price, digits)} · {f.account}</div>)}
+        {di.on && (trace?.trades ?? []).filter((t: Row) => barAt(sec(t.at)) === hi).map((t: Row) => <div key={`dt${t.at}`}>Decision {t.side} {t.score} · entry {px(t.entry, digits)} SL {px(t.stop, digits)} T1 {px(t.target1, digits)} T2 {px(t.target2, digits)} · {String(t.outcome).toLowerCase()} {t.r}R</div>)}
       </div>}
       {!pane.data_window && hb && <div className="wc-legend" aria-label="Legend">{pane.symbol} · {pane.timeframe} O {px(hb.o, digits)} H {px(hb.h, digits)} L {px(hb.l, digits)} C {px(hb.c, digits)}
         {pane.studies.map((st, i) => <span key={st.id} style={{ color: st.colour ?? PALETTE[(i * 3) % PALETTE.length] }}> · {kinds.find(k => k.kind === st.kind)?.label ?? st.kind}({Object.values(st.params).join(',')})</span>)}</div>}
