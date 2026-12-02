@@ -225,3 +225,68 @@
 .dd-board th { white-space: nowrap; }
 .dd-board td small { color: var(--muted); }
 .dd-board td:nth-child(8) { max-width: 260px; }
+
+/* ---------- 0.83.0 end-to-end flow, stage outputs, decision program ---------- */
+.df-strip { display: flex; align-items: stretch; gap: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--chrome); overflow-x: auto; }
+.df-node { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; flex: 1 1 0; min-width: 132px; height: 44px; padding: 0 14px 0 8px !important;
+  border: 0 !important; border-radius: 0; background: transparent !important; color: var(--text); text-align: left; }
+.df-node + .df-node { border-left: 1px solid var(--line) !important; }
+.df-node::after { content: ''; position: absolute; right: -6px; top: 50%; width: 10px; height: 10px; transform: translateY(-50%) rotate(45deg); z-index: 1;
+  background: var(--chrome); border-top: 1px solid var(--line); border-right: 1px solid var(--line); }
+.df-node:last-of-type::after { display: none; }
+.df-node:hover { background: var(--hover) !important; }
+.df-node .df-i { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9px; font-size: 10px; font-weight: 700; background: color-mix(in srgb, var(--line) 60%, transparent); }
+.df-node.ok .df-i { background: color-mix(in srgb, var(--ok, #26a69a) 35%, transparent); }
+.df-node.warn .df-i { background: color-mix(in srgb, var(--warn, #f5a623) 40%, transparent); }
+.df-node.bad .df-i { background: color-mix(in srgb, var(--bad, #ef5350) 45%, transparent); }
+.df-t { display: grid; min-width: 0; line-height: 1.25; }
+.df-t b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.df-t small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-dot.ok { background: var(--ok, #26a69a); } .sb-dot.warn { background: var(--warn, #f5a623); } .sb-dot.bad { background: var(--bad, #ef5350); }
+.df-open { flex: none; align-self: center; margin: 0 6px; }
+.df-wait { display: flex; align-items: center; padding: 0 12px; color: var(--muted); flex: 1; }
+.df-head { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; margin-bottom: var(--g3); }
+.df-card { display: grid; align-content: start; gap: 2px; padding: 6px 8px !important; height: auto; text-align: left; border: 1px solid var(--line) !important; border-top-width: 3px !important; border-radius: 4px; background: transparent !important; color: var(--text); }
+.df-card.ok { border-top-color: var(--ok, #26a69a) !important; } .df-card.warn { border-top-color: var(--warn, #f5a623) !important; } .df-card.bad { border-top-color: var(--bad, #ef5350) !important; }
+.df-card small { color: var(--muted); } .df-card .df-d { font-size: 11px; line-height: 1.3; }
+.df-card:hover:not(:disabled) { background: var(--hover) !important; }
+.df-table td { vertical-align: top; }
+.df-table tbody tr:not(.dd-detail) { cursor: pointer; }
+.ok { color: var(--ok, #26a69a); } .bad { color: var(--bad, #ef5350); }
+.dd-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--g3); }
+.dd-tag { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 18px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+.dd-tag.mi { background: rgba(41, 98, 255, .25); } .dd-tag.si { background: rgba(0, 172, 193, .25); } .dd-tag.st { background: rgba(255, 152, 0, .25); }
+.dd-sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.dd-inline { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px; }
+.dd-inline select { height: 22px; }
+.dd-scroll { overflow: auto; max-height: 340px; }
+.dd-out td { vertical-align: top; }
+.dd-tfs, .dd-sis { display: flex; flex-wrap: wrap; gap: 3px; max-width: 420px; }
+.dd-tf { padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; }
+.dd-tf.ok { border-color: var(--ok, #26a69a); } .dd-tf.bad { border-color: var(--bad, #ef5350); }
+.dd-si { display: inline-flex; gap: 4px; align-items: baseline; padding: 0 6px; border-radius: 9px; font-size: 11px; background: color-mix(in srgb, var(--line) 40%, transparent); color: var(--text); }
+.dd-si.ok b { color: var(--ok, #26a69a); } .dd-si.bad b { color: var(--bad, #ef5350); }
+.dd-prog { display: grid; gap: var(--g2); }
+.dd-prog-bar { display: flex; align-items: center; gap: var(--g3); }
+.dd-code { display: grid; grid-template-columns: auto 1fr; border: 1px solid var(--line); border-radius: 4px; background: var(--input); overflow: hidden; }
+.dd-gutter { margin: 0; padding: 6px 8px; text-align: right; color: var(--muted); background: color-mix(in srgb, var(--line) 30%, transparent); user-select: none;
+  font: 12px/18px var(--mono, ui-monospace, monospace); }
+.dd-code textarea { border: 0 !important; border-radius: 0 !important; padding: 6px 8px !important; resize: vertical; background: transparent !important; font: 12px/18px var(--mono, ui-monospace, monospace) !important; tab-size: 2; white-space: pre; overflow-x: auto; }
+.dd-ok { margin: 0; color: var(--ok, #26a69a); }
+.dd-steplist { display: flex; flex-wrap: wrap; gap: 4px; }
+.dd-ref summary { cursor: pointer; color: var(--muted); }
+.dd-names { display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0; }
+.dd-name { height: 20px; padding: 0 6px !important; border-radius: 3px; font: 11px var(--mono, ui-monospace, monospace); }
+/* 0.83.0 desk layout: Input and Output side by side, Processing (the heavy part) across the full width below;
+   on very wide screens the three sit in one row, Processing twice as wide. */
+.dk-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "in out" "proc proc"; }
+.dk-cols > .dk-col:nth-child(1) { grid-area: in; } .dk-cols > .dk-col:nth-child(2) { grid-area: proc; } .dk-cols > .dk-col:nth-child(3) { grid-area: out; }
+@media (min-width: 1920px) { .dk-cols { grid-template-columns: minmax(280px, 1fr) minmax(520px, 2fr) minmax(280px, 1fr); grid-template-areas: "in proc out"; } }
+@media (max-width: 1100px) { .dk-cols { grid-template-columns: 1fr; grid-template-areas: "in" "out" "proc"; } }
+.dd-box .dk-radio { display: flex !important; flex-direction: row !important; align-items: flex-start !important; gap: 6px; }
+.dd-box .dk-radio input { margin-top: 2px; flex: none; }
+.df-node { height: 48px; }
+.df-t b, .df-t small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.df-t small { -webkit-line-clamp: 2; line-height: 1.2; }
+.df-node { min-width: 118px; padding-right: 12px !important; }
+.df-node .sb-dot { align-self: start; margin-top: 8px; }

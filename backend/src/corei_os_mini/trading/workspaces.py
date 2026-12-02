@@ -86,6 +86,7 @@ class ChartPane(WorkspaceModel):
     studies: Annotated[list[ChartStudy], Field(max_length=12)] = Field(default_factory=list)
     markers: ChartMarkers = Field(default_factory=ChartMarkers)
     deployments: Annotated[list[UUID], Field(max_length=50)] = Field(default_factory=list)
+    simulate: Annotated[list[UUID], Field(max_length=20)] = Field(default_factory=list)   # 0.83.0: any strategy, simulated on the chart
     drawings: Annotated[list[ChartDrawing], Field(max_length=200)] = Field(default_factory=list)
     volume: bool = True
     grid: bool = True

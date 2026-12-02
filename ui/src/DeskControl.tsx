@@ -16,6 +16,7 @@ import { api } from './Configuration';
 import { goto, openScanRun, takeNew } from './nav';
 import { ChooseList, Drop, FloatWin, MultiSelect } from './Pickers';
 import { Icon } from './icons';
+import { FlowStrip, FlowWindow, useDeskFlow } from './DeskFlow';
 import { AiStep, DecisionBoard, EngineStep, IntelStep, RouteStep, decisionOf, type Decision } from './DeskDecision';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
@@ -184,7 +185,13 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   }, [cfg, dirty]);
   const edit = (f: (c: Cfg) => Cfg) => { setCfg(c => f(JSON.parse(JSON.stringify(c)) as Cfg)); setDirty(true); setMsg({ error: '', notice: '' }); };
   // 0.82.0 Processing as a pipeline: strategies → intelligence → engine → AI analyst → route → sizing & selection.
-  const [step, setStep] = useState<string>('strategies'), [board, setBoard] = useState(false);
+  const [step, setStep] = useState<string>('strategies'), [board, setBoard] = useState(false), [flowWin, setFlowWin] = useState(false);
+  const df = useDeskFlow(desk.id, cfg);   // 0.83.0: every stage's output for this desk
+  const onStage = (k: string) => { const st = (df.flow?.stages ?? []).find((x: Row) => x.key === k);
+    if (k === 'dec') { setStep('route'); setBoard(true); return; }
+    if (k === 'mi' || k === 'si') { setStep('intel'); document.querySelector('.dk-proc')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+    if (k === 'st') { setStep('strategies'); document.querySelector('.dk-proc')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+    if (st?.view) goto(st.view, st.section ?? undefined); };
   const dcs = decisionOf(cfg.processing.decision);
   const setDec = (f: (d: Decision) => Decision) => edit(c => { c.processing.decision = f(decisionOf(c.processing.decision)); return c; });
   const chosenCodes: string[] = cfg.processing.strategies.map(p => (cat?.strategies ?? []).find((s: Row) => s.id === p.strategy_id)?.code).filter(Boolean);
@@ -287,6 +294,8 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           void run('apply', () => api(`trading/desks/${desk.id}/apply`, 'POST', { version: ver, reason: r, adopt: [] }), () => 'Changes applied.').then(x => { if (x) setPanel(''); }); }}>Apply changes</button></span>
     </section>}
     <Readiness check={check} dirty={dirty} />
+    <FlowStrip flow={df.flow} error={df.error} onStage={onStage} onOpen={() => setFlowWin(true)} />
+    {flowWin && <FlowWindow flow={df.flow} onReload={df.reload} onStage={onStage} onClose={() => setFlowWin(false)} />}
     {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
     <DeskChart desk={desk} cfg={cfg} />
     <div className="dk-cols">
@@ -316,7 +325,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes} reload={reloadCat} env={env}
           onChange={v => edit(c => { c.processing.strategies = v; return c; })} />
         </>}
-        {step === 'intel' && <IntelStep d={dcs} set={setDec} strategyCodes={chosenCodes} />}
+        {step === 'intel' && <IntelStep d={dcs} set={setDec} strategyCodes={chosenCodes} flow={df.flow} onRefresh={df.reload} />}
         {step === 'engine' && <EngineStep d={dcs} set={setDec} />}
         {step === 'ai' && <AiStep d={dcs} set={setDec} status={cat?.ai} />}
         {step === 'route' && <RouteStep d={dcs} set={setDec} onEngineStrategy={engineStrategy} />}

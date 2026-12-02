@@ -353,6 +353,12 @@ def desk_library_strategy(payload: desks.LibraryStrategyIn, response: Response, 
         return desks.library_strategy(db, user, payload)
 
 
+@router.post('/desks/check-program')
+def desk_check_program(payload: ei.Profile, _: str = Depends(require_operator)):
+    """0.83.0: check a desk's decision program or formula (the steps it found, or the line that is wrong). Runs nothing."""
+    return ei_check(payload)
+
+
 @router.post('/desks/engine-strategy')
 def desk_engine_strategy(payload: desks.EngineStrategyIn, response: Response, user: Principal = Depends(require_role('TRADING_OPS'))):
     """0.82.0: the decision engine's signals as a draft strategy that originates entries once backtested and approved."""
@@ -402,6 +408,19 @@ def desk_pipeline(desk_id: UUID, response: Response, user: Principal = Depends(c
     _no_store(response)
     with store.transaction('read') as db:
         return _j(desks.pipeline(db, user, desk_id))
+
+
+class FlowIn(BaseModel):
+    config: desks.Config | None = None   # the settings on screen; None: the desk's saved settings
+
+
+@router.post('/desks/{desk_id}/flow')
+def desk_flow(desk_id: UUID, payload: FlowIn, response: Response, user: Principal = Depends(current_user)):
+    """0.83.0: the desk's end-to-end flow — every stage's output for its instruments, accounts and runs. Read-only."""
+    from .trading import desk_flow as df
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(df.flow(db, user, desk_id, payload.config))
 
 
 @router.post('/desks/{desk_id}/decide')
@@ -1006,17 +1025,18 @@ class ChartStudy(BaseModel):
 def chart_data(response: Response, account_id: UUID, symbol: str = Query(min_length=1, max_length=64),
                timeframe: str = Query('H1', pattern='^(M1|M5|M15|M30|H1|H4|D1)$'), count: int = Query(1000, ge=50, le=5000),
                studies: str = Query('[]', max_length=8000), all_accounts: bool = True, deployments: str = Query('', max_length=4000),
-               _: str = Depends(require_operator)):
+               simulate: str = Query('', max_length=800), _: str = Depends(require_operator)):
     import json
     from .trading import chart
     _no_store(response)
     try:
         specs = [ChartStudy.model_validate(x).model_dump() for x in json.loads(studies)]
         deps = [UUID(x) for x in deployments.split(',') if x]
+        sims = [UUID(x) for x in simulate.split(',') if x]
     except (ValueError, TypeError) as e:
         raise HTTPException(422, f'Invalid chart request: {e}') from None
     with store.transaction('read') as db:
-        return _j(chart.data(db, account_id, symbol, timeframe, count, specs, all_accounts, deps))
+        return _j(chart.data(db, account_id, symbol, timeframe, count, specs, all_accounts, deps, sims))
 
 
 # ----- Stage 3: signals -----
@@ -1616,7 +1636,8 @@ def ei_catalogue(response: Response, _: str = Depends(require_operator)):
 def ei_check(payload: ei.Profile, _: str = Depends(require_operator)):
     """Check a recipe (and its formula) without running it."""
     x = ei.check_formula(payload)
-    return {'ok': True, 'inputs': sorted(ei.names(payload)), 'lookback': x.lookback if x else 0, 'uses': sorted(x.used) if x else []}
+    return {'ok': True, 'inputs': sorted(ei.names(payload)), 'lookback': x.lookback if x else 0, 'uses': sorted(x.used) if x else [],
+            'steps': [{'line': l, 'name': n, 'kind': e.kind} for l, n, e in x.steps] if isinstance(x, ei.Program) else None}
 
 
 @router.post('/ei/evaluate')

@@ -295,6 +295,25 @@ class WorkspaceControl(te.Execution):
         vers = self.ok(self.alice.get(f"/api/config/strategies/{made['id']}/versions"))['items']
         self.assertEqual([(v['state'], v['algorithm'], len(v['parameters']['components'])) for v in vers], [('DRAFT', 'SIGNAL_BLEND', 2)])
 
+    def test_end_to_end_flow_of_a_desk(self):
+        """0.83.0: one read model across every stage for the desk's instruments, accounts and runs; scoped to the desk."""
+        desk, cfg, (_c, _a, _b, ins, _s, _v) = self.setup_desk('PAPER')
+        upd = self.ok(self.alice.put(f"/api/trading/desks/{desk['id']}", json={'version': desk['version'], 'name': desk['name'], 'config': cfg}))
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': upd['version']}))
+        f = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/flow", json={}))
+        self.assertEqual([s['key'] for s in f['stages']], ['md', 'mi', 'si', 'st', 'dec', 'risk', 'ex', 'pt'])
+        self.assertEqual(len(f['rows']), 1)
+        r = f['rows'][0]
+        self.assertEqual(r['instrument_id'], ins['id'])
+        self.assertTrue({'md', 'mi', 'si', 'st', 'decision', 'risk', 'orders', 'post'} <= set(r))
+        self.assertEqual(r['st']['runs'], 1)
+        self.assertTrue(all(s['status'] in ('ok', 'warn', 'fail', 'idle') for s in f['stages']))
+        with self.connect() as db:
+            db.execute("INSERT INTO risk_kill_switches(id, scope, target_id, reason, engaged_by) VALUES (%s,'INSTRUMENT',%s,'test halt','alice')", (uuid4(), ins['id']))
+            db.commit()
+        risk = next(s for s in self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/flow", json={}))['stages'] if s['key'] == 'risk')
+        self.assertEqual((risk['status'], len(risk['kill_switches'])), ('fail', 1))
+
     def test_instrument_pinned_to_one_source(self):
         """0.82.0: a pinned instrument takes its prices only from its pinned connection (no fall-back)."""
         desk, cfg, (c, _a, _b, ins, _s, _v) = self.setup_desk('PAPER')
