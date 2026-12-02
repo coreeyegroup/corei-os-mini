@@ -1049,3 +1049,19 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
 - Not built (stated): order sending for option baskets, slicing, broker margin, delta-based exposure limits, the V3 stream,
   options paper simulator, options backtests. SENSEX 50's Upstox index key is not yet verified against a live call.
 
+
+## DEC-136 · The Options desk is the full desk plus an F&O layer (release 0.92.0, 2 Dec 2026)
+- Context: in 0.91.0 the Options desk (India) replaced the desk with its own three columns, so it had no data sources,
+  instruments, timeframes, market or signal intelligence, strategies, decision engine, AI check, trade plan, environments,
+  hand-off or accounts. The owner asked for the same Input / Processing / Output as the other templates, with F&O added as
+  an extra layer and no older intelligence dropped.
+- Decision: template OPTIONS renders the standard desk (`DeskControl.Desk`). `OptionsDesk.tsx` now supplies blocks that the
+  desk places in its own columns: Input gains underlyings, expiry rule, calendar check, scheduled reads and providers;
+  Processing keeps steps 1–6 and adds 7 Option chain intelligence (chain read, volatility view, direction) and 8 Options
+  structure & size (structures, strikes, size, exits, gates), opened in the same step window; Output keeps where it runs,
+  hand-off and accounts, and adds 4 F&O plan (legs, payoff numbers, record, open in builder, recorded plans). An F&O strip
+  (underlyings, spot, future/basis, expiry, decision, intraday chart) sits under the desk chart.
+- The older layers feed the new one: direction defaults to BOTH (option chain score averaged with the desk engine's
+  confirmed score for the row whose option chain is that underlying); with no engine score it falls back to the chain.
+- One Save writes the whole desk config (template, options included); the separate options save is removed.
+- Unchanged: no order is sent from an F&O plan; backend unchanged (no migration).

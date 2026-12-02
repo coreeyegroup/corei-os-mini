@@ -443,10 +443,10 @@ td.up { color: var(--ready); } td.down { color: var(--danger); }
 .od-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .od-ul { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; color: inherit; cursor: pointer; text-align: left; }
 .od-ul.on { border-color: var(--accent, #4c8dff); }
-.od-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
-@media (max-width: 1100px) { .od-cols { grid-template-columns: 1fr; } }
-.od-col { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 0; }
-.od-col h3 { margin: 0 0 6px; font-size: 1em; } .od-col h4 { margin: 10px 0 4px; font-size: .9em; color: var(--muted); }
+/* 0.92.0: the F&O layer sits inside the desk's own columns and step window */
+.od-block { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
+.od-block h4, .od-win h4 { margin: 10px 0 4px; font-size: .9em; color: var(--muted); }
+.od-win { min-width: 0; }
 .od-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
 .od-row input[type=number] { width: 64px; } .od-row input[inputmode=decimal] { width: 90px; }
 .od-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -457,5 +457,5 @@ td.up { color: var(--ready); } td.down { color: var(--danger); }
 .od-set { margin-top: 8px; } .od-chart { margin: 0; } .od-prov { margin-top: 8px; }
 td.warn { color: var(--warn, #c90); }
 .od-watch { table-layout: fixed; width: 100%; } .od-watch td, .od-watch th { overflow-wrap: anywhere; white-space: normal; }
-.od-col td button { padding: 1px 6px; margin: 1px 2px 1px 0; font-size: .85em; }
+.od-block td button { padding: 1px 6px; margin: 1px 2px 1px 0; font-size: .85em; }
 .od-chart svg { max-height: 160px; }
