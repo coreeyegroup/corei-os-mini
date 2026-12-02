@@ -898,3 +898,30 @@ intelligence each show their own outputs per instrument in their window. The ins
 carry each instrument; Price source per instrument picks any broker or one in particular. Results gain "Decision log"
 and "Flow" tabs. Windows are centred without a CSS transform, so a chooser opened inside a step window stays on screen.
 The terminal panes (Market Watch, Decision panel, Toolbox, settings window) are removed.
+
+## DEC-129 · Desk audit fixes: one process order, one place per setting, one window level (release 0.86.0, 2 Dec 2026)
+
+Owner audit of 0.85 on the live site (26 points): wrong process order, settings in two or three places, windows inside
+windows, unclear or contradictory information, misalignment and bugs. Fixed as follows.
+
+- **Order.** Processing follows the platform's stage order: 1 Market intelligence · 2 Signal intelligence · 3 Strategies ·
+  4 Decision engine · 5 AI check · 6 Trade plan & size. The step window has tabs for every step and ← / → to its neighbours.
+- **One place per setting.** Stop, entry and target exist only in step 6; `applyPlan` writes them to the engine's plan, the
+  order's protective stop / target, the strategy-entry filter and Risk % sizing. The quality gates (hit rate, trades
+  measured, reward : risk, horizon) are one set in step 4, written to the engine and the entry filter. On opening a desk whose
+  saved values disagree, the values the orders used are kept everywhere and the desk asks to be saved. "Which decision goes
+  on" (strategy / + engine / + AI) moved to Output › What happens to a decision, beside the hand-off.
+- **Nothing that cannot work.** Engine inputs are counted; empty groups are shown in red on the card and in the step, and
+  their weights are disabled. AI roles other than Off, and the "+ AI" route, are disabled while the analyst is not set up.
+  "No stop loss" is flagged. The trades-measured gate is active only with a minimum hit rate (as the engine applies it); the
+  board marks odds on fewer trades than the minimum.
+- **Information.** Counts say what they count (engine reads N of M live signals; signals today across all runs; signals in
+  the bars shown). Every board evaluation is logged (INFO, once per desk, instrument and inputs). Sources and accounts show
+  their names; plain words replace variable names and formulas. The chart uses the platform's time zone. The instrument note
+  lists only the desk's chosen sources. The account hint says where orders really go and why.
+- **Windows.** One level only: choosers open in place inside a window; windows sit at a fixed place and size over a dimmed
+  page. The Strategy pipeline sits in step 3. Decisions and the engine / AI log share one Results tab; Flow is a tab.
+- **Layout and chart.** No sideways scroll (tables scroll inside their box); labels above inputs on one line; hints wrap.
+  Strategies are filtered to the desk's instruments (`applies_to`); confirmation offers only higher timeframes. Chart markers
+  show the runs on the chart's timeframe by default, hide refused / rejected orders, and drop labels when more than 60 would
+  overlap; the explorer and top bar never cut text mid-word.

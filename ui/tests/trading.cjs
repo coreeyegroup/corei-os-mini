@@ -734,18 +734,24 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  await pick(1,'EMA_FAST');await settle(2);
  assert.ok($('[aria-label="EMA_FAST version"]'),'a picked strategy can pin a version');
  // 0.71.2: any library signal becomes a desk strategy (created once as LIB_<FORMULA>_<TF> with a draft version, then ticked).
+ // 0.86.0: the list opens in place in the Strategies step (never a second window); "create from a formula" is in the same place.
  const libStart=calls.length;
+ assert.ok(!$('[role="dialog"][aria-label^="Choose"]'),'no window inside the step window');
+ $('[aria-label="Choose strategies"]').click();await settle(2);
+ assert.ok($('[aria-label="Strategies"] .dd-inlist .cl-item'),'the strategy list opens in place');
+ $('.dk-lib').open=true;await settle();
  fill($('[aria-label="Library strategy"]'),'SUPERTREND');fill($('[aria-label="Library strategy timeframe"]'),'M5');await settle();
- button('Add').click();await settle(8);
+ button('Create and add').click();await settle(8);
  const libCalls=calls.slice(libStart).filter(c=>c.method==='POST');
  assert.deepEqual(libCalls.find(c=>c.url.endsWith('/trading/desks/library-strategy')).body,{kind:'SUPERTREND',timeframe:'M5'},'through the desk\'s own endpoint');
- assert.match($$('.dk-col')[1].textContent,/LIB_SUPERTREND_M5.*draft: runs as a shadow \(no orders\) until approved/,'Observe runs a draft as a shadow');
- assert.ok([...$$('.dk-col')[1].querySelectorAll('.dk-radio')].find(x=>x.textContent.includes('LIB_SUPERTREND_M5')).querySelector('input').checked,'ticked on the desk');
+ assert.match($$('.dk-col')[1].textContent,/LIB_SUPERTREND_M5.*Draft: runs as a shadow \(no orders\) until approved/,'Observe runs a draft as a shadow');
+ assert.ok([...$$('.dk-col')[1].querySelectorAll('.cl-item')].find(x=>x.textContent.includes('LIB_SUPERTREND_M5')).querySelector('input').checked,'ticked on the desk');
  await pick(1,'LIB_SUPERTREND_M5');await settle(2);
  deskCat.strategies.splice(deskCat.strategies.findIndex(x=>x.code==='LIB_SUPERTREND_M5'),1);
  console.log('PASS: desk: a strategy-library signal is added to a workspace desk as LIB_<FORMULA>_<TF> with a draft version, and ticked.');
- // 0.72.0: the strategy pipeline backtests and approves a desk strategy through the desk's own endpoint.
+ // 0.72.0: the strategy pipeline backtests and approves a desk strategy through the desk's own endpoint (0.86.0: inside step 3).
  const pipe=()=>$('[aria-label="Strategy pipeline"]');const pbtn=t=>[...pipe().querySelectorAll('button')].find(b=>b.textContent===t);
+ assert.ok(pipe().closest('[role="dialog"][aria-label$="Strategies"]'),'the pipeline is in the Strategies step');
  assert.match(pipe().textContent,/LIB_SUPERTREND_M5.*v1 · draft.*trades: 0 trades/);
  fill(pipe().querySelectorAll('input')[1],'2');await settle();
  pbtn('Backtest').click();await settle(6);
@@ -754,37 +760,47 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual(calls.findLast(c=>c.url.endsWith('/promote')).body,{strategy_id:'lib-SUPERTREND',step:'APPROVE',version:1,exception:'shadow reviewed'});
  assert.match(pipe().textContent,/v1 · approved.*paper days.*Run on Paper: set Output → Paper/);
  console.log('PASS: desk: the strategy pipeline shows each stage and what is still needed; Backtest and Approve (by exception, with a reason) go through the desk.');
- // 0.73.0: the selection policy is part of the desk's settings; the trade ideas board shows trend per timeframe and each plan.
- $('[data-step="size"]').click();await settle(2);
- const selBox=$('[aria-label="Selection"]');selBox.querySelector('input[type=checkbox]').click();await settle(2);
- assert.match($('[aria-label="Selection"]').textContent,/Min hit rate %.*Timeframes must.*Entry.*Stop.*Target \(R\)/);
- const selSelect=lbl=>[...$('[aria-label="Selection"]').querySelectorAll('label')].find(l=>l.textContent.startsWith(lbl)).querySelector('select,input');
- fill(selSelect('Timeframes must'),'HIGHER_AGREES');fill(selSelect('Entry'),'PULLBACK');fill(selSelect('Min hit rate %'),'55');await settle(2);
+ // 0.73.0 / 0.86.0: the entry checks and quality gates are in the Decision engine step (one value each); entry, stop and
+ // target only in Trade plan & size, written to every setting that reads them.
+ $('[data-step="engine"]').click();await settle(2);
+ {const eng=()=>$('[aria-label="Decision engine"]');const lab=t=>[...eng().querySelectorAll('label')].find(l=>l.textContent.startsWith(t));
+  lab('Check each strategy entry').querySelector('input').click();await settle(2);
+  fill(lab('Timeframes must').querySelector('select'),'HIGHER_AGREES');fill(lab('Min hit rate %').querySelector('input'),'55');await settle(2);
+  assert.ok(!lab('Min trades measured').querySelector('input').disabled,'trades measured is used once a hit rate is set');}
+ $('[data-step="plan"]').click();await settle(2);
+ fill($('[aria-label="Entry"]'),'LIMIT');fill($('[aria-label="Stop"]'),'ATR');await settle(2);
+ assert.match($('[aria-label="Trade plan and size"]').textContent,/Entry order.*Pullback \(ATR\).*Stop distance \(ATR\).*Target \(R\).*Sizing/);
+ assert.ok(!$('[aria-label="Selection"]'),'no second place for stop / entry / target');
  $('[aria-label="Trade ideas"] summary').click();$('[aria-label="Trade ideas"]').open=true;$('[aria-label="Trade ideas"]').dispatchEvent(new w.Event('toggle'));await settle(6);
  const ideasTxt=$('[aria-label="Trade ideas"]').textContent;
  assert.match(ideasTxt,/EURUSD.*M5 \+48 UP.*H1 \+31 UP.*H4 -8 FLAT.*up 61.7% \/ down 36.7% over 10 bars \(120 times\)/);
  assert.match(ideasTxt,/EMA_FAST.*LONG.*1\.08010.*1\.07850.*strategy line.*1\.08330.*2\.00.*57\.1% · 42 \(trend up\).*0\.41.*61\.7%/);
- // 0.82.0: Processing is a pipeline; the engine reads market + signal + strategy intelligence; AI analyst; route; Decision board.
+ // 0.86.0: Processing in the platform's stage order; each step opens in one window (tabs to move); the route is an Output choice.
  {const steps=[...$$('[aria-label="Processing steps"] button[data-step]')].map(b=>b.querySelector('.dd-sl').textContent);
-  assert.deepEqual(steps,['Strategies','Market intelligence','Signal intelligence','Decision engine','AI analyst','Route to execution','Sizing & selection']);
+  assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size']);
   $('[role="dialog"][aria-label^="Processing"] .pw-close')?.click();await settle(2);
   assert.ok(!$('.pp-win'),'steps are a compact list; settings open in a window');
-  $('[data-step="si"]').click();await settle(2);assert.ok($('[role="dialog"][aria-label="Processing · 3. Signal intelligence"] .pp-win'),'the step opens in its window');
-  assert.ok($('[aria-label="Intelligence collected"]')&&$('[aria-label="Choose signals"]'),'market + signal + strategy intelligence');
+  $('[data-step="si"]').click();await settle(2);assert.ok($('[role="dialog"][aria-label="Processing · 2 of 6 · Signal intelligence"] .pp-win'),'the step opens in its window');
+  assert.match($('[aria-label="Processing steps"]').textContent,/Signal intelligence.*engine reads 0 of \d+ live signals.*the engine reads no signal/,'an empty step says so on its card');
+  assert.ok($('.dd-step[aria-label="Signal intelligence"] .dd-inlist'),'signals are chosen in place');
+  assert.match($('.dd-step[aria-label="Signal intelligence"]').textContent,/reads no signal/,'the step warns when the engine reads none');
+  $('[data-step="strategies"]').click();await settle(2);
   $('[aria-label="Use this desk\'s strategies as engine inputs"]').click();await settle(2);
   $('[data-step="engine"]').click();await settle(2);
   [...$$('[aria-label="Engine method"] button')].find(b=>b.textContent==='Majority').click();await settle(2);
   $('[data-step="ai"]').click();await settle(2);
-  assert.match($('[aria-label="AI analyst"]').textContent,/not configured on the server.*COREI_AI_PROVIDER/,'the key never reaches the screen; status says why');
-  [...$$('[aria-label="AI role"] label')].find(l=>l.textContent.startsWith('Veto')).querySelector('input').click();await settle(2);
-  $('[data-step="route"]').click();await settle(2);
-  [...$$('[aria-label="Route"] label')].find(l=>l.textContent.includes('Strategy + engine')).querySelector('input').click();await settle(2);
-  assert.match($('[aria-label="Decision flow"]').textContent,/Strategy signal.*Engine agrees.*AI veto.*Risk check/);
+  assert.match($('[aria-label="AI analyst"]').textContent,/not set up on the server.*the key never reaches this screen/,'the key never reaches the screen; status says why');
+  assert.ok([...$$('[aria-label="AI role"] label')].find(l=>l.textContent.startsWith('Veto')).querySelector('input').disabled,'a role that needs the analyst is disabled until it is set up');
+  $('[role="dialog"][aria-label^="Processing"] .pw-close').click();await settle(2);
+  {const rc=$('[aria-label="Which decision goes on"]');assert.ok(rc&&rc.closest('.dk-col')===$$('.dk-col')[2],'which decision goes on is an Output choice');
+   const lab=t=>[...rc.querySelectorAll('label')].find(l=>l.textContent.includes(t));
+   assert.ok(lab('Strategy + engine + AI agree').querySelector('input').disabled&&/AI analyst is not set up/.test(lab('Strategy + engine + AI agree').textContent),'disabled with the reason');
+   lab('Strategy + engine agree').querySelector('input').click();await settle(2);}
   $('button[aria-label="Decision board"]').click();await settle(4);
   const bt=$('[aria-label="Decision board table"]');assert.ok(bt,'the board');
   assert.match(bt.textContent,/EURUSD.*VTM_L3.*trend up.*40 · 60 · 100.*BUY.*52\.5.*58%.*1\.08500 · 1\.08100 · 1\.09300/);
   const dec=calls.findLast(c=>c.url.endsWith('/decide')).body.config.processing.decision;
-  assert.deepEqual([dec.route,dec.engine.method,dec.ai.role,dec.engine.strategies.length>0],['ENGINE_CONFIRM','MAJORITY','VETO',true],'the board evaluates the settings on screen');
+  assert.deepEqual([dec.route,dec.engine.method,dec.ai.role,dec.engine.strategies.length>0,dec.engine.entry,dec.engine.min_probability],['ENGINE_CONFIRM','MAJORITY','OFF',true,'LEVEL',55],'the board evaluates the settings on screen; one plan and one set of gates');
   $('[role="dialog"][aria-label="Decision board"] .pw-close').click();await settle(2);
   $('[data-step="strategies"]').click();await settle(2);}
  // 0.83.0: end-to-end flow on the desk; stage outputs in Intelligence; the decision program editor.
@@ -797,12 +813,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   // the step list itself shows each step's live result
   assert.match($('[aria-label="Processing steps"]').textContent,/Market intelligence.*EURUSD ▲.*Signal intelligence.*EURUSD \+64/,'each step shows what its stage says now');
   $('[data-step="mi"]').click();await settle(2);
-  assert.match($('[aria-label="Intelligence outputs"]').textContent,/EURUSD.*live.*▲ up.*vol normal/,'market intelligence output, per instrument');
+  assert.match($('[aria-label="Results now"]').textContent,/EURUSD.*live.*▲ up.*volatility normal/,'market intelligence output, per instrument');
   $('[data-step="si"]').click();await settle(2);
-  assert.match($('[aria-label="Intelligence outputs"]').textContent,/EURUSD.*64.*ema trend 64/,'signal intelligence output, per instrument');
-  $('[aria-label="Choose signal intelligence signals"]').click();await settle(2);
-  [...$$('[role="dialog"][aria-label^="Signal intelligence signals"] .cl-item')].find(l=>l.textContent.includes('EMA_TREND')).querySelector('input').click();await settle(1);
-  $('[role="dialog"][aria-label^="Signal intelligence signals"] .pw-close').click();await settle(2);
+  assert.match($('[aria-label="Results now"]').textContent,/EURUSD.*64.*ema trend 64/,'signal intelligence output, per instrument');
+  [...$$('.dd-inlist .cl-item')].find(l=>l.textContent.includes('ema trend')).querySelector('input').click();await settle(1);
+  assert.match($('.dd-step[aria-label="Signal intelligence"]').textContent,/Read by the engine1 of/,'chosen in place');
   $('[data-step="engine"]').click();await settle(2);
   [...$$('[aria-label="Engine method"] button')].find(b=>b.textContent==='Program').click();await settle(2);
   assert.ok($('[aria-label="Program"]').value.includes('score ='),'starts from a template');
@@ -840,7 +855,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  // 0.80.0: per strategy, other timeframes that must agree (the strategy runs on its own).
  $('[data-step="strategies"]').click();await settle(2);
  {const cg=$('[aria-label="EMA_FAST confirm on"]');assert.ok(cg,'confirmation timeframes per strategy');
-  assert.match(cg.textContent,/Runs on M5 · confirm on/);assert.ok(![...cg.querySelectorAll('label')].some(l=>l.textContent==='M5'),'not its own timeframe');
+  assert.match(cg.textContent,/Runs on M5 · enter only when these agree:/);assert.ok(![...cg.querySelectorAll('label')].some(l=>['M1','M5'].includes(l.textContent)),'only higher timeframes');
   [...cg.querySelectorAll('label')].find(l=>l.textContent==='H1').querySelector('input').click();await settle(2);}
  await pick(2,'VTM_A');await settle(2);await pick(2,'Ask me to approve');await settle(16);
  assert.ok(calls.some(c=>c.url.endsWith('/trading/desks/plan')),'unsaved settings are checked live');
@@ -970,7 +985,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(JSON.parse(new URL(chartData().url,'https://x').searchParams.get('studies'))[0].params.fast,12);
  assert.match($('[aria-label="Data window"]').textContent,/EMA trend: ema_fast 1\.08 · score 12\.5.*Signal BUY 70 · EMA_FAST.*Fill BUY 0\.1 @ 1\.08059/);
  $('.wc [aria-label="Signals & trades"]').click();await settle(3);
- assert.ok($('[aria-label="Signals and trades"]').textContent.includes('refused and rejected too'),'refused markers are a choice (off by default)');
+ assert.ok($('[aria-label="Signals and trades"]').textContent.includes('Refused and rejected too')&&$('[aria-label="Signals and trades"]').textContent.includes('only runs on M15'),'refused markers and other timeframes are a choice (off by default)');
  assert.equal($('.wc [aria-label="Show labels"]').getAttribute('aria-pressed'),'false','markers carry no text by default (MT5)');
 
  $$('[aria-label="Signals and trades"] input').find(i=>i.parentElement.textContent.includes('EMA_FAST')).click();await settle(6);

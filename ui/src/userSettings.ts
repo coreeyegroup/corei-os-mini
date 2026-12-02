@@ -104,6 +104,16 @@ export function useSettings(): number {
 
 const tz = () => { const z = setting<string>('region.timezone'); return z === 'LOCAL' ? undefined : z; };
 
+/** 0.86.0: minutes east of UTC of the chosen zone at a moment (charts draw times in the same zone as every other screen). */
+export function zoneOffsetMin(ms: number): number {
+  const z = tz(); if (!z) return -new Date(ms).getTimezoneOffset();
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: z, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60000);
+}
+/** The chosen zone, short: "Local" for this computer, else the city (e.g. Kolkata, UTC). */
+export const zoneLabel = () => { const z = tz(); return !z ? 'Local' : z === 'UTC' ? 'UTC' : z.split('/').pop()!.replace('_', ' '); };
+
 /** A timestamp in the chosen zone, clock and date order. */
 export function fmtTime(v?: string | number | Date | null, withDate = true): string {
   if (v === null || v === undefined || v === '') return '—';
