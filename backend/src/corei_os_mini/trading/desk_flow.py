@@ -57,7 +57,7 @@ def flow(db, user, desk_id: UUID, config=None) -> dict:
     for iid in ins_ids:
         ins = db.execute('SELECT symbol FROM cfg_instruments WHERE id=%s', (iid,)).fetchone()
         f = pl['feeds'].get(iid)
-        r: dict = {'instrument_id': iid, 'symbol': ins['symbol'] if ins else iid[:8], 'source': f and f['connection'], 'broker_symbol': f and f['broker_symbol'],
+        r: dict = {'instrument_id': iid, 'symbol': ins['symbol'] if ins else iid[:8], 'source': f and f['connection'], 'source_name': f and (f.get('connection_name') or f['connection']), 'broker_symbol': f and f['broker_symbol'],
                    'pinned': bool(f and f['pinned'])}
         s = src.get(iid)
         r['account_id'] = s[0] if s else None   # the data account the chart reads this instrument from

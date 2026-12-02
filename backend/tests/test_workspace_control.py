@@ -271,6 +271,8 @@ class WorkspaceControl(te.Execution):
         self.assertEqual(dep['selection']['decision']['route'], 'ENGINE_CONFIRM')
         board = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/decide", json={}))
         self.assertEqual((board['route'], len(board['rows'])), ('ENGINE_CONFIRM', 1))
+        self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/decide", json={}))   # the same bars again: logged once
+        evaluated = 1 if board['rows'][0].get('engine') else 0
         ev = {'symbol': 'XAUUSD', 'timeframe': 'M5', 'bar_time': None, 'decision': 'SELL', 'score': -40.0, 'agreement': 70, 'holds': [],
               'groups': {}, 'method': 'WEIGHTED', 'input_fingerprint': 'f'}
         with self.connect() as db, mock.patch.object(dec.ei, 'evaluate', lambda *a, **k: ev):
@@ -284,7 +286,31 @@ class WorkspaceControl(te.Execution):
             with self.assertRaises(Exception):
                 db.execute("UPDATE tr_decisions SET outcome='PASS'")
         log = self.ok(self.alice.get(f"/api/trading/desks/{desk['id']}/decisions"))['items']
-        self.assertEqual([r['outcome'] for r in log], ['PASS', 'HOLD'])
+        self.assertEqual([r['outcome'] for r in log if r['outcome'] != 'INFO'], ['PASS', 'HOLD'])
+        self.assertEqual(len([r for r in log if r['outcome'] == 'INFO']), evaluated)   # 0.86.0: board evaluations are in the log
+
+    def test_board_evaluations_are_logged_once_per_inputs(self):
+        """0.86.0: every Decision board evaluation is in the desk's decision log (INFO), once per instrument and inputs."""
+        from unittest import mock
+        from corei_os_mini.trading import decision as dec
+        desk, cfg, (_c, a, _b, ins, _s, _v) = self.setup_desk('PAPER')
+        with self.connect() as db:
+            db.execute("""INSERT INTO md_collection_plans(id, code, account_id, broker_symbol, instrument_id, purpose, created_by, updated_by)
+                          VALUES (gen_random_uuid(), 'BOARD_EUR', %s, 'EURUSD', %s, 'RESEARCH', 'a', 'a')""", (a['id'], ins['id']))
+            db.commit()
+        ev = {'symbol': 'XAUUSD', 'timeframe': 'H1', 'bar_time': None, 'decision': 'SELL', 'score': -91.0, 'agreement': 100, 'holds': ['x'],
+              'groups': {'mi': -91}, 'components': [], 'market': {}, 'plan': None, 'close': '1', 'method': 'WEIGHTED', 'program': None, 'notes': [],
+              'input_fingerprint': 'fp-1', 'calibration': {'now': None}, 'levels': []}
+        url = f"/api/trading/desks/{desk['id']}/decide"
+        with mock.patch.object(dec.ei, 'evaluate', lambda *x, **k: ev):
+            rows = self.ok(self.alice.post(url, json={}))['rows']
+            self.assertEqual(rows[0]['engine']['decision'], 'SELL', rows)
+            self.ok(self.alice.post(url, json={}))
+            log = self.ok(self.alice.get(f"/api/trading/desks/{desk['id']}/decisions"))['items']
+            self.assertEqual([(r['outcome'], r['engine']['decision'], r['reasons']) for r in log], [('INFO', 'SELL', ['x'])])
+            ev['input_fingerprint'] = 'fp-2'   # new bars: logged again
+            self.ok(self.alice.post(url, json={}))
+        self.assertEqual(len(self.ok(self.alice.get(f"/api/trading/desks/{desk['id']}/decisions"))['items']), 2)
 
     def test_engine_signals_become_a_governed_strategy(self):
         """0.82.0: the engine's signal blend becomes a draft SIGNAL_BLEND strategy (reused when identical), audited."""

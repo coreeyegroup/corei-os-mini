@@ -7,6 +7,8 @@
  * Purpose: <Drop> — a button with an anchored panel (menus, small choices); <FloatWin> — a movable window for large
  * choices; <MultiSelect> — chosen items as removable chips plus "Choose…" that opens a dropdown (≤ 15 items) or a
  * floating window (more).
+ * 0.86.0: a window never opens another window from inside it: <MultiSelect inline> shows the list in place; a fixed
+ * height keeps a window from jumping when its content changes.
  * Responsibilities: open / close (outside click, Escape, the close button), keyboard focus on open, search and grouping,
  * the selection limit shown before it is reached, primary / backup order for ordered lists.
  * Must never: change a selection by itself, call the server, or hide what is chosen (chips stay on the page).
@@ -39,8 +41,8 @@ export function Drop({ label, title, className = '', align = 'left', children, d
 }
 
 /** A movable window over the page for large choices; Escape or × closes it. */
-export function FloatWin({ title, onClose, children, width = 560, footer }: {
-  title: string; onClose: () => void; children: ReactNode; width?: number; footer?: ReactNode;
+export function FloatWin({ title, onClose, children, width = 560, height, footer }: {
+  title: string; onClose: () => void; children: ReactNode; width?: number; height?: number; footer?: ReactNode;
 }) {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<{ dx: number; dy: number } | null>(null);
@@ -59,7 +61,7 @@ export function FloatWin({ title, onClose, children, width = 560, footer }: {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
   return <div className="pw-back" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div ref={win} className="pw" role="dialog" aria-label={title} style={{ width: `min(${width}px, 96vw)`, ...(pos ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto', margin: 0 } : {}) }}>
+    <div ref={win} className="pw" role="dialog" aria-label={title} style={{ width: `min(${width}px, 96vw)`, ...(height ? { height: `min(${height}px, 88vh)` } : {}), ...(pos ? { left: pos.x, top: pos.y, transform: 'none' } : {}) }}>
       <header className="pw-head" onPointerDown={down}><b>{title}</b>
         <button type="button" className="pw-close icon-btn" aria-label={`Close ${title}`} title="Close (Esc)" onPointerDown={e => e.stopPropagation()} onClick={onClose}><Icon name="close" /></button></header>
       <div className="pw-body">{children}</div>
@@ -108,17 +110,19 @@ export function MultiSelect({ title, items, value, onChange, max, ordered, hint,
   title: string; items: Item[]; value: string[]; onChange: (v: string[]) => void; max?: number; ordered?: boolean; hint?: string; chipsShown?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const here = useRef<HTMLDivElement>(null);
+  const nested = () => !!here.current?.closest('.pw');   // inside a window: the list opens in place, never a second window
   const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
   const big = items.length > 15;
   const list = <ChooseList title={title} items={items} value={value} onChange={onChange} max={max} />;
   const tag = (id: string) => ordered ? ` · ${value.indexOf(id) === 0 ? 'primary' : `backup ${value.indexOf(id)}`}` : '';
-  return <div className="ms" aria-label={title}>
+  return <div className="ms" aria-label={title} ref={here}>
     <div className="ms-head"><b>{title}</b><small className={max != null && value.length >= max ? 'dk-warn' : undefined}>{value.length}{max != null ? `/${max}` : ''}</small>
       <span className="push" />
       <span className="drop">
         <button type="button" className="ms-open" aria-expanded={open} aria-label={`Choose ${title.toLowerCase()}`} onClick={() => setOpen(v => !v)}>
           <Icon name="plus" size={12} /> Choose…</button>
-        {open && !big && <div className="drop-panel drop-right ms-panel">{list}<div className="ms-done"><button type="button" onClick={() => setOpen(false)}>Done</button></div></div>}
+        {open && (!big || nested()) && <div className="drop-panel drop-right ms-panel">{list}<div className="ms-done"><button type="button" onClick={() => setOpen(false)}>Done</button></div></div>}
       </span></div>
     {hint && <small className="ms-hint" title={hint}>{hint}</small>}
     <div className="ms-chips">{value.slice(0, chipsShown).map(id => { const it = byId.get(id); return <span key={id} className="ms-chip" title={it?.note ? `${it.label} · ${it.note}` : it?.label ?? id}>
@@ -126,7 +130,7 @@ export function MultiSelect({ title, items, value, onChange, max, ordered, hint,
       <button type="button" className="ms-x" aria-label={`Remove ${it?.label ?? id}`} onClick={() => onChange(value.filter(v => v !== id))}><Icon name="close" size={10} /></button></span>; })}
       {value.length > chipsShown && <button type="button" className="link" onClick={() => setOpen(true)}>+{value.length - chipsShown} more</button>}
       {!value.length && <small className="ms-none">None chosen</small>}</div>
-    {open && big && <FloatWin title={`Choose ${title.toLowerCase()}`} onClose={() => setOpen(false)}
+    {open && big && !nested() && <FloatWin title={`Choose ${title.toLowerCase()}`} onClose={() => setOpen(false)}
       footer={<><small>{value.length} chosen</small><span className="push" /><button type="button" className="primary" onClick={() => setOpen(false)}>Done</button></>}>{list}</FloatWin>}
   </div>;
 }

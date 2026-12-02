@@ -256,7 +256,7 @@ def catalogue(db) -> dict:
         'instruments': [store.clean(dict(r)) for r in db.execute(
             "SELECT id, symbol, name, asset_class, status FROM cfg_instruments ORDER BY symbol").fetchall()],
         'strategies': [store.clean(dict(r)) for r in db.execute(
-            """SELECT s.id, s.code, s.name, s.status, v.id AS approved_version_id, v.number AS approved_version,
+            """SELECT s.id, s.code, s.name, s.status, s.applies_to, v.id AS approved_version_id, v.number AS approved_version,
                       v.parameters->>'timeframe' AS timeframe, v.algorithm,
                       (SELECT json_agg(json_build_object('id', x.id, 'number', x.number, 'state', x.state, 'timeframe', x.parameters->>'timeframe')
                                        ORDER BY x.number DESC) FROM cfg_strategy_versions x WHERE x.strategy_id=s.id AND x.state <> 'RETIRED') AS versions
@@ -462,7 +462,7 @@ def decision_board(db, user, desk_id: UUID, data: DecideIn) -> dict:
                           WHERE a.connection_id=%s AND p.broker_symbol=%s AND p.status <> 'ARCHIVED' ORDER BY p.created_at LIMIT 1""",
                        (f['connection_id'], f['broker_symbol'])).fetchone()
         src = (str(p['account_id']), f['broker_symbol']) if p else None   # the collected bars of that source
-        row = {'instrument_id': iid, 'symbol': f['symbol'], 'source': f['connection'], 'broker_symbol': f['broker_symbol'], 'pinned': f['pinned']}
+        row = {'instrument_id': iid, 'symbol': f['symbol'], 'source': f['connection'], 'source_name': f.get('connection_name') or f['connection'], 'broker_symbol': f['broker_symbol'], 'pinned': f['pinned']}
         if not src:
             rows.append({**row, 'note': 'No collection plan for this symbol on its source (Market data).'})
             continue
@@ -474,9 +474,13 @@ def decision_board(db, user, desk_id: UUID, data: DecideIn) -> dict:
             continue
         asked += 1 if ask else 0
         ev = r['engine']
-        if ask:
-            dec.record(db, actor=user.username, symbol=f['symbol'], cfg=cfg.processing.decision, outcome='INFO', reasons=[], ev=ev, ai=r['ai'],
-                       desk_id=desk_id, instrument_id=iid)
+        # 0.86.0: every board evaluation is logged (append-only, outcome INFO), once per desk, instrument and set of inputs;
+        # an AI answer is always logged.
+        seen = not ask and db.execute("""SELECT 1 FROM tr_decisions WHERE desk_id=%s AND instrument_id=%s AND deployment_id IS NULL
+                                         AND engine->>'input_fingerprint'=%s LIMIT 1""", (str(desk_id), iid, ev.get('input_fingerprint'))).fetchone()
+        if not seen:
+            dec.record(db, actor=user.username, symbol=f['symbol'], cfg=cfg.processing.decision, outcome='INFO',
+                       reasons=list(ev.get('holds') or [])[:5], ev=ev, ai=r['ai'], desk_id=desk_id, instrument_id=iid)
         rows.append({**row, 'engine': {k: ev[k] for k in ('decision', 'score', 'agreement', 'holds', 'groups', 'components', 'market', 'plan',
                                                           'bar_time', 'timeframe', 'close', 'method', 'input_fingerprint', 'program', 'notes')},
                      'odds': ev['calibration'].get('now'), 'levels': ev['levels'], 'ai': r['ai'],
@@ -565,7 +569,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
                 'source': 'Setup › Platform mode', 'live_orders': 'the LIVE four-eyes order policy (Risk › Limits)'}
     src_ids = [str(s) for s in cfg.input.sources]
     pins = {str(k): str(v) for k, v in cfg.input.pins.items()}
-    sources = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, status, purpose FROM cfg_connections WHERE id = ANY(%s)',
+    sources = {str(r['id']): dict(r) for r in db.execute('SELECT id, code, name, status, purpose FROM cfg_connections WHERE id = ANY(%s)',
                                                           (list(dict.fromkeys(src_ids + list(pins.values()))),)).fetchall()}
     pin_ok = {c for c in set(pins.values()) if c in sources and sources[c]['status'] == 'ACTIVE' and sources[c]['purpose'] != 'TRADING'}
     usable_src = [s for s in src_ids if s in sources and sources[s]['status'] == 'ACTIVE' and sources[s]['purpose'] != 'TRADING']
@@ -917,7 +921,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
         'environment': env, 'environments': envs, 'account_environments': {a: acc_env[a] for a in usable_acc},
         'mode': mode, 'handoff': execution_of(cfg.output)['handoff'],
         'feeds': {i: {'symbol': instruments[i]['symbol'], 'mapping_id': str(m['id']), 'connection_id': str(m['connection_id']),
-                      'connection': sources.get(str(m['connection_id']), {}).get('code'), 'broker_symbol': m['broker_symbol'], 'pinned': i in pins}
+                      'connection': sources.get(str(m['connection_id']), {}).get('code'),
+                      'connection_name': sources.get(str(m['connection_id']), {}).get('name'), 'broker_symbol': m['broker_symbol'], 'pinned': i in pins}
                   for i, m in data.items()},
         'coverage': {'instruments': [len(data), len(ins_ids)], 'strategies': [len(chosen), len(strat_ids)],
                      'accounts': [len(usable_acc), len(acc_ids)], 'timeframes': sorted({v['timeframe'] for v in chosen.values()}),

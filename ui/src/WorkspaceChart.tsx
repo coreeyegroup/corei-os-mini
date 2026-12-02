@@ -29,12 +29,13 @@ import {
 import { useData, type Row } from './StageShell';
 import { Icon } from './icons';
 import { ChooseList, Drop, FloatWin } from './Pickers';
+import { fmtTime, zoneLabel, zoneOffsetMin } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 
 export type Study = { id: string; kind: string; params: Record<string, number>; lines: boolean; score: boolean; colour?: string | null; second?: string | null; third?: string | null };
 export type Drawing = { id: string; type: 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'text'; points: { t: number; p: string }[]; colour: string; text: string };
 export type Pane = { account: string | null; symbol: string; timeframe: string; style: 'candles' | 'bars' | 'line' | 'area'; bars: number; studies: Study[];
-  markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean; labels?: boolean; refused?: boolean };
+  markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean; labels?: boolean; refused?: boolean; any_tf?: boolean };
   deployments: string[]; simulate?: string[]; drawings: Drawing[]; volume: boolean; grid: boolean; data_window: boolean };
 export type ChartSettings = { visible: boolean; layout: '1' | '2' | '2v' | '3' | '4'; height: number; utc: boolean;
   link: { symbol: boolean; timeframe: boolean; crosshair: boolean; time: boolean }; charts: Pane[] };
@@ -102,7 +103,7 @@ export default function WorkspaceChart({ value, onChange, disabled}: { value: Ch
             <small className="cfg-note">A change on one chart applies to every chart.</small></div></Drop>
         <span className="push" />
         <span role="group" aria-label="Chart time zone" className="seg" title="Times on the charts">
-          <button type="button" title="Local time" aria-pressed={!value.utc} onClick={() => set({ utc: false })}>Local</button>
+          <button type="button" title={`The platform's time zone (Settings › Time & region): ${zoneLabel()}`} aria-pressed={!value.utc} onClick={() => set({ utc: false })}>{zoneLabel()}</button>
           <button type="button" title="UTC" aria-pressed={value.utc} onClick={() => set({ utc: true })}>UTC</button></span>
         <label className="wc-h" title="Chart height"><Icon name="height" /><select aria-label="Chart height" value={value.height} onChange={e => set({ height: Number(e.target.value) })}>
           {[...new Set([320, 420, 520, 680, 860, 1100, value.height])].sort((x, y) => x - y).map(h => <option key={h} value={h}>{h} px</option>)}</select></label>
@@ -148,8 +149,9 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
   const box = useRef<HTMLDivElement>(null);
   const api = useRef<{ chart: IChartApi; main: ISeriesApi<any>; vol?: ISeriesApi<any>; lines: Map<string, ISeriesApi<any>>;
     markers?: ISeriesMarkersPluginApi<Time>; priceLines: any[]; fitted: boolean } | null>(null);
-  const shift = (t: number) => utc ? t : t - new Date(t * 1000).getTimezoneOffset() * 60;   // the library draws times as UTC
-  const unshift = (t: number) => utc ? t : t + new Date(t * 1000).getTimezoneOffset() * 60;
+  // the library draws times as UTC; 0.86.0: shifted to the platform's zone (the same as every table), not the computer's
+  const shift = (t: number) => utc ? t : t + zoneOffsetMin(t * 1000) * 60;
+  const unshift = (t: number) => utc ? t : t - zoneOffsetMin(t * 1000) * 60;
   const bars: Row[] = useMemo(() => [...(data?.bars ?? []), ...(data?.forming ? [{ ...data.forming, forming: true }] : [])], [data]);
   const times = useMemo(() => bars.map(b => sec(b.t)), [bars]);
   const digits = digitsOf(bars.at(-1)?.c);
@@ -243,19 +245,25 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     const push = (iso: string, mk: Omit<SeriesMarker<Time>, 'time'>) => { const t = at(iso); if (t != null) marks.push({ ...mk, time: t } as SeriesMarker<Time>); };
     // 0.80.0: small marks without text by default (MT5 arrows); the detail is in the data window. Refused and rejected
     // ones only when asked: they are what did NOT happen and crowd the chart.
-    const lab = (t: string) => m.labels ? t : '';
-    if (m.signals) (ev.signals ?? []).filter((s: Row) => m.refused || s.state !== 'REJECTED').forEach((s: Row) => push(s.at, s.side === 'BUY' ? { position: 'belowBar', shape: 'arrowUp', size: 0.7, color: s.state === 'REJECTED' ? '#7fbfb9' : '#26a69a', text: lab(`${s.strategy ?? 'signal'} ${s.strength}`) }
+    // 0.86.0: by default only the runs on this chart's timeframe; refused / rejected orders hidden like other refusals;
+    // labels dropped when they would overlap (more than 60 marks) — the data window still has every detail.
+    const tfOf = new Map((data.deployments ?? []).map((d: Row) => [d.id, d.timeframe]));
+    const mine = (e: Row) => m.any_tf || !e.deployment_id || !tfOf.get(e.deployment_id) || tfOf.get(e.deployment_id) === pane.timeframe;
+    const ok = (o: Row) => m.refused || !['REJECTED', 'CANCELLED', 'EXPIRED'].includes(o.state);
+    const many = ['signals', 'decisions', 'orders', 'fills'].reduce((n, k) => n + (m[k as 'signals'] ? (ev[k] ?? []).filter(mine).length : 0), 0) > 60;
+    const lab = (t: string) => m.labels && !many ? t : '';
+    if (m.signals) (ev.signals ?? []).filter((s: Row) => mine(s) && (m.refused || s.state !== 'REJECTED')).forEach((s: Row) => push(s.at, s.side === 'BUY' ? { position: 'belowBar', shape: 'arrowUp', size: 0.7, color: s.state === 'REJECTED' ? '#7fbfb9' : '#26a69a', text: lab(`${s.strategy ?? 'signal'} ${s.strength}`) }
       : s.side === 'SELL' ? { position: 'aboveBar', shape: 'arrowDown', size: 0.7, color: s.state === 'REJECTED' ? '#e9a19f' : '#ef5350', text: lab(`${s.strategy ?? 'signal'} ${s.strength}`) }
       : { position: 'aboveBar', shape: 'circle', size: 0.5, color: '#9e9e9e', text: lab(`${s.strategy ?? ''} flat`) }));
-    if (m.decisions) (ev.decisions ?? []).filter((d: Row) => m.refused || d.outcome === 'ORDERED').forEach((d: Row) => push(d.at, { position: d.target === 'SHORT' ? 'aboveBar' : 'belowBar', shape: 'circle', size: 0.4,
+    if (m.decisions) (ev.decisions ?? []).filter((d: Row) => mine(d) && (m.refused || d.outcome === 'ORDERED')).forEach((d: Row) => push(d.at, { position: d.target === 'SHORT' ? 'aboveBar' : 'belowBar', shape: 'circle', size: 0.4,
       color: d.outcome === 'ORDERED' ? '#2962ff' : d.outcome === 'REFUSED' ? '#ff9800' : '#9e9e9e', text: lab(d.outcome === 'ORDERED' ? '' : d.outcome.toLowerCase().replace('_', ' ')) }));
-    if (m.orders) (ev.orders ?? []).forEach((o: Row) => push(o.at, { position: o.side === 'BUY' ? 'belowBar' : 'aboveBar', shape: 'square', size: 0.4, color: '#90a4ae',
+    if (m.orders) (ev.orders ?? []).filter((o: Row) => mine(o) && ok(o)).forEach((o: Row) => push(o.at, { position: o.side === 'BUY' ? 'belowBar' : 'aboveBar', shape: 'square', size: 0.4, color: '#90a4ae',
       text: lab(`${o.side.toLowerCase()} ${qty(o.quantity)} ${o.state.toLowerCase()}`) }));
     // 0.83.0: any strategy simulated on these bars (Strategy Tester style): hollow-looking violet marks, labelled "sim".
     (data.simulated ?? []).forEach((o: Row, k: number) => (o.marks ?? []).forEach((mk: Row) => push(mk.at, { position: mk.side === 'SELL' ? 'aboveBar' : 'belowBar',
       shape: mk.side === 'BUY' ? 'arrowUp' : mk.side === 'SELL' ? 'arrowDown' : 'circle', size: 0.6, color: SIM[k % SIM.length],
       text: lab(`${o.code} sim ${mk.side.toLowerCase()}`) })));
-    if (m.fills) (ev.fills ?? []).forEach((f: Row) => push(f.at, { position: 'atPriceMiddle', price: num(f.price), shape: f.side === 'BUY' ? 'arrowUp' : 'arrowDown', size: 0.8,
+    if (m.fills) (ev.fills ?? []).filter(mine).forEach((f: Row) => push(f.at, { position: 'atPriceMiddle', price: num(f.price), shape: f.side === 'BUY' ? 'arrowUp' : 'arrowDown', size: 0.8,
       color: f.side === 'BUY' ? '#00e676' : '#ff5252', text: lab(`${f.side === 'BUY' ? 'B' : 'S'} ${qty(f.quantity)} @ ${px(f.price, digits)}`) } as any));
     marks.sort((x, y) => Number(x.time) - Number(y.time));
     if (!a.markers) a.markers = createSeriesMarkers(a.main, marks); else a.markers.setMarkers(marks);
@@ -354,16 +362,17 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
             <label key={k} className={`dd-card ${pane.markers[k] ? 'on' : ''}`}><input type="checkbox" disabled={disabled} checked={pane.markers[k]} onChange={e => onPane({ ...pane, markers: { ...pane.markers, [k]: e.target.checked } })} />
               <b>{l} <span className="badge">{(data?.events?.[k] ?? []).length}</span></b><small>{n}</small></label>)}
           <div className="drop-cap">Options</div>
-          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /> refused and rejected too</label>
-          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /> labels on the markers</label>
-          <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /> trades on every account (off: this chart's account only)</label>
+          <label className="dk-radio wc-opt"><input type="checkbox" disabled={disabled} checked={!!pane.markers.any_tf} onChange={e => onPane({ ...pane, markers: { ...pane.markers, any_tf: e.target.checked } })} /><span>Runs on other timeframes too <small>(off: only runs on {pane.timeframe})</small></span></label>
+          <label className="dk-radio wc-opt"><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /><span>Refused and rejected too</span></label>
+          <label className="dk-radio wc-opt"><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /><span>Labels on the markers <small>(dropped when more than 60 would overlap)</small></span></label>
+          <label className="dk-radio wc-opt"><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /><span>Every account <small>(off: this chart’s account only)</small></span></label>
         </section>
         <section className="wc-ind-on"><div className="drop-cap">Strategy runs on this instrument <small>(trades they really made · none ticked = all)</small></div>
           {data && !(data.deployments ?? []).length ? <small className="cfg-note">No strategy runs on this instrument yet. Simulate any strategy below.</small>
             : <ChooseList title="Runs" value={pane.deployments} onChange={ids => onPane({ ...pane, deployments: ids })}
               items={(data?.deployments ?? []).map((d: Row) => { const n = (k: string) => (data?.events?.[k] ?? []).filter((e: Row) => e.deployment_id === d.id).length;
                 return { id: d.id, label: d.strategy, group: `${d.account} · ${String(d.mode).toLowerCase()}`,
-                  note: `${String(d.status).toLowerCase()} · ${n('signals')} signals · ${n('fills')} fills in these bars` }; })} />}
+                  note: `${d.timeframe ?? '?'} · ${String(d.status).toLowerCase()} · ${n('signals')} signals · ${n('fills')} fills in the ${(data?.bars ?? []).length} bars shown` }; })} />}
           <div className="drop-cap">Any strategy · simulated on these bars <small>({(pane.simulate ?? []).length}/20 · nothing is stored or sent)</small></div>
           <SimPick value={pane.simulate ?? []} disabled={disabled} onChange={ids => onPane({ ...pane, simulate: ids })} />
           {(data?.simulated ?? []).map((o: Row, k: number) => <div key={o.strategy_id} className="drop-row"><span style={{ color: SIM[k % SIM.length] }}>▲</span>
@@ -403,7 +412,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
       <div ref={box} className="wc-box" aria-label={`${pane.symbol || 'empty'} ${pane.timeframe} chart`} />
       {drawn && <svg className="wc-draw" width={w} height={h}>{drawn}</svg>}
       {pane.data_window && hb && <div className="wc-dw" aria-label="Data window">
-        <b>{pane.symbol} · {pane.timeframe}</b> {new Date(shift(sec(hb.t)) * 1000).toISOString().slice(0, 16).replace('T', ' ')}{utc ? ' UTC' : ''}{hb.forming ? ' · forming' : ''}<br />
+        <b>{pane.symbol} · {pane.timeframe}</b> {utc ? `${new Date(sec(hb.t) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : fmtTime(sec(hb.t) * 1000).slice(0, -3)}{hb.forming ? ' · forming' : ''}<br />
         O <b>{px(hb.o, digits)}</b> H <b>{px(hb.h, digits)}</b> L <b>{px(hb.l, digits)}</b> C <b>{px(hb.c, digits)}</b>{hb.v != null ? <> V <b>{qty(hb.v)}</b></> : null}
         {(data?.studies ?? []).map((s: Row) => <div key={s.id}>{s.label}: {s.lines.filter((l: Row) => l.values[hi] != null).map((l: Row) => `${l.name} ${l.values[hi]}`).join(' · ')}
           {s.score[hi] != null ? ` · score ${s.score[hi]}` : ''}</div>)}
