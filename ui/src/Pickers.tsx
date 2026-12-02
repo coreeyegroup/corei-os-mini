@@ -59,7 +59,7 @@ export function FloatWin({ title, onClose, children, width = 560, footer }: {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
   return <div className="pw-back" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div ref={win} className="pw" role="dialog" aria-label={title} style={{ width: `min(${width}px, 96vw)`, ...(pos ? { left: pos.x, top: pos.y, transform: 'none' } : {}) }}>
+    <div ref={win} className="pw" role="dialog" aria-label={title} style={{ width: `min(${width}px, 96vw)`, ...(pos ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto', margin: 0 } : {}) }}>
       <header className="pw-head" onPointerDown={down}><b>{title}</b>
         <button type="button" className="pw-close icon-btn" aria-label={`Close ${title}`} title="Close (Esc)" onPointerDown={e => e.stopPropagation()} onClick={onClose}><Icon name="close" /></button></header>
       <div className="pw-body">{children}</div>

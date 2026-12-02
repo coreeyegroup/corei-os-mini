@@ -69,7 +69,7 @@ const css = (name: string, fallback: string) => { try { return getComputedStyle(
 type Peer = { chart: IChartApi; series: ISeriesApi<any>; closeAt: (t: number) => number | null; hover: (t: number | null) => void };
 type Sync = { peers: Map<number, Peer>; busy: boolean };
 
-export default function WorkspaceChart({ value, onChange, disabled, fill }: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean; fill?: boolean }) {
+export default function WorkspaceChart({ value, onChange, disabled}: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean }) {
   const sync = useRef<Sync>({ peers: new Map(), busy: false }).current;
   const [max, setMax] = useState<number | null>(null);   // a maximized chart window (MT5), not saved
   const n = LAYOUTS.find(l => l[0] === value.layout)?.[2] ?? 1;
@@ -87,7 +87,7 @@ export default function WorkspaceChart({ value, onChange, disabled, fill }: { va
       ...(value.link.symbol && (p.account !== old.account || p.symbol !== old.symbol) ? { account: p.account, symbol: p.symbol } : {}),
       ...(value.link.timeframe && p.timeframe !== old.timeframe ? { timeframe: p.timeframe } : {}) }) });
   };
-  return <section className={`wc${fill ? ' wc-fill' : ''}`} aria-label="Workspace chart">
+  return <section className="wc" aria-label="Workspace chart">
     <div className="wc-bar">
       <button type="button" className="icon-btn" aria-label={value.visible ? 'Hide chart' : 'Show chart'} title={value.visible ? 'Hide chart' : 'Show chart'} aria-pressed={value.visible}
         onClick={() => set({ visible: !value.visible })}><Icon name={value.visible ? 'chevron' : 'more'} /></button>

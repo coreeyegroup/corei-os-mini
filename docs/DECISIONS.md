@@ -881,3 +881,20 @@ shown before Processing. The requirement was an MT5-style terminal: one fixed sc
   opens in a window.
 - Nothing from 0.80–0.83 was removed: every setting, the engine / program / AI / route, pinned sources, flow, board,
   chart features remain — moved into this layout.
+
+## DEC-128 · Desk layout restored; Processing rebuilt as a step list (release 0.85.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: "you completely took the concept wrong — I need the processing part professionally, but you
+completely changed the layout." DEC-127 (one-screen terminal) is withdrawn: the desk is back to chart, then
+**Input | Processing | Output side by side** (1 : 1.2 : 1), the flow strip, pipeline, ideas and results below.
+
+Processing is rebuilt inside its column, in the order a decision is made:
+1 Strategies · 2 Market intelligence · 3 Signal intelligence · 4 Decision engine · 5 AI analyst · 6 Route to execution ·
+7 Sizing & selection. Each step is one card: its setting in one line and **its live result** (market regime per
+instrument, mean signal score per instrument, chosen strategies and today's signals, the last engine decision per
+instrument, the analyst's status, the route as a chain, sizing). "Edit…" opens the step in a floating window (as
+Indicators), with ← / → to the neighbouring steps; the Decision board button sits under the list. Market and signal
+intelligence each show their own outputs per instrument in their window. The instrument chooser shows which brokers
+carry each instrument; Price source per instrument picks any broker or one in particular. Results gain "Decision log"
+and "Flow" tabs. Windows are centred without a CSS transform, so a chooser opened inside a step window stays on screen.
+The terminal panes (Market Watch, Decision panel, Toolbox, settings window) are removed.
