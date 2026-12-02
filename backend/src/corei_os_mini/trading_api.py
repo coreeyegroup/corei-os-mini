@@ -23,7 +23,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import config_store as store
@@ -412,6 +412,30 @@ def desk_pipeline(desk_id: UUID, response: Response, user: Principal = Depends(c
 
 class FlowIn(BaseModel):
     config: desks.Config | None = None   # the settings on screen; None: the desk's saved settings
+    live: bool = False                   # 0.87.0: also the engine now per instrument — confirmed (last closed bar) and provisional (forming bar)
+
+
+class TraceIn(BaseModel):
+    """0.87.0: the chart's Decision indicator — the recipe on screen (a desk's engine), replayed on one chart source."""
+    model_config = ConfigDict(extra='forbid')
+    engine: ei.Profile = Field(default_factory=ei.Profile)
+    account_id: UUID
+    symbol: str = Field(min_length=1, max_length=64)
+    timeframe: str | None = Field(None, pattern='^(M1|M5|M15|M30|H1|H4|D1)$')   # the chart's; None: the recipe's own
+    since: datetime | None = None
+    provisional: bool = True
+
+
+@router.post('/decision/trace')
+def decision_trace(payload: TraceIn, response: Response, _: str = Depends(require_operator)):
+    """Every entry the recipe would have made on these bars, with entry, stop, targets and how each ended; the decision on
+    the last closed bar and, provisionally, on the forming bar. Read-only: nothing is recorded or sent."""
+    from .trading import chart, decision_trace as dt
+    _no_store(response)
+    p = payload.engine.model_copy(update={'timeframe': payload.timeframe}) if payload.timeframe else payload.engine
+    with store.transaction('read') as db:
+        iid = chart._instrument(db, payload.account_id, payload.symbol)
+        return _j(dt.trace(db, p, payload.account_id, payload.symbol, UUID(iid) if iid else None, since=payload.since, provisional=payload.provisional))
 
 
 @router.post('/desks/{desk_id}/flow')
@@ -420,7 +444,43 @@ def desk_flow(desk_id: UUID, payload: FlowIn, response: Response, user: Principa
     from .trading import desk_flow as df
     _no_store(response)
     with store.transaction('read') as db:
-        return _j(df.flow(db, user, desk_id, payload.config))
+        return _j(df.flow(db, user, desk_id, payload.config, live=payload.live))
+
+
+@router.post('/desks/{desk_id}/flow/stream')
+async def desk_flow_stream(desk_id: UUID, payload: FlowIn, request: Request, every: int = Query(5, ge=1, le=300),
+                           events_max: int = Query(100000, ge=1, le=100000), user: Principal = Depends(current_user)):
+    """0.87.0: the same flow pushed every `every` seconds as server-sent events while the desk is open (at most 15 minutes per
+    connection; the screen reconnects). Each event is the whole flow, with its own time. Read-only."""
+    import asyncio
+    import json
+    import time
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import StreamingResponse
+    from .trading import desk_flow as df
+
+    def compute():
+        with store.transaction('read') as db:
+            return _j(df.flow(db, user, desk_id, payload.config, live=payload.live))
+    first = await run_in_threadpool(compute)   # a wrong desk fails here, as a normal error, before the stream opens
+
+    async def events():
+        data, until, sent = first, time.monotonic() + 900, 0
+        while True:
+            yield f'data: {json.dumps(data, default=str)}\n\n'
+            sent += 1
+            if time.monotonic() > until or sent >= events_max:
+                yield 'event: end\ndata: {}\n\n'
+                return
+            await asyncio.sleep(every)
+            if await request.is_disconnected():
+                return
+            try:
+                data = await run_in_threadpool(compute)
+            except HTTPException as e:
+                data = {'error': str(e.detail)}
+    return StreamingResponse(events(), media_type='text/event-stream',
+                             headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'Connection': 'keep-alive'})
 
 
 @router.post('/desks/{desk_id}/decide')

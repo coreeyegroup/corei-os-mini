@@ -156,6 +156,47 @@ class Desk(tt.Trading):
         self.assertIn('mi_htf', cat['inputs'])
         self.assertIn('if', cat['functions'])
 
+    def test_decision_indicator_trace(self):
+        """0.87.0: the recipe replayed bar by bar for the chart — entries with stop and targets, each one ended by the stop,
+        target 2 or the horizon; the last closed bar equals the engine's own decision; the forming bar is provisional."""
+        a, ins, strat, sig = self.setup_ei('EU_EI3')
+        prof = {'timeframe': 'M5', 'signals': [sig], 'min_score': 20, 'stop': 'ATR', 'target': 'R', 'stop_atr': '1', 'target_r': '1', 'horizon_bars': 10}
+        out = self.ok(self.alice.post('/api/trading/decision/trace', json={'engine': prof, 'account_id': a['id'], 'symbol': 'EURUSD', 'provisional': False}))
+        self.assertEqual(out['bars'], 220)
+        self.assertTrue(out['trades'], 'a steady rise with pull-backs gives entries')
+        for t in out['trades']:
+            buy = t['side'] == 'BUY'
+            self.assertEqual(Decimal(t['stop']) < Decimal(t['entry']) < Decimal(t['target1']), buy, t)
+            self.assertIn(t['outcome'], ('STOP', 'TARGET2', 'EXPIRED', 'OPEN', 'WAITING', 'NOT_FILLED'))
+            if t['exit_at']:
+                self.assertGreater(t['exit_at'], t['at'])
+                self.assertLessEqual(t['bars_held'], 10)
+        times = [t['at'] for t in out['trades']]
+        self.assertEqual(times, sorted(times))
+        for x, y in zip(out['trades'], out['trades'][1:]):
+            self.assertLess(x['exit_at'] or '9', y['at'] + '~', 'one position at a time: the next entry comes after the last exit')
+        done = [t for t in out['trades'] if t['outcome'] in ('STOP', 'TARGET2', 'EXPIRED')]
+        self.assertEqual(out['stats']['trades'], len(done))
+        self.assertEqual(out['stats']['stops'] + out['stats']['targets'] + out['stats']['expired'], len(done))
+        ev = self.ok(self.alice.post('/api/trading/ei/evaluate', json={'account_id': a['id'], 'symbol': 'EURUSD', 'instrument_id': ins['id'], 'profile': prof}))
+        self.assertEqual(out['confirmed']['score'], ev['score'], "the last closed bar is the engine's own score")
+        self.assertEqual(Decimal(out['confirmed']['plan']['entry']), Decimal(ev['plan']['entry']))
+        self.assertIsNone(out['provisional'])
+        # the chart's own timeframe overrides the recipe's; the forming bar (M1 bars after the last closed bar) is provisional only
+        last = datetime.fromisoformat(out['confirmed']['bar_time'])
+        with self.connect() as db:
+            db.execute("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                       "VALUES (%s,'EURUSD','M1',%s,1.2,1.21,1.19,1.205,5,'BROKER')", (a['id'], last + timedelta(minutes=5)))
+            before = db.execute('SELECT count(*) AS n FROM tr_decisions').fetchone()['n']
+        pv = self.ok(self.alice.post('/api/trading/decision/trace', json={'engine': {**prof, 'timeframe': 'H1'}, 'timeframe': 'M5', 'account_id': a['id'], 'symbol': 'EURUSD'}))
+        self.assertEqual(pv['timeframe'], 'M5')
+        self.assertIsNotNone(pv['provisional'])
+        self.assertEqual(pv['provisional']['m1_bars'], 1)
+        self.assertGreater(pv['provisional']['bar_time'], pv['confirmed']['bar_time'])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM tr_decisions').fetchone()['n'], before, 'nothing is recorded')
+        self.ok(self.alice.post('/api/trading/decision/trace', json={'engine': {**prof, 'method': 'FORMULA', 'formula': 'mi_trend[t+1]'}, 'account_id': a['id'], 'symbol': 'EURUSD'}), 422)
+
     def test_profiles_versioned_audited_and_workspace_template(self):
         body = {'code': 'TREND_CONFLUENCE', 'name': 'Trend confluence', 'profile': {'method': 'MAJORITY', 'min_agreement': 60}, 'reason': 'first recipe'}
         p = self.ok(self.alice.post('/api/trading/ei/profiles', json=body), 201)

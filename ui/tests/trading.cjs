@@ -271,6 +271,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      return ok({symbol:q.get('symbol'),timeframe:q.get('timeframe'),source:'BROKER',bars,forming:null,studies,
        events:{signals:[{id:'g1',at:bars[59].t,side:'BUY',strength:70,state:'ACTED',strategy:'EMA_FAST'}],decisions:[],orders:[],fills:[{id:'f1',at:bars[59].t,side:'BUY',quantity:'0.10',price:'1.08059',account:'VTM_A'}],positions:[]},
        deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
+   if(url.endsWith('/trading/decision/trace'))return ok({symbol:body.symbol,timeframe:body.timeframe||'H1',bars:400,method:'WEIGHTED',min_score:30,notes:[],gates:'score, agreement',
+     stats:{trades:7,target1_rate:57.1,win_rate:42.9,avg_r:0.31,stops:3,targets:2,expired:2,not_filled:0},scores:[],
+     trades:[{at:'2026-11-20T10:00:00.000Z',side:'BUY',score:44,agreement:80,entry:'1.08010',stop:'1.07900',target1:'1.08120',target2:'1.08230',rr:1,outcome:'TARGET2',r:2,exit_at:'2026-11-20T14:00:00.000Z',exit_price:'1.08230',bars_held:4,t1_at:'2026-11-20T12:00:00.000Z'},
+       {at:'2026-11-22T09:00:00.000Z',side:'SELL',score:-51,agreement:70,entry:'1.08500',stop:'1.08610',target1:'1.08390',target2:'1.08280',rr:1,outcome:'OPEN',r:0.4,exit_at:null,exit_price:null,bars_held:3,t1_at:null}],
+     confirmed:{bar_time:'2026-11-22T11:00:00Z',score:-48,agreement:70,decision:'SELL',side_considered:'SELL',plan:{entry:'1.08480',stop:'1.08590',target1:'1.08370',target2:'1.08260',rr:1}},
+     provisional:body.provisional?{bar_time:'2026-11-22T12:00:00Z',m1_bars:14,close:'1.08470',score:-36,agreement:60,decision:'SELL',side_considered:'SELL',plan:{entry:'1.08470',stop:'1.08580',target1:'1.08360',target2:'1.08250',rr:1}}:null});
    if(chartPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl1',account_id:'a1',broker_symbol:'EURUSD',account_name:'VTM demo',instrument_id:'i1',status:'ACTIVE'},
      {id:'pl2',account_id:'a1',broker_symbol:'XAUUSD',account_name:'VTM demo',instrument_id:'i2',status:'ACTIVE'}]});
    // 0.78.0 Execution intelligence workspace
@@ -776,6 +782,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(ideasTxt,/EURUSD.*M5 \+48 UP.*H1 \+31 UP.*H4 -8 FLAT.*up 61.7% \/ down 36.7% over 10 bars \(120 times\)/);
  assert.match(ideasTxt,/EMA_FAST.*LONG.*1\.08010.*1\.07850.*strategy line.*1\.08330.*2\.00.*57\.1% · 42 \(trend up\).*0\.41.*61\.7%/);
  // 0.86.0: Processing in the platform's stage order; each step opens in one window (tabs to move); the route is an Output choice.
+ // 0.87.0: Processing updates live (pushed; polled at the same rate when no stream opens, as in this test browser) or pauses.
+ {const lu=$('[aria-label="Live updates"]');assert.ok(lu,'live control on Processing');
+  assert.equal([...lu.querySelectorAll('[role="radio"]')].find(b=>b.getAttribute('aria-checked')==='true').textContent,'Live','live by default');
+  assert.ok(calls.some(c=>c.url.includes('/flow/stream?every=2')),'a push stream is asked for');
+  assert.ok(calls.some(c=>c.url.endsWith('/flow')&&c.body&&c.body.live===true),'polled with the live engine when no stream opens');
+  assert.match(lu.textContent,/polling · as of/,'says how it updates and when');
+  [...lu.querySelectorAll('[role="radio"]')].find(b=>b.textContent==='Pause').click();await settle(3);
+  const n=calls.filter(c=>c.url.endsWith('/flow')).length;await settle(30);
+  assert.equal(calls.filter(c=>c.url.endsWith('/flow')).length,n,'paused: nothing is asked');assert.match(lu.textContent,/paused/);
+  [...lu.querySelectorAll('[role="radio"]')].find(b=>b.textContent==='Live').click();await settle(3);}
  {const steps=[...$$('[aria-label="Processing steps"] button[data-step]')].map(b=>b.querySelector('.dd-sl').textContent);
   assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size']);
   $('[role="dialog"][aria-label^="Processing"] .pw-close')?.click();await settle(2);
@@ -994,6 +1010,18 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   sim.querySelector('.cl-item input').click();await settle(6);
   assert.ok(new URL(chartData().url,'https://x').searchParams.get('simulate'),'simulated strategies are asked for');}
  $('[role="dialog"][aria-label^="Signals & trades"] .pw-close').click();await settle(2);
+ // 0.87.0 Decision indicator: the recipe replayed by the server on this chart; entries, stop and targets drawn by it.
+ $('.wc [aria-label="Decision indicator"]').click();await settle(3);
+ {const win=()=>$('[aria-label="Decision indicator settings"]');assert.match(win().textContent,/Turn it on/,'off until asked');
+  [...win().querySelectorAll('label')].find(l=>l.textContent.startsWith('Decision indicator')).querySelector('input').click();await settle(8);
+  const tr=calls.filter(c=>c.url.endsWith('/trading/decision/trace')).at(-1);
+  assert.deepEqual([tr.body.account_id,tr.body.symbol,tr.body.timeframe,tr.body.provisional],['a1','EURUSD','M15',true],'on this chart, with the forming bar');
+  assert.match(win().textContent,/Last closed bar.*SELL.*score -48.*Forming bar \(provisional\).*score -36.*Entries7.*Reached T157\.1%.*Average R0\.31/,'now, provisionally, and the replay statistics');
+  assert.match($('[aria-label="Decision entries"]').textContent,/SELL -51.*● open.*BUY 44.*✓ T2/,'every entry with how it ended');
+  [...win().querySelectorAll('select')].find(x=>x.getAttribute('aria-label')==='Decision timeframe').value='recipe';
+  [...win().querySelectorAll('select')].find(x=>x.getAttribute('aria-label')==='Decision timeframe').dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
+  assert.equal(calls.filter(c=>c.url.endsWith('/trading/decision/trace')).at(-1).body.timeframe,undefined,'the recipe on its own timeframe');}
+ $('[role="dialog"][aria-label^="Decision indicator"] .pw-close').click();await settle(2);
  $('[aria-label="Two side by side"]').click();await settle(4);
  assert.ok($('[aria-label="Chart 2 source"]'),'a second chart');
  $('button[aria-label="Link charts"]').click();await settle(1);$('[aria-label="Link symbol"]').click();await settle(2);

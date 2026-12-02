@@ -368,3 +368,29 @@ button.primary:disabled, .pw-foot button.primary:disabled { opacity: .45; cursor
 .dk-col .ms-head { flex-wrap: wrap; }
 .wc-opt { flex-wrap: nowrap !important; }
 .wc-opt > span { flex: 1; min-width: 0; }
+
+/* ---------- 0.87.0 live Processing and the chart's Decision indicator ---------- */
+.pp-live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.pp-live .seg button { height: 22px; padding: 0 8px; font-size: 11px; }
+.pp-age { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; }
+.pp-age.bad { color: var(--bad, #ef5350); }
+.pp-card { transition: box-shadow .4s ease, border-color .4s ease; }
+.pp-card.flash { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.pp-spark { flex: none; margin: 0 4px; overflow: visible; }
+.pp-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.4; }
+.pp-spark .z { stroke: var(--line); stroke-dasharray: 2 2; }
+.pp-pair { display: inline-flex; gap: 2px; }
+.pp-chip.prov { border-style: dashed; opacity: .9; }
+.wc-dec text { paint-order: stroke; stroke: var(--canvas, #0d1117); stroke-width: 3px; font-family: inherit; }
+.wc-dnow { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.wc-dnow.provisional { opacity: .9; border-bottom-style: dashed; }
+.wc-dstats { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; margin: 6px 0; }
+.wc-dstats span { display: grid; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.wc-dstats small { color: var(--muted); font-size: 10px; }
+.wc-dlist td, .wc-dlist th { white-space: nowrap; font-size: 11px; }
+.wc-dlist td.ok { color: var(--ok, #26a69a); } .wc-dlist td.bad { color: var(--bad, #ef5350); }
+.pp-main { flex-wrap: nowrap !important; }
+.pp-main .pp-t { flex: 1 1 auto; min-width: 0; }
+.pp-main .pp-t small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-main .pp-edit { flex: none; }
+.pp-main { grid-template-columns: auto minmax(0, 1fr) auto auto; }

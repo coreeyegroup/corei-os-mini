@@ -18,7 +18,7 @@ import { api } from './Configuration';
 import { goto, openScanRun, takeNew } from './nav';
 import { ChooseList, Drop, FloatWin, MultiSelect } from './Pickers';
 import { Icon } from './icons';
-import { FlowStrip, FlowTable, FlowWindow, useDeskFlow } from './DeskFlow';
+import { FlowStrip, FlowTable, FlowWindow, Spark, useDeskFlow, type LiveMode } from './DeskFlow';
 import { AiStep, DecisionBoard, EngineStep, IntelStep, RouteCards, decisionOf, engineInputs, type Decision } from './DeskDecision';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
@@ -239,7 +239,31 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   }, [cfg, dirty]);
   const edit = (f: (c: Cfg) => Cfg) => { setCfg(c => f(JSON.parse(JSON.stringify(c)) as Cfg)); setDirty(true); setMsg({ error: '', notice: '' }); };
   const [step, setStep] = useState<string>('mi'), [board, setBoard] = useState(false), [flowWin, setFlowWin] = useState(false), [procWin, setProcWin] = useState(false);
-  const df = useDeskFlow(desk.id, cfg);   // 0.83.0: every stage's output for this desk
+  // 0.83.0: every stage's output for this desk; 0.87.0: pushed live (the operator's choice, kept in this browser)
+  const [liveMode, setLiveModeState] = useState<LiveMode>(() => { try { return (localStorage.getItem('corei.desk.live') as LiveMode) || 'live'; } catch { return 'live'; } });
+  const setLiveMode = (m: LiveMode) => { setLiveModeState(m); try { localStorage.setItem('corei.desk.live', m); } catch { /* storage off: this session only */ } };
+  const df = useDeskFlow(desk.id, cfg, liveMode, decisionOf(cfg.processing.decision).engine.timeframe);
+  // what changed since the last update flashes on its card; each card keeps a short trend of its main value
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => { const t = window.setInterval(() => setClock(Date.now()), 1000); return () => window.clearInterval(t); }, []);
+  const trail = useRef<Record<string, (number | null)[]>>({}), lastSig = useRef<Record<string, string>>({});
+  const [flash, setFlash] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const rs: Row[] = df.flow?.rows ?? []; if (!df.flow) return;
+    const mean = (v: (number | null | undefined)[]) => { const x = v.filter((y): y is number => y != null); return x.length ? Math.round(10 * x.reduce((a, b) => a + b, 0) / x.length) / 10 : null; };
+    const val: Record<string, number | null> = {
+      mi: mean(rs.map(r => r.mi?.now ? (r.mi.now.regime === 'TREND_UP' ? 1 : r.mi.now.regime === 'TREND_DOWN' ? -1 : 0) * Math.round(r.mi.now.confidence ?? 0) : null)),
+      si: mean(rs.map(r => r.si?.mean)), strategies: df.flow.totals?.signals_today ?? null,
+      engine: mean(rs.map(r => r.engine_now?.provisional?.score ?? r.engine_now?.confirmed?.score)) };
+    const sig: Record<string, string> = { mi: JSON.stringify(rs.map(r => [r.mi?.now?.regime, r.mi?.now?.confidence])), si: JSON.stringify(rs.map(r => r.si?.items?.map((x: Row) => x.score))),
+      strategies: JSON.stringify(rs.map(r => [r.st?.signals_today, r.st?.last?.bar_time])), engine: JSON.stringify(rs.map(r => [r.engine_now?.confirmed?.score, r.engine_now?.provisional?.score, r.decision?.last?.at])) };
+    const now = Date.now(), changed: Record<string, number> = {};
+    Object.keys(val).forEach(k => { trail.current[k] = [...(trail.current[k] ?? []), val[k]].slice(-40); if (lastSig.current[k] !== undefined && lastSig.current[k] !== sig[k]) changed[k] = now; lastSig.current[k] = sig[k]; });
+    if (Object.keys(changed).length) setFlash(f => ({ ...f, ...changed }));
+  }, [df.flow]);
+  const age = df.received ? Math.round((clock - df.received) / 1000) : null;
+  const pace = liveMode === 'live' ? 2 : liveMode === '1' ? 1 : liveMode === '5' ? 5 : null;
+  const stale = age != null && pace != null && age > Math.max(15, pace * 4);
   const onStage = (k: string) => { const st = (df.flow?.stages ?? []).find((x: Row) => x.key === k);
     if (k === 'dec') { setBoard(true); return; }
     if (k === 'mi' || k === 'si' || k === 'st') { setStep(k === 'st' ? 'strategies' : k); setProcWin(true); return; }
@@ -277,8 +301,13 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     if (k === 'strategies') return chosenStrats.length ? <>{chosenStrats.slice(0, 4).map(x => <span key={x.id} className={`pp-chip ${x.approved_version ? '' : 'warn'}`} title={x.name}>{x.code}{x.approved_version ? ` v${x.approved_version}` : ' draft'}</span>)}
         {chosenStrats.length > 4 && <small>+{chosenStrats.length - 4}</small>}<small>{df.flow ? `· ${df.flow.totals?.signals_today ?? 0} signals today (all runs)` : ''}</small></> : warn('none chosen');
     if (k === 'engine') { const last = rowsNow.filter(r => r.decision?.last).slice(0, 4);
-      return <>{!(inp.mi || inp.si || inp.st) ? warn('no inputs: steps 1–3') : (!inp.si || !inp.st || !inp.mi) && <span className="pp-chip warn" title="Add inputs in steps 1–3">reads {[inp.mi && 'market', inp.si && 'signals', inp.st && 'strategies'].filter(Boolean).join(' + ')} only</span>}
-        {last.length ? last.map(r => <span key={r.instrument_id} className={`pp-chip ${r.decision.last.engine === 'BUY' ? 'ok' : r.decision.last.engine === 'SELL' ? 'bad' : ''}`}
+      const nowRows = rowsNow.filter(r => r.engine_now && !r.engine_now.error).slice(0, 4);
+      const tone = (d?: string) => d === 'BUY' ? 'ok' : d === 'SELL' ? 'bad' : '';
+      return <>{nowRows.map(r => { const c = r.engine_now.confirmed, p = r.engine_now.provisional; return <span key={`n${r.instrument_id}`} className="pp-pair">
+          <span className={`pp-chip ${tone(c?.decision)}`} title={`Last closed bar ${when(c?.bar_time)}: ${c?.decision} · score ${c?.score} · agreement ${c?.agreement}%`}>{r.symbol} {c?.decision} {c?.score ?? '—'}</span>
+          {p && <span className={`pp-chip prov ${tone(p.decision)}`} title={`Forming bar ${when(p.bar_time)} (provisional: shown only, never ordered): ${p.decision} · score ${p.score}`}>now {p.score ?? '—'}</span>}</span>; })}
+        {rowsNow.filter(r => r.engine_now?.error).slice(0, 2).map(r => <small key={`e${r.instrument_id}`} className="pp-none" title={r.engine_now.error}>{r.symbol}: {String(r.engine_now.error).slice(0, 60)}</small>)}{!(inp.mi || inp.si || inp.st) ? warn('no inputs: steps 1–3') : (!inp.si || !inp.st || !inp.mi) && <span className="pp-chip warn" title="Add inputs in steps 1–3">reads {[inp.mi && 'market', inp.si && 'signals', inp.st && 'strategies'].filter(Boolean).join(' + ')} only</span>}
+        {nowRows.length ? null : last.length ? last.map(r => <span key={r.instrument_id} className={`pp-chip ${r.decision.last.engine === 'BUY' ? 'ok' : r.decision.last.engine === 'SELL' ? 'bad' : ''}`}
           title={`${r.decision.last.outcome === 'INFO' ? 'Decision board' : 'At run time'} · ${when(r.decision.last.at)}${(r.decision.last.reasons ?? []).length ? ' · ' + r.decision.last.reasons.join('; ') : ''}`}>{r.symbol} {r.decision.last.engine ?? '—'} {r.decision.last.score ?? ''}</span>)
           : <small className="pp-none">no decision yet · <button type="button" className="link" onClick={() => setBoard(true)}>evaluate now</button></small>}</>; }
     if (k === 'ai') return dcs.ai.role !== 'OFF' && !aiReady ? warn(`set to ${dcs.ai.role.toLowerCase()}, but the analyst is not set up`)
@@ -404,9 +433,17 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
       </fieldset>
       <fieldset className="dk-col dk-proc" disabled={!!busy}><legend>02 · Processing</legend>
-        <ol className="pp-list" aria-label="Processing steps">{STEPS.map(([k, l], i) => <li key={k} className={`pp-card${procWin && step === k ? ' on' : ''}`}>
+        <div className="pp-live" role="group" aria-label="Live updates">
+          <span className="seg" role="radiogroup" aria-label="Update Processing">{([['live', 'Live'], ['1', '1 s'], ['5', '5 s'], ['bar', 'Bar close'], ['paused', 'Pause']] as [LiveMode, string][]).map(([m, l]) =>
+            <button key={m} type="button" role="radio" aria-checked={liveMode === m} aria-pressed={liveMode === m} title={m === 'bar' ? `Once after each ${dcs.engine.timeframe} bar closes` : m === 'paused' ? 'Hold the values on screen' : 'Pushed by the server as data arrives'}
+              onClick={() => setLiveMode(m)}>{l}</button>)}</span>
+          <small className={`pp-age${stale ? ' bad' : ''}`} role="status" title={df.transport === 'stream' ? 'Pushed by the server' : df.transport === 'poll' ? 'Asked again at this rate (a push stream could not open)' : 'Paused'}>
+            <span className={`sb-dot ${liveMode === 'paused' ? '' : stale ? 'bad' : 'ok'}`} /> {liveMode === 'paused' ? 'paused' : df.transport === 'stream' ? 'live' : 'polling'}
+            {df.received ? ` · as of ${when(new Date(df.received).toISOString()).slice(-8)} · ${age}s ago` : ' · waiting…'}{stale ? ' · late' : ''}</small></div>
+        <ol className="pp-list" aria-label="Processing steps">{STEPS.map(([k, l], i) => <li key={k} className={`pp-card${procWin && step === k ? ' on' : ''}${flash[k] && clock - flash[k] < 1500 ? ' flash' : ''}`}>
           <button type="button" className="pp-main" data-step={k} aria-label={`${l} settings`} onClick={() => { setStep(k); setProcWin(true); }}>
-            <span className="dd-n">{i + 1}</span><span className="pp-t"><span className="dd-sl">{l}</span><small title={stepNote(k)}>{stepNote(k)}</small></span><span className="pp-edit">Edit</span></button>
+            <span className="dd-n">{i + 1}</span><span className="pp-t"><span className="dd-sl">{l}</span><small title={stepNote(k)}>{stepNote(k)}</small></span>
+            {trail.current[k] && <Spark values={trail.current[k]} label={`${l} trend`} />}<span className="pp-edit">Edit</span></button>
           <div className="pp-out">{stepOut(k)}</div></li>)}</ol>
         <div className="pp-actions"><button type="button" className="primary" aria-label="Decision board" title="Per instrument: every step's result, the engine's decision, odds, plan and the AI check, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button>
           <small>Every step's result per instrument, now. Evaluated on each bar close; risk limits always apply after.</small></div>
@@ -537,7 +574,9 @@ function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void api(`operator/prefs/${encodeURIComponent(key)}`, 'PUT', { value: v }).catch(e => setErr((e as Error).message)), 800);
   };
-  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change} /></>;
+  // 0.87.0: the chart's Decision indicator replays this desk's decision recipe (the settings on screen)
+  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change}
+    engine={decisionOf(cfg.processing.decision).engine} engineName={`${desk.name} decision engine`} /></>;
 }
 
 /** The strategy pipeline (0.72.0): each desk strategy's stage and its one next step — backtest on the desk's collected bars,

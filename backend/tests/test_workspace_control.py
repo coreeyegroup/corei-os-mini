@@ -339,6 +339,20 @@ class WorkspaceControl(te.Execution):
             db.commit()
         risk = next(s for s in self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/flow", json={}))['stages'] if s['key'] == 'risk')
         self.assertEqual((risk['status'], len(risk['kill_switches'])), ('fail', 1))
+        # 0.87.0 live: the engine now per instrument (or why not), and the same flow pushed as server-sent events
+        lv = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/flow", json={'live': True}))
+        self.assertIn('engine_now', lv['rows'][0])
+        now = lv['rows'][0]['engine_now']
+        self.assertTrue('error' in now or {'confirmed', 'provisional'} <= set(now), now)
+        with self.alice.stream('POST', f"/api/trading/desks/{desk['id']}/flow/stream?every=1&events_max=2", json={}) as st:
+            self.assertEqual(st.status_code, 200)
+            self.assertTrue(st.headers['content-type'].startswith('text/event-stream'))
+            lines = list(st.iter_lines())
+            first = next(l for l in lines if l.startswith('data: '))
+            self.assertEqual(sum(1 for l in lines if l.startswith('data: ')), 3, 'two pushes, then the end event')
+        import json as _json
+        self.assertEqual([x['key'] for x in _json.loads(first[6:])['stages']], ['md', 'mi', 'si', 'st', 'dec', 'risk', 'ex', 'pt'])
+        self.ok(self.alice.post(f"/api/trading/desks/{uuid4()}/flow/stream", json={}), 404)
 
     def test_instrument_pinned_to_one_source(self):
         """0.82.0: a pinned instrument takes its prices only from its pinned connection (no fall-back)."""

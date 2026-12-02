@@ -4,7 +4,8 @@
  * Why it exists: every stage has its own screen in depth, but the desk is where they are joined and execution is
  * controlled; a trader must see at a glance where the chain is broken (no price, range market, flat signals, held
  * decision, risk rejection, UNKNOWN order, open break) and open that stage in one click.
- * Purpose: useDeskFlow (POST /desks/{id}/flow with the settings on screen; refreshed every 20 s), FlowStrip (the chain,
+ * Purpose: useDeskFlow (POST /desks/{id}/flow with the settings on screen; 0.87.0: pushed live as server-sent events,
+ * every 1 / 5 s, on each bar close, or paused — polling the same rate when a stream cannot open), Spark (trend line), FlowStrip (the chain,
  * one node per stage with its status and headline), FlowWindow (instrument × stage matrix with the detail).
  * Must never: change anything (read model only), or show another desk's runs.
  * Dependencies: Configuration.api, Pickers, nav, StageShell. Consumers: DeskControl, DeskDecision (Intelligence step).
@@ -17,18 +18,95 @@ import { goto } from './nav';
 import { FloatWin } from './Pickers';
 import { when, type Row } from './StageShell';
 
-export function useDeskFlow(deskId: string, config: unknown, every = 20_000) {
+/** 0.87.0 how the desk's Processing updates: pushed by the server (Live ≈2 s, 1 s, 5 s), on each bar close of the decision
+ *  timeframe, or paused. Pushed updates come as server-sent events; if the stream cannot open (a proxy, an old server) the
+ *  same flow is polled at the same rate, and the screen says which. */
+export type LiveMode = 'live' | '1' | '5' | 'bar' | 'paused';
+const TF_MS: Record<string, number> = { M1: 60e3, M5: 300e3, M15: 900e3, M30: 1800e3, H1: 3600e3, H4: 14400e3, D1: 86400e3 };
+
+export function useDeskFlow(deskId: string, config: unknown, mode: LiveMode | number = 20_000, tf = 'H1') {
   const [flow, setFlow] = useState<Row | null>(null), [error, setError] = useState('');
+  const [transport, setTransport] = useState<'stream' | 'poll' | 'paused'>('poll');
+  const [received, setReceived] = useState<number | null>(null);
   const key = JSON.stringify(config);
+  const live = typeof mode === 'string' && mode !== 'paused';
+  const got = (d: Row) => { if (d?.error) setError(String(d.error)); else { setFlow(d); setError(''); setReceived(Date.now()); } };
   const load = useCallback(async () => {
-    try { setFlow(await api(`trading/desks/${deskId}/flow`, 'POST', { config })); setError(''); } catch (e) { setError(String((e as Error).message)); }
-  }, [deskId, key]); // eslint-disable-line react-hooks/exhaustive-deps
+    try { got(await api(`trading/desks/${deskId}/flow`, 'POST', { config, live })); } catch (e) { setError(String((e as Error).message)); }
+  }, [deskId, key, live]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const t0 = window.setTimeout(load, 400);   // settle typing before asking
-    const t = window.setInterval(() => { if (document.visibilityState !== 'hidden') void load(); }, every);
-    return () => { window.clearTimeout(t0); window.clearInterval(t); };
-  }, [load, every]);
-  return { flow, error, reload: load };
+    if (typeof mode === 'number') {   // the old fixed polling (other screens)
+      setTransport('poll');
+      const t0 = window.setTimeout(load, 400);
+      const t = window.setInterval(() => { if (document.visibilityState !== 'hidden') void load(); }, mode);
+      return () => { window.clearTimeout(t0); window.clearInterval(t); };
+    }
+    if (mode === 'paused') { setTransport('paused'); return; }
+    let alive = true;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const sleep = (ms: number) => new Promise(r => window.setTimeout(r, ms));
+    if (mode === 'bar') {   // once just after each close of the decision timeframe's bar
+      setTransport('poll');
+      const step = TF_MS[tf] ?? 3600e3;
+      let t = 0;
+      const next = () => { t = window.setTimeout(() => { void load(); next(); }, step - (Date.now() % step) + 2000); };
+      void load(); next();
+      return () => { alive = false; window.clearTimeout(t); };
+    }
+    const every = mode === 'live' ? 2 : Number(mode);
+    let failures = 0;   // a stream that will not open, or opens but delivers nothing (a buffering proxy): poll instead
+    void (async () => {
+      await sleep(300);   // settle typing before asking
+      while (alive) {
+        let quiet = 0;
+        const local = typeof AbortController === 'function' ? new AbortController() : null;
+        ctrl?.signal.addEventListener('abort', () => local?.abort());
+        try {
+          if (failures >= 2) throw new Error('stream not usable here');
+          const r = await fetch(`/api/trading/desks/${deskId}/flow/stream?every=${every}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: local?.signal,
+            headers: { 'x-corei-request': 'workstation', 'content-type': 'application/json' }, body: JSON.stringify({ config, live: true }) });
+          if (!r?.ok || !r.body || typeof r.body.getReader !== 'function' || !String(r.headers?.get?.('content-type') ?? '').includes('text/event-stream')) throw new Error(`stream ${r?.status ?? ''}`);
+          const reader = r.body.getReader(), dec = new TextDecoder();
+          const arm = () => { window.clearTimeout(quiet); quiet = window.setTimeout(() => local?.abort(), Math.max(10_000, every * 3000)); };
+          arm();
+          let buf = '', events = 0;
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done || !alive) break;
+            arm();
+            buf += dec.decode(value, { stream: true });
+            let k;
+            while ((k = buf.indexOf('\n\n')) >= 0) {
+              const chunk = buf.slice(0, k); buf = buf.slice(k + 2);
+              const line = chunk.split('\n').find(l => l.startsWith('data: '));
+              if (line && !chunk.startsWith('event: end')) { try { got(JSON.parse(line.slice(6))); events++; setTransport('stream'); failures = 0; } catch { /* a partial event: the next one replaces it */ } }
+            }
+          }
+          window.clearTimeout(quiet);
+          if (!events) throw new Error('stream ended without data');
+        } catch {
+          window.clearTimeout(quiet);
+          if (!alive) return;
+          failures++;
+          setTransport('poll');     // no stream: poll at the same rate
+          await load();
+          await sleep(every * 1000);
+        }
+      }
+    })();
+    return () => { alive = false; ctrl?.abort(); };
+  }, [load, mode, tf]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { flow, error, reload: load, transport, received };
+}
+
+/** A small trend line of the last values (oldest left); empty until two values exist. */
+export function Spark({ values, label }: { values: (number | null)[]; label: string }) {
+  const v = values.filter((x): x is number => x != null);
+  if (v.length < 2) return null;
+  const lo = Math.min(...v, -1), hi = Math.max(...v, 1), w = 64, h = 16;
+  const pts = v.map((x, i) => `${(i / (v.length - 1)) * w},${h - ((x - lo) / (hi - lo)) * h}`).join(' ');
+  const zero = h - ((0 - lo) / (hi - lo)) * h;
+  return <svg className="pp-spark" width={w} height={h} role="img" aria-label={`${label}: ${v.slice(-1)[0]}`}><line x1={0} x2={w} y1={zero} y2={zero} className="z" /><polyline points={pts} /></svg>;
 }
 
 const DOT: Record<string, string> = { ok: 'ok', warn: 'warn', fail: 'bad', idle: '' };

@@ -276,6 +276,12 @@ def inputs(db, p: Profile, account_id, symbol: str, market) -> tuple[list[dict],
     if len(bars) < MIN_BARS:
         raise HTTPException(409, f'{len(bars)} closed {p.timeframe} bars for {symbol}; at least {MIN_BARS} are needed. '
                                  'Next: collect or backfill history in Market data.')
+    s, notes = series(db, p, account_id, symbol, market, bars, rows)
+    return bars, rows, s, notes
+
+
+def series(db, p: Profile, account_id, symbol: str, market, bars: list[dict], rows: list[dict]) -> tuple[dict[str, list], list[str]]:
+    """Every input as a series over the given bars (0.87.0: split from inputs() so a forming bar can be evaluated provisionally)."""
     defs, strats = _signal_defs(db, p.signals), _strategy_rows(db, p.strategies)
     lib_sig, lib_st = _library(p.library_signals), _library(p.library_strategies)
     n, notes = len(bars), []
@@ -318,7 +324,7 @@ def inputs(db, p: Profile, account_id, symbol: str, market) -> tuple[list[dict],
     st_ = [k for k in s if k.startswith('st_') and k != 'st_score']
     s['si_score'] = [_mean([s[k][i] for k in si]) for i in range(n)]
     s['st_score'] = [_mean([s[k][i] for k in st_]) for i in range(n)]
-    return bars, rows, s, notes
+    return s, notes
 
 
 def components(s: dict[str, list]) -> list[str]:

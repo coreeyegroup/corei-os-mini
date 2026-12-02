@@ -925,3 +925,22 @@ windows, unclear or contradictory information, misalignment and bugs. Fixed as f
   Strategies are filtered to the desk's instruments (`applies_to`); confirmation offers only higher timeframes. Chart markers
   show the runs on the chart's timeframe by default, hide refused / rejected orders, and drop labels when more than 60 would
   overlap; the explorer and top bar never cut text mid-word.
+
+## DEC-130 · Decision indicator on the chart; live Processing (release 0.87.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: "every time drawing lines manually is impractical, so I need an indicator to do this work dynamically";
+"Processing shows static results, but everything is dynamic." Decided:
+
+- **Decision indicator** (chart toolbar › Decision). `decision_trace.trace()` replays the desk's decision recipe on every
+  closed bar of the chart's source (or the recipe's own timeframe), one position at a time, with the same `plan()` the
+  Decision board uses (levels and pivots from bars up to the entry only). Each entry is drawn by the indicator: risk box
+  (entry → stop), reward box (entry → target 2), entry and T1 lines, side/score/R:R label, outcome at the end (✓ T2, ✗ SL,
+  ⌛ expired, R multiple). The current plan sits on the price axis; the forming bar's plan is drawn dashed as provisional.
+  Optional score pane. Replayed gates: score, agreement, reward-to-risk, program gates; the measured-odds gate and the AI
+  apply live only (stated in the window). Nothing is recorded or sent. `POST /api/trading/decision/trace`.
+- **Live Processing.** `POST /desks/{id}/flow/stream` pushes the desk flow as server-sent events (every 1–300 s, 15 min per
+  connection, `X-Accel-Buffering: no`). The flow gains `engine_now` per instrument: confirmed (last closed bar) and
+  provisional (forming bar from M1 bars; shown only, never ordered). Processing has Live / 1 s / 5 s / Bar close / Pause,
+  "as of" time and age with a late warning, a flash on cards whose values changed, a trend line per card, and confirmed vs
+  provisional engine chips. When a stream cannot open or delivers nothing (a buffering proxy), the screen polls at the same
+  rate and says "polling". No new infrastructure (FastAPI streaming only).
