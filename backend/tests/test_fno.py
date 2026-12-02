@@ -8,6 +8,8 @@ stored history; dated rules (NIFTY lot 75 → 65 across the January 2026 expirie
 1 Sep 2025), adding a rule (audited, duplicates refused); the participant-wise OI file parsed and stored; pre-trade guards
 (whole lots, freeze quantity, expiry-day cut-off and margin note, reducing never blocked) inside risk.check; the chain read
 throttled and stored append-only; the API; and the engine's oc_score taken only from reads made before each bar.
+0.89.0: the strategy builder (exact expiry payoff, breakevens, max profit/loss or unlimited, net premium, model curve, PoP,
+cone), per-indicator report cards, India VIX on a read and the term structure across expiries.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
-from corei_os_mini.fno import chain, guards, oc_intel, option_math as om, participants, rules
+from corei_os_mini.fno import chain, guards, oc_intel, option_math as om, participants, payoff as po, rules
 
 tmd = importlib.import_module('test_market_data') if importlib.util.find_spec('test_market_data') else importlib.import_module('tests.test_market_data')
 UTC = timezone.utc
@@ -146,6 +148,53 @@ class Pure(unittest.TestCase):
         self.assertEqual(rc['score_direction'], {'rate': 100.0, 'n': 10})
 
 
+class Builder(unittest.TestCase):
+    def setUp(self):
+        self.rows, self.spot = chain.normalize_upstox(payload())
+        self.meta = chain.enrich(self.rows, self.spot, EXPIRY, NOW, r=0.0)
+
+    def run_(self, legs, **kw):
+        return po.payoff(self.rows, self.spot, self.meta['forward'], EXPIRY, NOW, legs, Decimal('65'), atm_iv=14.0, **kw)
+
+    def test_short_straddle_exact(self):
+        legs = [{'kind': t, 'side': 'SELL', 'strike': '26000', 'lots': 1} for t in ('CE', 'PE')]
+        o = self.run_(legs)
+        prem = sum(po._mid(next(r for r in self.rows if r['strike'] == 26000.0)[k]) for k in ('ce', 'pe'))
+        self.assertEqual(o['net_premium'], str((prem * 65).quantize(Decimal('0.01'))))
+        self.assertEqual(o['breakevens'], [str((Decimal('26000') - prem).quantize(Decimal('0.01'))), str((Decimal('26000') + prem).quantize(Decimal('0.01')))])
+        self.assertEqual((o['max_profit'], o['max_loss'], o['premium_side']), (o['net_premium'], 'UNLIMITED', 'CREDIT'))
+        self.assertTrue(40 < o['pop'] < 75, o['pop'])
+        self.assertEqual(o['model']['pop'], 'model')
+        self.assertEqual(next(c for c in o['curve'] if c['s'] == '26000')['expiry'], o['net_premium'], 'at the strike both legs expire worthless')
+
+    def test_debit_spread_bounded_and_dated_curve(self):
+        legs = [{'kind': 'CE', 'side': 'BUY', 'strike': '26000', 'lots': 2}, {'kind': 'CE', 'side': 'SELL', 'strike': '26200', 'lots': 2}]
+        o = self.run_(legs, days_forward=3, iv_shift=2)
+        debit = -Decimal(o['net_premium'])
+        self.assertEqual(Decimal(o['max_loss']), -debit)
+        self.assertEqual(Decimal(o['max_profit']), Decimal('200') * 130 - debit)
+        self.assertEqual(len(o['breakevens']), 1)
+        mid = min(o['curve'], key=lambda c: abs(float(c['s']) - 26100))
+        self.assertTrue(float(o['max_loss']) < mid['model'] < float(o['max_profit']), 'the dated model curve sits between the expiry bounds')
+        self.assertEqual(o['cone'][0]['up1'], o['cone'][0]['dn1'])
+        self.assertGreater(o['cone'][-1]['up2'], o['cone'][-1]['up1'])
+
+    def test_refusals(self):
+        with self.assertRaises(HTTPException) as e:
+            self.run_([{'kind': 'CE', 'side': 'BUY', 'strike': '99999', 'lots': 1}])
+        self.assertIn('not in this chain', e.exception.detail)
+        with self.assertRaises(HTTPException) as e:
+            po.payoff(self.rows, self.spot, None, EXPIRY, NOW, [{'kind': 'FUT', 'side': 'BUY', 'lots': 1}], None, atm_iv=14.0)
+        self.assertEqual(e.exception.status_code, 409)
+
+    def test_report_card_per_indicator(self):
+        t0 = NOW - timedelta(days=12)
+        hist = [{'taken_at': t0 + timedelta(days=d), 'spot': Decimal(26000 + d * 10),
+                 'metrics': {'pcr_near': 1.4, 'max_pain': 26500, 'straddle': 100, 'move_1sd': 50, 'gamma_regime': 'DAMPENING'}} for d in range(11)]
+        rc = oc_intel.report_card(hist, NOW)
+        self.assertEqual([rc[k] for k in ('pcr_direction', 'max_pain_pull', 'move_within_straddle', 'gamma_regime')], [{'rate': 100.0, 'n': 10}] * 4)
+
+
 class Fno(tmd.MarketData):
     def test_dated_rules_and_adding_one(self):
         with self.connect() as db:
@@ -181,7 +230,9 @@ class Fno(tmd.MarketData):
         fetch = lambda path, params: calls.append(params) or payload()   # noqa: E731
         now = datetime.now(UTC)
         ex = max(EXPIRY, now.date() + timedelta(days=7))
-        a = chain.read('alice', 'NIFTY', ex, None, fetch=lambda p, q: calls.append(q) or payload(now=now, expiry=ex), now=now)
+        vix = {'NSE_INDEX:India VIX': {'last_price': 12.85, 'instrument_token': 'NSE_INDEX|India VIX'}}
+        a = chain.read('alice', 'NIFTY', ex, None, fetch=lambda p, q: calls.append(q) or (vix if p == '/v2/market-quote/ltp' else payload(now=now, expiry=ex)), now=now)
+        self.assertEqual(a['intel']['metrics']['vix'], 12.85)
         self.assertFalse(a['cached'])
         self.assertEqual(calls[0], {'instrument_key': 'NSE_INDEX|Nifty 50', 'expiry_date': ex.isoformat()})
         self.assertEqual(a['spec']['lot_size'], Decimal('65'))
@@ -190,6 +241,12 @@ class Fno(tmd.MarketData):
         self.assertEqual(b['id'], a['id'])
         self.assertIn('metrics', b['intel'])
         self.assertEqual(len(self.ok(self.alice.get('/api/oc/history?underlying=NIFTY'))['items']), 1)
+        tm = self.ok(self.alice.get('/api/oc/term?underlying=NIFTY'))['items']
+        self.assertEqual([(t['expiry'], t['days']) for t in tm], [(ex.isoformat(), (ex - now.date()).days)])
+        pf = self.ok(self.alice.post('/api/oc/payoff', json={'underlying': 'NIFTY', 'expiry': ex.isoformat(),
+                                                             'legs': [{'kind': 'PE', 'side': 'BUY', 'strike': '26000', 'lots': 1}]}))
+        self.assertEqual((pf['lot_size'], pf['max_profit'], pf['premium_side']), ('65', str((Decimal('26000') - Decimal(pf['legs'][0]['price'])) * 65), 'DEBIT'))
+        self.ok(self.alice.post('/api/oc/payoff', json={'underlying': 'NIFTY', 'expiry': '2026-12-30', 'legs': [{'kind': 'FUT', 'side': 'BUY', 'lots': 1}]}), 409)
         lv = self.ok(self.alice.get('/api/oc/levels?symbol=NIFTY 50'))
         self.assertEqual((lv['underlying'], lv['stale']), ('NIFTY', False))
         self.assertIn('call_wall', lv['levels'])

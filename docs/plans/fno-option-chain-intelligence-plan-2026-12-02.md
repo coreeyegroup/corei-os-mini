@@ -1,6 +1,6 @@
 # COREI-OS-MINI · Indian F&O, Option Chain Intelligence, live Processing, decision on chart — plan (2 Dec 2026)
 
-Status: 0.87 (live Processing, decision indicator) and 0.88 (F&O foundation, Option chain, OCI) shipped — see §3c and §9 for what is and is not built. Labels: **Fact** (sourced), **Inference** (reasoned from
+Status: 0.87 (live Processing, decision indicator), 0.88 (F&O foundation, Option chain, OCI) and 0.89 (strategy builder, term structure, VIX, report cards) shipped — see §3c and §9 for what is and is not built. Labels: **Fact** (sourced), **Inference** (reasoned from
 facts), **Hypothesis** (to be proved by a test before it is claimed).
 
 ## 0. Objective and success test
@@ -76,7 +76,7 @@ source and age, and every indicator with its own measured report card.
 |---|---|---|---|
 | 1 | Point-in-time F&O rules (lot, expiry weekday) | `fno_rules`, `rules.rule()`; Option chain › Rules | Built (tested: NIFTY 75 → 65 across Jan 2026, NSE Thursday → Tuesday from 1 Sep 2025) |
 | 2 | Every number carries its truth (COREI vs broker IV, quality score) | `chain.enrich`, chain table ⚠, Data quality | Built; per-strike staleness needs the V3 stream (not built) |
-| 3 | Indicators with a report card | `oc_intel.report_card`; Option chain › intelligence | Built (walls held, score direction); per-indicator cards for PCR / max pain: next |
+| 3 | Indicators with a report card | `oc_intel.report_card`; Option chain › intelligence | Built: walls held, score direction, PCR direction, max-pain pull, move inside straddle, gamma regime (0.89) |
 | 4 | Participant-calibrated gamma map | `oc_intel.analyse(participants=…)`; Participant OI upload | Built (sign convention stated); 60-session validation vs naive baseline: pending data |
 | 5 | Regulation-aware pre-trade checks | `fno.guards` in `risk.check` | Partly built: lots, freeze (refuse + orders needed), expiry cut-off, ELM note. FutEq limits, OPS throttle, static IP: not built |
 | 6 | Decision provenance on the chart | Decision indicator (0.87) + OC levels on the chart (0.88) | Built |
@@ -175,8 +175,8 @@ stores its input fingerprint in the decision log.
 |---|---|---|
 | 0.87 | Live Processing (SSE, provisional/confirmed, Live control, sparklines) + Decision on chart | nothing external |
 | 0.88 (shipped) | F&O foundation + Option Chain screen + OCI: dated rules & contract master, chain snapshots (REST, append-only), COREI IV/greeks, OCI L1–L7, report card, participant OI upload, pre-trade F&O guards, `oc` engine input, OC levels on chart and in Processing. **Not in 0.88:** V3 WebSocket, VIX feed, slicing, FutEq limits | Upstox login (exists) |
-| 0.89 (next) | Upstox V3 WebSocket for chain strikes (per-strike age, re-centre ATM), India VIX, multi-expiry and term structure, IV surface, payoff / risk profile and probability cone (thinkorswim-style, with report card), per-indicator report cards (PCR, max pain) | 0.88 |
-| 0.90 | Strike/expiry rules in desks (ATM ± n, by delta) and trade-from-chain into a basket through risk | 0.89 |
+| 0.89 (shipped) | Strategy builder (exact expiry payoff + model curve, PoP, greeks, cone), term structure across expiries, India VIX, per-indicator report cards (PCR, max pain pull, straddle, gamma regime). **Deferred:** V3 WebSocket (needs protobuf dependency — owner decision), IV surface, broker margin | 0.88 |
+| 0.90 | Upstox V3 WebSocket for chain strikes (if approved); strike/expiry rules in desks (ATM ± n, by delta) and trade-from-chain into a basket through risk | 0.89 |
 | 0.91 | Options trading: strike/expiry rules, baskets & leg risk, slicing, margins/ELM, Greeks & FutEq limits, static IP/Algo-ID/OPS, paper options simulator | static IP on the server |
 | 0.92 | Participant data (L6), point-in-time options backtesting | historical options data source (to verify) |
 

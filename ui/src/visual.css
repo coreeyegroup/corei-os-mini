@@ -428,3 +428,8 @@ td.up { color: var(--ready); } td.down { color: var(--danger); }
 .oc-key { margin-left: 8px; font-size: .9em; }
 .oc-form input { width: 120px; }
 .oc-formulas p { max-width: 900px; line-height: 1.5; }
+/* 0.89.0 strategy builder */
+.oc-legs input { width: 90px; } .oc-legs input[type=number] { width: 56px; }
+.oc-sliders label { display: inline-flex; gap: 6px; align-items: center; margin-right: 18px; }
+.oc-sd1 { fill: var(--ready); opacity: .08; } .oc-sd2 { fill: var(--ready); opacity: .05; }
+.oc-be { fill: var(--warn, #c90); }

@@ -4,7 +4,8 @@
  * every broker shows; COREI also has to say what the chain implies (walls, gamma regime, max pain, pin risk, the expected
  * move), how sure it is (data quality, COREI vs broker IV) and how often it has been right on this underlying.
  * Purpose: one screen (Option chain) with sections: the chain, its intelligence, charts and history, participant OI,
- * rules and contracts, and how every number is calculated.
+ * rules and contracts, how every number is calculated; 0.89.0: strategy builder (payoff, risk profile, probability),
+ * term structure across expiries, India VIX, per-indicator report cards.
  * Responsibilities: choose the underlying, expiry and broker account; read the chain on a timer (each read is stored
  * server-side, append-only); show it with chosen columns; preview an order from a strike (whole lots, freeze quantity,
  * expiry-day cut-off) before the normal ticket; upload the NSE participant OI file; add dated rules; sync contracts.
@@ -25,7 +26,8 @@ const COLS: [string, string][] = [['oi', 'OI'], ['chg', 'Chg OI'], ['vol', 'Volu
 const DEFAULT: Sel = { underlying: 'NIFTY', expiry: '', account: '', width: 12, every: 30, cols: ['oi', 'chg', 'vol', 'iv', 'delta', 'ltp'] };
 function load(): Sel { try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULT; } }
 
-type Ctx = { sel: Sel; set: (p: Partial<Sel>) => void; chain: Row | null; error: string; busy: boolean; at: number; read: () => void };
+export type Leg = { kind: 'CE' | 'PE' | 'FUT'; side: 'BUY' | 'SELL'; strike?: string; lots: number; price?: string };
+type Ctx = { sel: Sel; set: (p: Partial<Sel>) => void; chain: Row | null; error: string; busy: boolean; at: number; read: () => void; legs: Leg[]; setLegs: (l: Leg[]) => void };
 const C = createContext<Ctx | null>(null);
 const useOC = () => useContext(C)!;
 
@@ -37,6 +39,8 @@ const sign = (v: any) => (n(v) ?? 0) > 0 ? 'up' : (n(v) ?? 0) < 0 ? 'down' : '';
 function Provider({ children }: { children: ReactNode }) {
   const [sel, setSel] = useState<Sel>(load);
   const [chain, setChain] = useState<Row | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [at, setAt] = useState(0);
+  const [legs, setLegsRaw] = useState<Leg[]>(() => { try { return JSON.parse(localStorage.getItem('corei.oc.legs') ?? '[]'); } catch { return []; } });
+  const setLegs = (l: Leg[]) => { setLegsRaw(l); try { localStorage.setItem('corei.oc.legs', JSON.stringify(l)); } catch { /* private window */ } };
   const set = (p: Partial<Sel>) => setSel(s => { const x = { ...s, ...p }; try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* private window */ } return x; });
   const read = () => {
     if (!sel.underlying || !sel.expiry) return;
@@ -47,7 +51,7 @@ function Provider({ children }: { children: ReactNode }) {
   };
   useEffect(() => { setChain(null); read(); if (!sel.every) return; const t = setInterval(read, sel.every * 1000); return () => clearInterval(t); },
     [sel.underlying, sel.expiry, sel.account, sel.every]);   // eslint-disable-line react-hooks/exhaustive-deps
-  return <C.Provider value={{ sel, set, chain, error, busy, at, read }}>{children}</C.Provider>;
+  return <C.Provider value={{ sel, set, chain, error, busy, at, read, legs, setLegs }}>{children}</C.Provider>;
 }
 
 /* ---------- the selection bar every section shares ---------- */
@@ -142,6 +146,7 @@ function Summary() {
     {kpi('Expected move', <>±{fmt(m.straddle)}</>, `ATM straddle (break-even move) · 1 SD ${fmt(m.move_1sd)} · ${fmt(m.days_to_expiry, 0)} days (${fmt(m.hours_to_expiry, 1)} h) to expiry`)}
     {kpi('Walls', <>{fmt(m.put_wall, 0)} – {fmt(m.call_wall, 0)}</>, 'Put wall (largest put OI) – call wall (largest call OI)')}
     {kpi('Max pain', fmt(m.max_pain, 0))}
+    {m.vix != null && kpi('India VIX', fmt(m.vix), 'India VIX at this read (30-day expected volatility of NIFTY)')}
     {kpi('Gamma flip', fmt(m.gamma_flip, 0), `${m.gamma_regime ?? ''} · ${intel.gamma?.note ?? ''}`)}
     {kpi('Lot / freeze', <>{fmt(m.lot_size, 0)} / {fmt(m.freeze_qty, 0)}</>, chain?.spec?.lot_from ? `lot: ${chain.spec.lot_from}${chain.spec.freeze_from ? ` · freeze: ${chain.spec.freeze_from}` : ' · freeze: unknown (sync contracts or add a rule)'}` : '')}
     {kpi('Data quality', <span className={(q.score ?? 0) >= 80 ? 'up' : 'down'}>{fmt(q.score, 0)}%</span>, (q.notes ?? []).join(' · '))}
@@ -149,7 +154,7 @@ function Summary() {
 }
 
 function OrderCheck({ strike, type, close }: { strike: number; type: 'CE' | 'PE'; close: () => void }) {
-  const { sel } = useOC();
+  const { sel, legs, setLegs } = useOC();
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY'), [lots, setLots] = useState(1), [out, setOut] = useState<Row | null>(null), [err, setErr] = useState('');
   useEffect(() => {
     api('oc/order-check', 'POST', { underlying: sel.underlying, expiry: sel.expiry, option_type: type, strike: String(strike), side, lots })
@@ -165,7 +170,8 @@ function OrderCheck({ strike, type, close }: { strike: number; type: 'CE' | 'PE'
       {(out.reasons ?? []).map((r: string) => <p key={r} className="cfg-error-text">{r}</p>)}
       {(out.notes ?? []).map((r: string) => <p key={r} className="cfg-note">{r}</p>)}
       {!(out.reasons ?? []).length && <p className="cfg-note">These checks pass. The order is sent only from the order ticket, where risk checks it again (whole lots, freeze quantity, expiry cut-off, limits).</p>}
-      <button onClick={() => goto('Execution')}>Open the order ticket (Execution)</button>
+      <div className="intel-bar"><button onClick={() => { setLegs([...legs, { kind: type, side, strike: String(strike), lots }]); goto('Option chain', 'builder'); close(); }}>Add to strategy builder</button>
+        <button onClick={() => goto('Execution')}>Open the order ticket (Execution)</button></div>
     </>}
   </div>;
 }
@@ -192,7 +198,10 @@ function Intel() {
       <div className="intel-kpis">
         {kpi('Stayed between the walls', rc.walls_held?.n ? `${fmt(rc.walls_held.rate, 0)}% of ${rc.walls_held.n}` : 'not enough history', `Spot ${rc.horizon_hours ?? 24} h later stayed between the put and call walls`)}
         {kpi('Score called the move', rc.score_direction?.n ? `${fmt(rc.score_direction.rate, 0)}% of ${rc.score_direction.n}` : 'not enough history', 'Sign of the score vs the spot move over the horizon')}
-        {Object.entries(rc).filter(([k]) => !['horizon_hours', 'walls_held', 'score_direction'].includes(k)).map(([k, v]: [string, any]) => kpi(k.replace(/_/g, ' '), v && typeof v === 'object' ? (v.n ? `${fmt(v.rate, 0)}% of ${v.n}` : '—') : String(v ?? '—')))}
+        {([['pcr_direction', 'PCR called the move', 'PCR near the money > 1.2 read as up, < 0.8 as down'], ['max_pain_pull', 'Spot moved toward max pain', ''],
+          ['move_within_straddle', 'Move stayed inside the straddle', 'Is the ATM straddle (the market’s expected move) well priced?'], ['gamma_regime', 'Gamma regime held', 'Dampening: move under 1 SD; amplifying: over']] as const)
+          .map(([k, l, h]) => kpi(l, rc[k]?.n ? `${fmt(rc[k].rate, 0)}% of ${rc[k].n}` : 'not enough history', h))}
+        {kpi('Expiry vs max pain', rc.max_pain_miss_pct?.n ? `${fmt(rc.max_pain_miss_pct.mean)}% off (${rc.max_pain_miss_pct.n})` : 'not enough history', 'Mean distance of the spot a day later from the max pain read the day before expiry')}
       </div>
       <h4>Build-ups since the previous read</h4>
       <table className="cfg-table compact"><thead><tr><th>Strike</th><th>Side</th><th>Build-up</th><th>OI change</th></tr></thead><tbody>
@@ -255,12 +264,128 @@ function Charts() {
       <Bars title={`Gamma exposure by strike (${chain.intel?.gamma?.convention ?? 'NAIVE'} convention)`} items={gex.filter(g => shown.some(r => r.strike === g.strike)).map(g => ({ x: g.strike, a: (n(g.ce) ?? 0) + (n(g.pe) ?? 0) }))} lines={marks} />
       <Bars title="IV smile — COREI (calls · puts)" items={shown.map(r => ({ x: r.strike, a: n(r.ce?.corei?.iv), b: n(r.pe?.corei?.iv) }))} lines={marks} />
     </>}
+    <Term />
     <h4>History of stored reads</h4>
     <Lines title="Spot vs walls" t={t} series={[{ name: 'spot', v: col('spot'), cls: 's0' }, { name: 'call wall', v: col('call_wall'), cls: 's1' }, { name: 'put wall', v: col('put_wall'), cls: 's2' }, { name: 'max pain', v: col('max_pain'), cls: 's3' }]} />
     <Lines title="OC score" t={t} series={[{ name: 'score', v: col('score'), cls: 's0' }]} />
     <Lines title="PCR (OI)" t={t} series={[{ name: 'PCR', v: col('pcr_oi'), cls: 's1' }, { name: 'PCR near', v: col('pcr_near'), cls: 's2' }]} />
     <Lines title="ATM IV" t={t} series={[{ name: 'ATM IV', v: col('atm_iv'), cls: 's3' }]} />
   </section>;
+}
+
+/* ---------- term structure ---------- */
+function Term() {
+  const { sel } = useOC();
+  const [data, , reload] = useData<Row>(sel.underlying ? `oc/term?underlying=${encodeURIComponent(sel.underlying)}` : null, 60_000, [sel.underlying]);
+  const [exps] = useData<Row>(sel.underlying ? `oc/expiries?underlying=${encodeURIComponent(sel.underlying)}` : null, 0, [sel.underlying]);
+  const [busy, setBusy] = useState(''), [err, setErr] = useState('');
+  const items: Row[] = data?.items ?? [];
+  const readAll = async () => {
+    setErr('');
+    for (const e of (exps?.items ?? []).slice(0, 6)) {
+      setBusy(e.expiry);
+      try { await api(`oc/chain?underlying=${encodeURIComponent(sel.underlying)}&expiry=${e.expiry}&account_id=${sel.account}&max_age=60`); }
+      catch (x: any) { setErr(`${e.expiry}: ${x.message ?? x}`); }
+    }
+    setBusy(''); reload();
+  };
+  return <>
+    <h4>Term structure — newest read of each expiry</h4>
+    <div className="intel-bar">{sel.account ? <button disabled={!!busy} onClick={() => void readAll()}>{busy ? `Reading ${busy}…` : 'Read the next 6 expiries'}</button>
+      : <small className="cfg-note">Choose a broker account in “Read with” to read every expiry.</small>}</div>
+    <Msg error={err} />
+    {items.length >= 2 && <Bars title="ATM IV by days to expiry" items={items.map(t => ({ x: t.days, a: n(t.atm_iv) }))} />}
+    <table className="cfg-table compact"><thead><tr><th>Expiry</th><th>Days</th><th>ATM IV</th><th>Straddle</th><th>1 SD</th><th>PCR</th><th>Max pain</th><th>Walls</th><th>Score</th><th>Read</th></tr></thead><tbody>
+      {items.map(t => <tr key={t.expiry}><td>{t.expiry}</td><td>{t.days}</td><td>{fmt(t.atm_iv)}</td><td>{fmt(t.straddle)}</td><td>{fmt(t.move_1sd)}</td><td>{fmt(t.pcr_oi, 3)}</td>
+        <td>{fmt(t.max_pain, 0)}</td><td>{fmt(t.put_wall, 0)} – {fmt(t.call_wall, 0)}</td><td className={sign(t.score)}>{fmt(t.score, 1)}</td><td><small>{new Date(t.taken_at).toLocaleString()}</small></td></tr>)}
+      {data && !items.length && <tr><td colSpan={10} className="cfg-note">No live expiry read yet.</td></tr>}
+    </tbody></table>
+  </>;
+}
+
+/* ---------- strategy builder ---------- */
+const PRESETS: [string, (atm: number, step: number) => Leg[]][] = [
+  ['Long straddle', a => [{ kind: 'CE', side: 'BUY', strike: String(a), lots: 1 }, { kind: 'PE', side: 'BUY', strike: String(a), lots: 1 }]],
+  ['Short straddle', a => [{ kind: 'CE', side: 'SELL', strike: String(a), lots: 1 }, { kind: 'PE', side: 'SELL', strike: String(a), lots: 1 }]],
+  ['Short strangle', (a, s) => [{ kind: 'CE', side: 'SELL', strike: String(a + 4 * s), lots: 1 }, { kind: 'PE', side: 'SELL', strike: String(a - 4 * s), lots: 1 }]],
+  ['Bull call spread', (a, s) => [{ kind: 'CE', side: 'BUY', strike: String(a), lots: 1 }, { kind: 'CE', side: 'SELL', strike: String(a + 4 * s), lots: 1 }]],
+  ['Bear put spread', (a, s) => [{ kind: 'PE', side: 'BUY', strike: String(a), lots: 1 }, { kind: 'PE', side: 'SELL', strike: String(a - 4 * s), lots: 1 }]],
+  ['Iron condor', (a, s) => [{ kind: 'PE', side: 'BUY', strike: String(a - 8 * s), lots: 1 }, { kind: 'PE', side: 'SELL', strike: String(a - 4 * s), lots: 1 },
+    { kind: 'CE', side: 'SELL', strike: String(a + 4 * s), lots: 1 }, { kind: 'CE', side: 'BUY', strike: String(a + 8 * s), lots: 1 }]],
+];
+
+function Builder() {
+  const { sel, chain, legs, setLegs, error } = useOC();
+  const [ivShift, setIvShift] = useState(0), [days, setDays] = useState(0), [out, setOut] = useState<Row | null>(null), [err, setErr] = useState('');
+  const rows: Row[] = chain?.rows ?? [], strikes = rows.map(r => r.strike);
+  const atm = chain?.intel?.metrics?.atm ?? strikes[Math.floor(strikes.length / 2)];
+  const step = strikes.length > 1 ? Math.min(...strikes.slice(1).map((k, i) => k - strikes[i])) : 50;
+  const dte = n(chain?.intel?.metrics?.days_to_expiry) ?? 0;
+  const key = JSON.stringify([sel.underlying, sel.expiry, legs, ivShift, days, chain?.id]);
+  useEffect(() => {
+    if (!legs.length || !sel.expiry) { setOut(null); return; }
+    const t = setTimeout(() => api('oc/payoff', 'POST', { underlying: sel.underlying, expiry: sel.expiry, legs: legs.map(l => ({ ...l, price: l.price || undefined, strike: l.kind === 'FUT' ? undefined : l.strike })), iv_shift: ivShift, days_forward: days })
+      .then(d => { setOut(d); setErr(''); }).catch(e => { setOut(null); setErr(String(e.message ?? e)); }), 250);
+    return () => clearTimeout(t);
+  }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const edit = (i: number, p: Partial<Leg>) => setLegs(legs.map((l, j) => j === i ? { ...l, ...p } : l));
+  return <section className="intel"><Picker /><Msg error={error || err} />
+    <div className="intel-bar"><span>Templates (around ATM {atm ?? '—'}):</span>{PRESETS.map(([name, f]) => <button key={name} disabled={atm == null} onClick={() => setLegs(f(atm, step))}>{name}</button>)}
+      <button onClick={() => setLegs([...legs, { kind: 'CE', side: 'BUY', strike: String(atm ?? ''), lots: 1 }])}>Add leg</button>
+      {legs.length > 0 && <button onClick={() => setLegs([])}>Clear</button>}</div>
+    <table className="cfg-table compact oc-legs"><thead><tr><th>#</th><th>Side</th><th>Type</th><th>Strike</th><th>Lots</th><th>Price (blank = chain mid)</th><th>Qty</th><th /></tr></thead><tbody>
+      {legs.map((l, i) => <tr key={i}><td>{i + 1}</td>
+        <td><select aria-label={`Leg ${i + 1} side`} value={l.side} onChange={e => edit(i, { side: e.target.value as Leg['side'] })}><option>BUY</option><option>SELL</option></select></td>
+        <td><select aria-label={`Leg ${i + 1} type`} value={l.kind} onChange={e => edit(i, { kind: e.target.value as Leg['kind'] })}><option>CE</option><option>PE</option><option>FUT</option></select></td>
+        <td>{l.kind === 'FUT' ? '—' : <select aria-label={`Leg ${i + 1} strike`} value={l.strike} onChange={e => edit(i, { strike: e.target.value })}>
+          {[...new Set([l.strike, ...rows.map(r => r.strike_text ?? String(r.strike))])].map(k => <option key={k}>{k}</option>)}</select>}</td>
+        <td><input aria-label={`Leg ${i + 1} lots`} type="number" min={1} value={l.lots} onChange={e => edit(i, { lots: Math.max(1, Number(e.target.value) || 1) })} /></td>
+        <td><input aria-label={`Leg ${i + 1} price`} inputMode="decimal" placeholder={out?.legs?.[i]?.price ?? ''} value={l.price ?? ''} onChange={e => edit(i, { price: e.target.value })} /></td>
+        <td>{out?.legs?.[i]?.qty ?? '—'}</td>
+        <td><button aria-label={`Remove leg ${i + 1}`} onClick={() => setLegs(legs.filter((_, j) => j !== i))}>×</button></td></tr>)}
+      {!legs.length && <tr><td colSpan={8} className="cfg-note">Pick a template, add a leg, or click an LTP in the chain › Add to strategy builder.</td></tr>}
+    </tbody></table>
+    <div className="intel-bar oc-sliders">
+      <label>Days ahead <input aria-label="Days ahead" type="range" min={0} max={Math.max(0, dte)} value={days} onChange={e => setDays(Number(e.target.value))} /> <b>{days}</b> of {dte}</label>
+      <label>IV shift <input aria-label="IV shift" type="range" min={-10} max={10} step={0.5} value={ivShift} onChange={e => setIvShift(Number(e.target.value))} /> <b>{ivShift > 0 ? '+' : ''}{ivShift}</b> pts</label>
+    </div>
+    {out && <>
+      <div className="intel-kpis">
+        {kpi(out.premium_side === 'CREDIT' ? 'Net credit' : 'Net debit', fmt(Math.abs(Number(out.net_premium))), 'Exact: Σ price × quantity')}
+        {kpi('Max profit', out.max_profit === 'UNLIMITED' ? 'Unlimited' : fmt(out.max_profit), 'At expiry (exact)', 'up')}
+        {kpi('Max loss', out.max_loss === 'UNLIMITED' ? 'Unlimited' : fmt(out.max_loss), 'At expiry (exact)', 'down')}
+        {kpi('Breakevens', out.breakevens.length ? out.breakevens.map((b: string) => fmt(b, 0)).join(' · ') : 'none', 'At expiry (exact)')}
+        {kpi('Probability of profit', `${fmt(out.pop, 1)}%`, 'Model: lognormal around the forward with the ATM IV')}
+        {kpi('Δ / Γ', `${fmt(out.greeks.delta, 1)} / ${fmt(out.greeks.gamma, 3)}`, 'Position greeks now (model), in units of the underlying')}
+        {kpi('Θ / day · ν / pt', `${fmt(out.greeks.theta, 0)} · ${fmt(out.greeks.vega, 0)}`, 'Model')}
+        {kpi('Lot', `${out.lot_size}`, out.lot_from)}
+      </div>
+      <Payoff out={out} />
+      <p className="cfg-note">{out.model.note}</p>
+    </>}
+  </section>;
+}
+
+function Payoff({ out }: { out: Row }) {
+  const W = 760, H = 260, P = 34;
+  const c: Row[] = out.curve; if (c.length < 2) return null;
+  const xs = c.map(p => Number(p.s)), ys = c.flatMap(p => [Number(p.expiry), Number(p.model)]);
+  const lo = xs[0], hi = xs[xs.length - 1], top = Math.max(0, ...ys), bot = Math.min(0, ...ys), span = top - bot || 1;
+  const X = (v: number) => P + ((v - lo) / (hi - lo || 1)) * (W - 2 * P), Y = (v: number) => 8 + ((top - v) / span) * (H - 24);
+  const last = out.cone[out.cone.length - 1] ?? {}, f = Number(out.forward);
+  const band = (a: number, b: number, cls: string) => <rect className={cls} x={X(Math.max(lo, a))} width={Math.max(0, X(Math.min(hi, b)) - X(Math.max(lo, a)))} y={4} height={H - 16} />;
+  return <figure className="oc-fig"><figcaption>Payoff — <span className="oc-key s1">at expiry (exact)</span><span className="oc-key s3">{out.days_forward ? `in ${out.days_forward} day(s)` : 'today'}{out.iv_shift ? `, IV ${out.iv_shift > 0 ? '+' : ''}${out.iv_shift}` : ''} (model)</span>
+    <span className="oc-key">shaded: 1σ / 2σ range to expiry</span></figcaption>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Payoff chart">
+      {last.dn2 && band(last.dn2, last.up2, 'oc-sd2')}{last.dn1 && band(last.dn1, last.up1, 'oc-sd1')}
+      <line className="oc-axis" x1={P} x2={W - P} y1={Y(0)} y2={Y(0)} />
+      <polyline className="oc-line s1" fill="none" points={c.map(p => `${X(Number(p.s))},${Y(Number(p.expiry))}`).join(' ')} />
+      <polyline className="oc-line s3" fill="none" strokeDasharray="4 3" points={c.map(p => `${X(Number(p.s))},${Y(Number(p.model))}`).join(' ')} />
+      {f >= lo && f <= hi && <g><line className="oc-mark" x1={X(f)} x2={X(f)} y1={4} y2={H - 12} /><text className="oc-lab" x={X(f) + 3} y={14}>forward {fmt(f, 0)}</text></g>}
+      {out.breakevens.map((b: string) => <circle key={b} cx={X(Number(b))} cy={Y(0)} r={3} className="oc-be" />)}
+      <text x={P} y={H - 2} className="oc-lab">{fmt(lo, 0)}</text><text x={W - P} y={H - 2} textAnchor="end" className="oc-lab">{fmt(hi, 0)}</text>
+      <text x={P} y={12} className="oc-lab">{fmt(top, 0)}</text><text x={P} y={H - 14} className="oc-lab">{fmt(bot, 0)}</text>
+    </svg></figure>;
 }
 
 /* ---------- participants ---------- */
@@ -329,6 +454,10 @@ function Formulas() {
     <p>ATM IV, IV rank and percentile over stored days, realised volatility from stored spots, VRP = IV − realised, 25-delta risk reversal, the ATM straddle as the break-even move and range, and the 1 SD move F·σ·√T.</p>
     <h4>Score, confidence and report card</h4>
     <p>OC score = mean of the components (positioning, room to the walls, build-up, participants, skew), each −100…+100. Confidence = data quality × agreement. The report card replays stored reads: did spot stay between the walls 24 h later, did the score's sign call the move.</p>
+    <h4>Strategy builder</h4>
+    <p>Exact (Decimal): expiry P&amp;L = Σ side × lots × lot × (intrinsic − price); breakevens by exact interpolation between strikes; max profit and loss at 0, every strike and the top of the range (unlimited when the upside slope is not zero); net premium. Model: the dated curve re-prices each leg with Black-76 at its own IV ± the shift; probability of profit integrates a lognormal around the forward with the ATM IV; the cone is F·e^(±kσ√(d/365)). Margin is not computed here.</p>
+    <h4>Term structure and VIX</h4>
+    <p>The newest read of each live expiry: ATM IV, straddle, 1 SD move, PCR, max pain and walls side by side. India VIX is read with each NIFTY-family chain; a missing VIX never stops a read.</p>
     <h4>Orders</h4>
     <p>Before any F&O order risk checks whole lots, the freeze quantity (orders above it are refused with the number of orders needed — COREI does not slice), the expiry-day cut-off (15:00 IST, new positions only) and notes the extra 2% ELM on short options on expiry day. Reducing orders are never blocked by these checks.</p>
   </section>;
@@ -338,7 +467,8 @@ export default function OptionChainView() {
   const sections: Section[] = [
     { id: 'chain', label: 'Option chain', group: 'Work', hint: 'Calls and puts by strike with OI bars, change in OI, build-up tags, COREI vs broker IV and greeks — updated on a timer; click an LTP to check an order.', render: () => <ChainTable /> },
     { id: 'intel', label: 'Option chain intelligence', group: 'Overview', hint: 'What the chain implies: score with its components, regime, levels, gamma map, build-ups, unusual volume, data quality and how it has done.', render: () => <Intel /> },
-    { id: 'charts', label: 'Charts and history', group: 'Monitor', hint: 'OI, change in OI, gamma and IV smile by strike; spot vs walls, score, PCR and ATM IV over stored reads.', render: () => <Charts /> },
+    { id: 'builder', label: 'Strategy builder', group: 'Work', hint: 'Legs from templates or the chain: exact expiry payoff, breakevens, max profit and loss, net premium; model curve by date and IV, probability of profit, greeks and the 1σ/2σ range.', render: () => <Builder /> },
+    { id: 'charts', label: 'Charts and history', group: 'Monitor', hint: 'OI, change in OI, gamma and IV smile by strike; term structure across expiries; spot vs walls, score, PCR and ATM IV over stored reads.', render: () => <Charts /> },
     { id: 'participants', label: 'Participant OI', group: 'Monitor', hint: 'FII, DII, Pro and Client index futures and options positions from the NSE daily file.', render: ctx => <Participants canOps={ctx.canOps} /> },
     { id: 'rules', label: 'Rules and contracts', group: 'Configure', hint: 'Dated exchange rules (lot, expiry weekday, freeze) and the broker contract master.', render: ctx => <Rules canOps={ctx.canOps} canRisk={ctx.canRisk} /> },
     { id: 'formulas', label: 'Calculations', group: 'Configure', hint: 'How every number on this screen is calculated, and its limits.', render: () => <Formulas /> },

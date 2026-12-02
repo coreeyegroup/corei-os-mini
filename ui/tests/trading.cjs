@@ -281,6 +281,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
            levels:{call_wall:26100,put_wall:25900,gamma_flip:25950,max_pain:26000,pin:null,range_low:25770,range_high:26250},components:[{key:'positioning',label:'Put vs call writing near the money (PCR near)',value:30},{key:'room',label:'Room to the call wall vs the put wall',value:35}],
            gamma:{convention:'NAIVE',note:'Estimated: who holds each option is not public.',total:1e9,regime:'DAMPENING',by_strike:[{strike:26000,ce:5e8,pe:-2e8}]},quality:{score:96,notes:['1 broker IV differs from COREI by more than 2 points.']},
            buildups:[{strike:26100,side:'CE',tag:'SHORT_BUILDUP',oi_change:89000}],unusual:[],report:{horizon_hours:24,walls_held:{rate:80,n:10},score_direction:{rate:60,n:10}}}});}
+     if(url.includes('/oc/term'))return ok({items:[{expiry:'2026-12-08',days:6,taken_at:'2026-12-02T06:00:00Z',atm_iv:14,straddle:240,move_1sd:225,pcr_oi:1.12,max_pain:26000,call_wall:26100,put_wall:25900,score:32.5},{expiry:'2026-12-29',days:27,taken_at:'2026-12-02T06:01:00Z',atm_iv:15.2,straddle:520,move_1sd:480,pcr_oi:0.95,max_pain:26000,call_wall:26500,put_wall:25500,score:10}]});
+     if(url.endsWith('/oc/payoff'))return ok({legs:body.legs.map((l,i)=>({...l,n:i+1,qty:String(65*l.lots),price:'120.00'})),lot_size:'65',lot_from:'contract master',spot:26010,forward:26030,
+       curve:[25600,25800,26000,26200,26400].map(s=>({s:String(s),expiry:String(-15600+Math.abs(s-26000)*130),model:-15000+Math.abs(s-26000)*100})),breakevens:['25880.00','26120.00'],max_profit:'UNLIMITED',max_loss:'-15600.00',
+       net_premium:'-15600.00',premium_side:'DEBIT',pop:38.2,greeks:{delta:2.1,gamma:0.8,theta:-950,vega:1800},cone:[{day:0,up1:26030,dn1:26030,up2:26030,dn2:26030},{day:6,up1:26300,dn1:25760,up2:26570,dn2:25500}],
+       atm_iv:14,iv_shift:body.iv_shift,days_forward:body.days_forward,model:{note:'The expiry line … exact (Decimal). … estimates.'}});
      if(url.includes('/oc/history'))return ok({items:[{taken_at:'2026-12-02T06:00:00Z',spot:26010,score:32.5,pcr_oi:1.12,atm_iv:14,call_wall:26100,put_wall:25900,max_pain:26000},{taken_at:'2026-12-02T05:00:00Z',spot:25980,score:20,pcr_oi:1.05,atm_iv:14.5,call_wall:26100,put_wall:25900,max_pain:26000}]});
      if(url.endsWith('/oc/order-check'))return ok({quantity:String(65*body.lots),lots:body.lots,lot_size:'65',lot_from:'contract master',freeze_qty:'1800',orders_needed:65*body.lots>1800?2:1,
        reasons:65*body.lots>1800?['FNO_FREEZE_QTY: 2600 is above the freeze quantity 1800: 2 orders needed (COREI does not slice)']:[],notes:[]});
@@ -1589,7 +1594,17 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('main, body').textContent,/Why the score is 32\.5.*Put vs call writing.*Report card.*80% of 10.*SHORT BUILDUP|short buildup/i,'components, report card and build-ups');
  w.dispatchEvent(new w.CustomEvent('corei-goto',{detail:{view:'Option chain',section:'charts'}}));await settle(12);
  assert.ok($('svg[aria-label^="Open interest by strike"]')&&$('svg[aria-label="OC score"]'),'strike charts and history');
- console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts.');
+ assert.ok($('svg[aria-label="ATM IV by days to expiry"]'),'term structure across expiries');
+ w.localStorage.removeItem('corei.oc.legs');
+ w.dispatchEvent(new w.CustomEvent('corei-goto',{detail:{view:'Option chain',section:'builder'}}));await settle(12);
+ button('Long straddle').click();await settle(14);
+ {const pf=calls.filter(c=>c.url.endsWith('/oc/payoff')).at(-1);assert.ok(pf,'the builder prices the legs');
+  assert.deepEqual(pf.body.legs.map(l=>[l.side,l.kind,l.strike,l.lots]),[['BUY','CE','26000',1],['BUY','PE','26000',1]],'a template around ATM');
+  assert.match($$('.intel-kpis').map(k=>k.textContent).join(' '),/Net debit15,600.*Max profitUnlimited.*Max loss-15,600.*Breakevens25,880 · 26,120.*Probability of profit38\.2%/,'exact and model figures');
+  assert.ok($('svg[aria-label="Payoff chart"]'),'the payoff chart');
+  fill($('[aria-label="Days ahead"]'),'3');await settle(14);
+  assert.equal(calls.filter(c=>c.url.endsWith('/oc/payoff')).at(-1).body.days_forward,3,'a dated curve');}
+ console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
  console.log('PASS: home shows how COREI works: eight stages with live figures and the user\'s path.');

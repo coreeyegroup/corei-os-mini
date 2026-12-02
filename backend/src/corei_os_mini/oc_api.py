@@ -24,10 +24,11 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import config_store as store
+from .fno import payoff as fno_payoff
 from .fno import chain, guards, participants, rules
 from .operator_auth import require_operator, require_role
 
@@ -151,3 +152,44 @@ class CheckIn(BaseModel):
 def oc_order_check(payload: CheckIn, _: str = Depends(require_operator)):
     with store.transaction('read') as db:
         return _j(guards.preview(db, payload.underlying, payload.expiry, payload.option_type, payload.strike, payload.side, payload.lots, datetime.now(timezone.utc)))
+
+
+@router.get('/term')
+def oc_term(response: Response, underlying: str = UL, _: str = Depends(require_operator)):
+    _nc(response)
+    with store.transaction('read') as db:
+        return {'items': _j(chain.term(db, underlying, datetime.now(timezone.utc).date()))}
+
+
+class LegIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['CE', 'PE', 'FUT']
+    side: Literal['BUY', 'SELL']
+    strike: Decimal | None = None
+    lots: int = Field(ge=1, le=10000)
+    price: Decimal | None = Field(None, ge=0)
+
+
+class PayoffIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    underlying: str = Field(min_length=1, max_length=40)
+    expiry: date
+    legs: list[LegIn] = Field(min_length=1, max_length=12)
+    iv_shift: float = Field(0.0, ge=-50, le=50)
+    days_forward: int = Field(0, ge=0, le=400)
+
+
+@router.post('/payoff')
+def oc_payoff(payload: PayoffIn, _: str = Depends(require_operator)):
+    """Payoff and risk profile of legs on the newest stored chain of this expiry (nothing is stored or sent)."""
+    now = datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        snap = chain.latest(db, payload.underlying, payload.expiry)
+        spec = rules.contract_spec(db, payload.underlying, payload.expiry, now.date())
+    if not snap:
+        raise HTTPException(409, f'No {payload.underlying} {payload.expiry} chain has been read yet — read it first.')
+    m = (snap['intel'] or {}).get('metrics') or {}
+    out = fno_payoff.payoff(snap['rows'], float(snap['spot'] or 0), float(snap['forward']) if snap['forward'] is not None else None, payload.expiry, now,
+                            [lg.model_dump() for lg in payload.legs], spec.get('lot_size'), atm_iv=m.get('atm_iv'),
+                            iv_shift=payload.iv_shift, days_forward=payload.days_forward)
+    return _j({**out, 'taken_at': snap['taken_at'], 'lot_from': spec.get('lot_from')})
