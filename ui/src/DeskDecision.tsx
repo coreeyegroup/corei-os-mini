@@ -33,6 +33,7 @@ export type Engine = {
   vote_threshold: number; min_score: number; min_agreement: number; min_probability: number; min_rr: string;
   entry: 'MARKET' | 'LEVEL'; stop: 'STRUCTURE' | 'ATR'; stop_atr: string; target: 'LEVELS' | 'R'; target_r: string;
   pivot_bars: number; level_lookback: number; horizon_bars: number; min_samples: number;
+  cost_basis: 'FIXED_TICKS' | 'ENTRY_SPREAD_PLUS_TICKS'; cost_ticks: number;
 };
 export type Ai = { role: 'OFF' | 'ADVISE' | 'CONFIRM' | 'VETO'; min_confidence: number; on_failure: 'HOLD' | 'IGNORE'; send: string[]; bars: number; brief: string };
 export type Decision = { route: 'STRATEGY' | 'ENGINE_CONFIRM' | 'ENGINE_AND_AI'; engine: Engine; ai: Ai };
@@ -41,6 +42,7 @@ export const ENGINE_DEFAULT: Engine = {
   timeframe: 'H1', use_regime: true, use_htf: true, signals: [], strategies: [], library_signals: [], library_strategies: [], method: 'WEIGHTED',
   formula: null, weight_mi: '1', weight_si: '1', weight_st: '1', use_oc: false, weight_oc: '1', vote_threshold: 20, min_score: 30, min_agreement: 0, min_probability: 0, min_rr: '0',
   entry: 'MARKET', stop: 'STRUCTURE', stop_atr: '1.5', target: 'LEVELS', target_r: '2', pivot_bars: 3, level_lookback: 300, horizon_bars: 20, min_samples: 30,
+  cost_basis: 'FIXED_TICKS', cost_ticks: 0,
 };
 export const PARTS = [['MARKET', 'Market state'], ['SIGNALS', 'Signal scores'], ['STRATEGIES', 'Strategy positions'], ['ENGINE', 'Engine decision'],
   ['LEVELS', 'Support / resistance'], ['PLAN', 'Trade plan'], ['CALIBRATION', 'Measured odds'], ['BARS', 'Recent bars']] as const;
@@ -262,6 +264,12 @@ export function EngineStep({ d, set, deskTfs, sel, setSel, planForcesFilter, onE
         <Num label="Measure over (bars)" v={e.horizon_bars} lo={1} hi={500} set={v => both({ horizon_bars: v }, { horizon_bars: v })} />
         <Num label="Max bars held (test)" v={Number(sel.max_hold_bars)} lo={1} hi={1000} set={v => setSel({ max_hold_bars: v })} />
         <Num label="Costs per trade (ticks)" v={Number(sel.cost_ticks)} hi={100000} set={v => setSel({ cost_ticks: v })} />
+        <label>Replay cost basis <select value={e.cost_basis} onChange={x => E({ cost_basis: x.target.value as Engine['cost_basis'] })}>
+          <option value="FIXED_TICKS">Fixed round-trip ticks</option>
+          <option value="ENTRY_SPREAD_PLUS_TICKS">Historical entry spread plus ticks</option>
+        </select></label>
+        <Num label={e.cost_basis === 'ENTRY_SPREAD_PLUS_TICKS' ? 'Commission and slippage (ticks)' : 'Round-trip cost (ticks)'}
+          v={e.cost_ticks} hi={100000} set={v => E({ cost_ticks: v })} />
       </div>
     </section>
     <section className="dd-box"><header><b>Strategy entries</b><small>extra checks on each strategy’s own entry</small></header>
@@ -345,7 +353,7 @@ export function DecisionBoard({ deskId, config, onClose, aiOn }: { deskId: strin
     <Msg error={err} />
     {busy && !res && <p role="status">Evaluating…</p>}
     {res && <div className="dd-scroll"><table className="cfg-table dd-board" aria-label="Decision board table"><thead><tr><th>Instrument</th><th>Source</th><th>Market</th><th title="market · signals · strategies">Groups mi · si · st</th>
-      <th>Engine</th><th>Odds</th><th>Plan entry · stop · target</th><th>AI analyst</th><th>Entry now</th></tr></thead>
+      <th>Engine</th><th>Replay hit rate</th><th>Plan entry · stop · target</th><th>AI analyst</th><th>Entry now</th></tr></thead>
       <tbody>{res.rows.map((r: Row) => { const e = r.engine; const vb = r.verdict?.BUY ?? [], vs = r.verdict?.SELL ?? [];
         return [<tr key={r.instrument_id} className={open === r.instrument_id ? 'sel' : ''} onClick={() => setOpen(open === r.instrument_id ? null : r.instrument_id)}>
           <td><b>{r.symbol}</b></td><td>{r.source_name ?? r.source}{r.pinned ? ' · pinned' : ''}<br /><small>{r.broker_symbol}</small></td>

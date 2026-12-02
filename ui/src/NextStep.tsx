@@ -59,6 +59,33 @@ type Limit = { kinds: string[]; kind: string; value: string };
 const SETTINGS_REQUIRED = ['runtime_enabled', 'max_quote_age_seconds', 'max_spread_atr_pct', 'block_on_event', 'min_strength', 'decision_mode', 'agree_count',
   'paper_slippage_ticks', 'default_capital'];
 
+function ReleaseCoverage({ coverage }: { coverage?: Row }) {
+  if (!coverage) return null;
+  const timestamp = (value: string) => new Date(value).toLocaleString();
+  const words = (value: string) => value.toLowerCase().replaceAll('_', ' ');
+  return <details>
+    <summary>Release evidence and coverage</summary>
+    <p>Setup rules cover configured LIVE accounts, instruments and strategies. An action evaluates the scope it touches.</p>
+    <ul>{coverage.setup.map((g: Row) => <li key={g.id}>{g.name} · {words(g.level)} · {words(g.state)}
+      {' '}<button type="button" onClick={() => goto(g.goto.view, g.goto.section)}>Open {g.name}</button></li>)}</ul>
+    <p>LIVE order sending is {coverage.order_sending.enabled ? 'on' : 'off'}.
+      {coverage.order_sending.platform_blocked && ' Platform mode blocks LIVE sending.'}</p>
+    <h4>Broker reconciliation per LIVE trading account</h4>
+    {coverage.broker_comparisons.length === 0 && <p>No LIVE trading account is configured.</p>}
+    {coverage.broker_comparisons.map((r: Row) => <div key={r.code}>
+      <p><b>{r.code}</b> · {r.at ? `${words(r.status)} at ${timestamp(r.at)}` : 'no broker comparison recorded'}
+        {' '}· {r.open_breaks} open breaks · {r.unknown_orders} unknown orders</p>
+      {r.interval_from && r.interval_to && <p>Reported history interval {timestamp(r.interval_from)} to {timestamp(r.interval_to)}</p>}
+      <ul>{['positions', 'deals', 'working_orders', 'cash'].map(k => <li key={k}>
+        {words(k)} · {typeof r.coverage?.[k] === 'string' ? words(r.coverage[k]) : 'coverage unavailable'}
+      </li>)}</ul>
+    </div>)}
+    <button type="button" onClick={() => goto('Post-trade', 'overview')}>Open reconciliation</button>
+    <h4>Independent sign-offs</h4>
+    <ul>{coverage.external_signoffs.map((e: Row) => <li key={e.id}><b>{e.name}</b> · {words(e.state)}. {e.required}</li>)}</ul>
+  </details>;
+}
+
 /** The pre-LIVE checklist: each unmet rule, fixed here. LIVE itself is still switched on by a person, below. */
 export function GoLive({ roles, changed }: { roles: string[]; changed: () => void }) {
   const canRisk = roles.includes('RISK_APPROVER');
@@ -82,14 +109,17 @@ export function GoLive({ roles, changed }: { roles: string[]; changed: () => voi
   if (!policy) return <section className="golive" aria-label="Go LIVE checklist"><p className="cfg-note">{error || 'Checking what LIVE needs…'}</p></section>;
   const unmet = policy.unmet as Row[];
   if (!policy.accounts.length) return <section className="golive" aria-label="Go LIVE checklist">
-    <NextStep tone="done" label="LIVE" text="No LIVE account has Trading permission, so there is nothing to prepare. Add or enable one under Setup › Accounts first." /></section>;
+    <NextStep tone="todo" label="LIVE account" text="Add a LIVE account with Trading permission in Setup › Accounts to check its local order policy." />
+    <ReleaseCoverage coverage={policy.coverage} />
+  </section>;
   const saveLimits = (accountId: string) => act('limits:' + accountId, async () => {
     for (const l of limits[accountId]) await api('trading/risk/limits', 'POST', { scope: 'ACCOUNT', target_id: accountId, kind: l.kind, value: l.value, reason });
   }, 'Limits saved.');
   const setLimit = (accountId: string, i: number, patch: Partial<Limit>) =>
     setLimits({ ...limits, [accountId]: limits[accountId].map((l, n) => n === i ? { ...l, ...patch } : l) });
   return <section className="golive" aria-label="Go LIVE checklist">
-    <h3>Go LIVE · {unmet.length ? `${unmet.length} step${unmet.length > 1 ? 's' : ''} left` : 'ready'}</h3>
+    <h3>Local LIVE order policy · {unmet.length ? `${unmet.length} requirement${unmet.length > 1 ? 's' : ''} open` : 'met'}</h3>
+    <p className="cfg-note">This policy checks risk limits, approval rules, approver roles and active alert channels for LIVE order sending.</p>
     {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
     {!canRisk && unmet.length > 0 && <p className="cfg-note">These steps need the Risk approver role. Ask a Risk approver, or add the role under Setup › Users & roles.</p>}
     <ol className="golive-steps">
@@ -123,7 +153,8 @@ export function GoLive({ roles, changed }: { roles: string[]; changed: () => voi
       {(policy.waived as Row[]).map((w, n) => <li key={'w' + n} className="waived"><b>{w.title ?? w.code}</b>
         <p>Waived until {new Date(w.exception.expires_at).toLocaleDateString()} by {w.exception.approved_by}: {w.exception.reason}</p></li>)}
       <li className={unmet.length ? 'locked' : 'todo'}><b>Turn LIVE order sending on</b>
-        <p>{unmet.length ? 'Unlocks when the steps above are done.' : 'All checks pass. Use the LIVE card below: give a reason and type LIVE to confirm. It stays your decision.'}</p></li>
+        <p>{unmet.length ? 'Complete the local policy requirements to request order sending.' : 'The local policy is met. The LIVE card below requests order sending and applies its own controls.'}</p></li>
     </ol>
+    <ReleaseCoverage coverage={policy.coverage} />
   </section>;
 }

@@ -32,7 +32,8 @@ from uuid import UUID
 from .. import config_store as store
 from ..md.bridge_client import BridgeError, BridgeTransport, bridge_of
 
-ADAPTERS = ('MT5_BRIDGE', 'UPSTOX')
+ORDER_ENVIRONMENTS = {'MT5_BRIDGE': ('DEMO', 'LIVE'), 'UPSTOX': ('LIVE',)}
+ADAPTERS = tuple(ORDER_ENVIRONMENTS)
 
 
 class NotSent(Exception):
@@ -121,7 +122,7 @@ def capability(db, account_id) -> dict:
                            '(Setup › Bridge nodes, then the account › Routes)')
     elif row['platform'] == 'REST_API' and upstox_host(row['api_base']):
         adapter = 'UPSTOX'
-        if row['environment'] != 'LIVE':
+        if row['environment'] not in ORDER_ENVIRONMENTS['UPSTOX']:
             reasons.append('UPSTOX_LIVE_ACCOUNT_REQUIRED: use Paper for practice; the connected Upstox order route is live')
     else:
         reasons.append(f"ORDER_ADAPTER_NOT_AVAILABLE: no order adapter for {row['platform']}")
@@ -391,16 +392,22 @@ class Upstox:
         return self.call('GET', '/v2/order/trades', params={'order_id': order_id}) or []
 
     def positions(self) -> list[dict]:
-        return self.call('GET', '/v2/portfolio/short-term-positions') or []
+        return self._book_rows('/v2/portfolio/short-term-positions')
 
     def funds(self) -> dict:
         return self.call('GET', '/v2/user/get-funds-and-margin') or {}
 
     def day_orders(self) -> list[dict]:
-        return self.call('GET', '/v2/order/retrieve-all') or []
+        return self._book_rows('/v2/order/retrieve-all')
 
     def day_trades(self) -> list[dict]:
-        return self.call('GET', '/v2/order/trades/get-trades-for-day') or []
+        return self._book_rows('/v2/order/trades/get-trades-for-day')
+
+    def _book_rows(self, path: str) -> list[dict]:
+        rows = self.call('GET', path)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise Refused('UPSTOX_INCOMPLETE_BOOK: expected an explicit list of broker rows')
+        return rows
 
 
 UPSTOX_STATE = {'complete': 'FILLED', 'rejected': 'REJECTED', 'cancelled': 'CANCELLED', 'open': 'ACKNOWLEDGED', 'trigger pending': 'ACKNOWLEDGED',

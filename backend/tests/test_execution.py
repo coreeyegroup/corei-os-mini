@@ -421,6 +421,9 @@ class Execution(tt.Trading):
             self.assertEqual((acc, why['chosen']), (b['id'], 'VTM_B'))
             split = routing.choose(db, 'SPLIT_EQUAL', [a['id'], b['id']], ins['id'], 'BUY', Decimal('0.15'), 'PAPER')
             self.assertEqual(sorted(str(q.normalize()) for _, q, _ in split), ['0.07', '0.08'])
+            uneven = routing.choose(db, 'SPLIT_EQUAL', [a['id'], b['id']], ins['id'], 'BUY', Decimal('0.155'), 'PAPER')
+            self.assertEqual(sum(q for _, q, _ in uneven), Decimal('0.15'))
+            self.assertTrue(all(Decimal(why['unrouted_quantity']) == Decimal('0.005') for _, _, why in uneven))
         # Copy trading: B follows A at half size; A's fill gives B an order (paper).
         self.ok(self.alice.post('/api/trading/portfolio/copy-links', json={'master_account_id': a['id'], 'follower_account_id': b['id'], 'ratio': '0.5',
                                                                           'reason': 'client account follows'}), 201)
@@ -631,9 +634,10 @@ class EndToEnd(Execution):
         self.assertEqual((Decimal(pos['stop_loss']), Decimal(pos['take_profit'])), (Decimal('1.079'), Decimal('1.083')))
         with store.transaction('write') as db:
             self.assertEqual(oms.protect(db, NOW)['protective_exits'], 0, 'not touched yet')
-        self.quote(a['id'], 1.07890, 1.07900, NOW)
+        stop_at = NOW + timedelta(seconds=1)
+        self.quote(a['id'], 1.07890, 1.07900, stop_at)
         with store.transaction('write') as db:
-            self.assertEqual(oms.protect(db, NOW)['protective_exits'], 1)
+            self.assertEqual(oms.protect(db, stop_at)['protective_exits'], 1)
         self.assertEqual(self.ok(self.alice.get('/api/trading/portfolio/positions'))['items'], [])
         with self.connect() as db:
             src = db.execute("SELECT source, state FROM oms_orders ORDER BY created_at DESC LIMIT 1").fetchone()
@@ -741,7 +745,10 @@ class EndToEnd(Execution):
         self.ok(self.alice.post(f"/api/trading/risk/kill-switches/{kill['id']}/release", json={'reason': 'go on now'}))
         last = tt.series(41, True)[-1]
         self.bars(a['id'], [last + 0.0010], start + timedelta(minutes=5 * 41))  # the next bar: still long, no new cross
-        out = tt.runtime.cycle(NOW)
+        self.assertEqual(tt.runtime.cycle(NOW)['signals'], 0, 'an open bar cannot retry a refused signal')
+        realign_at = NOW + timedelta(minutes=5)
+        self.quote(a['id'], 1.08000, 1.08010, realign_at)
+        out = tt.runtime.cycle(realign_at)
         self.assertEqual((out['signals'], out['orders']), (1, 1), out)
         sig = self.ok(self.alice.get('/api/trading/signals'))['items'][0]
         self.assertTrue(sig['explanation'][0].startswith('REALIGN'), sig['explanation'])
@@ -752,9 +759,10 @@ class EndToEnd(Execution):
         self.assertLess(Decimal(orders[0]['stop_loss']), Decimal(orders[0]['avg_fill_price']))
         # Executed: no further realign on the next bar.
         self.bars(a['id'], [last + 0.0015], start + timedelta(minutes=5 * 42))
-        self.assertEqual(tt.runtime.cycle(NOW)['signals'], 0)
+        self.assertEqual(tt.runtime.cycle(realign_at + timedelta(minutes=5))['signals'], 0)
         # A working order of the deployment blocks the next decision.
         with self.connect() as db:
             db.execute("UPDATE oms_orders SET state='UNKNOWN' WHERE id=%s", (UUID(orders[0]['id']),))
+        self.quote(a['id'], 1.08000, 1.08010)
         manual = self.ok(self.alice.post('/api/trading/signals', json={'deployment_id': dep['id'], 'side': 'SELL', 'reason': 'test the working rule'}), 201)
         self.assertIn('WORKING_ORDER', ' '.join(manual['signal']['reasons']))

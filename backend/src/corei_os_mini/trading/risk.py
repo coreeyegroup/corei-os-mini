@@ -287,8 +287,21 @@ def working(db, account_id, mode: str, exclude=None) -> dict[str, dict]:
     return out
 
 
+def paper_quote_problem(db, quote: dict, now: datetime, max_age: int) -> str | None:
+    """A paper execution must use a live price even when its order reduces exposure."""
+    seen = quote.get('received_at') or quote.get('source_time')
+    source_time = quote.get('source_time')
+    if (seen is None or not 0 <= (now - seen).total_seconds() <= max_age or
+            (source_time is not None and not 0 <= (now - source_time).total_seconds() <= max_age)):
+        return 'STALE_PRICE: the paper quote has missing, expired or future timestamps'
+    if not (quote['bid'].is_finite() and quote['ask'].is_finite() and 0 < quote['bid'] <= quote['ask']):
+        return 'INVALID_PRICE: the paper quote has invalid bid/ask prices'
+    from ..md.health import gate as feed_gate
+    return feed_gate(db, quote.get('account_id'), quote.get('broker_symbol'), now, store.policy)
 
-def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict | None, flatten: bool = False) -> dict:
+
+def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict | None, flatten: bool = False,
+          *, phase: str = 'ADMIT') -> dict:
     """Every check, in order; returns {approved, quantity, reasons, inputs}. A check that cannot be made refuses."""
     reasons: list[str] = []
     ins = instrument(db, order['instrument_id'])
@@ -298,6 +311,11 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
     mode = order['mode']
     lock_book(db, order['account_id'], mode)
     current = portfolio.position_qty(db, order['account_id'], order['instrument_id'], mode=mode)
+    if mode == 'PAPER' and flatten:
+        position = db.execute('SELECT quantity FROM pf_positions WHERE account_id=%s AND instrument_id=%s AND mode=%s '
+                              'AND deployment_id IS NOT DISTINCT FROM %s',
+                              (order['account_id'], order['instrument_id'], mode, order.get('deployment_id'))).fetchone()
+        current = D(position['quantity']) if position else ZERO
     signed = qty if order['side'] == 'BUY' else -qty
     after = current + signed
     reducing = current != 0 and abs(after) < abs(current) and (after == 0 or (after > 0) == (current > 0))
@@ -316,6 +334,8 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
     projected = max(abs(reach_long), abs(reach_short))
     inputs = {'mode': order['mode'], 'book': mode, 'position_before': str(current), 'position_after': str(after), 'reduce_only': reducing,
               'working_buy': str(mine['BUY']), 'working_sell': str(mine['SELL']), 'position_projected': str(projected)}
+    if mode == 'PAPER' and flatten and not reducing:
+        reasons.append('REDUCE_ONLY: this order would not reduce the position in its paper book')
 
     # 1. Kill switches (an operator's flatten may still remove risk).
     for k in engaged(db, scopes):
@@ -373,11 +393,15 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                            'source': quote.get('source'), 'source_time': quote.get('source_time'),
                            'received_at': quote.get('received_at'), 'mid': quote.get('mid'),
                            'age_seconds': int(age) if age is not None else None, 'max_age_seconds': limit_s}
-        if age is not None and age > limit_s and not (order['mode'] == 'BROKER' and reducing):
+        if phase in ('MATCH', 'PROTECT'):
+            problem = paper_quote_problem(db, quote, now, limit_s)
+            if problem:
+                reasons.append(problem)
+        elif age is not None and age > limit_s and not (order['mode'] == 'BROKER' and reducing):
             reasons.append(f'STALE_PRICE: the last price is {int(age)} s old (limit {limit_s} s; Trading settings)')
         # Stage 1 feed health: a price from a feed that is offline, rejected, unlisted or scoring badly is not one to add
         # risk on (signals reach the market only through this check). Reducing orders still pass.
-        if not reducing:
+        if not reducing and phase == 'ADMIT':
             from ..md.health import gate as feed_gate
             unfit = feed_gate(db, quote.get('account_id'), quote.get('broker_symbol'), now, store.policy)
             if unfit:
@@ -388,9 +412,10 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         reasons.append('STOP_PRICE_MISSING')
     # 4. Lot rules.
     q, problem = lot(db, order['instrument_id'], qty)
-    if problem:
+    protective = phase == 'PROTECT' and reducing
+    if problem and not protective:
         reasons.append(problem)
-    elif q != qty:
+    elif q != qty and not protective:
         reasons.append(f'QUANTITY_STEP: {qty.normalize()} is not a multiple of the quantity step (would be {q.normalize()})')
     # 5. Limits (the tightest of each kind). Loss limits set on a strategy or a run are compared with that run's own
     # loss (below), not with the whole account's.
@@ -415,17 +440,22 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         if breached:
             reasons.append(f"{kind}: {text} {value.normalize()} > limit {threshold.normalize()} ({row['scope'].lower()})")
 
-    over('MAX_ORDER_QTY', qty, 'order')
+    if not protective:
+        over('MAX_ORDER_QTY', qty, 'order')
     level = order.get('limit_price') or order.get('stop_price')
     if 'MAX_PRICE_DEVIATION_PCT' in lim and level and quote is not None and quote['mid']:
-        over('MAX_PRICE_DEVIATION_PCT', (abs(D(level) - quote['mid']) / quote['mid'] * 100).quantize(Decimal('0.01')), 'price away from the market %')
+        over('MAX_PRICE_DEVIATION_PCT', abs(D(level) - quote['mid']) / quote['mid'] * 100, 'price away from the market %')
     open_orders = db.execute('SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND mode=%s AND state = ANY(%s) AND id IS DISTINCT FROM %s',
                              (str(order['account_id']), mode, list(WORKING_STATES), str(order['id']) if order.get('id') else None)).fetchone()['n']
-    over('MAX_OPEN_ORDERS', Decimal(open_orders + 1), 'working orders')
-    per_min = db.execute('SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND created_at > %s', (str(order['account_id']), now - timedelta(minutes=1))).fetchone()['n']
-    over('MAX_ORDERS_PER_MINUTE', Decimal(per_min + 1), 'orders this minute')
+    if phase == 'ADMIT':
+        over('MAX_OPEN_ORDERS', Decimal(open_orders + 1), 'working orders')
+    per_min = db.execute('SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND created_at > %s AND created_at <= %s',
+                         (str(order['account_id']), now - timedelta(minutes=1), now)).fetchone()['n']
+    if phase == 'ADMIT':
+        over('MAX_ORDERS_PER_MINUTE', Decimal(per_min + 1), 'orders this minute')
     valuation = None
     if not reducing:
+        day_start = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         over('MAX_POSITION_QTY', projected, 'position')
         loss_kinds = ('MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT')
         money_kinds = ('MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT')
@@ -438,7 +468,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         if any(k in lim for k in loss_kinds):
             if eq['missing_fx']:
                 reasons.append(f"FX_RATE_MISSING: cannot value positions in {', '.join(eq['missing_fx'])} in {eq['currency']}")
-            loss = -portfolio.day_pnl(db, order['account_id'], mode=mode)
+            loss = -portfolio.day_pnl(db, order['account_id'], day_start=day_start, mode=mode)
             inputs.update({'equity': str(eq['equity']), 'drawdown_pct': str(eq['drawdown_pct']), 'day_loss': str(loss)})
             over('MAX_DAILY_LOSS', loss, 'loss today')
             over('MAX_DRAWDOWN_PCT', eq['drawdown_pct'], 'drawdown %')
@@ -447,7 +477,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
             row = run_loss_limits['MAX_DAILY_LOSS']
             ids = [deployment['id']] if row['scope'] == 'DEPLOYMENT' else [r['id'] for r in db.execute(
                 'SELECT id FROM cfg_deployments WHERE strategy_id=%s AND account_id=%s', (str(deployment['strategy_id']), str(order['account_id']))).fetchall()]
-            run_loss = governance.run_day_loss(db, ids, order['account_id'])
+            run_loss = governance.run_day_loss(db, ids, order['account_id'], day_start=day_start)
             inputs['run_day_loss'] = str(run_loss)
             threshold = D(row['value'])
             evaluated['MAX_DAILY_LOSS_RUN'] = {'value': str(run_loss), 'threshold': str(threshold), 'breached': run_loss > threshold,
@@ -463,7 +493,10 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                     contract = D(ins.get('contract_size')) or Decimal(1)
                     exp = portfolio.exposure(db, order['account_id'], mode)
                     gross = sum((a['gross'] for a in exp['accounts']), ZERO)
-                    held = {str(p['instrument_id']): D(p['quantity']) for p in portfolio.positions(db, order['account_id'], mode=mode)}
+                    held: dict[str, Decimal] = {}
+                    for position in portfolio.positions(db, order['account_id'], mode=mode):
+                        iid = str(position['instrument_id'])
+                        held[iid] = held.get(iid, ZERO) + D(position['quantity'])
                     # Working orders in other instruments that would grow the book's gross exposure if they filled.
                     pending = ZERO
                     for iid, w in work.items():
@@ -484,19 +517,18 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                     unit = quote['mid'] * contract * rate
                     add = qty * unit
                     grow_here = (projected - abs(current)) * unit if projected > abs(current) else ZERO
-                    signed_reach = (reach_long if order['side'] == 'BUY' else reach_short) * unit
                     inputs['gross_pending_working'] = str(pending.quantize(Decimal('0.01')))
-                    over('MAX_GROSS_EXPOSURE', (gross + pending + grow_here).quantize(Decimal('0.01')), 'gross exposure')
-                    over('MAX_INSTRUMENT_EXPOSURE', abs(signed_reach).quantize(Decimal('0.01')), 'exposure in this instrument')
-                    over('MAX_ORDER_NOTIONAL', add.quantize(Decimal('0.01')), 'order value')
+                    over('MAX_GROSS_EXPOSURE', gross + pending + grow_here, 'gross exposure')
+                    over('MAX_INSTRUMENT_EXPOSURE', projected * unit, 'exposure in this instrument')
+                    over('MAX_ORDER_NOTIONAL', add, 'order value')
                     equity_now = eq['equity']
                     if any(k in lim for k in ('MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT')) and equity_now <= 0:
                         reasons.append('EQUITY_NOT_POSITIVE: margin, leverage and VaR limits cannot be checked')
                     elif equity_now > 0:
                         m = margin(db, order['account_id'], extra=(order['instrument_id'], signed, quote['mid']), mode=mode)
-                        lev_after = ((gross + pending + grow_here) / equity_now).quantize(Decimal('0.01'))
+                        lev_after = (gross + pending + grow_here) / equity_now
                         inputs.update({'margin_after': str(m['used_after']), 'leverage_after': str(lev_after)})
-                        over('MAX_MARGIN_PCT', (m['used_after'] / equity_now * 100).quantize(Decimal('0.01')), 'margin in use %')
+                        over('MAX_MARGIN_PCT', m['used_after_exact'] / equity_now * 100, 'margin in use %')
                         over('MAX_LEVERAGE', lev_after, 'leverage')
                         if 'MAX_VAR_PCT' in lim:
                             from . import var
@@ -505,9 +537,10 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                                 reasons.append(f"VAR_UNAVAILABLE: {v['error']}")
                             else:
                                 inputs['var_after'] = str(v['var'])
-                                over('MAX_VAR_PCT', (v['var'] / equity_now * 100).quantize(Decimal('0.01')), f"VaR {v['confidence']}% %")
+                                over('MAX_VAR_PCT', v['var'] / equity_now * 100, f"VaR {v['confidence']}% %")
     approved = not reasons
-    db.execute('INSERT INTO risk_decisions(id, order_id, intent_id, deployment_id, account_id, instrument_id, side, requested_qty, approved_qty, approved, reasons, inputs, at, '
+    if phase != 'MATCH' or approved:
+        db.execute('INSERT INTO risk_decisions(id, order_id, intent_id, deployment_id, account_id, instrument_id, side, requested_qty, approved_qty, approved, reasons, inputs, at, '
                'book_mode, valuation) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                (uuid4(), order.get('id'), order.get('intent_id'), scopes['DEPLOYMENT'], str(order['account_id']), str(order['instrument_id']), order['side'],
                 qty, qty if approved else None, approved, json.dumps(reasons), json.dumps(inputs, default=str), now, mode,
@@ -539,6 +572,7 @@ def margin(db, account_id, extra: tuple | None = None, mode: str | None = None) 
         after = used + grow * D(price) * contract * rate / lev
     broker = portfolio.broker_money(db, account_id)
     return {'leverage': lev, 'used': used.quantize(Decimal('0.01')), 'used_after': max(after, ZERO).quantize(Decimal('0.01')),
+            'used_after_exact': max(after, ZERO),
             'broker_margin': broker.get('margin') if broker else None, 'broker_free': broker.get('margin_free') if broker else None}
 
 

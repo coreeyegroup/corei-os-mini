@@ -35,8 +35,8 @@ import csv
 import io
 import json
 import logging
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 from uuid import UUID, uuid4
@@ -62,6 +62,14 @@ def _dec(v) -> Decimal:
         return ZERO
 
 
+def _known_decimal(value) -> Decimal | None:
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return result if result.is_finite() else None
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -83,8 +91,9 @@ def _deal_time(value, source: str) -> datetime:
 def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
     """Keep a book reply: one snapshot row, and each deal once (matched to the COREI order by its tag)."""
     with store.transaction('write') as db:
-        db.execute('INSERT INTO pt_broker_snapshots(account_id, ok, money, positions, orders, source) VALUES (%s,true,%s,%s,%s,%s)',
-                   (str(account_id), Jsonb(reply.get('money') or {}), Jsonb(reply.get('positions') or []), Jsonb(reply.get('orders') or []), source))
+        db.execute('INSERT INTO pt_broker_snapshots(account_id, ok, money, positions, orders, source, evidence) VALUES (%s,true,%s,%s,%s,%s,%s)',
+                   (str(account_id), Jsonb(reply.get('money') or {}), Jsonb(reply.get('positions') or []), Jsonb(reply.get('orders') or []), source,
+                    Jsonb(reply.get('evidence') or _book_evidence(reply, source))))
         orders = db.execute("""SELECT id, broker_tag, broker_order_id FROM oms_orders
                               WHERE account_id=%s AND mode='BROKER' AND created_at > now() - interval '120 days'""",
                             (str(account_id),)).fetchall()
@@ -156,6 +165,52 @@ def _book_fill(db, actor: str, account_id, instrument_id, deployment_id, side: s
 BOOK_DAYS_MIN, BOOK_DAYS_FIRST, BOOK_DAYS_MAX = 3, 7, 90   # the MT5 bridge serves up to 90 days of deals
 
 
+def _book_evidence(reply: dict, adapter: str) -> dict:
+    money = reply.get('money')
+    account = reply.get('account')
+    return {'order_scope': ('CURRENT_IST_DAY' if adapter == 'UPSTOX' else 'CURRENT_WORKING_SET')
+            if isinstance(reply.get('orders'), list) else 'UNAVAILABLE',
+            'money_basis': ('UPSTOX_EQUITY_SEGMENT_MARGIN' if adapter == 'UPSTOX' else 'MT5_ACCOUNT_BALANCE_AND_MARGIN')
+            if isinstance(money, dict) and any(_known_decimal(value) is not None for value in money.values()) else 'UNAVAILABLE',
+            'currency': 'INR' if adapter == 'UPSTOX' else account.get('AccountCurrency') if isinstance(account, dict) else None}
+
+
+def _upstox_book(up: brokers.Upstox) -> dict:
+    read_errors = {}
+    try:
+        orders = [{'ticket': o.get('order_id'), 'symbol': o.get('instrument_token'), 'type': o.get('order_type'),
+                   'state': o.get('status'), 'volume_current': o.get('pending_quantity'),
+                   'price_open': o.get('trigger_price') if o.get('order_type') == 'SL-M' else o.get('price'),
+                   'comment': o.get('tag'), 'side': o.get('transaction_type'), 'parent_ticket': o.get('parent_order_id')}
+                  for o in up.day_orders()]
+    except (brokers.NotSent, brokers.Lost, brokers.Refused) as exc:
+        orders = None
+        read_errors['orders'] = str(exc)[:200]
+    try:
+        funds = up.funds()
+    except (brokers.NotSent, brokers.Lost, brokers.Refused) as exc:
+        funds = None
+        read_errors['money'] = str(exc)[:200]
+    equity_segment = funds.get('equity') if isinstance(funds, dict) else None
+    money = {}
+    if isinstance(equity_segment, dict):
+        for name, field in [('margin', 'used_margin'), ('margin_free', 'available_margin')]:
+            value = _known_decimal(equity_segment.get(field))
+            if value is not None:
+                money[name] = str(value)
+    reply = {'money': money,
+             'positions': [{'symbol': p.get('instrument_token'), 'side': 'BUY' if int(p.get('quantity') or 0) >= 0 else 'SELL',
+                            'volume': str(abs(int(p.get('quantity') or 0))), 'price_open': str(p.get('average_price') or 0),
+                            'profit': str(p.get('pnl') or 0), 'magic': None} for p in up.positions() if int(p.get('quantity') or 0)],
+             'orders': orders,
+             'deals': [{'ticket': t.get('trade_id'), 'order': t.get('order_id'), 'symbol': t.get('instrument_token'),
+                        'side': str(t.get('transaction_type') or '').upper(), 'volume': str(t.get('quantity')),
+                        'price': str(t.get('average_price')), 'time': t.get('exchange_timestamp'), 'comment': t.get('tag') or ''}
+                       for t in up.day_trades()]}
+    reply['evidence'] = {**_book_evidence(reply, 'UPSTOX'), 'read_errors': read_errors}
+    return reply
+
+
 def fetch_book(account_id, actor: str, days: int = BOOK_DAYS_MIN) -> dict:
     """The broker's book now, normalised to the bridge's shape; stored. `days`: how much deal history to ask for (MT5;
     Upstox serves the current day's trades only)."""
@@ -166,22 +221,12 @@ def fetch_book(account_id, actor: str, days: int = BOOK_DAYS_MIN) -> dict:
         if adapter == 'MT5_BRIDGE':
             reply = brokers.mt5_call(account_id, actor, 'book', {'days': max(1, min(int(days), BOOK_DAYS_MAX))}, 'Read positions and deals for reconciliation', 60)
         elif adapter == 'UPSTOX':
-            up = brokers.Upstox(account_id, actor, 'Read positions and trades for reconciliation')
-            funds = up.funds() or {}
-            eq = (funds.get('equity') or {}) if isinstance(funds, dict) else {}
-            reply = {'money': {'balance': str(eq.get('available_margin') or ''), 'margin': str(eq.get('used_margin') or ''),
-                               'margin_free': str(eq.get('available_margin') or '')},
-                     'positions': [{'symbol': p.get('instrument_token'), 'side': 'BUY' if int(p.get('quantity') or 0) >= 0 else 'SELL',
-                                    'volume': str(abs(int(p.get('quantity') or 0))), 'price_open': str(p.get('average_price') or 0),
-                                    'profit': str(p.get('pnl') or 0), 'magic': None} for p in up.positions() if int(p.get('quantity') or 0)],
-                     'orders': [], 'deals': [{'ticket': t.get('trade_id'), 'order': t.get('order_id'), 'symbol': t.get('instrument_token'),
-                                              'side': str(t.get('transaction_type') or '').upper(), 'volume': str(t.get('quantity')),
-                                              'price': str(t.get('average_price')), 'time': t.get('exchange_timestamp'), 'comment': t.get('tag') or ''}
-                                             for t in up.day_trades()]}
+            reply = _upstox_book(brokers.Upstox(account_id, actor, 'Read broker book for reconciliation'))
         else:
             raise HTTPException(409, 'This account has no broker connection for orders: ' + '; '.join(cap['reasons']))
         if not isinstance(reply, dict) or not all(isinstance(reply.get(k), list) for k in ('positions', 'deals')):
             raise brokers.Refused('Incomplete broker book: positions or deals were unavailable.')
+        reply.setdefault('evidence', _book_evidence(reply, adapter))
     except (brokers.NotSent, brokers.Lost, brokers.Refused) as exc:
         with store.transaction('write') as db:
             db.execute('INSERT INTO pt_broker_snapshots(account_id, ok, error, source) VALUES (%s,false,%s,%s)', (str(account_id), str(exc)[:500], adapter))
@@ -257,6 +302,105 @@ def book_days(last: datetime | None, now: datetime) -> int:
     return max(BOOK_DAYS_MIN, min(BOOK_DAYS_MAX, (now - last).days + 2))
 
 
+def _working_state(row: dict, adapter: str) -> bool | None:
+    """Map stable active/terminal states. Pending, ambiguous and unrecognized states stay unknown."""
+    state = row.get('state')
+    if adapter == 'MT5_BRIDGE':
+        if state in ('PLACED', 'PARTIAL'):
+            return True
+        if state in ('CANCELED', 'FILLED', 'REJECTED', 'EXPIRED'):
+            return False
+    elif isinstance(state, str):
+        state = state.lower()
+        if state in ('open', 'trigger pending', 'modified'):
+            return True
+        if brokers.UPSTOX_STATE.get(state) in ('FILLED', 'CANCELLED', 'REJECTED'):
+            return False
+    return None
+
+
+def _working_orders(db, account_id, book: dict, adapter: str, started: datetime, finished: datetime,
+                    seen: set, examined: set) -> tuple[str, dict, list[str]]:
+    rows = book.get('orders')
+    if not isinstance(rows, list):
+        return 'UNAVAILABLE', {}, []
+    upstox = adapter == 'UPSTOX'
+    first = started.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0) if upstox else None
+    if upstox and started.astimezone(IST).date() != finished.astimezone(IST).date():
+        return 'PARTIAL', {'reason': 'READ_CROSSED_IST_MIDNIGHT', 'checked': 0}, []
+    tickets: dict[str, list[dict]] = {}
+    tags: dict[str, list[dict]] = {}
+    malformed = 0
+    for row in rows:
+        if not isinstance(row, dict) or row.get('ticket') in (None, '', 0, '0'):
+            malformed += 1
+            continue
+        tickets.setdefault(str(row['ticket']), []).append(row)
+        if row.get('comment'):
+            tag = str(row['comment']) if upstox else str(row['comment'])[:20]
+            tags.setdefault(tag, []).append(row)
+    orders = db.execute("""SELECT id, instrument_id, broker_symbol, broker_tag, broker_order_id, side, quantity, filled_qty, adapter,
+                                  state, created_at, submitted_at, updated_at
+                             FROM oms_orders o WHERE account_id=%s AND mode='BROKER' AND (adapter=%s OR adapter IS NULL)
+                              AND (state IN ('SUBMITTED','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING')
+                               OR broker_order_id = ANY(%s) OR broker_tag = ANY(%s)
+                               OR EXISTS (SELECT 1 FROM pt_breaks b WHERE b.account_id=o.account_id AND b.kind='ORDER_STATE'
+                                AND b.state='OPEN' AND b.key='working:' || o.id::text))""",
+                        (str(account_id), adapter, list(tickets), list(tags))).fetchall()
+    local_tickets = Counter(o['broker_order_id'] for o in orders if o['broker_order_id'])
+    local_tags = {o['broker_tag'] for o in orders if o['broker_tag']}
+    stats = {'checked': 0, 'skipped': 0, 'broker_rows': len(rows), 'invalid_rows': malformed}
+    new = []
+    for order in orders:
+        order_id = str(order['id'])
+        ticket = order['broker_order_id']
+        tag = order['broker_tag']
+        candidates = tickets.get(ticket, [])
+        by_tag = tags.get(tag, [])
+        # A different ticket sharing an existing tag could be a child, duplicate or collision.
+        # One supported order must have an unambiguous identity before its working quantity can be compared.
+        if by_tag and not candidates:
+            candidates = by_tag if not ticket else []
+        broker_tag = str(candidates[0].get('comment') or '') if candidates else ''
+        if not upstox:
+            broker_tag = broker_tag[:20]
+        if (order['adapter'] != adapter or local_tickets[ticket] > 1 or len(candidates) > 1 or len(by_tag) > 1
+                or (by_tag and candidates != by_tag) or (broker_tag in local_tags and broker_tag != tag)
+                or (candidates and candidates[0].get('parent_ticket'))
+                or (not candidates and (malformed or not (ticket or tag)))
+                or order['updated_at'] > started or (first and (order['submitted_at'] or order['created_at']) < first)):
+            stats['skipped'] += 1
+            continue
+        if order['state'] in ('ACKNOWLEDGED', 'PARTIALLY_FILLED'):
+            expected = D(order['quantity']) - D(order['filled_qty'])
+        elif order['state'] in ('FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED'):
+            expected = ZERO
+        else:
+            stats['skipped'] += 1
+            continue
+        evidence = candidates[0] if candidates else None
+        active = _working_state(evidence, adapter) if evidence else False
+        pending = _known_decimal(evidence.get('volume_current')) if active else ZERO
+        symbol = evidence.get('symbol') if active else None
+        side = (evidence.get('side') if upstox else str(evidence.get('type') or '').split('_')[0]) if active else None
+        if (active is None or (active and (pending is None or pending <= ZERO or not symbol or side not in ('BUY', 'SELL')))
+                or (order['state'] in ('ACKNOWLEDGED', 'PARTIALLY_FILLED') and (expected <= ZERO or not order['broker_symbol']))):
+            stats['skipped'] += 1
+            continue
+        key = f'working:{order_id}'
+        stats['checked'] += 1
+        examined.add(('ORDER_STATE', key))
+        ours = f"{order['side']} {expected.normalize():f} {order['broker_symbol']}" if expected > ZERO else 'Not working'
+        theirs = f'{side} {pending.normalize():f} {symbol}' if active else 'Not working'
+        if ours != theirs and _raise(db, account_id, 'ORDER_STATE', key, seen, instrument_id=str(order['instrument_id']),
+                                     broker_symbol=order['broker_symbol'], corei_value=ours, broker_value=theirs,
+                                     difference=expected - pending, detail={'order_id': order_id, 'ticket': str(evidence['ticket']) if evidence else ticket,
+                                                                           'note': 'Working presence, side, symbol and remaining quantity'}):
+            new.append(f'ORDER_STATE {key}')
+    status = 'PARTIAL' if stats['skipped'] or malformed else 'COMPARED_CURRENT_SET'
+    return ('PARTIAL_TODAY_ONLY' if upstox and status != 'PARTIAL' else status), stats, new
+
+
 def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) -> dict:
     """One reconciliation run for an account. broker=None: against the broker when it takes real orders."""
     with store.transaction('read') as db:
@@ -283,6 +427,7 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
             book = fetch_book(account_id, actor, days)
         except HTTPException as exc:
             error = str(exc.detail)
+    finished = _now()
     seen: set = set()
     examined: set = set()   # (kind, key) this run actually compared; only these may be cleared
     new: list[str] = []
@@ -290,11 +435,10 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
     tol = D(cfg.get('recon_qty_tolerance')) or ZERO
     adapter = cap.get('wanted')
     coverage: dict = {'internal': 'COMPARED'}
-    if use_broker:
+    if broker:
         coverage.update({'positions': 'COMPARED' if book is not None else 'UNAVAILABLE',
                          'deals': ('PARTIAL_TODAY_ONLY' if adapter == 'UPSTOX' else 'COMPARED') if book is not None else 'UNAVAILABLE',
-                         'working_orders': 'NOT_COMPARED' if book is not None else 'UNAVAILABLE',
-                         'cash': 'NOT_COMPARED' if book is not None else 'UNAVAILABLE'})
+                         'working_orders': 'UNAVAILABLE', 'cash': 'UNAVAILABLE'})
     with store.transaction('write') as db:
         c, n = _internal(db, account_id, seen, examined)
         checked += c
@@ -302,6 +446,15 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
         detail: dict = {'adapter': cap.get('wanted'), 'internal_books': c,
                         'broker_read': 'COMPARED' if book is not None else 'UNAVAILABLE' if error else 'NOT_REQUESTED'}
         if book is not None:
+            book_evidence = book.get('evidence') or _book_evidence(book, adapter)
+            working, order_stats, order_breaks = _working_orders(db, account_id, book, adapter, started, finished, seen, examined)
+            coverage['working_orders'] = working
+            coverage['cash'] = 'NO_COMPARABLE_LEDGER' if book_evidence['money_basis'] != 'UNAVAILABLE' else 'UNAVAILABLE'
+            coverage['fill_fields'] = 'ORDER_LINKAGE_ONLY'
+            coverage['fees'] = 'NOT_COMPARED'
+            detail.update(working_orders=order_stats, broker_evidence=book_evidence)
+            checked += order_stats.get('checked', 0)
+            new += order_breaks
             magic = int(cfg.get('broker_magic') or 0)
             ours: dict = {}
             external: dict = {}
@@ -334,7 +487,8 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
                     new.append(f'EXTERNAL_TRADE position {sym}')
             # Every stored deal of a COREI order is checked for its fill (on that same order), whatever its age (tags
             # map 120 days of orders); deals placed outside COREI are raised for the days this run read.
-            ext_since = started - timedelta(days=days)
+            ext_since = (started.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+                         if adapter == 'UPSTOX' else started - timedelta(days=days))
             deals = db.execute("""SELECT bd.*, f.id AS fill_id, f.order_id AS fill_order_id
                                    FROM pt_broker_deals bd LEFT JOIN oms_fills f
                                      ON f.account_id=bd.account_id AND f.broker_deal_id=bd.ticket
@@ -378,12 +532,15 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
                        (actor, resolution, b['id']))
         interval_from = interval_to = None
         if book is not None:
-            interval_from, interval_to = started - timedelta(days=days), started
+            interval_from, interval_to = ext_since, started
             # The verified point moves only when the history just read reaches back to it (with overlap). The first
             # run starts the point. Upstox serves today's trades only (Indian session day), so its point moves only
             # while it is already inside today; an older gap stays visible until a statement covers it.
-            reach = started.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0) if adapter == 'UPSTOX' else interval_from
-            if last_verified is None or last_verified >= reach:
+            reach = interval_from
+            if adapter == 'UPSTOX' and started.astimezone(IST).date() != finished.astimezone(IST).date():
+                coverage['deals'] = 'PARTIAL_DAY_ROLLOVER'
+                interval_from = interval_to = None
+            elif last_verified is None or last_verified >= reach:
                 db.execute("""INSERT INTO pt_verified_intervals(account_id, deals_verified_to, source) VALUES (%s,%s,%s)
                               ON CONFLICT (account_id) DO UPDATE SET deals_verified_to=GREATEST(pt_verified_intervals.deals_verified_to, EXCLUDED.deals_verified_to),
                                                                      source=EXCLUDED.source, updated_at=now()""",
@@ -793,10 +950,10 @@ def to_csv(rows: list[dict], columns: list[str] | None = None) -> str:
 
 def overview(db) -> dict:
     open_breaks = db.execute("SELECT kind, count(*) AS n FROM pt_breaks WHERE state='OPEN' GROUP BY 1").fetchall()
-    last = db.execute("""SELECT a.id AS account_id, a.code, c.environment, r.at, r.status, r.kind, r.detail,
+    last = db.execute("""SELECT a.id AS account_id, a.code, c.environment, r.at, r.status, r.kind, r.detail, r.coverage,
                                 COALESCE(b.n, 0) AS breaks
                          FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id
-                         LEFT JOIN LATERAL (SELECT at, status, kind, detail FROM pt_recon_runs
+                         LEFT JOIN LATERAL (SELECT at, status, kind, detail, coverage FROM pt_recon_runs
                                             WHERE account_id=a.id ORDER BY at DESC, id DESC LIMIT 1) r ON true
                          LEFT JOIN (SELECT account_id, count(*) AS n FROM pt_breaks WHERE state='OPEN' GROUP BY account_id) b
                            ON b.account_id=a.id

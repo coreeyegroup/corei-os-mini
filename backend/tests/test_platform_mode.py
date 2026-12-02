@@ -1,7 +1,7 @@
 """Platform mode (release 0.66.0, migration 053): DEVELOPMENT for building and testing, PRODUCTION for real trading.
 
 Evidence for: a new installation starts in PRODUCTION (deploying changes nothing by itself); only an administrator
-switches, with a reason, and every switch is audited; PRODUCTION needs the typed word PRODUCTION; passwords need 6
+switches, with a reason, and every switch is audited; PRODUCTION needs the typed word PRODUCTION; passwords need 15
 characters in PRODUCTION and 2 in DEVELOPMENT; entering DEVELOPMENT turns LIVE order sending OFF (audited) and keeps
 it off: the switch refuses, the pre-trade check and the last check before sending refuse LIVE orders; "Allow LIVE in
 Development" needs the typed word LIVE and removing it turns LIVE off again; returning to PRODUCTION never turns LIVE
@@ -44,12 +44,12 @@ class PlatformMode(te.Execution):
 
     def test_starts_in_production_and_only_an_administrator_switches(self):
         m = self.ok(self.alice.get('/api/config/platform-mode'))
-        self.assertEqual((m['mode'], m['password_min'], m['reset_allowed']), ('PRODUCTION', 6, False))
-        self.assertEqual(self.ok(self.alice.get('/api/operator/session'))['password_min'], 6)
+        self.assertEqual((m['mode'], m['password_min'], m['reset_allowed']), ('PRODUCTION', 15, False))
+        self.assertEqual(self.ok(self.alice.get('/api/operator/session'))['password_min'], 15)
         self.assertEqual(self.ok(self.alice.get('/api/config/overview'))['platform_mode']['mode'], 'PRODUCTION')
-        # Passwords: 6 in Production, 2 in Development, no complexity.
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'pfive', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcde'}), 422)
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'psix', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcdef'}), 201)
+        # Passwords: 15 in Production, 2 in Development, no complexity.
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'pfourteen', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcdefghijklmn'}), 422)
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'pfifteen', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcdefghijklmno'}), 201)
         # A risk approver who is not an administrator cannot switch.
         with self.connect() as db:
             db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password) "

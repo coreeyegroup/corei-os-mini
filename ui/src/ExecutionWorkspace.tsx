@@ -30,7 +30,8 @@ type W = { account: string | null; instrument: string | null; source: string | n
 
 const DEFAULT: Recipe = { timeframe: 'H1', use_regime: true, use_htf: true, signals: [], strategies: [], library_signals: [], library_strategies: [], method: 'WEIGHTED', formula: '', weight_mi: '1', weight_si: '1',
   weight_st: '1', vote_threshold: 20, min_score: 30, min_agreement: 0, min_probability: 0, min_rr: '0', entry: 'MARKET', stop: 'STRUCTURE', stop_atr: '1.5',
-  target: 'LEVELS', target_r: '2', pivot_bars: 3, level_lookback: 300, horizon_bars: 20, min_samples: 30 };
+  target: 'LEVELS', target_r: '2', pivot_bars: 3, level_lookback: 300, horizon_bars: 20, min_samples: 30,
+  cost_basis: 'FIXED_TICKS', cost_ticks: 0 };
 const clean = (r: Recipe) => ({ ...r, formula: r.method === 'FORMULA' ? r.formula : (r.formula || null) || null });
 const tone = (d?: string) => d === 'BUY' ? 'ei-buy' : d === 'SELL' ? 'ei-sell' : 'ei-wait';
 
@@ -202,6 +203,8 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
           {pick('stop', 'Stop', [['STRUCTURE', 'Beyond support/resistance'], ['ATR', 'ATR multiple']])}{dec('stop_atr', 'Stop ATR ×')}
           {pick('target', 'Targets', [['LEVELS', 'Next resistance/support levels'], ['R', 'R multiples']])}{dec('target_r', 'Target R')}</div>
         <div className="ei-row">{num('pivot_bars', 'Swing confirmation bars', 2, 20)}{num('level_lookback', 'Levels look back (bars)', 50, 3000)}{num('horizon_bars', 'Replay horizon (bars)', 1, 500)}{num('min_samples', 'Min replayed trades', 1, 10000)}</div>
+        <div className="ei-row">{pick('cost_basis', 'Replay cost basis', [['FIXED_TICKS', 'Fixed round-trip ticks'], ['ENTRY_SPREAD_PLUS_TICKS', 'Historical entry-bar spread plus ticks']])}
+          {num('cost_ticks', recipe.cost_basis === 'ENTRY_SPREAD_PLUS_TICKS' ? 'Commission and slippage (ticks)' : 'Round-trip cost (ticks)', 0, 100000)}</div>
       </details>
       <div className="ei-row">
         <button type="button" className="primary" disabled={!ready || !!busy} onClick={evaluate}>{busy === 'eval' ? 'Evaluating…' : 'Evaluate'}</button>
@@ -229,19 +232,32 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
             <tr><th>Now</th><td><b>{result.close}</b></td><td /></tr>
             {(result.levels?.supports ?? []).map((z: Row, i: number) => <tr key={'s' + i}><th className="ei-buy">S{i + 1}</th><td>{z.price}</td><td><small>{z.from.join(', ')} · {z.touches}×</small></td></tr>)}
           </tbody></table>
-          <table className="cfg-table compact" aria-label="Measured odds"><caption>Measured odds (replay)</caption><tbody>
-            <tr><th>Hit rate</th><td><b>{result.calibration?.now?.probability ?? '—'}%</b></td></tr>
-            <tr><th>Expected R</th><td>{result.calibration?.now?.expected_r ?? '—'}</td></tr>
-            <tr><th>Trades</th><td>{result.calibration?.now?.trades}{result.calibration?.now?.thin ? ' (few)' : ''}</td></tr>
-            <tr><td colSpan={2}><small>{result.calibration?.now?.basis}; stop {result.calibration?.stop_atr} ATR, target {result.calibration?.rr} R, ≤ {result.calibration?.horizon_bars} bars, one position at a time, gross of costs.</small></td></tr>
+          <table className="cfg-table compact" aria-label="Measured odds"><caption>Chronological validation replay</caption><tbody>
+            <tr><th>Target 1 hit rate</th><td><b>{result.calibration?.now?.probability != null ? result.calibration.now.probability + '%' : '—'}</b>
+              {result.calibration?.now?.interval_95 && <small> · 95% interval {result.calibration.now.interval_95.join('–')}%</small>}</td></tr>
+            <tr><th>Average R after modeled costs</th><td>{result.calibration?.now?.expected_r ?? '—'}</td></tr>
+            <tr><th>Priced trades / attempts</th><td>{result.calibration?.now?.trades ?? '—'} / {result.calibration?.now?.attempts ?? '—'}{result.calibration?.now?.thin ? ' · small sample' : ''}</td></tr>
+            <tr><th>Unfilled / missing spread</th><td>{result.calibration?.now?.no_fill ?? '—'} / {result.calibration?.now?.unpriced ?? '—'}</td></tr>
+            <tr><td colSpan={2}><small>{result.calibration?.now?.basis}. Each bar rebuilds the plan using information available at the time.
+              Market orders use the next open and limit orders wait for their entry level. The stop takes priority when both exits are touched.
+              The {result.calibration?.horizon_bars}-bar horizon includes the entry wait. The replay uses target 1 and one position at a time.</small></td></tr>
+            <tr><td colSpan={2}><small>{result.calibration?.cost_ticks == null ? 'Cost assumption unavailable'
+              : result.calibration.cost_basis === 'ENTRY_SPREAD_PLUS_TICKS'
+                ? 'Entry-bar average spread plus ' + result.calibration.cost_ticks + ' ticks'
+                : result.calibration.cost_ticks + ' ticks round trip'}. {result.calibration?.validation_start &&
+              'Validation starts ' + new Date(result.calibration.validation_start).toLocaleString() + '. '}
+              Paper outcomes {result.calibration?.paper_evidence === 'AVAILABLE' ? 'available.' : 'unavailable for this recipe.'}</small></td></tr>
           </tbody></table>
         </div>
         <div className="cfg-scroll"><table className="cfg-table compact" aria-label="Contributions"><caption>What each input says</caption><thead><tr><th>Input</th><th>Group</th><th>Value</th><th>Vote</th><th>Weight</th></tr></thead>
           <tbody>{(result.components ?? []).map((c: Row) => <tr key={c.name}><td title={catalogue?.inputs?.[c.name]}>{c.name}</td><td>{({ mi: 'market', si: 'signal', st: 'strategy' } as Row)[c.group]}</td>
             <td>{c.value ?? '—'}</td><td className={c.vote === 'BUY' ? 'ei-buy' : c.vote === 'SELL' ? 'ei-sell' : undefined}>{c.vote ?? 'warming up'}</td><td>{result.method === 'WEIGHTED' ? c.weight : '—'}</td></tr>)}
             <tr><td colSpan={5}><small>Groups: market {result.groups?.mi ?? '—'} · signals {result.groups?.si ?? '—'} · strategies {result.groups?.st ?? '—'} · market state {String(result.market?.regime).toLowerCase()} ({result.market?.volatility ?? '—'} volatility)</small></td></tr></tbody></table></div>
-        {result.calibration?.bands?.length > 0 && <details><summary>Replay by side and score band</summary><table className="cfg-table compact"><thead><tr><th>Side</th><th>|Score|</th><th>Trades</th><th>Hit rate</th><th>Avg R</th></tr></thead>
-          <tbody>{result.calibration.bands.map((b: Row) => <tr key={b.side + b.band}><td>{b.side}</td><td>{b.band}</td><td>{b.trades}</td><td>{b.hit_rate}%</td><td>{b.avg_r}</td></tr>)}</tbody></table></details>}
+        {(['bands', 'earlier_bands'] as const).map(key => result.calibration?.[key]?.length > 0 && <details key={key}>
+          <summary>{key === 'bands' ? 'Validation slice by side and score band' : 'Earlier slice by side and score band'}</summary>
+          <table className="cfg-table compact"><thead><tr><th>Side</th><th>|Score|</th><th>Trades / attempts</th><th>Target 1 hit rate</th><th>Average R</th></tr></thead>
+            <tbody>{result.calibration[key].map((b: Row) => <tr key={b.side + b.band}><td>{b.side}</td><td>{b.band}</td><td>{b.trades} / {b.attempts}</td>
+              <td>{b.hit_rate == null ? '—' : b.hit_rate + '%'}</td><td>{b.avg_r ?? '—'}</td></tr>)}</tbody></table></details>)}
         {result.notes?.map((n: string) => <p key={n} className="cfg-note">{n}</p>)}
         <NextStep tone={result.decision === 'WAIT' ? 'wait' : 'todo'} text={result.decision === 'WAIT' ? 'No trade now. Re-evaluate on the next bar, or adjust the recipe — or trade it anyway, by hand.'
           : 'This is a decision, not an order yet. Execute it here (the ticket is filled from the plan), or put the strategy on a desk. Risk checks every order.'}
@@ -249,7 +265,8 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
         {exec && result.plan && <ExecutePanel title={`Execute · ${result.decision === 'WAIT' ? `${result.plan.side} (against WAIT)` : result.decision} ${result.symbol}`}
           onClose={() => setExec(false)} preset={{ instrument_id: w.instrument, account_id: account, side: result.plan.side,
             order_type: String(result.plan.entry_from).startsWith('level') ? 'LIMIT' : 'MARKET', limit_price: result.plan.entry, stop_loss: result.plan.stop,
-            take_profit: result.plan.target1, reason: `Execution intelligence ${result.decision} · score ${result.score} · ${result.timeframe} ${new Date(result.bar_time).toISOString().slice(0, 16)}` }} />}
+            take_profit: result.plan.target1, origin: { kind: 'EI_EVALUATION', evaluation_id: result.evaluation_id },
+            reason: `Execution intelligence ${result.decision} · score ${result.score} · ${result.timeframe} ${new Date(result.bar_time).toISOString().slice(0, 16)}` }} />}
         <small className="cfg-note">Inputs fingerprint {result.input_fingerprint} · {result.bars} closed bars.</small>
       </div>}
     </section>

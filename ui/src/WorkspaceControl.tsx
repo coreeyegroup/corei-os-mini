@@ -62,7 +62,11 @@ export function ScanScopeBar({ config, focus, onChange, disabled, arrangement, o
       Use {registered.symbol} for the scan</button>}
     {focus && universe && !registered && <button onClick={() => goto('Market data')} title="The chart's symbol is not a registered instrument">
       Register {focus} (Market data) ↗</button>}
-    <button onClick={() => document.querySelector('[aria-label="Workspace control"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Scan controls ↓</button>
+    <button onClick={event => {
+      const target = event.currentTarget.closest('.my-workspaces')?.querySelector<HTMLElement>('[aria-label="Workspace control"]');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'start' });
+    }}>Scan controls ↓</button>
     {onArrangement && <span className="mw-arrange">Layout <select aria-label="Workspace arrangement" disabled={disabled} value={arrangement ?? 'CHART_FIRST'}
       onChange={e => onArrangement(e.target.value as 'CHART_FIRST' | 'SCAN_FIRST')}>
       <option value="CHART_FIRST">Chart first</option><option value="SCAN_FIRST">Scan first</option></select></span>}
@@ -106,7 +110,7 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
     }catch(e){setError(e instanceof Error?e.message:String(e));reloadRun();}
     finally{setBusy(false);}
   }
-  return <section className="mw-control" aria-label="Workspace control">
+  return <section className="mw-control" aria-label="Workspace control" tabIndex={-1}>
     <header className="mw-header"><div><strong>{name||'Workspace '+number} · Research workspace</strong> <span className="cfg-pill">{current?.status??'Not started'}</span>
       <small> · Start scan queues read-only research; deployments run on <button className="link" onClick={()=>goto('My Workspaces','desks')}>Deployment desks ↗</button></small></div>
       <div className="mw-actions">
@@ -183,10 +187,11 @@ export default function WorkspaceControl({number,name,config,revision,dirty,savi
         <tbody>{(results?.items??[]).map((i:Row)=><tr key={i.instrument_symbol+':'+i.strategy_code}>{[i.instrument_symbol,i.strategy_code,
           i.version!=null?`v${i.version}${i.version_state&&i.version_state!=='APPROVED'?' (shadow draft)':''}`:null,i.timeframe,i.account_code?`${i.account_code} · ${i.broker_symbol??''}`:null,
           i.bar_time?when(i.bar_time):null,i.blocked?'BLOCKED':i.status,i.strength,i.side,i.reason,i.entry,i.stop_loss,i.take_profit].map((v,k)=><td key={k}>{String(v??'—')}</td>)}
-          <td>{/* 0.79.0: any result can be executed by hand, pre-filled */}<button type="button" onClick={()=>setExecRow(i)}>{i.status==='SIGNAL'&&i.side?'Execute':'Trade by hand'}</button></td></tr>)}</tbody></table>
+          <td>{/* 0.79.0: any result can be executed by hand, pre-filled */}<button type="button" onClick={()=>setExecRow({...i,run_id:current.id})}>{i.status==='SIGNAL'&&i.side?'Execute':'Trade by hand'}</button></td></tr>)}</tbody></table>
         {!results?.items?.length&&<p className="cfg-note">No results on this page yet.</p>}</div>
       {execRow&&<ExecutePanel title={`Execute · ${execRow.instrument_symbol} · ${execRow.strategy_code}${execRow.side?` · ${execRow.side}`:''}`} onClose={()=>setExecRow(null)}
         preset={{symbol:execRow.instrument_symbol,account_id:execRow.account_id,side:execRow.side==='SELL'||execRow.side==='SHORT'?'SELL':'BUY',
+          origin:{kind:'RESEARCH_SCAN',run_id:execRow.run_id,instrument:execRow.instrument_symbol,strategy:execRow.strategy_code,result_fingerprint:execRow.result_fingerprint},
           order_type:'MARKET',stop_loss:execRow.stop_loss??null,take_profit:execRow.take_profit??null,reason:`Research scan ${execRow.strategy_code} ${execRow.status} ${execRow.timeframe??''}`.trim()}}/>}
     </section>}
     <details className="mw-evidence" open><summary>Trading evidence · focused record</summary>{children}</details>

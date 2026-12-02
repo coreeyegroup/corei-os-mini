@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('restore_rehearsal', Path(__file__).resolve().parents[1] / 'restore-rehearsal.py')
 rr = importlib.util.module_from_spec(spec)
@@ -32,6 +37,58 @@ class RestoreRehearsal(unittest.TestCase):
         self.assertEqual(rows['oms_fills']['state'], 'MORE_THAN_LIVE')
         self.assertEqual(rows['pf_positions']['state'], 'MISSING_IN_RESTORE')
         self.assertEqual(rows['cfg_accounts']['state'], 'OK')
+
+    def test_refuses_a_reference_url_that_can_redirect_the_comparison(self):
+        invalid = (
+            'postgresql://db.example.test/corei_ref',
+            'postgresql://127.0.0.1:5433/corei_ref',
+            'postgresql://127.0.0.1:wrong/corei_ref',
+            'postgresql:///corei_ref?host=db.example.test',
+            'postgresql:///dbname=elsewhere',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / 'workstation.env'
+            for url in invalid:
+                with self.subTest(url=url):
+                    env.write_text(f'COREI_DATABASE_URL={url}\n')
+                    with patch.object(rr, '_pg') as pg, patch('sys.argv', ['restore-rehearsal', '--env', str(env)]), \
+                            redirect_stderr(io.StringIO()):
+                        self.assertEqual(rr.main(), 2)
+                    pg.assert_not_called()
+
+    def test_only_cleans_up_databases_it_created(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'db').mkdir()
+            (base / 'db/corei-20261130T020000Z.dump').write_bytes(b'fixture')
+            env = base / 'workstation.env'
+            env.write_text(f'COREI_DATABASE_URL=postgresql://127.0.0.1/corei_ref\nCOREI_BACKUP_DIR={base}\n')
+            invocations = []
+
+            def pg(args):
+                invocations.append(args)
+                action = args[0]
+                return subprocess.CompletedProcess(args, int(action == failure), '', 'fixture failure')
+
+            for failure, expected_result, cleanup in (
+                ('', 0, 'DROPPED'), ('createdb', 1, 'NOT_CREATED'),
+                ('pg_restore', 1, 'DROPPED'), ('dropdb', 1, 'FAILED'),
+            ):
+                with self.subTest(failure=failure):
+                    invocations.clear()
+                    with patch.object(rr, '_bin', side_effect=lambda command: command), \
+                            patch.object(rr, '_pg', side_effect=pg), \
+                            patch.object(rr, 'counts', return_value={table: 1 for table in rr.TABLES}), \
+                            patch('sys.argv', ['restore-rehearsal', '--env', str(env)]), \
+                            redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        self.assertEqual(rr.main(), expected_result)
+                    report = json.loads((base / 'restore-rehearsals.jsonl').read_text().splitlines()[-1])
+                    scratch = report['scratch_database']
+                    self.assertTrue(scratch.startswith(rr.SCRATCH_PREFIX))
+                    self.assertEqual(invocations[0], ['createdb', scratch])
+                    self.assertEqual([call for call in invocations if call[0] == 'dropdb'],
+                                     [] if failure == 'createdb' else [['dropdb', scratch]])
+                    self.assertEqual(report['scratch_cleanup'], cleanup)
 
 
 if __name__ == '__main__':

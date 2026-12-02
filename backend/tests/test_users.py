@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from fastapi import HTTPException
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
@@ -64,24 +65,24 @@ class UsersAndRolesTests(unittest.TestCase):
         os.environ['COREI_OPERATOR_USER'] = 'Other'
         self.sign_in('Other', BOOT_PASSWORD, 401)
 
-        # Admin creates an observer and a trader; a password shorter than 2 characters is refused (no complexity rules).
+        # Admin creates an observer and a trader; a password shorter than the Production minimum is refused (no complexity rules).
         weak = owner.post('/api/admin/users', json={'username': 'olga', 'display_name': 'Olga', 'roles': ['OBSERVER'], 'temporary_password': 'a'})
         self.assertEqual(weak.status_code, 422)
         olga = owner.post('/api/admin/users', json={'username': 'Olga', 'display_name': 'Olga Observer', 'roles': ['OBSERVER'],
-                                                    'temporary_password': 'Temp-pass-4821'}).json()
+                                                    'temporary_password': 'Temp-pass-4821-test'}).json()
         self.assertEqual(olga['username'], 'olga')
         self.assertNotIn('password_hash', olga)
         tom = owner.post('/api/admin/users', json={'username': 'tom', 'display_name': 'Tom Trader', 'roles': ['TRADING_OPS'],
-                                                   'temporary_password': 'Temp-pass-7310'}).json()
+                                                   'temporary_password': 'Temp-pass-7310-test'}).json()
         self.assertEqual(owner.post('/api/admin/users', json={'username': 'tom', 'display_name': 'x', 'roles': ['OBSERVER'],
-                                                              'temporary_password': 'Temp-pass-7310'}).status_code, 409)
+                                                              'temporary_password': 'Temp-pass-7310-test'}).status_code, 409)
 
         # First sign-in requires a password change before anything else.
-        observer, body = self.sign_in('olga', 'Temp-pass-4821')
+        observer, body = self.sign_in('olga', 'Temp-pass-4821-test')
         self.assertTrue(body['must_change_password'])
         self.assertEqual(observer.get('/api/config/providers').status_code, 403)
         self.assertEqual(observer.post('/api/operator/password', json={'current_password': 'nope', 'new_password': 'Observer-pass-91'}).status_code, 422)
-        self.assertEqual(observer.post('/api/operator/password', json={'current_password': 'Temp-pass-4821', 'new_password': 'Observer-pass-91'}).status_code, 200)
+        self.assertEqual(observer.post('/api/operator/password', json={'current_password': 'Temp-pass-4821-test', 'new_password': 'Observer-pass-91'}).status_code, 200)
         self.assertEqual(observer.get('/api/config/providers').status_code, 200)
 
         # Observer reads only.
@@ -90,8 +91,8 @@ class UsersAndRolesTests(unittest.TestCase):
         self.assertEqual(observer.get('/api/admin/users').status_code, 403)
 
         # Trading operations changes configuration but cannot turn order sending on.
-        trader, _ = self.sign_in('tom', 'Temp-pass-7310')
-        trader.post('/api/operator/password', json={'current_password': 'Temp-pass-7310', 'new_password': 'Trader-pass-552'})
+        trader, _ = self.sign_in('tom', 'Temp-pass-7310-test')
+        trader.post('/api/operator/password', json={'current_password': 'Temp-pass-7310-test', 'new_password': 'Trader-pass-552'})
         self.assertEqual(trader.post('/api/config/providers', json=provider).status_code, 201)
         live = {c['environment']: c for c in trader.get('/api/config/execution-controls').json()['items']}['LIVE']
         on = {'trading_enabled': True, 'reason': 'Go live', 'version': live['version'], 'confirm_environment': 'LIVE'}
@@ -125,9 +126,9 @@ class UsersAndRolesTests(unittest.TestCase):
         self.sign_in('tom', 'Trader-pass-552', 401)
 
         # Password reset: temporary password, forced change, other sessions ended.
-        self.assertEqual(owner.post(f"/api/admin/users/{olga['id']}/password", json={'temporary_password': 'Reset-pass-6620'}).status_code, 200)
+        self.assertEqual(owner.post(f"/api/admin/users/{olga['id']}/password", json={'temporary_password': 'Reset-pass-6620-test'}).status_code, 200)
         self.assertEqual(observer.get('/api/config/providers').status_code, 401)
-        _, body = self.sign_in('olga', 'Reset-pass-6620')
+        _, body = self.sign_in('olga', 'Reset-pass-6620-test')
         self.assertTrue(body['must_change_password'])
 
         # Sign-out ends the session server-side.
@@ -144,12 +145,12 @@ class UsersAndRolesTests(unittest.TestCase):
 
     def test_lockout_after_repeated_failures(self):
         owner, _ = self.sign_in('Owner', BOOT_PASSWORD)
-        owner.post('/api/admin/users', json={'username': 'lee', 'display_name': 'Lee', 'roles': ['OBSERVER'], 'temporary_password': 'Temp-pass-1934'})
+        owner.post('/api/admin/users', json={'username': 'lee', 'display_name': 'Lee', 'roles': ['OBSERVER'], 'temporary_password': 'Temp-pass-1934-test'})
         for _ in range(5):
             self.sign_in('lee', 'wrong-password', 401)
         operator_auth.attempts.clear()
         client = self.client()
-        result = client.post('/api/operator/login', json={'username': 'lee', 'password': 'Temp-pass-1934'})
+        result = client.post('/api/operator/login', json={'username': 'lee', 'password': 'Temp-pass-1934-test'})
         self.assertEqual(result.status_code, 401)
         self.assertIn('locked', result.json()['detail'])
         lee = next(u for u in owner.get('/api/admin/users').json()['items'] if u['username'] == 'lee')
@@ -159,3 +160,71 @@ class UsersAndRolesTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+    def test_assigned_observers_cannot_cross_financial_books(self):
+        owner, _ = self.sign_in('Owner', BOOT_PASSWORD)
+        with self.connect() as db:
+            provider, connection, first, second = (uuid4() for _ in range(4))
+            db.execute("INSERT INTO cfg_providers (id, code, name, kind) VALUES (%s,'TEST','Test','BROKER')", (provider,))
+            db.execute("INSERT INTO cfg_connections (id,provider_id,code,name,platform,environment,purpose,settings) "
+                       "VALUES (%s,%s,'CONN','Connection','MT5','DEMO','BOTH','{}')", (connection, provider))
+            for account, code in ((first, 'FIRST'), (second, 'SECOND')):
+                db.execute("INSERT INTO cfg_accounts (id,connection_id,code,name,external_account_id,base_currency) "
+                           "VALUES (%s,%s,%s,%s,%s,'USD')", (account, connection, code, code, code))
+        accounts = ((first, second, 'readerone'), (second, first, 'readertwo'))
+        for permitted, forbidden, name in accounts:
+            payload = {'username': name, 'display_name': name, 'roles': ['OBSERVER'],
+                       'temporary_password': 'Synthetic-temp-pass', 'account_scope': [str(permitted)]}
+            result = owner.post('/api/admin/users', json=payload)
+            self.assertEqual(result.status_code, 201, result.text)
+            record = result.json()
+            observer, session = self.sign_in(name, payload['temporary_password'])
+            self.assertTrue(session['account_scoped'])
+            self.assertEqual(observer.get('/api/trading/assigned-books').status_code, 403)
+            changed = observer.post('/api/operator/password', json={
+                'current_password': payload['temporary_password'], 'new_password': 'Synthetic-personal-pass'})
+            self.assertEqual(changed.status_code, 200)
+            grants = observer.get('/api/trading/assigned-books').json()['accounts']
+            self.assertEqual([row['id'] for row in grants], [str(permitted)])
+            self.assertEqual(observer.get('/api/trading/assigned-books', params={'account_id': str(permitted)}).status_code, 200)
+            self.assertEqual(observer.get('/api/trading/assigned-books', params={'account_id': str(forbidden)}).status_code, 404)
+            for path in ('orders', 'fills', 'portfolio/positions', f'orders/{uuid4()}'):
+                self.assertEqual(observer.get(f'/api/trading/{path}').status_code, 403)
+            self.assertEqual(observer.post('/api/trading/orders', json={}).status_code, 403)
+            self.assertEqual(observer.get('/api/config/audit').status_code, 403)
+            changed = owner.put(f"/api/admin/users/{record['id']}", json={
+                'display_name': name, 'roles': ['OBSERVER'], 'status': 'ACTIVE',
+                'version': record['version'] + 1, 'account_scope': []})
+            self.assertEqual(changed.status_code, 200, changed.text)
+            self.assertEqual(observer.get('/api/trading/assigned-books').status_code, 401)
+            observer, _ = self.sign_in(name, 'Synthetic-personal-pass')
+            self.assertEqual(observer.get('/api/trading/assigned-books').json()['accounts'], [])
+
+
+    def test_legacy_short_password_can_sign_in_and_change_but_cannot_step_up(self):
+        with self.connect() as db:
+            db.execute("INSERT INTO cfg_users (id, username, display_name, password_hash, roles, must_change_password) "
+                       "VALUES (%s, 'legacyops', 'Legacy', %s, ARRAY['TRADING_OPS'], false)",
+                       (uuid4(), hash_password('short-test')))
+        operator, session = self.sign_in('legacyops', 'short-test')
+        self.assertEqual(session['password_min'], 15)
+        self.assertEqual(operator.post('/api/operator/reauth', json={'password': 'short-test'}).status_code, 409)
+        real = {'current_password': 'short-test', 'new_password': 'Long-synthetic-password'}
+        self.assertEqual(operator.post('/api/operator/password', json=real).status_code, 200)
+        self.assertEqual(operator.post('/api/operator/reauth', json={'password': real['new_password']}).status_code, 200)
+
+
+def test_account_scope_defaults_to_global_and_empty_scope_denies_access():
+    account, outside = uuid4(), uuid4()
+    global_user = operator_auth.Principal('operator', frozenset({'OBSERVER'}))
+    observer = operator_auth.Principal('operator', frozenset({'OBSERVER'}), account_scope=frozenset({account}))
+    empty = operator_auth.Principal('operator', frozenset({'OBSERVER'}), account_scope=frozenset())
+    assert operator_auth.scoped_accounts(global_user) is None
+    assert operator_auth.scoped_accounts(observer) == [account]
+    assert operator_auth.scoped_accounts(empty) == []
+    for action, status in ((lambda: operator_auth.scoped_accounts(observer, outside), 404),
+                           (lambda: operator_auth.current_user(observer), 403)):
+        with unittest.TestCase().assertRaises(HTTPException) as refused:
+            action()
+        assert refused.exception.status_code == status

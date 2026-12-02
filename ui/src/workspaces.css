@@ -104,3 +104,18 @@
 .ex-bar i { display: block; height: 100%; background: var(--ready); }
 .ex-events { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; font-size: 12px; }
 .ex-events li { padding: 2px 0; border-bottom: 1px solid var(--line); }
+
+.ws-head .ws-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  padding: .2em .4em;
+  background: transparent;
+  color: inherit;
+  border-color: transparent;
+  text-align: start;
+}
+.ws-head .ws-toggle b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

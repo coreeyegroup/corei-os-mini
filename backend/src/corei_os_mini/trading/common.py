@@ -118,6 +118,31 @@ def _exact(r: dict, ins: dict, kind: str) -> dict:
             'broker_symbol': r['broker_symbol'], 'source_time': r['source_time'], 'received_at': r['received_at']}
 
 
+def pinned_quote(db, account_id, instrument_id, pin: dict | None, deployment: dict | None = None) -> dict | None:
+    """Read a working paper order's original account and symbol after confirming that source is still assigned."""
+    if not pin or not pin.get('account_id') or not pin.get('broker_symbol'):
+        return None
+    source, symbol, kind = str(pin['account_id']), pin['broker_symbol'], pin.get('source')
+    plan = db.execute("""SELECT status, instrument_id FROM md_collection_plans WHERE account_id=%s AND broker_symbol=%s
+                       ORDER BY (status <> 'ARCHIVED') DESC, created_at DESC LIMIT 1""", (source, symbol)).fetchone()
+    if plan and (plan['status'] != 'ACTIVE' or str(plan['instrument_id']) != str(instrument_id)):
+        return None
+    if kind == 'ACCOUNT':
+        if source != str(account_id) or symbol != trading_symbol(db, account_id, instrument_id):
+            return None
+    elif kind == 'DATA_SOURCE':
+        if not plan or not deployment or data_source(db, deployment) != (source, symbol):
+            return None
+    elif kind == 'PAPER_SOURCE':
+        if not plan or not db.execute('SELECT 1 FROM pf_paper_accounts p JOIN cfg_accounts a ON a.connection_id=p.price_source_id '
+                                      'WHERE p.account_id=%s AND a.id=%s', (str(account_id), source)).fetchone():
+            return None
+    elif kind != 'OTHER_SOURCE' or not plan:
+        return None
+    row = _quote_row(db, source, symbol)
+    return _exact(row, instrument(db, instrument_id), kind) if row else None
+
+
 def _live_rate(db, a: str, b: str) -> Decimal | None:
     """1 a in b from a collected FX (or metal) pair, either direction."""
     rows = db.execute("""SELECT i.base_currency, i.quote_currency, l.bid, l.ask FROM cfg_instruments i

@@ -149,6 +149,10 @@ class SignalScanTests(unittest.TestCase):
                 'parameters': {'timeframe': 'H1', 'direction': 'BOTH', 'entry': 20, 'exit': 10}}
     instrument = {'id': 'fx', 'symbol': 'EURUSD', 'tick_size': Decimal('0.01'),
                   'contract_size': Decimal('10'), 'quote_currency': 'USD'}
+    source_defaults = {'plan_id': 'plan', 'plan_version': 1, 'account_version': 1, 'connection_version': 1,
+                       'account_status': 'ACTIVE', 'connection_status': 'ACTIVE', 'health': None,
+                       'market': None, 'asset_class': 'FX', 'platform': None}
+    context = {'custom_indicators': [], 'holidays': {}}
 
     def bars(self, final, prior=100, end=None):
         end = end or self.now
@@ -233,7 +237,7 @@ class SignalScanTests(unittest.TestCase):
             {'instrument_id': 'gold', 'account_id': '3', 'broker_symbol': 'STALE', 'account_code': 'OLD'},
         ]
 
-        def execute(sql, args):
+        def execute(sql, args=()):
             if 'FROM cfg_instruments' in sql:
                 return Mock(fetchall=lambda: [i for i in instruments if not args[0] or i['symbol'] in args[0]])
             if 'FROM cfg_strategies' in sql:
@@ -241,7 +245,7 @@ class SignalScanTests(unittest.TestCase):
             if 'SELECT i.market' in sql:          # engine.market_of: no stored market, inferred from the symbol
                 return Mock(fetchone=lambda: None)
             if 'FROM md_collection_plans' in sql:
-                return Mock(fetchall=lambda: [s for s in sources if s['instrument_id'] in args[0]])
+                return Mock(fetchall=lambda: [{**self.source_defaults, **s} for s in sources if s['instrument_id'] in args[0]])
             self.fail(f'Unexpected SQL in a read-only scan: {sql}')
 
         def load(db, account, symbol, timeframe, limit=None, *, cutoff=None):
@@ -253,7 +257,7 @@ class SignalScanTests(unittest.TestCase):
         db = Mock(execute=execute)
         with (patch('corei_os_mini.strategy_studio.store.transaction', return_value=nullcontext(db)) as transaction,
               patch('corei_os_mini.strategy_studio.engine._load', side_effect=load),
-              patch('corei_os_mini.strategy_studio.engine.custom_definitions', return_value=[])):
+              patch('corei_os_mini.strategy_studio.scan_context', return_value=self.context)):
             response = Response()
             result = signal_scan(SignalScanIn(strategy_code='BREAKOUT'), response, 'operator')['items']
             self.assertEqual(response.headers['Cache-Control'], 'no-store')
@@ -289,8 +293,8 @@ class SignalScanTests(unittest.TestCase):
         instruments = [{**self.instrument, 'id': f'I{i:03}', 'symbol': f'I{i:03}'} for i in range(101)]
         strategies = [{**self.strategy, 'code': f'S{i:03}'} for i in range(102)]
         strategies[-1].update(number=None, parameters=None)
-        sources = [{'instrument_id': item['id'], 'account_id': 'account', 'account_code': 'DEMO',
-                    'broker_symbol': item['symbol']} for item in instruments[:-1]]
+        sources = [{**self.source_defaults, 'instrument_id': item['id'], 'account_id': 'account',
+                    'account_code': 'DEMO', 'broker_symbol': item['symbol']} for item in instruments[:-1]]
         db = Mock()
         db.execute.return_value.fetchall.return_value = sources
 
@@ -302,7 +306,7 @@ class SignalScanTests(unittest.TestCase):
         with (patch('corei_os_mini.strategy_studio.store.transaction', return_value=nullcontext(db)),
               patch('corei_os_mini.strategy_studio.resolve_scan_scope', return_value=(instruments, strategies)),
               patch('corei_os_mini.strategy_studio.engine._load', side_effect=load) as load_bars,
-              patch('corei_os_mini.strategy_studio.engine.market_of', return_value=None),
+              patch('corei_os_mini.strategy_studio.scan_context', return_value=self.context),
               patch('corei_os_mini.strategy_studio.engine.features') as calculate):
             data = scan_readiness(payload, Response(), 'operator')
         self.assertEqual((data['requested'], data['ready']), (10_302, 10_100))
@@ -332,7 +336,7 @@ class BackgroundScanTests(unittest.TestCase):
         with psycopg.connect(url) as db:
             db.execute(f'CREATE SCHEMA {schema}')
         with transaction() as db:
-            for filename in ('041_studio_scan_runs.sql', '042_studio_scan_profiles.sql'):
+            for filename in ('041_studio_scan_runs.sql', '042_studio_scan_profiles.sql', '063_studio_scan_manifest.sql'):
                 db.execute((migrations / filename).read_text())
         patcher = patch.object(runs.store, 'transaction', transaction)
         patcher.start()
@@ -352,22 +356,29 @@ class BackgroundScanTests(unittest.TestCase):
         strategies = [{'code': f'S{i:03}'} for i in range(102)]
         failed = True
 
-        def evaluate(_db, batch, versions, _request, _as_of, *, freeze_bars):
-            self.assertTrue(freeze_bars)
+        def capture(_db, batch, versions, _request, _as_of, _context, *, source_account_ids=None):
             self.assertEqual(len(batch), 1)
-            return [
-                {'instrument_symbol': batch[0]['symbol'], 'strategy_code': version['code'],
-                 'status': 'ERROR' if failed and (batch[0]['symbol'], version['code']) == ('I000', 'S000') else 'SIGNAL',
-                 'strength': int(batch[0]['symbol'][1:])}
-                for version in versions
-            ]
+            return {'pairs': [{'instrument_symbol': batch[0]['symbol'], 'strategy_code': version['code'],
+                               'status': 'SIGNAL', 'strength': int(batch[0]['symbol'][1:])}
+                              for version in versions], 'series': {}}
+
+        def evaluate(instrument, versions, _request, _as_of, snapshot, _manifest):
+            codes = {version['code'] for version in versions}
+            return [{**item, 'status': 'ERROR'} if failed and (instrument['symbol'], item['strategy_code']) == ('I000', 'S000')
+                    else item for item in snapshot['pairs'] if item['strategy_code'] in codes]
 
         payload = runs.ScanRunIn(mode='strategy', request=SignalScanIn(strategy_codes=['S000']))
-        with patch.object(runs, 'resolve_scan_scope', return_value=(instruments, strategies)), \
-             patch.object(runs, 'evaluate_scan_pairs', side_effect=evaluate) as evaluator:
+        with (patch.object(runs, 'resolve_scan_scope', return_value=(instruments, strategies)),
+              patch.object(runs, 'scan_context', return_value=SignalScanTests.context),
+              patch.object(runs, '_scan_inputs', side_effect=capture) as snapshots,
+              patch.object(runs, 'score_scan_inputs', side_effect=evaluate) as evaluator):
             job = runs.enqueue(payload, 'operator-1')
             run_id = job['id']
             self.assertEqual(job['total'], 10_302)
+            self.assertEqual(snapshots.call_count, 101)
+            manifest = runs.read_manifest(run_id, 'operator-1')
+            self.assertEqual(manifest['digest'], job['manifest']['digest'])
+            self.assertEqual(len(manifest['input_revisions']), 101)
             self.assertTrue(runs.step())
             self.assertEqual(runs.read_run(run_id, 'operator-1')['processed_instruments'], 1)
             self.assertEqual(runs.cancel(run_id, 'operator-1')['status'], 'CANCELLED')
@@ -396,6 +407,9 @@ class BackgroundScanTests(unittest.TestCase):
             summary = runs.read_run(run_id, 'operator-1')['summary']
             self.assertEqual(summary[0]['errors'], 0)
             self.assertEqual(summary[0]['signals'], 101)
+            self.assertEqual(snapshots.call_count, 101)
+            results = runs.results(run_id, 'S000', 'SIGNAL', 100, 'operator-1')['items']
+            self.assertEqual(results[0]['prior_attempts'], 1)
 
 
 if __name__ == '__main__':

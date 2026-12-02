@@ -30,7 +30,7 @@ export type Row = Record<string, any>;
 type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
 type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'alerts' | 'database' | 'bridges'>;
 export type Navigate = (section: string, id?: string) => void;
-type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string };
+export type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string; account_scoped?: boolean };
 const ROLE_LABEL: Record<string, string> = { ADMIN: 'Administrator', TRADING_OPS: 'Trading operations', RISK_APPROVER: 'Risk approver', OBSERVER: 'Observer' };
 const ROLE_HINT: Record<string, string> = { ADMIN: 'Manage users and roles', TRADING_OPS: 'Change configuration and credentials; turn order sending off',
   RISK_APPROVER: 'Turn order sending on or off', OBSERVER: 'Read configuration and audit log' };
@@ -2059,7 +2059,7 @@ function asSession(data: any): Session | null {
 }
 
 
-function ChangePassword({ session, done, cancel }: { session: Session; done: () => void; cancel?: () => void }) {
+export function ChangePassword({ session, done, cancel }: { session: Session; done: () => void; cancel?: () => void }) {
   const [current, setCurrent] = useState(''), [next, setNext] = useState(''), [again, setAgain] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault(); setError('');
@@ -2071,8 +2071,8 @@ function ChangePassword({ session, done, cancel }: { session: Session; done: () 
   return <form className="cfg-form cfg-password" onSubmit={submit} aria-label="Change password">
     {session.must_change_password && <p className="cfg-note">Your password was set by an administrator. Choose your own password to continue.</p>}
     <Field label="Current password"><input required type="password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} /></Field>
-    <Field label="New password" hint={`At least ${session.password_min ?? 6} characters`}><input required minLength={session.password_min ?? 6} type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} /></Field>
-    <Field label="Repeat new password"><input required minLength={session.password_min ?? 6} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} /></Field>
+    <Field label="New password" hint={`At least ${session.password_min ?? 15} characters`}><input required minLength={session.password_min ?? 15} type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} /></Field>
+    <Field label="Repeat new password"><input required minLength={session.password_min ?? 15} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} /></Field>
     {error && <p role="alert" className="cfg-error">{error}</p>}
     <div className="cfg-actions"><button className="primary" disabled={busy}>Change password</button>{cancel && <button type="button" onClick={cancel}>Cancel</button>}</div>
   </form>;
@@ -2081,18 +2081,33 @@ function ChangePassword({ session, done, cancel }: { session: Session; done: () 
 function Users({ me }: { me: Session }) {
   const [rows, setRows] = useState<Row[] | null>(null), [draft, setDraft] = useState<Row | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const [reset, setReset] = useState('');
+  const [accountOptions, setAccountOptions] = useState<Row[] | null>(null);
+  const [accountError, setAccountError] = useState('');
   const load = async (keep?: string) => {
     try { const items = (await api('admin/users')).items; setRows(items); if (keep) { const r = items.find((x: Row) => x.id === keep); if (r) setDraft({ ...r }); } }
     catch (e) { setError((e as Error).message); }
   };
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (!draft || draft.account_scope == null || accountOptions !== null || accountError) return;
+    void api('admin/user-account-options')
+      .then(data => setAccountOptions(data.items))
+      .catch(err => setAccountError((err as Error).message));
+  }, [draft, accountOptions, accountError]);
   const self = draft?.username === me.username;
   async function save(e: FormEvent) {
     e.preventDefault(); if (!draft) return; setBusy(true); setError(''); setNotice('');
     try {
-      const saved = draft.id ? await api(`admin/users/${draft.id}`, 'PUT', { display_name: draft.display_name, roles: draft.roles, status: draft.status, version: draft.version })
-        : await api('admin/users', 'POST', { username: draft.username, display_name: draft.display_name, roles: draft.roles, temporary_password: draft.temporary_password });
-      setNotice(draft.id ? 'User updated. Their sessions end if roles or status changed.' : 'User created. Give them the temporary password; they must change it at first sign-in.');
+      const originalScope = rows?.find(row => row.id === draft.id)?.account_scope ?? null;
+      const scopeChanged = JSON.stringify(originalScope) !== JSON.stringify(draft.account_scope ?? null);
+      const saved = draft.id ? await api(`admin/users/${draft.id}`, 'PUT', {
+        display_name: draft.display_name, roles: draft.roles, status: draft.status, version: draft.version,
+        ...(scopeChanged ? { account_scope: draft.account_scope ?? null } : {}),
+      }) : await api('admin/users', 'POST', {
+        username: draft.username, display_name: draft.display_name, roles: draft.roles,
+        temporary_password: draft.temporary_password, account_scope: draft.account_scope ?? null,
+      });
+      setNotice(draft.id ? 'User updated. Their sessions end if roles, account access or status changed.' : 'User created. Give them the temporary password; they must change it at first sign-in.');
       await load(saved.id);
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
@@ -2104,10 +2119,10 @@ function Users({ me }: { me: Session }) {
   const toggleRole = (role: string) => setDraft(d => d && ({ ...d, roles: d.roles.includes(role) ? d.roles.filter((r: string) => r !== role) : [...d.roles, role] }));
   return <div className="cfg-records">
     <div className="cfg-list">
-      <div className="cfg-toolbar"><button className="primary" onClick={() => { setError(''); setNotice(''); setDraft({ username: '', display_name: '', roles: ['OBSERVER'], status: 'ACTIVE', temporary_password: '' }); }}>New user</button></div>
+      <div className="cfg-toolbar"><button className="primary" onClick={() => { setError(''); setNotice(''); setDraft({ username: '', display_name: '', roles: ['OBSERVER'], status: 'ACTIVE', temporary_password: '', account_scope: null }); }}>New user</button></div>
       {!rows ? <p className="cfg-note">Loading…</p> : <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Status</th><th>Last sign-in</th><th>Sessions</th></tr></thead><tbody>
         {rows.map(r => <tr key={r.id} tabIndex={0} className={draft?.id === r.id ? 'selected' : ''} onClick={() => { setError(''); setNotice(''); setReset(''); setDraft({ ...r }); }}>
-          <td>{r.username}{r.username === me.username ? ' (you)' : ''}</td><td>{r.display_name}</td><td>{r.roles.map((x: string) => ROLE_LABEL[x]).join(', ')}</td>
+          <td>{r.username}{r.username === me.username ? ' (you)' : ''}</td><td>{r.display_name}</td><td>{r.roles.map((x: string) => ROLE_LABEL[x]).join(', ')}{r.account_scope != null && <small> · {r.account_scope.length} assigned accounts</small>}</td>
           <td><Status value={r.status} />{r.must_change_password ? <small className="cfg-note"> · must change password</small> : null}{r.locked_until && new Date(r.locked_until) > new Date() ? <span className="cfg-pill warn">Locked</span> : null}</td>
           <td>{r.last_login_at ? new Date(r.last_login_at).toLocaleString() : 'Never'}</td><td>{r.active_sessions}</td></tr>)}
       </tbody></table></div>}
@@ -2122,14 +2137,37 @@ function Users({ me }: { me: Session }) {
             <span><strong>{ROLE_LABEL[role]}</strong><small>{ROLE_HINT[role]}</small></span></label>)}
           {self && <small>You cannot change your own roles or status.</small>}
         </fieldset>
+        <Field label="Account access">
+          <Choice label="Account access" disabled={self} value={draft.account_scope == null ? 'ALL' : 'ASSIGNED'}
+            options={[['ALL', 'Platform-wide, according to role'], ['ASSIGNED', 'Assigned accounts, read only']]}
+            onChange={value => setDraft({ ...draft, account_scope: value === 'ALL' ? null : [] })} />
+        </Field>
+        {draft.account_scope != null && <fieldset className="cfg-subform" disabled={self}>
+          <legend>Assigned accounts</legend>
+          {draft.roles.join(',') !== 'OBSERVER' && <p role="alert">Select only the Observer role to use assigned accounts.</p>}
+          {accountError && <p role="alert">{accountError}</p>}
+          {!accountError && accountOptions === null && <p role="status">Loading accounts…</p>}
+          {accountOptions && draft.account_scope.some((id: string) => !accountOptions.some(account => account.id === id)) &&
+            <button type="button" onClick={() => setDraft({ ...draft, account_scope: draft.account_scope.filter(
+              (id: string) => accountOptions.some(account => account.id === id),
+            ) })}>Remove grants for deleted accounts</button>}
+          {(accountOptions ?? []).map(account => <label className="cfg-check" key={account.id}>
+            <input type="checkbox" checked={draft.account_scope.includes(account.id)} onChange={event => {
+              const scope = draft.account_scope.filter((id: string) => id !== account.id);
+              setDraft({ ...draft, account_scope: event.target.checked ? [...scope, account.id] : scope });
+            }} />
+            {account.code}
+          </label>)}
+          <small>An empty assignment grants no account access.</small>
+        </fieldset>}
         {draft.id ? <Field label="Status"><Choice label="Status" value={draft.status} disabled={self} options={[['ACTIVE', 'Active'], ['DISABLED', 'Disabled (cannot sign in)']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>
-          : <Field label="Temporary password" hint={`At least ${me.password_min ?? 6} characters. The user must change it at first sign-in.`}><input aria-label="Temporary password" required minLength={me.password_min ?? 6} type="password" autoComplete="new-password" value={draft.temporary_password} onChange={e => setDraft({ ...draft, temporary_password: e.target.value })} /></Field>}
+          : <Field label="Temporary password" hint={`At least ${me.password_min ?? 15} characters. The user must change it at first sign-in.`}><input aria-label="Temporary password" required minLength={me.password_min ?? 15} type="password" autoComplete="new-password" value={draft.temporary_password} onChange={e => setDraft({ ...draft, temporary_password: e.target.value })} /></Field>}
         {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
-        <div className="cfg-actions"><button className="primary" disabled={busy || !draft.roles.length}>{draft.id ? 'Save changes' : 'Create user'}</button></div>
+        <div className="cfg-actions"><button className="primary" disabled={busy || !draft.roles.length || (draft.account_scope != null && draft.roles.join(',') !== 'OBSERVER')}>{draft.id ? 'Save changes' : 'Create user'}</button></div>
       </form>
       {draft.id && !self && <form className="cfg-credential" onSubmit={e => { e.preventDefault(); void resetPassword(); }}>
         <h3>Reset password</h3><p className="cfg-note">Sets a temporary password, unlocks the account and ends the user's sessions.</p>
-        <Field label="New temporary password"><input aria-label="New temporary password" required minLength={me.password_min ?? 6} type="password" autoComplete="new-password" value={reset} onChange={e => setReset(e.target.value)} /></Field>
+        <Field label="New temporary password"><input aria-label="New temporary password" required minLength={me.password_min ?? 15} type="password" autoComplete="new-password" value={reset} onChange={e => setReset(e.target.value)} /></Field>
         <div className="cfg-actions"><button disabled={busy}>Reset password</button></div></form>}
     </FloatingWindow>}
   </div>;
