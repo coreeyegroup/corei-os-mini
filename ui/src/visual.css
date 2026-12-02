@@ -433,3 +433,8 @@ td.up { color: var(--ready); } td.down { color: var(--danger); }
 .oc-sliders label { display: inline-flex; gap: 6px; align-items: center; margin-right: 18px; }
 .oc-sd1 { fill: var(--ready); opacity: .08; } .oc-sd2 { fill: var(--ready); opacity: .05; }
 .oc-be { fill: var(--warn, #c90); }
+/* 0.89.1 one selection bar for the whole Option chain screen */
+.oc-screen { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.oc-screen > .oc-pick { padding: 6px 12px; border-bottom: 1px solid var(--line); margin: 0; flex: none; }
+.oc-screen > :last-child { flex: 1; min-height: 0; }
+.oc-setup { color: var(--warn, #c90); display: inline-flex; gap: 6px; align-items: center; }

@@ -196,6 +196,27 @@ stores its input fingerprint in the decision log.
 - Chart decision: entry/stop/target lines equal the board's plan values exactly; outcome markers match the decision log.
 - Risk: FutEq/Greeks limits block before order; freeze-qty slicing and ≤10 OPS throttle proven in tests.
 
+## 12. Gap audit of the live screen (2 Dec 2026, after 0.89.0)
+
+Live check: the screen could not load any data (public shell 403 on `/api/oc/*`) — fixed in 0.89.1. Every item below is
+judged against Sensibull, Opstra, Quantsapp, Kite/Fyers/Dhan, thinkorswim and IBKR (§3, §3b).
+
+| Pri | Area | Gap | Proposed |
+|---|---|---|---|
+| P0 | Access | `/api/oc/*` blocked by Caddy; route test vacuous; generic 403 text; picker repeated per panel; no "sync first" step | **Fixed 0.89.1** |
+| P1 | Live data | No per-strike streaming or per-strike age; chain refreshes by REST every 15–180 s | Upstox V3 WebSocket reader (needs `protobuf` — owner decision) |
+| P1 | Basis | ATM and expected move use the parity forward only; no futures price, basis or choice "ATM on spot / future" | Read the near future with the chain; show basis; ATM choice |
+| P1 | Intraday history | No ATM straddle chart, multi-strike OI-over-time, PCR/max-pain intraday from stored reads per expiry | Scheduled reads (every N min while market open) + charts from `oc_snapshots` |
+| P1 | Scheduled reads | Reads happen only while the screen is open; report cards and history stay thin | Server-side read schedule per underlying/expiry (collector job), market hours only |
+| P1 | Trade from chain | Order check only; option contracts are not instruments, so the ticket cannot take them | Create the instrument from the contract master on demand; send through risk; basket of legs (0.90) |
+| P2 | Chain controls | No strike filter by % / delta, no LTP change %, OI change %, bid/ask qty, hide illiquid, column presets, positions at strikes | Column presets + filters; positions overlay from Portfolio |
+| P2 | Builder | One expiry only (no calendars), no margin, no save/load, no P&L table at spot slices, no live positions import | Multi-expiry legs; broker margin API; saved strategies |
+| P2 | Volatility | No IV surface/skew over time, no VIX history chart | Surface from term + smile reads; VIX series |
+| P2 | Alerts | None on wall shift, PCR threshold, IV spike, gamma-flip cross | Alerts on OC metrics through the existing alert path |
+| P3 | Regulation | FutEq/greeks limits, 10 OPS throttle, static-IP readiness, ban list, physical-settlement warning, expiry auto-square | 0.91 |
+| P3 | Paper / backtest | No options paper simulator; no options history for backtests | 0.91–0.92 (data source to choose) |
+| P3 | Participants | Upload only (NSE blocks automated download) | Keep upload; add reminder after 18:00 IST |
+
 ## Sources
 
 - SEBI expiry framework: business-standard.com (26 May 2025); businesstoday.in (17 Jun 2025); kotaksecurities.com

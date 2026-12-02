@@ -57,9 +57,11 @@ function Provider({ children }: { children: ReactNode }) {
 /* ---------- the selection bar every section shares ---------- */
 function Picker() {
   const { sel, set, chain, busy, at, read } = useOC();
-  const [uls] = useData<Row>('oc/underlyings', 0), [exps] = useData<Row>(sel.underlying ? `oc/expiries?underlying=${encodeURIComponent(sel.underlying)}` : null, 0, [sel.underlying]);
+  const [uls, ulErr, reloadUls] = useData<Row>('oc/underlyings', 0), [exps, exErr, reloadExps] = useData<Row>(sel.underlying ? `oc/expiries?underlying=${encodeURIComponent(sel.underlying)}` : null, 0, [sel.underlying]);
   const [accts] = useData<Row>('config/accounts', 0);
-  const [tick, setTick] = useState(0);
+  const [tick, setTick] = useState(0), [sync, setSync] = useState('');
+  const doSync = () => { setSync('Syncing…'); api('oc/contracts/sync', 'POST', { account_id: sel.account, underlying: sel.underlying })
+    .then(d => { setSync(`${d.contracts} contracts, ${d.expiries} expiries synced.`); reloadUls(); reloadExps(); }).catch(e => setSync(String(e.message ?? e))); };
   useEffect(() => { const t = setInterval(() => setTick(x => x + 1), 1000); return () => clearInterval(t); }, []);
   const list: Row[] = uls?.items ?? [], ex: Row[] = exps?.items ?? [];
   useEffect(() => { if (ex.length && !ex.some(e => e.expiry === sel.expiry)) set({ expiry: ex[0].expiry }); }, [exps]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -78,6 +80,11 @@ function Picker() {
       {[[0, 'paused'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [180, '3 min']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
     <button onClick={read} disabled={busy || !sel.expiry}>{busy ? 'Reading…' : 'Read now'}</button>
     <span className="oc-age">{chain ? <>{chain.cached ? 'stored read' : 'new read'} · taken {new Date(chain.taken_at).toLocaleTimeString()}{age !== null && <> · checked {age}s ago</>}{sel.every ? '' : ' · paused'}</> : '—'}</span>
+    {exps && !ex.length && <span className="oc-setup" role="note">No {sel.underlying} contracts synced yet — {sel.account
+      ? <button onClick={doSync}>Sync contracts now</button>
+      : 'choose a broker account, then sync'} (gives expiries, lot and freeze quantity).</span>}
+    {sync && <span className="oc-age" role="status">{sync}</span>}
+    {(ulErr || exErr) && <span className="cfg-error-text" role="alert">{ulErr || exErr}</span>}
   </div>;
 }
 
@@ -114,7 +121,6 @@ function ChainTable() {
   };
   const cs = COLS.filter(([k]) => on(k));
   return <section className="intel">
-    <Picker />
     <Msg error={error} />
     <details className="oc-cols"><summary>Columns</summary>{COLS.map(([k, l]) => <label key={k}><input type="checkbox" checked={on(k)}
       onChange={e => set({ cols: e.target.checked ? [...sel.cols, k] : sel.cols.filter(x => x !== k) })} /> {l}</label>)}</details>
@@ -181,7 +187,7 @@ function Intel() {
   const { chain, error } = useOC();
   const intel: Row = chain?.intel ?? {}, lv: Row = intel.levels ?? {}, rc: Row = intel.report ?? {}, g: Row = intel.gamma ?? {};
   return <section className="intel">
-    <Picker /><Msg error={error} />
+    <Msg error={error} />
     {!chain ? <p className="cfg-note">No chain read yet for this choice.</p> : <>
       <Summary />
       <h4>Why the score is {fmt(intel.score, 1)}</h4>
@@ -257,7 +263,7 @@ function Charts() {
   const marks = [{ x: m.spot ?? null, label: 'spot' }, { x: lv.max_pain ?? null, label: 'max pain' }, { x: lv.gamma_flip ?? null, label: 'flip' }];
   const h: Row[] = [...(hist?.items ?? [])].reverse(), t = h.map(x => new Date(x.taken_at).getTime()), col = (k: string) => h.map(x => n(x[k]));
   const gex: Row[] = chain?.intel?.gamma?.by_strike ?? [];
-  return <section className="intel"><Picker /><Msg error={error} />
+  return <section className="intel"><Msg error={error} />
     {chain && <>
       <Bars title="Open interest by strike (calls · puts)" items={shown.map(r => ({ x: r.strike, a: n(r.ce?.oi), b: n(r.pe?.oi) }))} lines={marks} />
       <Bars title="Change in OI since the previous day (calls · puts)" items={shown.map(r => ({ x: r.strike, a: r.ce && n(r.ce.prev_oi) !== null ? n(r.ce.oi)! - n(r.ce.prev_oi)! : null, b: r.pe && n(r.pe.prev_oi) !== null ? n(r.pe.oi)! - n(r.pe.prev_oi)! : null }))} lines={marks} />
@@ -329,7 +335,7 @@ function Builder() {
     return () => clearTimeout(t);
   }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
   const edit = (i: number, p: Partial<Leg>) => setLegs(legs.map((l, j) => j === i ? { ...l, ...p } : l));
-  return <section className="intel"><Picker /><Msg error={error || err} />
+  return <section className="intel"><Msg error={error || err} />
     <div className="intel-bar"><span>Templates (around ATM {atm ?? '—'}):</span>{PRESETS.map(([name, f]) => <button key={name} disabled={atm == null} onClick={() => setLegs(f(atm, step))}>{name}</button>)}
       <button onClick={() => setLegs([...legs, { kind: 'CE', side: 'BUY', strike: String(atm ?? ''), lots: 1 }])}>Add leg</button>
       {legs.length > 0 && <button onClick={() => setLegs([])}>Clear</button>}</div>
@@ -473,5 +479,5 @@ export default function OptionChainView() {
     { id: 'rules', label: 'Rules and contracts', group: 'Configure', hint: 'Dated exchange rules (lot, expiry weekday, freeze) and the broker contract master.', render: ctx => <Rules canOps={ctx.canOps} canRisk={ctx.canRisk} /> },
     { id: 'formulas', label: 'Calculations', group: 'Configure', hint: 'How every number on this screen is calculated, and its limits.', render: () => <Formulas /> },
   ];
-  return <Provider><StageShell view="Option chain" sections={sections} title="Option chain" /></Provider>;
+  return <Provider><div className="oc-screen"><Picker /><StageShell view="Option chain" sections={sections} title="Option chain" /></div></Provider>;
 }

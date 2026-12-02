@@ -136,7 +136,14 @@ export async function api(path: string, method = 'GET', body?: unknown, raw?: Bo
   if (response.status === 428 && reauthHandlers.length && !retried) {
     if (await reauthenticate()) return api(path, method, body, raw, true);
   }
-  const data = await response.json().catch(() => ({}));
+  const type = response.headers?.get?.('content-type') ?? 'application/json';
+  let data: any = {};
+  if (type.includes('json')) data = await response.json().catch(() => ({}));
+  else {
+    // 0.89.1: a refusal that is not JSON (a proxy or the public shell) keeps its own words instead of "Request failed (HTTP 403)".
+    const text = (await response.text().catch(() => '')).trim();
+    if (!response.ok && text && text.length < 300 && !text.startsWith('<')) data = { detail: text };
+  }
   if (response.ok && (path === 'operator/login' || path === 'operator/logout')) window.dispatchEvent(new Event('corei-session'));
   if (!response.ok) {
     const detail = data?.detail;

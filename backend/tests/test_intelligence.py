@@ -170,16 +170,23 @@ class Controls(tmd.MarketData):
 
 class PublicShell(unittest.TestCase):
     def test_every_api_router_is_reachable_through_caddy(self):
-        """The public shell forwards only listed /api prefixes; a router missing there answers 403 in production."""
+        """The public shell forwards only listed /api prefixes; a router missing there answers 403 in production.
+        0.89.1: routes are read from the OpenAPI document — FastAPI's lazily included routers have no `.path`, which made the
+        old `app.routes` walk see almost nothing and pass while /api/oc/* was blocked in production."""
         import re
         from pathlib import Path
         from corei_os_mini.api import app
         caddy = (Path(__file__).resolve().parents[2] / 'deploy' / 'workstation.Caddyfile').read_text()
-        allowed = re.search(r'@operational path ([^\n]+)', caddy).group(1).split() + re.search(r'@bridge_enrol path ([^\n]+)', caddy).group(1).split()
-        prefixes = {'/'.join(r.path.split('/')[:3]) for r in app.routes if getattr(r, 'path', '').startswith('/api/')}
+        proxied = [tok for name, paths in re.findall(r'@(\w+) path ([^\n]+)', caddy) if name != 'backend' for tok in paths.split()]
+        proxied += [tok for block in re.findall(r'@\w+ \{([^}]*)\}', caddy) for line in block.splitlines() if line.strip().startswith('path ')
+                    for tok in line.split()[1:]]
+        prefixes = {'/'.join(p.split('/')[:3]) for p in app.openapi()['paths'] if p.startswith('/api/')}
+        self.assertGreater(len(prefixes), 10, 'the route walk must see the included routers')
         internal = {'/api/workstation', '/api/market-data', '/api/paper-runs', '/api/demo'}  # deliberately not on the public shell
-        missing = sorted(p for p in prefixes if p not in internal and f'{p}/*' not in allowed)
+        missing = sorted(p for p in prefixes if p not in internal and not any(t == p or t.startswith(p + '/') for t in proxied))
         self.assertEqual(missing, [], f'add these to @operational in deploy/workstation.Caddyfile: {missing}')
+        self.assertIn('/api/oc/*', re.search(r'@operational path ([^\n]+)', caddy).group(1).split())
+        self.assertLess(caddy.index('handle @oc_upload'), caddy.index('handle @operational'), 'the larger upload limit must match first')
 
 
     def test_studio_workflows_use_the_larger_proxy_body_limit(self):

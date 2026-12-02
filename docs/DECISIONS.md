@@ -993,3 +993,13 @@ Owner, 2 Dec 2026: "proceed to next build". From the 0.89 plan row:
   protobuf dependency (or a hand-written decoder) and a long-running reader process beside the collector. Proposed for 0.90
   once approved.
 
+## DEC-133 · Option chain reachable on the public shell; route guard made real (release 0.89.1, 2 Dec 2026)
+
+Owner check of the live Option chain screen: every panel said "Request failed (HTTP 403)". Cause: `/api/oc/*` was not in
+the Caddy `@operational` list, so the public shell answered "Operational API access is not enabled" before COREI saw the
+request. The guard test meant to catch this read `app.routes[*].path`; FastAPI's lazily included routers have no `.path`,
+so the test saw four prefixes and passed. Fixed: `/api/oc/*` forwarded (participant upload 512 KB, before the 64 KB
+operational limit); the test reads the OpenAPI document, asserts it sees more than ten prefixes, and fails on the old file
+with `['/api/oc']`. Errors that are not JSON now show their own words. The Option chain screen has one selection bar for
+all its panels (it was repeated in each) and offers "Sync contracts now" when an underlying has no contracts yet.
+
