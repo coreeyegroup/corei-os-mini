@@ -16,7 +16,8 @@ import { api } from './Configuration';
 import { goto, openScanRun, takeNew } from './nav';
 import { ChooseList, Drop, FloatWin, MultiSelect } from './Pickers';
 import { Icon } from './icons';
-import { FlowStrip, FlowWindow, useDeskFlow } from './DeskFlow';
+import { FlowStrip, FlowTable, FlowWindow, useDeskFlow } from './DeskFlow';
+import { DecisionPanel, MarketWatch } from './DeskTerminal';
 import { AiStep, DecisionBoard, EngineStep, IntelStep, RouteStep, decisionOf, type Decision } from './DeskDecision';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
 import { usePublishRoute, launchContext } from './workspaceLinks';
@@ -42,6 +43,9 @@ const STOPS: [string, string][] = [
 const TEMPLATES: [string, string][] = [['CUSTOM', 'Custom'], ['INSTRUMENT', 'Instrument desk'], ['SCANNER', 'Strategy scanner'],
   ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk']];
 const TABS = ['runs', 'signals', 'decisions', 'orders', 'positions', 'log'] as const;
+// 0.84.0 Toolbox (MT5): trade first, then the order flow, the decision layer, every stage, the strategies' path and the journal.
+const TOOL: [string, string][] = [['positions', 'Positions'], ['orders', 'Orders'], ['signals', 'Signals'], ['decisions', 'Decisions'], ['declog', 'Decision log'],
+  ['flow', 'Flow'], ['runs', 'Runs'], ['pipeline', 'Pipeline'], ['ideas', 'Ideas'], ['log', 'Log']];
 const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PAUSED: 'warn', STOPPED: 'off' };
 const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
 
@@ -172,7 +176,12 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const [adopt, setAdopt] = useState<string[]>([]);
   const [stopPolicy, setStopPolicy] = useState<string>(editable.output.stop_policy);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [tab, setTab] = useState<typeof TABS[number]>('runs');
+  const [tab, setTab] = useState<string>('positions');
+  // 0.84.0 terminal: settings in a window; Market Watch selection drives the chart and the decision panel.
+  const [settings, setSettings] = useState(!(desk.config?.input?.instruments ?? []).length), [sec, setSec] = useState<'in' | 'proc' | 'out'>('in');
+  const [selIns, setSelIns] = useState<string | null>(null);
+  const openSettings = (where: string) => { setSettings(true);
+    if (where === 'Input') setSec('in'); else if (where === 'Output' || where === 'Accounts' || where === 'Setup') setSec('out'); else { setSec('proc'); if (where === 'Processing') setStep('strategies'); } };
   const [test] = useData<Row | null>(`trading/desks/${desk.id}/test`, 10_000, [busy]);
   useEffect(() => { setVer(v => Math.max(v, desk.version)); if (!dirty) { setCfg(desk.staged ?? desk.config); setName(desk.name); setShared(desk.shared); } }, [desk.version]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {   // show what is missing at once, without waiting for Validate (read-only check)
@@ -247,7 +256,9 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     c.output.accounts = c.output.accounts.filter(id => { const a = accounts.find(x => x.id === id); return !a || !!envFor(list, a.environment); }); return c; });
   const approvalOff = env === 'OBSERVE' ? 'Observe orders nothing' : cfg.output.handoff !== 'APPROVE' ? 'used with “Ask me to approve”' : '';
   const s = desk.summary ?? {};
-  return <section className="dk-desk" aria-label={`Workspace ${desk.name}`}>
+  const selRow: Row | null = (df.flow?.rows ?? []).find((r: Row) => r.instrument_id === selIns) ?? df.flow?.rows?.[0] ?? null;
+  const badge = (t: string) => { const n = t === 'positions' ? s.open_positions : t === 'orders' ? s.unknown_orders : 0; return n ? <span className={`badge${t === 'orders' ? ' bad-bg' : ''}`}>{n}</span> : null; };
+  return <section className="dk-desk dk-term" aria-label={`Workspace ${desk.name}`}>
     <header className="dk-head">
       <div><h3>{desk.name} {pill(desk.state, STATE_CLS[desk.state])}</h3>
         <small>{desk.shared ? 'Shared' : 'Private'} · owner {desk.owner} · {desk.state_reason ? `${plain(desk.state)} by ${desk.state_by}: ${desk.state_reason} (${ago(desk.state_at)})` : 'never started'}</small></div>
@@ -262,6 +273,9 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         {startable && desk.state === 'STOPPED' && <button className="primary" disabled={!!busy || !!desk.staged}
           title={dirty ? 'Saves your changes, checks them, then asks you to confirm' : 'Checks every stage, then asks you to confirm'}
           onClick={() => { setPanel('start'); setAdopt([]); void validate(); }}>{env === 'OBSERVE' ? 'Start observing…' : 'Start deployments…'}</button>}
+        <button className={settings ? 'primary' : undefined} aria-pressed={settings} title="Input, processing (strategies, intelligence, engine / program, AI analyst, route, sizing) and output"
+          onClick={() => setSettings(v => !v)}><Icon name="grid" /> Settings{check && check.checks.some((c: Row) => c.status === 'FAIL') ? <span className="badge bad-bg">!</span> : null}</button>
+        <button title="Per instrument: intelligence, engine decision, odds, plan and the AI analyst" aria-label="Decision board" onClick={() => setBoard(true)}><Icon name="layout4" /> Board</button>
         {/* 0.79.0: every desk template can also execute by hand, on its own accounts and instruments */}
         <button disabled={!!busy} title="An order by hand on this desk's accounts and instruments; risk-checked like every order"
           onClick={() => setPanel(panel === 'execute' ? '' : 'execute')}>Execute by hand</button>
@@ -293,13 +307,47 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <button className="primary" disabled={!review.plan?.ready || !!busy} onClick={() => { const r = reason('Reason for applying these changes?'); if (r.length >= 5)
           void run('apply', () => api(`trading/desks/${desk.id}/apply`, 'POST', { version: ver, reason: r, adopt: [] }), () => 'Changes applied.').then(x => { if (x) setPanel(''); }); }}>Apply changes</button></span>
     </section>}
-    <Readiness check={check} dirty={dirty} />
+    <Readiness check={check} dirty={dirty} onFix={openSettings} />
     <FlowStrip flow={df.flow} error={df.error} onStage={onStage} onOpen={() => setFlowWin(true)} />
     {flowWin && <FlowWindow flow={df.flow} onReload={df.reload} onStage={onStage} onClose={() => setFlowWin(false)} />}
-    {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
-    <DeskChart desk={desk} cfg={cfg} />
+    {/* 0.84.0 terminal (MT5): Market Watch · chart · decision panel; Toolbox below; settings in their window */}
+    <div className="dk-main">
+      <MarketWatch flow={df.flow} selected={selRow?.instrument_id ?? null} onSelect={r => setSelIns(r.instrument_id)} onSettings={() => openSettings('Input')} />
+      <div className="dk-center"><DeskChart desk={desk} cfg={cfg} focus={selRow?.account_id ? { account: selRow.account_id, symbol: selRow.broker_symbol } : null} /></div>
+      <DecisionPanel deskId={desk.id} config={cfg} row={selRow} aiOn={dcs.ai.role !== 'OFF' || dcs.route === 'ENGINE_AND_AI'} onBoard={() => setBoard(true)} accountIds={cfg.output.accounts} />
+      <div className="dk-tool" aria-label="Toolbox">
+        <nav className="mw-tabs dk-tooltabs" aria-label="Results">{TOOL.map(([t, l]) => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}>{l}{badge(t)}</button>)}
+          <span className="push" /><span className="dk-today-line">Runs {s.active ?? 0}/{s.controlled ?? 0} · today {s.signals_today ?? 0} signals · {s.orders_today ?? 0} orders · {s.open_positions ?? 0} open
+            {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}> · {s.approvals_waiting} approval(s) ↗</button> : null}
+            {s.unknown_orders ? <button className="link bad" onClick={() => goto('Execution')}> · {s.unknown_orders} unknown ↗</button> : null}
+            {test && <> · test run {plain(test.status)} <button className="link" onClick={() => openScanRun(test.id)}>open ↗</button></>}</span></nav>
+        <div className="dk-tool-body">
+          {(TABS as readonly string[]).includes(tab) && <Results desk={desk} tab={tab} />}
+          {tab === 'declog' && <DecisionLog deskId={desk.id} />}
+          {tab === 'flow' && (df.flow ? <FlowTable flow={df.flow} /> : <p role="status">Reading every stage…</p>)}
+          {tab === 'pipeline' && <Pipeline desk={desk} ver={desk.version} changed={changed} reloadCat={reloadCat} />}
+          {tab === 'ideas' && <IdeasBoard desk={desk} ver={desk.version} />}
+        </div>
+      </div>
+    </div>
+    <div className="dk-set" role="dialog" aria-label="Desk settings" hidden={!settings}>
+      <header className="dk-set-h"><Icon name="grid" /><b>Desk settings · {desk.name}</b>{dirty && <small className="dk-warn">unsaved changes</small>}<span className="push" />
+        <button disabled={!dirty || !!busy} onClick={() => void save()}>Save</button>
+        <button className="primary" disabled={!!busy} onClick={() => void validate()}>{busy === 'validate' ? 'Checking…' : 'Validate'}</button>
+        <button type="button" className="icon-btn" aria-label="Close desk settings" title="Close (your changes stay until you save or leave)" onClick={() => setSettings(false)}><Icon name="close" /></button></header>
+      <div className="dk-set-body">
+        <nav className="dk-set-nav" aria-label="Desk settings sections">
+          <button type="button" data-sec="in" aria-current={sec === 'in' ? 'step' : undefined} onClick={() => setSec('in')}><span className="dd-n">1</span><span className="dd-sl">Input</span>
+            <small>{cfg.input.sources.length} source(s) · {cfg.input.instruments.length} instrument(s)</small></button>
+          <div className="dk-set-group">Processing</div>
+          <nav className="dd-steps" aria-label="Processing steps">{STEPS.map(([k, l], i) => <button key={k} type="button" data-step={k} aria-current={sec === 'proc' && step === k ? 'step' : undefined} onClick={() => { setSec('proc'); setStep(k); }}>
+            <span className="dd-n">{i + 2}</span><span className="dd-sl">{l}</span><small>{stepNote(k)}</small></button>)}</nav>
+          <button type="button" data-sec="out" aria-current={sec === 'out' ? 'step' : undefined} onClick={() => setSec('out')}><span className="dd-n">8</span><span className="dd-sl">Output</span>
+            <small>{envsOf(cfg.output).map(x => x.toLowerCase()).join(' + ')} · {cfg.output.accounts.length} account(s)</small></button>
+          <div className="dk-set-check">{check ? <>{check.checks.filter((c: Row) => c.status === 'FAIL').length} to fix · {check.checks.filter((c: Row) => c.status === 'WARN').length} warning(s)</> : 'not validated'}</div>
+        </nav>
     <div className="dk-cols">
-      <fieldset className="dk-col" disabled={!!busy}><legend>01 · Input</legend>
+      <fieldset className="dk-col" disabled={!!busy} hidden={sec !== 'in'}><legend>01 · Input</legend>
         <Pick max={10} title="Data sources" hint="First is primary; others cover instruments it does not carry." items={(cat?.sources ?? []).map((r: Row) => [r.id, `${r.code} · ${plain(r.environment)}`, r.status !== 'ACTIVE' ? 'inactive' : ''])}
           value={cfg.input.sources} onChange={v => edit(c => { c.input.sources = v; return c; })} ordered />
         <Pick max={200} title="Instruments" grouped items={(cat?.instruments ?? []).filter((r: Row) => r.status === 'ACTIVE' || cfg.input.instruments.includes(r.id)).map((r: Row) => [r.id, r.symbol, r.asset_class ?? ''])}
@@ -317,10 +365,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             onChange={() => edit(c => { c.input.timeframes = toggle(c.input.timeframes, tf); return c; })} />{tf}</label>)}</div></div>
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
       </fieldset>
-      <fieldset className="dk-col dk-proc" disabled={!!busy}><legend>02 · Processing</legend>
-        <nav className="dd-steps" aria-label="Processing steps">{STEPS.map(([k, l], i) => <button key={k} type="button" data-step={k} aria-current={step === k ? 'step' : undefined} onClick={() => setStep(k)}>
-          <span className="dd-n">{i + 1}</span><span className="dd-sl">{l}</span><small>{stepNote(k)}</small></button>)}
-          <span className="push" /><button type="button" className="tb-btn" aria-label="Decision board" title="Per instrument: intelligence, engine decision, odds, plan and the AI analyst, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button></nav>
+      <fieldset className="dk-col dk-proc" disabled={!!busy} hidden={sec !== 'proc'}><legend>02 · Processing · {STEPS.find(x => x[0] === step)?.[1]}</legend>
         {step === 'strategies' && <>
         <StrategyPick strategies={cat?.strategies ?? []} value={cfg.processing.strategies} timeframes={cfg.input.timeframes} reload={reloadCat} env={env}
           onChange={v => edit(c => { c.processing.strategies = v; return c; })} />
@@ -347,7 +392,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         </>}
         <p className="cfg-note">Evaluated on each bar close of the strategy's timeframe. Risk limits are inherited from Risk and can never be loosened here. <button className="link" onClick={() => goto('Strategy Studio')}>Strategy Studio ↗</button> <button className="link" onClick={() => goto('Risk')}>Risk ↗</button></p>
       </fieldset>
-      <fieldset className="dk-col" disabled={!!busy}><legend>03 · Output</legend>
+      <fieldset className="dk-col" disabled={!!busy} hidden={sec !== 'out'}><legend>03 · Output</legend>
         <h5 className="dd-sec"><span className="dd-n">1</span> Where it runs</h5>
         <div className="dk-field" role="group" aria-label="Environment"><span>Environment <small>(one or more · each account runs in the highest it can)</small></span>
           {ENVS.map(([v, l, note]) => { const off = (v === 'DEMO' || v === 'LIVE') && !cat?.controls?.[v]?.trading_enabled; const on = envs.includes(v); return <label key={v} className="dk-radio">
@@ -373,9 +418,11 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
       </fieldset>
     </div>
+      </div>
+    </div>
     {board && <DecisionBoard deskId={desk.id} config={cfg} aiOn={dcs.ai.role !== 'OFF' || dcs.route === 'ENGINE_AND_AI'} onClose={() => setBoard(false)} />}
-    {panel === 'execute' && <ExecutePanel title={`Execute by hand · ${desk.name}`} onClose={() => setPanel('')}
-      accountIds={cfg.output.accounts} instrumentIds={cfg.input.instruments} preset={{ reason: `By hand from desk ${desk.name}` }} />}
+    {panel === 'execute' && <FloatWin title={`Execute by hand · ${desk.name}`} width={640} onClose={() => setPanel('')}><ExecutePanel title={`Execute by hand · ${desk.name}`} onClose={() => setPanel('')}
+      accountIds={cfg.output.accounts} instrumentIds={cfg.input.instruments} preset={{ reason: `By hand from desk ${desk.name}` }} /></FloatWin>}
     {panel === 'start' && <section className="dk-panel" aria-label="Start workspace">
       <h4>Start “{desk.name}”?</h4>
       {check ? <Checks plan={check} /> : <p role="status">Validating…</p>}
@@ -414,21 +461,12 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           void run('stop', () => api(`trading/desks/${desk.id}/stop`, 'POST', { version: ver, reason: r, policy: stopPolicy, confirm_close: confirmClose }),
             x => `Stopped. ${x.result.cancelled.length} order(s) cancelled, ${x.result.close_orders.length} closing order(s)${x.result.unknown.length ? `, ${x.result.unknown.length} order(s) with an unknown outcome need resolving in Execution` : ''}${x.result.cancel_failed.length + x.result.close_failed.length ? `, ${x.result.cancel_failed.length + x.result.close_failed.length} could not be done (see the log)` : ''}.`).then(x => { if (x) setPanel(''); }); }}>Stop</button></span>
     </section>}
-    <Pipeline desk={desk} ver={desk.version} changed={changed} reloadCat={reloadCat} />
-    <IdeasBoard desk={desk} ver={desk.version} />
-    <div className="dk-today"><span>Runs {s.active ?? 0} active / {s.controlled ?? 0} controlled{s.watched ? ` · ${s.watched} watched` : ''}</span>
-      <span>Today: {s.signals_today ?? 0} signals · {s.orders_today ?? 0} orders</span><span>{s.open_positions ?? 0} open position(s)</span>
-      {s.approvals_waiting ? <button className="link" onClick={() => goto('Execution')}>{s.approvals_waiting} approval(s) waiting ↗</button> : null}
-      {s.unknown_orders ? <button className="link" onClick={() => goto('Execution')}>{s.unknown_orders} unknown order(s) ↗</button> : null}
-      {test && <span>Test run: {plain(test.status)} · {test.total} pair(s){test.pinned ? ' · exact versions and sources' : ''} <button className="link" onClick={() => openScanRun(test.id)}>open this run ↗</button></span>}</div>
-    <nav className="mw-tabs" aria-label="Results">{TABS.map(t => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</nav>
-    <Results desk={desk} tab={tab} />
   </section>;
 }
 
 /** The desk's chart (0.70.0): each operator's own view of the desk, saved in their preferences, never in the desk config
  *  (a chart change must not stage a change on a running desk). Starts on the desk's first source and instrument. */
-function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
+function DeskChart({ desk, cfg, focus }: { desk: Row; cfg: Cfg; focus?: { account: string; symbol: string } | null }) {
   const key = `corei-os-mini.desk-chart.${desk.id}`;
   const [plans] = useData<Row>('md/plans', 120_000);
   const [value, setValue] = useState<ChartSettings | null>(null);
@@ -443,7 +481,14 @@ function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void api(`operator/prefs/${encodeURIComponent(key)}`, 'PUT', { value: v }).catch(e => setErr((e as Error).message)), 800);
   };
-  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change} /></>;
+  // 0.84.0: a Market Watch selection shows that instrument (its own price source) on the first chart.
+  const fkey = focus ? `${focus.account}|${focus.symbol}` : '';
+  useEffect(() => {
+    if (!focus || !value && !plan) return;
+    const p0 = shown.charts[0];
+    if (p0 && (p0.account !== focus.account || p0.symbol !== focus.symbol)) change({ ...shown, charts: shown.charts.map((p, i) => i === 0 ? { ...p, account: focus.account, symbol: focus.symbol } : p) });
+  }, [fkey]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change} fill /></>;
 }
 
 /** The strategy pipeline (0.72.0): each desk strategy's stage and its one next step — backtest on the desk's collected bars,
@@ -572,7 +617,7 @@ function IdeasBoard({ desk, ver }: { desk: Row; ver: number }) {
   </details>;
 }
 
-function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {
+function Readiness({ check, dirty, onFix }: { check: Row | null; dirty: boolean; onFix?: (stage: string) => void }) {
   const [all, setAll] = useState(false);
   if (!check) return <p className="dk-ready">Readiness: checking…</p>;
   const c = check.coverage;
@@ -584,6 +629,7 @@ function Readiness({ check, dirty }: { check: Row | null; dirty: boolean }) {
   return <div className="dk-ready" aria-label="Readiness">
     <p className={`dk-next ${next ? 'fail' : 'pass'}`} role="status" title={next ? `${next.title} — ${nextText}` : undefined}><b>Next step:</b>{' '}
       {next ? <>{next.title}{nextText ? ` — ${clip(nextText)}` : ''} {next.view ? <button className="primary" onClick={() => goto(next.view)}>Fix it in {next.view} →</button>
+        : onFix ? <button className="primary" onClick={() => onFix(next.stage)}>Open settings · {next.stage} →</button>
         : <small className="cfg-note">(change it in the {next.stage} column of this desk, then Validate)</small>}</>
         : dirty ? 'Settings look ready. Press Start (your changes are saved first).' : check.ready ? 'Ready. Press Start to confirm and run.' : 'Validate to check again.'}</p>
     {check.checks.filter((x: Row) => all || x.status !== 'PASS').map((x: Row, i: number) => <span key={i} className={`dk-check ${x.status.toLowerCase()}`} title={[x.title, x.detail, x.fix].filter(Boolean).join(' — ')}>
@@ -684,6 +730,18 @@ const COLS: Record<string, [string, (r: Row) => any][]> = {
     ['Realised', r => `${r.realised_pnl ?? '0'} ${r.currency ?? ''}`], ['Stop · target', r => `${r.stop_loss ?? '—'} · ${r.take_profit ?? '—'}`], ['Account', r => r.account_code]],
   log: [['At', r => when(r.occurred_at)], ['Who', r => r.actor], ['Action', r => plain(r.action)], ['On', r => r.entity], ['Reason', r => r.reason || '—']],
 };
+
+function DecisionLog({ deskId }: { deskId: string }) {
+  const [data, error] = useData<Row>(`trading/desks/${deskId}/decisions`, 15_000);
+  const rows: Row[] = data?.items ?? [];
+  return <div className="dk-results"><Msg error={error} />
+    <table className="cfg-table"><thead><tr><th>At</th><th>Instrument</th><th>Side</th><th>Route · AI</th><th>Engine</th><th>AI</th><th>Outcome</th><th>Why</th></tr></thead>
+      <tbody>{rows.map(x => <tr key={x.id}><td>{when(x.created_at)}</td><td>{x.symbol}</td><td>{x.side ?? '—'}</td><td>{plain(x.route)} · {plain(x.ai_role)}</td>
+        <td>{x.engine ? `${x.engine.decision} ${x.engine.score ?? ''}` : '—'}</td><td>{x.ai ? (x.ai.error ? 'no answer' : `${x.ai.decision} ${x.ai.confidence}%`) : '—'}</td>
+        <td>{statePill(x.outcome)}</td><td>{(x.reasons ?? []).join('; ') || '—'}</td></tr>)}</tbody></table>
+    {!data ? <p role="status">Loading…</p> : !rows.length && <p className="cfg-note">No decisions recorded yet: they appear when the engine or AI analyst is on a run, or when you ask the AI on the board.</p>}
+  </div>;
+}
 
 function Results({ desk, tab }: { desk: Row; tab: string }) {
   const [data, error] = useData<{ items: Row[] }>(`trading/desks/${desk.id}/results/${tab}`, 10_000, [desk.version]);

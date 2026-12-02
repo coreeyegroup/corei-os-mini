@@ -60,6 +60,7 @@ def flow(db, user, desk_id: UUID, config=None) -> dict:
         r: dict = {'instrument_id': iid, 'symbol': ins['symbol'] if ins else iid[:8], 'source': f and f['connection'], 'broker_symbol': f and f['broker_symbol'],
                    'pinned': bool(f and f['pinned'])}
         s = src.get(iid)
+        r['account_id'] = s[0] if s else None   # the data account the chart reads this instrument from
         # 1 market data
         h = db.execute('SELECT state, detail, last_price_at FROM md_plan_health WHERE plan_id=%s', (s[2],)).fetchone() if s else None
         q = db.execute('SELECT bid, ask, source_time FROM md_latest WHERE account_id=%s AND broker_symbol=%s', (s[0], s[1])).fetchone() if s else None

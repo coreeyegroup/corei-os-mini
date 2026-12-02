@@ -743,6 +743,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  deskCat.strategies.splice(deskCat.strategies.findIndex(x=>x.code==='LIB_SUPERTREND_M5'),1);
  console.log('PASS: desk: a strategy-library signal is added to a workspace desk as LIB_<FORMULA>_<TF> with a draft version, and ticked.');
  // 0.72.0: the strategy pipeline backtests and approves a desk strategy through the desk's own endpoint.
+ const toolTab=async t=>{[...$$('[aria-label="Results"] button')].find(b=>b.textContent.startsWith(t)).click();await settle(4);};
+ await toolTab('Pipeline');
  const pipe=()=>$('[aria-label="Strategy pipeline"]');const pbtn=t=>[...pipe().querySelectorAll('button')].find(b=>b.textContent===t);
  assert.match(pipe().textContent,/LIB_SUPERTREND_M5.*v1 · draft.*trades: 0 trades/);
  fill(pipe().querySelectorAll('input')[1],'2');await settle();
@@ -758,6 +760,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('[aria-label="Selection"]').textContent,/Min hit rate %.*Timeframes must.*Entry.*Stop.*Target \(R\)/);
  const selSelect=lbl=>[...$('[aria-label="Selection"]').querySelectorAll('label')].find(l=>l.textContent.startsWith(lbl)).querySelector('select,input');
  fill(selSelect('Timeframes must'),'HIGHER_AGREES');fill(selSelect('Entry'),'PULLBACK');fill(selSelect('Min hit rate %'),'55');await settle(2);
+ await toolTab('Ideas');
  $('[aria-label="Trade ideas"] summary').click();$('[aria-label="Trade ideas"]').open=true;$('[aria-label="Trade ideas"]').dispatchEvent(new w.Event('toggle'));await settle(6);
  const ideasTxt=$('[aria-label="Trade ideas"]').textContent;
  assert.match(ideasTxt,/EURUSD.*M5 \+48 UP.*H1 \+31 UP.*H4 -8 FLAT.*up 61.7% \/ down 36.7% over 10 bars \(120 times\)/);
@@ -785,7 +788,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   $('[data-step="strategies"]').click();await settle(2);}
  // 0.83.0: end-to-end flow on the desk; stage outputs in Intelligence; the decision program editor.
  {await settle(6);const strip=$('[aria-label="End-to-end flow"]');assert.ok(strip,'flow strip');
-  assert.deepEqual([...strip.querySelectorAll('.df-node b')].map(b=>b.textContent),['Market data','Market intelligence','Signal intelligence','Strategies','Decision','Risk','Execution','Post-trade']);
+  assert.deepEqual([...strip.querySelectorAll('.df-node b')].map(b=>b.textContent),['Data','Market','Signals','Strategies','Decision','Risk','Orders','Post-trade']);
   assert.match(strip.textContent,/1 UNKNOWN/);
   $('[aria-label="Open the end-to-end flow"]').click();await settle(2);
   assert.match($('[aria-label="Flow by instrument"]').textContent,/EURUSD.*live.*▲ up.*64.*EMA_FAST BUY.*1 UNKNOWN/);
@@ -806,6 +809,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.match($('[aria-label="Decision program"]').textContent,/line 2/,'errors name the line');
   fill($('[aria-label="Program"]'),'trend = mi_trend\nscore = trend');await settle(1);
   $('[data-step="strategies"]').click();await settle(2);}
+ // 0.84.0 terminal: Market Watch · chart · decision panel · Toolbox on one screen; settings in their window.
+ {const mw=$('[aria-label="Market Watch"]');assert.ok(mw,'Market Watch');assert.match(mw.textContent,/EURUSD.*1\.08500.*1\.08510.*▲.*64/);
+  mw.querySelector('tbody tr').click();await settle(6);
+  const dp=$('[aria-label="Decision panel"]');assert.ok(dp,'decision panel');
+  assert.match(dp.textContent,/EURUSD.*Market.*trend up.*Signals.*ema trend.*64.*Engine.*BUY.*52\.5.*Entry.*1\.08500.*Stop.*1\.08100.*BUY passes.*SELL held/);
+  assert.equal(calls.findLast(c=>c.url.endsWith('/decide')).body.instruments[0],'i1','the panel asks for the selected instrument only');
+  dp.querySelector('.oct-buy').click();await settle(4);assert.ok($('[role="dialog"][aria-label^="New order · EURUSD · BUY"]'),'Buy… opens the confirming ticket');
+  $('[role="dialog"][aria-label^="New order"] .pw-close').click();await settle(2);
+  assert.deepEqual([...$$('[aria-label="Results"] button')].map(b=>b.textContent.replace(/\d+$/,'')),['Positions','Orders','Signals','Decisions','Decision log','Flow','Runs','Pipeline','Ideas','Log']);
+  const set=$('[role="dialog"][aria-label="Desk settings"]');assert.ok(set,'settings live in their window');
+  assert.deepEqual([...set.querySelectorAll('.dk-set-nav .dd-sl')].map(x=>x.textContent),['Input','Strategies','Intelligence','Engine','AI analyst','Route','Sizing & selection','Output']);
+  set.querySelector('[data-sec="out"]').click();await settle(2);assert.ok(!$$('.dk-col')[2].hidden&&$$('.dk-col')[0].hidden,'one section at a time');
+  set.querySelector('[data-sec="in"]').click();await settle(2);}
  console.log('PASS: desk 0.83: end-to-end flow strip + window, stage outputs in Intelligence, Signal intelligence signals, decision program editor (check, line errors).');
  // 0.82.0: price source per instrument: any chosen source, or pinned to one broker.
  {const ps=$('[aria-label="EURUSD price source"]');assert.ok(ps,'price source per instrument');fill(ps,'c1');await settle(2);}
