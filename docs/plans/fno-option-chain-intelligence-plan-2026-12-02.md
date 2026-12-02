@@ -1,6 +1,6 @@
 # COREI-OS-MINI · Indian F&O, Option Chain Intelligence, live Processing, decision on chart — plan (2 Dec 2026)
 
-Status: PROPOSAL for owner approval. Nothing here is built yet. Labels: **Fact** (sourced), **Inference** (reasoned from
+Status: 0.87 (live Processing, decision indicator) and 0.88 (F&O foundation, Option chain, OCI) shipped — see §3c and §9 for what is and is not built. Labels: **Fact** (sourced), **Inference** (reasoned from
 facts), **Hypothesis** (to be proved by a test before it is claimed).
 
 ## 0. Objective and success test
@@ -45,6 +45,43 @@ as dated, versioned reference data and every calculation must use the rules in f
 | Zerodha Kite / Fyers / Dhan chains | Trading from the chain, Greeks, custom columns & strike counts, straddle chain one-click | Broker-native data and order flow | Zerodha support; Fyers 2025 recap | **Adopt** configurable columns/strikes, trade-from-chain into the desk's risk path (never bypassing risk). |
 | SpotGamma (US specialist) | Positioning levels: call wall, put wall, zero-gamma flip, regime | Gamma per strike × OI with a sign convention; flip found by re-pricing over hypothetical spots | SpotGamma methodology pages | **Adapt**: SpotGamma states dealer hedging is *estimated, not observed*. India's participant-wise OI shows who is long/short options → calibrate the sign convention per participant instead of the naive "dealers short puts, long calls". Label as estimate. |
 | Upstox API (data source) | Chain REST with greeks/PCR/POP; WebSocket V3 option_greeks / full modes | `/v2/option/chain`; V3 feed: option_greeks up to 3,000 keys, full 2,000, full_d30 50/connection (Plus) | Upstox docs; community threads report empty chain / missing WS greeks at times | **Adopt** as first source; **never depend on it alone**: compute IV/greeks in COREI (Black-76 on the future) and flag divergence. |
+
+### 3b. Global benchmark — forex and international platforms (added 2 Dec 2026, owner: "consider all world top platforms")
+
+What each does best, how, and the gap COREI targets. "Observed" = vendor documentation or help pages read this session;
+"inference" = our reading of what follows from it.
+
+| Reference | Excels at | How | Evidence | Gap COREI targets (adopt / adapt / leave out) |
+|---|---|---|---|---|
+| MetaTrader 5 (forex/CFD) | Ubiquity, multi-threaded Strategy Tester with remote/cloud agents, DOM, MQL5 events, built-in MCP for AI agents (2026) | Broker-hosted servers, MQL5 EAs, tester modes from open-prices to real ticks | metatrader5.com help (Strategy Testing), release notes Jul 2026, news Oct 2026 | **Adopt**: MT5 stays a COREI execution venue (adapter exists). **Gap**: DOM is live only — MT5 gives no order-book history (observed in MQL5 Market "book player" listing); tester results are not tied to the account's real decisions. COREI: every live decision replayed with the same code (decision indicator), stored chain snapshots replayable. |
+| cTrader (forex/CFD) | Three DOM views (standard, price, VWAP), cloud cBots in C#/Python, trade receipts with slippage | Spotware STP model, cTrader Algo cloud execution | spotware.com product page; help.ctrader.com glossary; reviews | **Adopt**: execution receipts (COREI TCA has slippage). **Gap**: cBot vendors themselves state DOM is not recorded for backtests (observed). COREI: record what it decides on (chain snapshots append-only) so tests use what was actually seen. |
+| TradingView (global charts) | Charting, Pine strategies, Bar Replay, huge community | Broker emulator on chart OHLC; replay depth by plan | TradingView support (repainting page; Bar Replay page); Pine docs | **Adopt**: on-chart strategy marks, replay. **Gap**: TradingView documents that historical and real-time bars can differ ("repainting") and that its emulator fills from chart data. COREI: closed-bar decisions are deterministic and the forming bar is labelled *provisional* and never ordered (0.87); option levels are point-in-time. |
+| NinjaTrader (futures) | ATM order brackets, Order Flow+ volumetric bars | Bracket templates attached to entries; footprint data | NinjaTrader forum (imbalance not exposed to NinjaScript, feature request SFT-3586) | **Adopt**: bracket templates = COREI plan (entry/SL/T1/T2). **Gap**: analytics shown on screen but not available to the strategy (observed for imbalance). COREI rule: every number on screen is an engine input (OC score → `oc_score`). |
+| Bookmap (order flow) | Liquidity heatmap: historical limit-order book, absorption/iceberg trackers | Continuous order-book snapshots | bookmap.com features / why-bookmap | **Adapt**: the same "show what candles hide" idea applied to options — OI walls, gamma, build-ups per strike over time. **Leave out** tick-level DOM heatmap for now (no exchange L3 feed in scope). |
+| thinkorswim (US options) | Analyze tab: simulated trades, risk profile (today vs expiry), probability analysis, thinkBack | Option model over price/time/IV slices | toslc.thinkorswim.com Analyze manual; Schwab learn pages | **Adopt** next (0.89+): risk profile and probability cone from COREI greeks; **adapt**: thinkorswim's probabilities are theoretical (Schwab says so) — COREI adds the measured report card beside them. |
+| Interactive Brokers TWS Risk Navigator | What-if portfolios, margin under alternative regimes, VaR, scenario plots | Portfolio re-priced under scenarios | IBKR FAQ and Campus lessons | **Adopt** next: what-if F&O exposure (FutEq, ELM on expiry day) before an order; 0.88 already checks lot, freeze and cut-off pre-trade. |
+| QuantConnect (LEAN) | Open-source engine, many asset classes, cloud research | Event-driven backtests, universe selection | QuantConnect forum threads on survivorship/delisting | **Adopt**: one engine for research and live (COREI already). **Gap**: users report universe/data drift between runs (forum, unverified as systemic). COREI: dated rules (lot, expiry weekday) and append-only snapshots make reruns identical. |
+| Bloomberg / SpotGamma (institutional / specialist) | Cross-asset data; dealer-gamma levels | Proprietary data, positioning estimates | Not re-checked this session (SpotGamma methodology in §3) | **Adapt**: SpotGamma-style walls/flip, but signed from NSE participant OI where available and labelled as estimate. |
+
+**Synthesis (inference).** Leading platforms are strong at *showing* (charts, DOM, chains) and *testing* (strategy
+testers). The recurring weakness is the gap between what is shown, what is tested and what is traded: live-only data that
+cannot be replayed (MT5/cTrader DOM), repainting or emulated fills (TradingView), screen analytics a strategy cannot read
+(NinjaTrader), theoretical probabilities with no record of how they did (thinkorswim). COREI's position is to close that
+gap: one recorded, point-in-time decision path from data → intelligence → plan → risk → order, every number with its
+source and age, and every indicator with its own measured report card.
+
+### 3c. Differentiators — status after 0.88
+
+| # | Differentiator | Where it lives | Status |
+|---|---|---|---|
+| 1 | Point-in-time F&O rules (lot, expiry weekday) | `fno_rules`, `rules.rule()`; Option chain › Rules | Built (tested: NIFTY 75 → 65 across Jan 2026, NSE Thursday → Tuesday from 1 Sep 2025) |
+| 2 | Every number carries its truth (COREI vs broker IV, quality score) | `chain.enrich`, chain table ⚠, Data quality | Built; per-strike staleness needs the V3 stream (not built) |
+| 3 | Indicators with a report card | `oc_intel.report_card`; Option chain › intelligence | Built (walls held, score direction); per-indicator cards for PCR / max pain: next |
+| 4 | Participant-calibrated gamma map | `oc_intel.analyse(participants=…)`; Participant OI upload | Built (sign convention stated); 60-session validation vs naive baseline: pending data |
+| 5 | Regulation-aware pre-trade checks | `fno.guards` in `risk.check` | Partly built: lots, freeze (refuse + orders needed), expiry cut-off, ELM note. FutEq limits, OPS throttle, static IP: not built |
+| 6 | Decision provenance on the chart | Decision indicator (0.87) + OC levels on the chart (0.88) | Built |
+| 7 | Expiry-day intelligence | pin risk in regime label, hours to expiry, straddle range | Partly built; theta clock and max-pain migration chart: next |
+| 8 | Analytics are engine inputs (no "screen-only" numbers) | `oc_score` engine input (`use_oc`, `weight_oc`), point-in-time per bar | Built |
 
 ## 4. What COREI will have that others do not (differentiators)
 
@@ -137,9 +174,9 @@ stores its input fingerprint in the decision log.
 | Release | Scope | Depends on |
 |---|---|---|
 | 0.87 | Live Processing (SSE, provisional/confirmed, Live control, sparklines) + Decision on chart | nothing external |
-| 0.88 | F&O foundation: versioned rules & contract master, expiry calendar, VIX/rate, Upstox V3 WebSocket reader, chain snapshot store, COREI IV/greeks | Upstox login (exists) |
-| 0.89 | Option Chain screen + chain charts (§5 G–H) | 0.88 |
-| 0.90 | Option Chain Intelligence L1–L5, L7; `oc` engine group; chart levels; report cards | 0.88–0.89 |
+| 0.88 (shipped) | F&O foundation + Option Chain screen + OCI: dated rules & contract master, chain snapshots (REST, append-only), COREI IV/greeks, OCI L1–L7, report card, participant OI upload, pre-trade F&O guards, `oc` engine input, OC levels on chart and in Processing. **Not in 0.88:** V3 WebSocket, VIX feed, slicing, FutEq limits | Upstox login (exists) |
+| 0.89 (next) | Upstox V3 WebSocket for chain strikes (per-strike age, re-centre ATM), India VIX, multi-expiry and term structure, IV surface, payoff / risk profile and probability cone (thinkorswim-style, with report card), per-indicator report cards (PCR, max pain) | 0.88 |
+| 0.90 | Strike/expiry rules in desks (ATM ± n, by delta) and trade-from-chain into a basket through risk | 0.89 |
 | 0.91 | Options trading: strike/expiry rules, baskets & leg risk, slicing, margins/ELM, Greeks & FutEq limits, static IP/Algo-ID/OPS, paper options simulator | static IP on the server |
 | 0.92 | Participant data (L6), point-in-time options backtesting | historical options data source (to verify) |
 
@@ -169,5 +206,6 @@ stores its input fingerprint in the decision log.
 - Algo rules: Upstox developer announcements (algo-trading-circular, static-ip-apis); fyers.in; zerodha.com/z-connect
 - Upstox APIs: upstox.com/developer/api-documentation (option chain, v3 market data feed, v3 place order)
 - Sensibull: blog.sensibull.com (option chain tutorial), sensibull.com; Opstra: strike.money review; Quantsapp: quantsapp.com
+- Global platforms (2 Dec 2026): metatrader5.com help and release notes; spotware.com, help.ctrader.com; tradingview.com support (repainting, Bar Replay); forum.ninjatrader.com; bookmap.com; toslc.thinkorswim.com, schwab.com/learn; interactivebrokers.com FAQ and Campus; quantconnect.com forum
 - SpotGamma: spotgamma.com/gamma-exposure-explained, support.spotgamma.com
 - Participant-wise OI: niftytrader.in/participant-wise-oi; algotest.in

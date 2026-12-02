@@ -1,0 +1,187 @@
+"""Option chain (release 0.88.0): one underlying and expiry, strike by strike, with COREI's own IV and greeks beside the
+broker's, stored as an append-only snapshot with its intelligence.
+
+Why it exists: a chain is the base of every Indian options decision, and the broker's figures arrive without a time per
+strike and sometimes without greeks. COREI reads the chain, derives the forward by put-call parity, recomputes IV and greeks
+(Black-76) for every priced option, marks where the broker and COREI disagree, and keeps every read so history, report cards
+and backtests can be recomputed from evidence.
+Purpose:
+  - normalize_upstox(payload): Upstox GET /v2/option/chain → rows {strike, ce: {...}, pe: {...}} and the spot.
+  - enrich(rows, spot, expiry, now, r): mid prices, forward, COREI IV/greeks, divergence from the broker per side.
+  - read(): the latest snapshot if it is fresh enough, else a new read from the broker (Upstox) — stored with metrics and
+    intelligence (fno.oc_intel), throttled to one read per chain every `min_age` seconds; snapshots(): history.
+Must never: place or change an order; keep a broker token or log it; present model analytics as prices (prices stay exact
+decimal text as the broker sent them; IV and greeks are statistics); edit a stored snapshot.
+Dependencies: fno.option_math, fno.oc_intel, fno.rules, trading.brokers (Upstox read-only GET), config_store.
+Consumers: oc_api (/api/oc/chain, /api/oc/history), chart levels, desk flow, execution_intel (oc group).
+Architectural position: Stage 1 (market data) and Stage 2 (intelligence) for Indian derivatives.
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+
+from .. import config_store as store
+from . import oc_intel, option_math as om, rules
+
+SIDES = ('ce', 'pe')
+DIVERGE_VOL = 2.0     # IV points between the broker and COREI that count as a disagreement
+
+
+def _f(v) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x else None
+
+
+def _side(x: dict | None) -> dict | None:
+    if not x:
+        return None
+    m, g = x.get('market_data') or {}, x.get('option_greeks') or {}
+    keep = lambda v: None if v is None else str(v)   # noqa: E731 — prices as the broker sent them
+    return {'key': x.get('instrument_key'), 'ltp': keep(m.get('ltp')), 'close': keep(m.get('close_price')), 'bid': keep(m.get('bid_price')),
+            'ask': keep(m.get('ask_price')), 'bid_qty': m.get('bid_qty'), 'ask_qty': m.get('ask_qty'), 'volume': m.get('volume'),
+            'oi': m.get('oi'), 'prev_oi': m.get('prev_oi'),
+            'broker': {'iv': _f(g.get('iv')), 'delta': _f(g.get('delta')), 'gamma': _f(g.get('gamma')), 'theta': _f(g.get('theta')),
+                       'vega': _f(g.get('vega')), 'pop': _f(g.get('pop'))}}
+
+
+def normalize_upstox(payload: list[dict]) -> tuple[list[dict], float | None]:
+    rows, spot = [], None
+    for x in payload or []:
+        if x.get('strike_price') is None:
+            continue
+        spot = spot or _f(x.get('underlying_spot_price'))
+        rows.append({'strike': float(x['strike_price']), 'strike_text': str(x['strike_price']), 'ce': _side(x.get('call_options')),
+                     'pe': _side(x.get('put_options')), 'pcr': _f(x.get('pcr'))})
+    rows.sort(key=lambda r: r['strike'])
+    return rows, spot
+
+
+def _mid(s: dict | None) -> float | None:
+    if not s:
+        return None
+    b, a, l_ = _f(s.get('bid')), _f(s.get('ask')), _f(s.get('ltp'))
+    if b and a and a >= b > 0:
+        return (a + b) / 2
+    return l_ if l_ and l_ > 0 else None
+
+
+def enrich(rows: list[dict], spot: float | None, expiry: date, now: datetime, r: float = 0.065) -> dict:
+    """COREI IV and greeks per priced side, from mid prices and the parity forward; the broker's kept beside them."""
+    t = om.year_fraction(now, expiry)
+    for x in rows:
+        x['ce_mid'], x['pe_mid'] = _mid(x['ce']), _mid(x['pe'])
+    f = om.forward_from_parity(rows, spot or 0.0, t, r) if spot or any(x['ce_mid'] and x['pe_mid'] for x in rows) else None
+    diverge = missing = priced = 0
+    for x in rows:
+        for k in SIDES:
+            s = x[k]
+            if not s:
+                continue
+            mid = x[f'{k}_mid']
+            iv = om.implied_vol(k.upper(), mid, f, x['strike'], t, r) if mid and f else None
+            g = om.greeks(k.upper(), f, x['strike'], t, iv, r) if iv and f else {'delta': None, 'gamma': None, 'theta': None, 'vega': None}
+            s['corei'] = {'iv': None if iv is None else round(iv * 100, 2), **{n: (None if v is None else round(v, 6)) for n, v in g.items()}}
+            b = s['broker'].get('iv')
+            s['diverge'] = bool(iv is not None and b is not None and abs(iv * 100 - b) > DIVERGE_VOL)
+            priced += mid is not None
+            missing += b is None
+            diverge += s['diverge']
+        x.pop('ce_mid', None), x.pop('pe_mid', None)
+    return {'forward': f, 't_years': t, 'rate': r, 'priced': priced, 'broker_iv_missing': missing, 'iv_diverging': diverge}
+
+
+def _latest(db, underlying: str, expiry: date) -> dict | None:
+    r = db.execute('SELECT * FROM oc_snapshots WHERE underlying=%s AND expiry=%s ORDER BY taken_at DESC LIMIT 1', (underlying, expiry)).fetchone()
+    return dict(r) if r else None
+
+
+def history(db, underlying: str, expiry: date | None = None, limit: int = 2000) -> list[dict]:
+    """Metrics of stored snapshots, oldest first (rows left out)."""
+    rs = db.execute("""SELECT taken_at, expiry, spot, forward, metrics, intel FROM oc_snapshots WHERE underlying=%s AND (%s::date IS NULL OR expiry=%s)
+                       ORDER BY taken_at DESC LIMIT %s""", (underlying, expiry, expiry, limit)).fetchall()
+    return [dict(r) for r in reversed(rs)]
+
+
+def store_snapshot(db, actor: str, underlying: str, expiry: date, taken_at: datetime, source: str, account_id, spot, rows, meta: dict) -> dict:
+    prev = _latest(db, underlying, expiry)
+    spec = rules.contract_spec(db, underlying, expiry, taken_at.date())
+    parts = participants_latest(db)
+    hist = history(db, underlying, None, 2000)
+    intel = oc_intel.analyse(rows, spot, meta, expiry, taken_at, prev_rows=prev['rows'] if prev else None, spec=spec, participants=parts, history=hist)
+    sid = uuid4()
+    db.execute("""INSERT INTO oc_snapshots(id, underlying, expiry, taken_at, source, account_id, spot, forward, rows, metrics, intel, actor)
+                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+               (sid, underlying, expiry, taken_at, source, str(account_id) if account_id else None,
+                None if spot is None else Decimal(str(spot)), None if meta.get('forward') is None else Decimal(str(round(meta['forward'], 4))),
+                Jsonb(rows), Jsonb(json.loads(json.dumps(intel['metrics'], default=str))), Jsonb(json.loads(json.dumps(intel, default=str))), actor))
+    return {'id': str(sid), 'underlying': underlying, 'expiry': expiry, 'taken_at': taken_at, 'source': source, 'spot': spot, 'rows': rows,
+            'meta': meta, 'intel': intel, 'spec': spec}
+
+
+def participants_latest(db) -> list[dict]:
+    r = db.execute('SELECT max(trade_date) AS d FROM oc_participant_oi').fetchone()
+    if not r or not r['d']:
+        return []
+    return [dict(x) for x in db.execute('SELECT * FROM oc_participant_oi WHERE trade_date=%s ORDER BY participant', (r['d'],)).fetchall()]
+
+
+def read(actor: str, underlying: str, expiry: date, account_id=None, *, min_age: int = 30, fetch=None, now: datetime | None = None) -> dict:
+    """The chain now: the stored snapshot when younger than min_age seconds (or when no account is given), else a new read."""
+    from ..trading import brokers
+    now = now or datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        last = _latest(db, underlying, expiry)
+        spec = rules.contract_spec(db, underlying, expiry, now.date())
+    fresh = last and (now - last['taken_at']).total_seconds() < min_age
+    if fresh or (not account_id and fetch is None):
+        if not last:
+            raise HTTPException(409, f'No {underlying} {expiry} chain has been read yet. Choose a broker account (Upstox) to read it.')
+        return {'id': str(last['id']), 'underlying': underlying, 'expiry': expiry, 'taken_at': last['taken_at'], 'source': last['source'], 'spot': _f(last['spot']),
+                'rows': last['rows'], 'meta': {'forward': _f(last['forward'])}, 'intel': last['intel'], 'spec': spec, 'cached': True}
+    key = rules.INDEX_KEYS.get(underlying)
+    if not key:
+        with store.transaction('read') as db:
+            r = db.execute('SELECT underlying_key FROM fno_contracts WHERE underlying=%s LIMIT 1', (underlying,)).fetchone()
+        key = r['underlying_key'] if r else None
+    if not key:
+        raise HTTPException(422, f'No instrument key is known for {underlying}; sync its contracts first.')
+    if fetch is None:
+        try:
+            client = brokers.Upstox(account_id, actor, 'option chain')
+        except brokers.NotSent as e:
+            raise HTTPException(409, str(e)) from None
+        fetch = lambda path, params: client.call('GET', path, params)   # noqa: E731
+    try:
+        payload = fetch('/v2/option/chain', {'instrument_key': key, 'expiry_date': expiry.isoformat()})
+    except Exception as e:  # noqa: BLE001 - the broker said no: say why, keep the last snapshot visible
+        raise HTTPException(502, f'The broker did not return the chain: {e}') from None
+    rows, spot = normalize_upstox(payload if isinstance(payload, list) else [])
+    if not rows:
+        raise HTTPException(502, f'The broker returned an empty {underlying} chain for {expiry} (a known Upstox behaviour for some expiries). '
+                                 'Check the expiry, or read again; the last stored snapshot stays available.')
+    meta = enrich(rows, spot, expiry, now)
+    with store.transaction() as db:
+        snap = store_snapshot(db, actor, underlying, expiry, now, 'UPSTOX', account_id, spot, rows, meta)
+    return {**snap, 'cached': False}
+
+
+def levels_for(db, symbol: str, instrument: dict | None = None, max_age_min: int = 30) -> dict | None:
+    """The newest snapshot's levels for the underlying a symbol stands for, if it is younger than max_age_min minutes."""
+    ul = rules.underlying_of(db, symbol, instrument)
+    if not ul:
+        return None
+    r = db.execute("""SELECT underlying, expiry, taken_at, intel FROM oc_snapshots WHERE underlying=%s AND expiry >= %s
+                      ORDER BY taken_at DESC, expiry LIMIT 1""", (ul, datetime.now(timezone.utc).date())).fetchone()
+    if not r or r['taken_at'] < datetime.now(timezone.utc) - timedelta(minutes=max_age_min):
+        return {'underlying': ul, 'stale': True, 'taken_at': r['taken_at'] if r else None}
+    return {'underlying': ul, 'expiry': r['expiry'], 'taken_at': r['taken_at'], 'levels': (r['intel'] or {}).get('levels'), 'metrics': (r['intel'] or {}).get('metrics'),
+            'regime': (r['intel'] or {}).get('regime'), 'score': (r['intel'] or {}).get('score'), 'stale': False}

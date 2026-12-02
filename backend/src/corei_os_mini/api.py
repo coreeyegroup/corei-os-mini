@@ -103,6 +103,8 @@ app.include_router(controls_router)
 app.include_router(infra_router)
 app.include_router(md_router)
 app.include_router(research_router)
+from .oc_api import router as oc_router  # noqa: E402
+app.include_router(oc_router)
 app.include_router(calc_router)
 app.include_router(db_admin_router)
 app.include_router(broker_login_router)

@@ -944,3 +944,34 @@ Owner, 2 Dec 2026: "every time drawing lines manually is impractical, so I need 
   "as of" time and age with a late warning, a flash on cards whose values changed, a trend line per card, and confirmed vs
   provisional engine chips. When a stream cannot open or delivers nothing (a buffering proxy), the screen polls at the same
   rate and says "polling". No new infrastructure (FastAPI streaming only).
+
+## DEC-131 · Indian F&O foundation, Option chain and option chain intelligence (release 0.88.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: "for Indian market option chain is very important … building intelligence here is most important";
+"consider all world top platforms". Decided:
+
+- **Rules are dated data** (`fno_rules`, migration 060): lot size, expiry weekday, freeze quantity, strike step, tick, each
+  with an effective date and source; seeded only with verified facts (NIFTY/BANKNIFTY/FINNIFTY/MIDCPNIFTY/NIFTYNXT50 lots
+  across the January 2026 revision; NSE weekly expiry Thursday → Tuesday and BSE Tuesday → Thursday from 1 Sep 2025).
+  Freeze limits change often, so none are seeded: they come from the broker contract master (`fno_contracts`, synced per
+  underlying) or a rule a risk approver adds (audited, duplicates refused). The contract master wins over a rule.
+- **Chain reads are stored append-only** (`oc_snapshots`, trigger refuses UPDATE/DELETE) from Upstox `/v2/option/chain`,
+  throttled by max age; prices kept as the broker sent them. COREI computes its own IV and greeks (Black-76 on the
+  parity forward) as analytics (float) and flags a broker IV more than 2 points away. An empty chain is an error, not data.
+- **Option chain intelligence** (`fno.oc_intel`): PCR (all / near / volume), walls, max pain, ATM IV, IV rank and
+  percentile, realised vol, VRP, straddle range, 1 SD move, 25-delta risk reversal, gamma by strike with a stated sign
+  convention (NAIVE, or PARTICIPANTS from the uploaded NSE participant-wise OI), gamma flip, build-ups between reads,
+  unusual volume, a −100…+100 score from components, agreement, confidence = quality × agreement, a regime label with
+  pin risk, and a report card replayed from stored reads.
+- **Engine input `oc_score`** (Profile `use_oc`, `weight_oc`): each bar takes the newest read made by its end, never a
+  later one; off by default. Processing shows the OC score per underlying; charts draw walls, flip, max pain and range
+  (not on an option contract's own chart).
+- **Pre-trade F&O guards in `risk.check`**: whole lots, freeze quantity (refused with the number of orders needed; COREI
+  does not slice because one order maps to one broker id), new positions after 15:00 IST on expiry day, ELM note on short
+  options on expiry day. Reducing orders are never blocked by these guards.
+- **Option chain screen** (new rail entry): chain with chosen columns and strikes, OI bars, build-up tags, ATM/ITM marks,
+  levels on strikes, order check from any strike (preview only), intelligence, charts and history, participant upload,
+  rules and contracts, calculations.
+- Not built (stated): Upstox V3 WebSocket stream, VIX feed, order slicing, FutEq (delta) limits, 10 OPS throttle,
+  static-IP/Algo-ID readiness, F&O ban list, options paper simulator, point-in-time options backtests.
+

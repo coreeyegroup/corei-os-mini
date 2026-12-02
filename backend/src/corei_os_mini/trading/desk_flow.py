@@ -19,6 +19,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
+from .common import instrument as wc_ins
+
 DONE_STATES = ('FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED')
 
 
@@ -99,6 +101,12 @@ def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
                            WHERE desk_id=%s AND instrument_id=%s AND created_at >= %s""", (str(desk_id), iid, day)).fetchone()
         r['decision'] = {'pass': dc['pass'], 'hold': dc['hold'], 'last': {'outcome': dl['outcome'], 'side': dl['side'], 'engine': (dl['engine'] or {}).get('decision'),
                          'score': (dl['engine'] or {}).get('score'), 'ai': (dl['ai'] or {}).get('decision'), 'reasons': dl['reasons'][:2], 'at': str(dl['created_at'])} if dl else None}
+        # 0.88.0 option chain intelligence of the instrument's underlying (newest read within 30 minutes)
+        from ..fno import chain as oc_chain
+        oc = oc_chain.levels_for(db, r['symbol'], wc_ins(db, iid))
+        r['oc'] = None if not oc else {'underlying': oc['underlying'], 'stale': oc.get('stale'), 'taken_at': str(oc['taken_at']) if oc.get('taken_at') else None,
+                                       'score': oc.get('score'), 'regime': oc.get('regime'), 'levels': oc.get('levels'),
+                                       'pcr': (oc.get('metrics') or {}).get('pcr_oi'), 'atm_iv': (oc.get('metrics') or {}).get('atm_iv')}
         # 0.87.0 live: the engine now on this instrument's source — confirmed (last closed bar) and provisional (forming bar,
         # shown only, never ordered)
         if live and s:

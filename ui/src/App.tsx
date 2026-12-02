@@ -3,6 +3,7 @@ import Configuration from "./Configuration";
 import Infrastructure, { Health, SignIn } from "./Infrastructure";
 import MarketData from "./MarketData";
 import Intelligence from "./Intelligence";
+import OptionChainView from "./OptionChain";
 import { OrdersView, PortfolioView, RiskView, SignalsView, StrategiesView } from "./TradingViews";
 import { PostTradeView } from "./TradingExtras";
 import FlowView from "./FlowView";
@@ -59,6 +60,7 @@ const descriptions: Record<View, string> = {
   "My Workspaces": "Saved trading layouts from market data to post-trade",
   "Market data": "1 · Market data: workspaces › sources › instruments, collection plans, feed quality, backfill, archive and backups",
   Configuration: "Providers, connections, accounts, instruments, symbol mappings and order-sending controls",
+  "Option chain": "Indian F&O option chain with COREI intelligence: walls, gamma, max pain, expected move, build-ups, participants, report card, order checks",
   Intelligence: "2 · Market intelligence: select and compare collected data across sources, charts; features, sessions, regimes, screening",
   Signals: "3 · Signal intelligence: signal model, lifecycle, decision engine",
   Strategies: "4 · Strategy intelligence: versions, deployments, runtime, backtest",
@@ -72,11 +74,11 @@ const descriptions: Record<View, string> = {
   Settings: "Workspace layout and navigation preferences",
   Flow: "Calculation flow: every calculation, formula and equation as nodes and wires (n8n-style), with live values",
 };
-const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow'};
+const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow'};
 /* The rail: home, then the trading flow in order (1 market data → 8 post-trade), watching, setting up. */
-const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Signals','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Infrastructure'];
-const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow'};
-const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22};
+const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Infrastructure'];
+const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow'};
+const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22};
 function stored() {
   try {
     return initialLayout(localStorage.getItem(key));
@@ -383,6 +385,7 @@ export default function App() {
       refreshSession={() => window.dispatchEvent(new Event('corei-session'))} />;
     if (view === "Operations") return <Monitor overview={overview} signedOut={signedOut}/>;
     if (view === "Intelligence") return <Intelligence open={v=>goto(v)}/>;
+    if (view === "Option chain") return <OptionChainView/>;
     if (view === "Signals") return <SignalsView/>;
     if (view === "Strategies") return <StrategiesView/>;
     if (view === "Strategy Studio") return <StrategyStudio/>;

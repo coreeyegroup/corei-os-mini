@@ -394,3 +394,37 @@ button.primary:disabled, .pw-foot button.primary:disabled { opacity: .45; cursor
 .pp-main .pp-t small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pp-main .pp-edit { flex: none; }
 .pp-main { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+
+/* 0.88.0 Option chain */
+.oc-pick { flex-wrap: wrap; gap: 8px; align-items: center; }
+.oc-pick label { display: inline-flex; gap: 4px; align-items: center; }
+.oc-pick input[type=number] { width: 56px; }
+.oc-age { color: var(--muted); font-size: .85em; }
+.oc-cols { margin: 4px 0; } .oc-cols label { margin-right: 10px; }
+.oc-scroll { max-height: 70vh; }
+.oc-table td, .oc-table th { text-align: right; padding: 3px 8px; }
+.oc-table .oc-k { text-align: center; background: var(--surface); font-weight: 600; position: sticky; }
+.oc-table .oc-side { text-align: center; } .oc-side.ce { color: var(--ready); } .oc-side.pe { color: var(--danger); }
+.oc-table tr.oc-atm td { border-top: 2px solid var(--accent, #4c8dff); border-bottom: 2px solid var(--accent, #4c8dff); }
+.oc-table td.oc-itm { background: color-mix(in srgb, var(--warn, #c90) 7%, transparent); }
+.oc-oi { position: relative; min-width: 90px; }
+.oc-bar { position: absolute; top: 3px; bottom: 3px; right: 0; opacity: .22; pointer-events: none; }
+.oc-bar.ce { background: var(--ready); } .oc-bar.pe { background: var(--danger); right: auto; left: 0; }
+.oc-tag { margin-left: 4px; font-style: normal; font-size: .72em; padding: 0 3px; border-radius: 3px; border: 1px solid var(--line); }
+.oc-tag.long_buildup, .oc-tag.short_covering { color: var(--ready); } .oc-tag.short_buildup, .oc-tag.long_unwinding { color: var(--danger); }
+.oc-div { color: var(--warn, #c90); }
+.oc-ltp { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline dotted; cursor: pointer; font: inherit; }
+.oc-lvl { display: block; font-size: .7em; color: var(--muted); font-weight: 400; }
+td.up { color: var(--ready); } td.down { color: var(--danger); }
+.oc-check { position: fixed; right: 16px; bottom: 16px; width: 360px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.25); z-index: 50; }
+.oc-check header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.oc-comp { position: relative; display: block; height: 8px; background: var(--line); border-radius: 4px; }
+.oc-comp span { position: absolute; top: 0; bottom: 0; border-radius: 4px; } .oc-comp span.up { background: var(--ready); } .oc-comp span.down { background: var(--danger); }
+.oc-fig { margin: 8px 0 14px; } .oc-fig figcaption { font-size: .85em; color: var(--muted); margin-bottom: 2px; } .oc-fig svg { width: 100%; height: auto; max-height: 220px; }
+.oc-a { fill: var(--ready); opacity: .75; } .oc-b { fill: var(--danger); opacity: .75; }
+.oc-axis { stroke: var(--line); } .oc-mark { stroke: var(--muted); stroke-dasharray: 3 3; } .oc-lab { fill: var(--muted); font-size: 10px; }
+.oc-line { stroke-width: 1.6; } .oc-line.s0, .oc-key.s0 { stroke: var(--text, #ddd); color: var(--text, #ddd); } .oc-line.s1, .oc-key.s1 { stroke: var(--ready); color: var(--ready); }
+.oc-line.s2, .oc-key.s2 { stroke: var(--danger); color: var(--danger); } .oc-line.s3, .oc-key.s3 { stroke: var(--warn, #c90); color: var(--warn, #c90); }
+.oc-key { margin-left: 8px; font-size: .9em; }
+.oc-form input { width: 120px; }
+.oc-formulas p { max-width: 900px; line-height: 1.5; }
