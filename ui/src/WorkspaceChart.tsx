@@ -39,7 +39,7 @@ import ExecutePanel from './ExecutePanel';
 export type Study = { id: string; kind: string; params: Record<string, number>; lines: boolean; score: boolean; colour?: string | null; second?: string | null; third?: string | null };
 export type Drawing = { id: string; type: 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'text'; points: { t: number; p: string }[]; colour: string; text: string };
 export type Pane = { account: string | null; symbol: string; timeframe: string; style: 'candles' | 'bars' | 'line' | 'area'; bars: number; studies: Study[];
-  markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean; labels?: boolean; refused?: boolean; any_tf?: boolean };
+  markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean; labels?: boolean; refused?: boolean; any_tf?: boolean; oc?: boolean };
   deployments: string[]; simulate?: string[]; drawings: Drawing[]; volume: boolean; grid: boolean; data_window: boolean; decision?: DecisionInd };
 /** 0.87.0: what the Decision indicator draws. tf 'chart': the recipe on this chart's timeframe; 'recipe': on its own. */
 export type DecisionInd = { on: boolean; boxes: boolean; plan: boolean; provisional: boolean; outcomes: boolean; score: boolean; labels: boolean; tf: 'chart' | 'recipe'; last: number };
@@ -296,6 +296,12 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     if (m.positions) (ev.positions ?? []).forEach((p: Row) => { const tag = `${p.mode === 'PAPER' ? 'P' : 'B'} ${qty(p.quantity)}`;   // short: the axis label is narrow
       line(p.avg_price, '#2962ff', tag); line(p.stop_loss, '#ef5350', `SL ${tag}`, LineStyle.Dotted); line(p.take_profit, '#26a69a', `TP ${tag}`, LineStyle.Dotted); });
     if (data.quote?.ask) line(data.quote.ask, '#ef9a9a', 'Ask', LineStyle.Solid);
+    // 0.88.0 option chain levels of the underlying (newest read within 30 min; never on an option contract's own chart)
+    const oc = data.oc;
+    if (m.oc !== false && oc && !oc.stale && oc.levels) { const L = oc.levels;
+      line(L.call_wall, '#ef5350', 'Call wall', LineStyle.Solid); line(L.put_wall, '#26a69a', 'Put wall', LineStyle.Solid);
+      line(L.gamma_flip, '#ffb300', 'γ flip'); line(L.max_pain, '#9e9e9e', 'Max pain', LineStyle.Dotted);
+      line(L.range_high, '#7e57c2', 'Range ↑', LineStyle.SparseDotted); line(L.range_low, '#7e57c2', 'Range ↓', LineStyle.SparseDotted); }
     if (!a.fitted && bars.length) { a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 5 }); a.fitted = true; }
     redraw(x => x + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -444,6 +450,8 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
             ['fills', 'Fills', 'Executions at their price (arrows on the price)'], ['positions', 'Open positions', 'Entry, stop and target lines']] as const).map(([k, l, n]) =>
             <label key={k} className={`dd-card ${pane.markers[k] ? 'on' : ''}`}><input type="checkbox" disabled={disabled} checked={pane.markers[k]} onChange={e => onPane({ ...pane, markers: { ...pane.markers, [k]: e.target.checked } })} />
               <b>{l} <span className="badge">{(data?.events?.[k] ?? []).length}</span></b><small>{n}</small></label>)}
+          <label className={`dd-card ${pane.markers.oc !== false ? 'on' : ''}`}><input type="checkbox" disabled={disabled} checked={pane.markers.oc !== false} onChange={e => onPane({ ...pane, markers: { ...pane.markers, oc: e.target.checked } })} />
+            <b>Option chain levels {data?.oc?.underlying && <span className="badge">{data.oc.stale ? 'no fresh read' : data.oc.underlying}</span>}</b><small>Call and put walls, gamma flip, max pain and the straddle range of the underlying (Option chain screen)</small></label>
           <div className="drop-cap">Options</div>
           <label className="dk-radio wc-opt"><input type="checkbox" disabled={disabled} checked={!!pane.markers.any_tf} onChange={e => onPane({ ...pane, markers: { ...pane.markers, any_tf: e.target.checked } })} /><span>Runs on other timeframes too <small>(off: only runs on {pane.timeframe})</small></span></label>
           <label className="dk-radio wc-opt"><input type="checkbox" disabled={disabled} checked={!!pane.markers.refused} onChange={e => onPane({ ...pane, markers: { ...pane.markers, refused: e.target.checked } })} /><span>Refused and rejected too</span></label>

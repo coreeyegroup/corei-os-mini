@@ -321,6 +321,15 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
     for k in engaged(db, scopes):
         if not (flatten and reducing):
             reasons.append(f"KILL_SWITCH_{k['scope']}: {k['reason']}")
+    # 1a. 0.88.0 Indian F&O: whole lots, the freeze quantity, the expiry-day cut-off for new short options (with the 2% ELM
+    # note before it); a reducing order is never blocked by these.
+    if ins.get('market') in ('NSE_FO', 'BSE_FO'):
+        from ..fno import guards
+        refused, notes, fno_in = guards.check(db, ins, order['side'], qty, reducing or flatten, now)
+        reasons.extend(refused)
+        inputs.update({k: v for k, v in fno_in.items() if v is not None})
+        if notes:
+            inputs['fno_notes'] = notes
     # 1b. Capital partition of the deployment: paused, or past its own drawdown limit (new risk only).
     if deployment and deployment.get('partition_id') and not reducing:
         pe = portfolio.partition_equity(db, deployment['partition_id'])

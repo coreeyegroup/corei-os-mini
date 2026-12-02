@@ -29,6 +29,7 @@ import { Msg, useData, when, type Row } from './StageShell';
 export type Engine = {
   timeframe: string; use_regime: boolean; use_htf: boolean; signals: string[]; strategies: string[]; library_signals: string[]; library_strategies: string[];
   method: 'WEIGHTED' | 'MAJORITY' | 'UNANIMOUS' | 'FORMULA' | 'PROGRAM'; formula: string | null; program?: string | null; weight_mi: string; weight_si: string; weight_st: string;
+  use_oc?: boolean; weight_oc?: string;   // 0.88.0 option chain intelligence of the underlying (Indian F&O)
   vote_threshold: number; min_score: number; min_agreement: number; min_probability: number; min_rr: string;
   entry: 'MARKET' | 'LEVEL'; stop: 'STRUCTURE' | 'ATR'; stop_atr: string; target: 'LEVELS' | 'R'; target_r: string;
   pivot_bars: number; level_lookback: number; horizon_bars: number; min_samples: number;
@@ -38,7 +39,7 @@ export type Decision = { route: 'STRATEGY' | 'ENGINE_CONFIRM' | 'ENGINE_AND_AI';
 
 export const ENGINE_DEFAULT: Engine = {
   timeframe: 'H1', use_regime: true, use_htf: true, signals: [], strategies: [], library_signals: [], library_strategies: [], method: 'WEIGHTED',
-  formula: null, weight_mi: '1', weight_si: '1', weight_st: '1', vote_threshold: 20, min_score: 30, min_agreement: 0, min_probability: 0, min_rr: '0',
+  formula: null, weight_mi: '1', weight_si: '1', weight_st: '1', use_oc: false, weight_oc: '1', vote_threshold: 20, min_score: 30, min_agreement: 0, min_probability: 0, min_rr: '0',
   entry: 'MARKET', stop: 'STRUCTURE', stop_atr: '1.5', target: 'LEVELS', target_r: '2', pivot_bars: 3, level_lookback: 300, horizon_bars: 20, min_samples: 30,
 };
 export const PARTS = [['MARKET', 'Market state'], ['SIGNALS', 'Signal scores'], ['STRATEGIES', 'Strategy positions'], ['ENGINE', 'Engine decision'],
@@ -225,6 +226,7 @@ export function EngineStep({ d, set, deskTfs, sel, setSel, planForcesFilter, onE
         <span className={`pp-chip ${inp.mi ? 'ok' : 'bad'}`}>1 · Market {inp.mi ? 'on' : 'off'}</span>
         <span className={`pp-chip ${inp.si ? 'ok' : 'bad'}`}>2 · {inp.si} signal(s)</span>
         <span className={`pp-chip ${inp.st ? 'ok' : 'bad'}`}>3 · {inp.st} strategy vote(s)</span>
+        <label className={`pp-chip ${e.use_oc ? 'ok' : ''}`} title="The OC score of the newest option-chain read taken by each bar's end (never a later one). Only for instruments whose underlying has a chain (NIFTY, BANKNIFTY…)."><input type="checkbox" aria-label="Use option chain intelligence" checked={!!e.use_oc} onChange={x => E({ use_oc: x.target.checked })} /> Option chain</label>
         <label className="dd-inline">Decide on <select aria-label="Decision timeframe" value={e.timeframe} onChange={x => E({ timeframe: x.target.value })}>{TFS.map(t => <option key={t}>{t}</option>)}</select></label>
       </div>
       {missing.length > 0 && <p className="dd-warn" role="alert">{missing.length === 3 ? 'No inputs: the engine has nothing to decide on — choose them in steps 1–3.'
@@ -241,7 +243,8 @@ export function EngineStep({ d, set, deskTfs, sel, setSel, planForcesFilter, onE
       {e.method === 'WEIGHTED' && <div className="dk-grid dd-3">
         <DecTxt label={`Weight · market${inp.mi ? '' : ' (off)'}`} v={e.weight_mi} set={v => E({ weight_mi: v })} disabled={!inp.mi} />
         <DecTxt label={`Weight · signals${inp.si ? '' : ' (none)'}`} v={e.weight_si} set={v => E({ weight_si: v })} disabled={!inp.si} />
-        <DecTxt label={`Weight · strategies${inp.st ? '' : ' (none)'}`} v={e.weight_st} set={v => E({ weight_st: v })} disabled={!inp.st} /></div>}
+        <DecTxt label={`Weight · strategies${inp.st ? '' : ' (none)'}`} v={e.weight_st} set={v => E({ weight_st: v })} disabled={!inp.st} />
+        {e.use_oc && <DecTxt label="Weight · option chain" v={e.weight_oc ?? '1'} set={v => E({ weight_oc: v })} />}</div>}
       {e.method === 'FORMULA' && <><textarea aria-label="Engine formula" rows={3} spellCheck={false} value={e.formula ?? ''} onChange={x => E({ formula: x.target.value })} />
         <small className="dd-help">Names: {names.join(', ')}</small></>}
     </section>

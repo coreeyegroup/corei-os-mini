@@ -62,6 +62,7 @@ BASE_INPUTS = {
     'mi_score': 'Market intelligence group: mean of mi_trend, mi_regime, mi_htf',
     'si_score': 'Signal intelligence group: mean of the chosen signals',
     'st_score': 'Strategy group: mean of the chosen strategies (+100 long, −100 short, 0 flat)',
+    'oc_score': 'Option chain intelligence (0.88.0): the OC score of the underlying\'s newest chain read at or before the bar (Indian F&O)',
 }
 
 
@@ -84,6 +85,9 @@ class Profile(BaseModel):
     weight_mi: Dec = '1'
     weight_si: Dec = '1'
     weight_st: Dec = '1'
+    # 0.88.0: option chain intelligence of the instrument's underlying (stored chain reads, point-in-time) as a fourth group
+    use_oc: bool = False
+    weight_oc: Dec = '1'
     vote_threshold: int = Field(20, ge=0, le=100, description='An input votes only when |value| reaches this')
     min_score: int = Field(30, ge=1, le=100, description='|fused score| needed for BUY or SELL')
     min_agreement: int = Field(0, ge=0, le=100, description='% of voting inputs that must agree with the side')
@@ -112,7 +116,7 @@ class Profile(BaseModel):
 
 def names(p: Profile) -> dict[str, str]:
     """Every input name a formula may use for this selection (alias → 'num')."""
-    out = {k: 'num' for k in BASE_INPUTS}
+    out = {k: 'num' for k in BASE_INPUTS if k != 'oc_score' or p.use_oc}
     out.update({'si_' + c.lower(): 'num' for c in p.signals})
     out.update({'st_' + c.lower(): 'num' for c in p.strategies})
     out.update({'si_lib_' + c.lower(): 'num' for c in p.library_signals})
@@ -324,7 +328,28 @@ def series(db, p: Profile, account_id, symbol: str, market, bars: list[dict], ro
     st_ = [k for k in s if k.startswith('st_') and k != 'st_score']
     s['si_score'] = [_mean([s[k][i] for k in si]) for i in range(n)]
     s['st_score'] = [_mean([s[k][i] for k in st_]) for i in range(n)]
+    if p.use_oc:
+        s['oc_score'] = _oc_series(db, symbol, market, bars, p.timeframe, notes)
     return s, notes
+
+
+def _oc_series(db, symbol: str, market, bars: list[dict], tf: str, notes: list[str]) -> list:
+    """The OC score of the newest chain read taken at or before each bar's end (never a later one)."""
+    from ..fno import chain, rules
+    ul = rules.underlying_of(db, symbol)
+    if not ul:
+        notes.append(f'{symbol} is not an option-chain underlying: oc_score is empty.')
+        return [None] * len(bars)
+    snaps = [h for h in chain.history(db, ul, None, 5000) if (h.get('intel') or {}).get('score') is not None]
+    if not snaps:
+        notes.append(f'No {ul} option chain has been read yet: oc_score is empty (Option chain › read).')
+        return [None] * len(bars)
+    times = [h['taken_at'] for h in snaps]
+    out = []
+    for b in bars:
+        j = bisect_right(times, engine.bar_end(b['bar_time'], tf, market)) - 1
+        out.append(float(snaps[j]['intel']['score']) if j >= 0 else None)
+    return out
 
 
 def components(s: dict[str, list]) -> list[str]:
@@ -340,6 +365,8 @@ def fuse(p: Profile, s: dict[str, list], i: int, x: E.Expression | None) -> tupl
     votes = [(1 if v >= p.vote_threshold else -1 if v <= -p.vote_threshold else 0) for _k, v in comps]
     if p.method == 'WEIGHTED':
         parts = [(float(p.weight_mi), s['mi_score'][i]), (float(p.weight_si), s['si_score'][i]), (float(p.weight_st), s['st_score'][i])]
+        if 'oc_score' in s:
+            parts.append((float(p.weight_oc), s['oc_score'][i]))
         parts = [(w, v) for w, v in parts if w > 0 and v is not None]
         score = sum(w * v for w, v in parts) / sum(w for w, _ in parts) if parts else None
     elif p.method == 'MAJORITY':
@@ -534,7 +561,7 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         if gate is not None and gate[-1] is not True:
             holds.append(f"The program's {'allow_buy' if side == 'BUY' else 'allow_sell'} is {gate[-1]} on this bar.")
     decision = side if side and not holds else 'WAIT'
-    weights = {'mi': p.weight_mi, 'si': p.weight_si, 'st': p.weight_st}
+    weights = {'mi': p.weight_mi, 'si': p.weight_si, 'st': p.weight_st, 'oc': p.weight_oc}
     comps = [{'name': k, 'group': k[:2], 'value': None if s[k][-1] is None else round(s[k][-1], 1),
               'vote': None if s[k][-1] is None else ('BUY' if s[k][-1] >= p.vote_threshold else 'SELL' if s[k][-1] <= -p.vote_threshold else '—'),
               'weight': weights.get(k[:2])} for k in components(s)]
@@ -545,7 +572,7 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         'timeframe': p.timeframe, 'bar_time': bars[-1]['bar_time'], 'bars': n, 'input_fingerprint': fp, 'close': close, 'atr': atr,
         'decision': decision, 'side_considered': look_side, 'score': None if score is None else round(score, 1), 'agreement': agree,
         'holds': holds, 'method': p.method,
-        'groups': {g: (None if s[g + '_score'][-1] is None else round(s[g + '_score'][-1], 1)) for g in ('mi', 'si', 'st')},
+        'groups': {g: (None if s[g + '_score'][-1] is None else round(s[g + '_score'][-1], 1)) for g in ('mi', 'si', 'st', 'oc') if g + '_score' in s},
         'components': comps,
         'market': {'regime': snap['regime'], 'volatility': snap['volatility'], 'confidence': snap['confidence'], 'reasons': snap['reasons']},
         'plan': pl if pl else None, 'levels': lv,

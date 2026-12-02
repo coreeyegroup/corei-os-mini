@@ -3,6 +3,7 @@ export const views = [
   "My Workspaces",
   "Market data",
   "Intelligence",
+  "Option chain",
   "Signals",
   "Risk",
   "Post-trade",

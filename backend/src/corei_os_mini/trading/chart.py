@@ -160,6 +160,19 @@ def overlays(db, account_id: UUID, symbol: str, bars: list[dict], strategy_ids: 
     return out
 
 
+def _oc(db, symbol: str, instrument_id: str | None) -> dict | None:
+    """0.88.0: option-chain levels (walls, gamma flip, max pain, pin, straddle range) of the underlying this symbol stands for."""
+    from ..fno import chain
+    from .common import instrument
+    try:
+        ins = instrument(db, instrument_id) if instrument_id else None
+        if ins and ins.get('option_type'):
+            return None   # an option's chart is in premium, not in the underlying's price
+        return chain.levels_for(db, symbol, ins)
+    except Exception:  # noqa: BLE001 - levels are an extra: a chart never fails for them
+        return None
+
+
 def data(db, account_id: UUID, symbol: str, timeframe: str, count: int, studies: list[dict], all_accounts: bool = True,
          deployments: list[UUID] | None = None, simulate: list[UUID] | None = None) -> dict:
     if timeframe not in TF_MIN:
@@ -184,4 +197,5 @@ def data(db, account_id: UUID, symbol: str, timeframe: str, count: int, studies:
                                          'third': _linked(db, account_id, s.get('third'), timeframe, bars)}) for s in studies], 'events': events,
             'deployments': [{**dict(d), 'id': str(d['id'])} for d in deps],
             'simulated': overlays(db, account_id, symbol, bars, simulate or []),
+            'oc': _oc(db, symbol, instrument_id),
             'quote': {'bid': _s(q['bid']), 'ask': _s(q['ask']), 'at': q['source_time'].isoformat() if q['source_time'] else None} if q else None}
