@@ -68,7 +68,8 @@ const REG: Record<string, string> = { TREND_UP: '▲ up', TREND_DOWN: '▼ down'
 const scoreTone = (v?: number | null) => v == null ? 'muted' : v >= 20 ? 'ok' : v <= -20 ? 'bad' : 'muted';
 
 /** ① What the decision reads — and what each stage says now, per instrument (the stages' own outputs). */
-export function IntelStep({ d, set, strategyCodes, flow, onRefresh }: { d: Decision; set: (f: (d: Decision) => Decision) => void; strategyCodes: string[]; flow?: Row | null; onRefresh?: () => void }) {
+export function IntelStep({ d, set, strategyCodes, flow, onRefresh, part }: { d: Decision; set: (f: (d: Decision) => Decision) => void; strategyCodes: string[]; flow?: Row | null; onRefresh?: () => void; part?: 'mi' | 'si' }) {
+  const mi = part !== 'si', si = part !== 'mi';
   const [lib] = useData<Row>('trading/signal-library/catalogue', 0);
   const [defs] = useData<Row>('trading/signal-library/definitions', 0);
   const [win, setWin] = useState<'' | 'defs' | 'lib'>('');
@@ -85,39 +86,41 @@ export function IntelStep({ d, set, strategyCodes, flow, onRefresh }: { d: Decis
     {!list.length && <small className="ms-none">None chosen.</small>}</div>;
   const rows: Row[] = flow?.rows ?? [];
   return <div className="dd-step" aria-label="Intelligence collected">
-    <p className="dd-lead">What the decision reads for each instrument, from its own price source and the other stages’ own results, closed bars only.</p>
+    <p className="dd-lead">{part === 'mi' ? 'Market intelligence: the regime, trend strength and volatility of each instrument, from the Market intelligence stage, on each timeframe (closed bars only).'
+      : part === 'si' ? 'Signal intelligence: the live score (−100…+100) of each signal from the Signal intelligence stage, the strategy-library formulas computed here, and the desk’s strategies as votes.'
+      : 'What the decision reads for each instrument, from its own price source and the other stages’ own results, closed bars only.'}</p>
     <div className="dd-grid2">
-      <section className="dd-box"><header><span className="dd-tag mi">MI</span><b>Market intelligence</b><small>regime · trend · volatility</small></header>
+      {mi && <section className="dd-box"><header><span className="dd-tag mi">MI</span><b>Market intelligence</b><small>regime · trend · volatility</small></header>
         <label className="dk-radio"><input type="checkbox" checked={e.use_regime} onChange={x => E({ use_regime: x.target.checked })} /> Market state (regime, trend strength, volatility rank)</label>
         <label className="dk-radio"><input type="checkbox" checked={e.use_htf} onChange={x => E({ use_htf: x.target.checked })} /> Higher timeframes (closed bars only)</label>
         <label className="dd-inline">Decision timeframe <select aria-label="Decision timeframe" value={e.timeframe} onChange={x => E({ timeframe: x.target.value })}>{TFS.map(t => <option key={t}>{t}</option>)}</select></label>
-        <small className="dd-help">Inputs: mi_trend, mi_regime, mi_htf, mi_vol, mi_score</small></section>
-      <section className="dd-box"><header><span className="dd-tag si">SI</span><b>Signal intelligence</b><small>{e.signals.length} live signals · {e.library_signals.length} formulas</small><span className="push" />
+        <small className="dd-help">Inputs: mi_trend, mi_regime, mi_htf, mi_vol, mi_score</small></section>}
+      {si && <section className="dd-box"><header><span className="dd-tag si">SI</span><b>Signal intelligence</b><small>{e.signals.length} live signals · {e.library_signals.length} formulas</small><span className="push" />
         <button type="button" className="ms-open" aria-expanded={win === 'defs'} aria-label="Choose signal intelligence signals" onClick={() => setWin('defs')}><Icon name="plus" size={12} /> Signals…</button>
         <button type="button" className="ms-open" aria-expanded={win === 'lib'} aria-label="Choose signals" onClick={() => setWin('lib')}><Icon name="plus" size={12} /> Formulas…</button></header>
         <small className="dd-sub">From the Signal intelligence stage (its live scores):</small>{chips(e.signals, 'signals')}
-        <small className="dd-sub">Strategy-library formulas (computed here):</small>{chips(e.library_signals, 'library_signals', libLabel)}</section>
-      <section className="dd-box"><header><span className="dd-tag st">ST</span><b>Strategy intelligence</b><small>+100 long · −100 short · 0 flat</small><span className="push" />
+        <small className="dd-sub">Strategy-library formulas (computed here):</small>{chips(e.library_signals, 'library_signals', libLabel)}</section>}
+      {si && <section className="dd-box"><header><span className="dd-tag st">ST</span><b>Strategy intelligence</b><small>+100 long · −100 short · 0 flat</small><span className="push" />
         <label className="dk-radio"><input type="checkbox" aria-label="Use this desk's strategies as engine inputs" checked={useDesk} disabled={!strategyCodes.length}
           onChange={x => E({ strategies: x.target.checked ? [...new Set([...e.strategies, ...strategyCodes])].slice(0, 30) : e.strategies.filter(c => !strategyCodes.includes(c)) })} /> this desk’s strategies</label></header>
-        {chips(e.strategies, 'strategies')}</section>
+        {chips(e.strategies, 'strategies')}</section>}
     </div>
     <section className="dd-box" aria-label="Intelligence outputs"><header><Icon name="data" /> <b>What each stage says now</b><small>{flow ? `${rows.length} instrument(s) · ${flow.timeframe} · ${when(flow.at)}` : 'loading…'}</small>
       <span className="push" />{onRefresh && <button type="button" className="tb-btn" onClick={onRefresh}><Icon name="now" /> Refresh</button>}</header>
       {!rows.length ? <small className="cfg-note">{flow ? 'Choose instruments under Input.' : 'Loading the stages’ results…'}</small> :
-        <div className="dd-scroll"><table className="cfg-table dd-out"><thead><tr><th>Instrument</th><th>Feed</th><th>Market ({flow?.timeframe})</th><th>By timeframe</th>
-          <th>Signals ({(flow?.signals ?? []).length})</th><th>Signal scores</th><th>Strategies</th></tr></thead>
+        <div className="dd-scroll"><table className="cfg-table dd-out"><thead><tr><th>Instrument</th>{mi && <><th>Feed</th><th>Market ({flow?.timeframe})</th><th>By timeframe</th></>}
+          {si && <><th>Signals ({(flow?.signals ?? []).length})</th><th>Signal scores</th><th>Strategies</th></>}</tr></thead>
           <tbody>{rows.map((r: Row) => <tr key={r.instrument_id}>
             <td><b>{r.symbol}</b><br /><small>{r.source ?? '—'}{r.pinned ? ' · pinned' : ''}</small></td>
-            <td><span className={`pill ${r.md.state === 'LIVE' ? 'ok' : r.md.state === 'CLOSED' ? 'muted' : 'bad'}`}>{String(r.md.state).toLowerCase().replace('_', ' ')}</span>
+            {mi && <><td><span className={`pill ${r.md.state === 'LIVE' ? 'ok' : r.md.state === 'CLOSED' ? 'muted' : 'bad'}`}>{String(r.md.state).toLowerCase().replace('_', ' ')}</span>
               {r.md.age_s != null && <><br /><small>{r.md.age_s < 120 ? `${r.md.age_s}s ago` : `${Math.round(r.md.age_s / 60)} min ago`}</small></>}</td>
             <td>{r.mi.now ? <><span className={`pill ${r.mi.now.regime === 'TREND_UP' ? 'ok' : r.mi.now.regime === 'TREND_DOWN' ? 'bad' : 'muted'}`}>{REG[r.mi.now.regime] ?? r.mi.now.regime}</span>
               <br /><small>vol {String(r.mi.now.volatility ?? '—').toLowerCase()} · {Math.round(r.mi.now.confidence)}%</small></> : <small className="cfg-note">not computed</small>}</td>
-            <td className="dd-tfs">{Object.entries(r.mi.by_tf ?? {}).map(([t, g]) => <span key={t} className={`dd-tf ${g === 'TREND_UP' ? 'ok' : g === 'TREND_DOWN' ? 'bad' : ''}`} title={`${t}: ${String(g).toLowerCase()}`}>{t}</span>)}</td>
-            <td>{r.si.mean == null ? <small className="cfg-note">no live score</small> : <><span className={`num pill ${scoreTone(r.si.mean)}`}>{r.si.mean}</span><br /><small>▲{r.si.long} ▼{r.si.short}</small></>}</td>
+            <td className="dd-tfs">{Object.entries(r.mi.by_tf ?? {}).map(([t, g]) => <span key={t} className={`dd-tf ${g === 'TREND_UP' ? 'ok' : g === 'TREND_DOWN' ? 'bad' : ''}`} title={`${t}: ${String(g).toLowerCase()}`}>{t}</span>)}</td></>}
+            {si && <><td>{r.si.mean == null ? <small className="cfg-note">no live score</small> : <><span className={`num pill ${scoreTone(r.si.mean)}`}>{r.si.mean}</span><br /><small>▲{r.si.long} ▼{r.si.short}</small></>}</td>
             <td className="dd-sis">{(r.si.items ?? []).slice(0, 12).map((x: Row) => <span key={x.code} className={`dd-si ${scoreTone(x.score)}`} title={`${x.code}: ${x.score} (was ${x.previous}) · ${String(x.direction).toLowerCase()}`}>
               {x.code.replace(/_/g, ' ').toLowerCase()} <b className="num">{x.score == null ? '—' : Math.round(x.score)}</b></span>)}{(r.si.items ?? []).length > 12 && <small> +{r.si.items.length - 12}</small>}</td>
-            <td>{r.st.runs} run(s){r.st.last && <><br /><small className={r.st.last.side === 'BUY' ? 'ok' : r.st.last.side === 'SELL' ? 'bad' : ''}>{r.st.last.code}: {r.st.last.side} {when(r.st.last.bar_time)}</small></>}</td>
+            <td>{r.st.runs} run(s){r.st.last && <><br /><small className={r.st.last.side === 'BUY' ? 'ok' : r.st.last.side === 'SELL' ? 'bad' : ''}>{r.st.last.code}: {r.st.last.side} {when(r.st.last.bar_time)}</small></>}</td></>}
           </tr>)}</tbody></table></div>}
       <small className="dd-help">Market from Market intelligence (intel snapshot), signal scores from Signal intelligence (live), strategies from this desk’s runs. The engine reads the same values.
         <button type="button" className="link" onClick={() => goto('Intelligence')}>Market intelligence ↗</button> <button type="button" className="link" onClick={() => goto('Signals')}>Signal intelligence ↗</button></small>
