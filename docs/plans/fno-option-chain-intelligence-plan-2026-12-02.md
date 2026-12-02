@@ -176,7 +176,8 @@ stores its input fingerprint in the decision log.
 | 0.87 | Live Processing (SSE, provisional/confirmed, Live control, sparklines) + Decision on chart | nothing external |
 | 0.88 (shipped) | F&O foundation + Option Chain screen + OCI: dated rules & contract master, chain snapshots (REST, append-only), COREI IV/greeks, OCI L1–L7, report card, participant OI upload, pre-trade F&O guards, `oc` engine input, OC levels on chart and in Processing. **Not in 0.88:** V3 WebSocket, VIX feed, slicing, FutEq limits | Upstox login (exists) |
 | 0.89 (shipped) | Strategy builder (exact expiry payoff + model curve, PoP, greeks, cone), term structure across expiries, India VIX, per-indicator report cards (PCR, max pain pull, straddle, gamma regime). **Deferred:** V3 WebSocket (needs protobuf dependency — owner decision), IV surface, broker margin | 0.88 |
-| 0.90 | Upstox V3 WebSocket for chain strikes (if approved); strike/expiry rules in desks (ATM ± n, by delta) and trade-from-chain into a basket through risk | 0.89 |
+| 0.91 (shipped) | Options desk (India): calendar, providers, scheduled reads, basis, options engine and plan log (DEC-135) | 0.89 |
+| 0.92 | Option baskets through risk and the OMS: instruments from the contract master, buy legs first, leg-failure rule, margin; Upstox V3 stream (if approved); strike/expiry rules in desks (ATM ± n, by delta) and trade-from-chain into a basket through risk | 0.89 |
 | 0.91 | Options trading: strike/expiry rules, baskets & leg risk, slicing, margins/ELM, Greeks & FutEq limits, static IP/Algo-ID/OPS, paper options simulator | static IP on the server |
 | 0.92 | Participant data (L6), point-in-time options backtesting | historical options data source (to verify) |
 

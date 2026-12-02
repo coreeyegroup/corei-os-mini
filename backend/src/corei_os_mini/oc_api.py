@@ -19,17 +19,20 @@ Architectural position: API for Stage 1–2 (Indian derivatives data and intelli
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+import json
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import config_store as store
 from .fno import payoff as fno_payoff
-from .fno import chain, guards, participants, rules
+from .fno import calendar as fcal
+from .fno import chain, guards, options_engine, participants, providers, rules, scheduler
 from .operator_auth import require_operator, require_role
 
 router = APIRouter(prefix='/api/oc', tags=['option chain'])
@@ -56,9 +59,18 @@ def oc_underlyings(response: Response, _: str = Depends(require_operator)):
 
 @router.get('/expiries')
 def oc_expiries(response: Response, underlying: str = UL, _: str = Depends(require_operator)):
+    """The broker's listed expiries; when nothing is synced yet, the exchange calendar (0.91.0), each marked with its source."""
     _nc(response)
+    today = datetime.now(fcal.IST).date()
     with store.transaction('read') as db:
-        return {'items': _j(rules.expiries(db, underlying, datetime.now(timezone.utc).date()))}
+        listed = rules.expiries(db, underlying, today)
+        calx = {c['expiry']: c for c in fcal.expiries(db, underlying, today)}
+    if listed:
+        items = [{**x, 'kind': calx[x['expiry']]['kind'] if x['expiry'] in calx else ('WEEKLY' if x.get('weekly') else 'MONTHLY'), 'source': 'broker'} for x in listed]
+    else:
+        items = [{'expiry': c['expiry'], 'weekly': c['kind'] == 'WEEKLY', 'kind': c['kind'], 'days': (c['expiry'] - today).days,
+                  'shifted': c['shifted'], 'source': 'calendar'} for c in calx.values()]
+    return {'items': _j(items)}
 
 
 @router.get('/chain')
@@ -89,7 +101,7 @@ class RuleIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     exchange: Literal['NSE', 'BSE', 'MCX']
     underlying: str = Field(min_length=1, max_length=40, pattern=r'^[A-Za-z0-9&_*-]+$')
-    field: Literal['LOT_SIZE', 'FREEZE_QTY', 'WEEKLY_EXPIRY_DOW', 'MONTHLY_EXPIRY_DOW', 'STRIKE_STEP', 'TICK_SIZE']
+    field: Literal['LOT_SIZE', 'FREEZE_QTY', 'WEEKLY_EXPIRY_DOW', 'MONTHLY_EXPIRY_DOW', 'STRIKE_STEP', 'TICK_SIZE', 'WEEKLY_SERIES']
     value: str = Field(min_length=1, max_length=20)
     effective_from: date
     source: str = Field(min_length=3, max_length=200)
@@ -193,3 +205,138 @@ def oc_payoff(payload: PayoffIn, _: str = Depends(require_operator)):
                             [lg.model_dump() for lg in payload.legs], spec.get('lot_size'), atm_iv=m.get('atm_iv'),
                             iv_shift=payload.iv_shift, days_forward=payload.days_forward)
     return _j({**out, 'taken_at': snap['taken_at'], 'lot_from': spec.get('lot_from')})
+
+
+# ---------- 0.91.0: providers, calendar, scheduled reads, intraday, options plans ----------
+
+@router.get('/providers')
+def oc_providers(response: Response, _: str = Depends(require_operator)):
+    _nc(response)
+    return {'items': providers.catalogue()}
+
+
+@router.get('/calendar')
+def oc_calendar(response: Response, underlying: str = UL, _: str = Depends(require_operator)):
+    _nc(response)
+    today = datetime.now(fcal.IST).date()
+    with store.transaction('read') as db:
+        out = fcal.check(db, underlying, today)
+        out['rules'] = {r: fcal.resolve(db, underlying, r, today) for r in (*fcal.RULES, 'MIN_DAYS:7')}
+    return _j(out)
+
+
+class WatchIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    underlying: str = Field(min_length=1, max_length=40, pattern=r'^[A-Z0-9&_-]+$')
+    expiry_rule: str = Field('NEAREST', pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3})$')
+    account_id: UUID
+    every_s: int = Field(60, ge=15, le=3600)
+    enabled: bool = True
+    desk_id: UUID | None = None
+
+
+class WatchChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expiry_rule: str = Field(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3})$')
+    every_s: int = Field(ge=15, le=3600)
+    enabled: bool
+    version: int = Field(ge=1)
+
+
+@router.get('/watches')
+def oc_watches(response: Response, _: str = Depends(require_operator)):
+    _nc(response)
+    now = datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        items = scheduler.watches(db)
+        for w in items:
+            w['market_open'] = scheduler.is_open(db, w['underlying'], now)
+            w['stale'] = bool(w['market_open'] and w['enabled'] and (not w['last_ok_at'] or now - w['last_ok_at'] > scheduler.stale_after(w)))
+    return {'items': _j(items)}
+
+
+@router.post('/watches', status_code=201)
+def oc_watch_add(payload: WatchIn, user=Depends(_ops)):
+    return _j(scheduler.add(user.username, payload.model_dump()))
+
+
+@router.put('/watches/{watch_id}')
+def oc_watch_change(watch_id: UUID, payload: WatchChange, user=Depends(_ops)):
+    return _j(scheduler.change(user.username, watch_id, payload.model_dump()))
+
+
+@router.delete('/watches/{watch_id}', status_code=204)
+def oc_watch_remove(watch_id: UUID, user=Depends(_ops)):
+    scheduler.remove(user.username, watch_id)
+
+
+@router.post('/watches/{watch_id}/run')
+def oc_watch_run(watch_id: UUID, user=Depends(_ops)):
+    """Read this watch now (also outside market hours: a manual read is the operator's choice)."""
+    with store.transaction('read') as db:
+        w = next((x for x in scheduler.watches(db) if str(x['id']) == str(watch_id)), None)
+    if not w:
+        raise HTTPException(404, 'Watch not found.')
+    return _j(scheduler.run_one(w, datetime.now(timezone.utc)))
+
+
+@router.get('/intraday')
+def oc_intraday(response: Response, underlying: str = UL, expiry: date = Query(...), strikes: str = Query('', max_length=400),
+                hours: int = Query(8, ge=1, le=168), _: str = Depends(require_operator)):
+    _nc(response)
+    ks = []
+    for x in strikes.split(','):
+        try:
+            ks.append(float(x)) if x.strip() else None
+        except ValueError:
+            raise HTTPException(422, f'Not a strike: {x}') from None
+    with store.transaction('read') as db:
+        return {'items': _j(chain.intraday(db, underlying, expiry, ks[:12], datetime.now(timezone.utc) - timedelta(hours=hours)))}
+
+
+class PlanIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    underlying: str = Field(min_length=1, max_length=40)
+    settings: options_engine.Settings = Field(default_factory=options_engine.Settings)
+    engine_score: float | None = Field(None, ge=-100, le=100)
+    desk_id: UUID | None = None
+    record: bool = False
+
+
+@router.post('/plan')
+def oc_plan(payload: PlanIn, user=Depends(require_operator)):
+    """The options plan for one underlying from its newest stored read of the desk's expiry rule. record=true keeps it
+    (append-only, with the read it used); nothing is ever sent from here."""
+    now = datetime.now(timezone.utc)
+    s = payload.settings
+    with store.transaction('read') as db:
+        exp = fcal.resolve(db, payload.underlying, s.expiry_rule, now.astimezone(fcal.IST).date())
+        if not exp.get('expiry'):
+            raise HTTPException(409, exp.get('reason') or 'No expiry.')
+        snap = chain.latest(db, payload.underlying, exp['expiry'])
+        spec = rules.contract_spec(db, payload.underlying, exp['expiry'], now.date())
+    if not snap:
+        raise HTTPException(409, f"No {payload.underlying} {exp['expiry']} chain has been read yet — add a scheduled read (watch) or read it now.")
+    out = options_engine.plan(snap, spec, s, now, payload.engine_score)
+    out['expiry_source'] = exp['source']
+    if payload.record:
+        with store.transaction() as db:
+            pid = uuid4()
+            db.execute("""INSERT INTO oc_plans(id, desk_id, underlying, expiry, snapshot_id, taken_at, decision, structure, plan, settings, actor)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                       (pid, str(payload.desk_id) if payload.desk_id else None, payload.underlying, snap['expiry'], snap['id'], snap['taken_at'],
+                        out['decision'], out.get('structure'), Jsonb(json.loads(json.dumps(out, default=str))),
+                        Jsonb(json.loads(s.model_dump_json())), user))
+            out['plan_id'] = str(pid)
+    return _j(out)
+
+
+@router.get('/plans')
+def oc_plans(response: Response, desk_id: UUID | None = None, limit: int = Query(50, ge=1, le=500), _: str = Depends(require_operator)):
+    _nc(response)
+    with store.transaction('read') as db:
+        rs = db.execute("""SELECT id, desk_id, underlying, expiry, snapshot_id, taken_at, decision, structure, plan, actor, created_at FROM oc_plans
+                           WHERE (%s::uuid IS NULL OR desk_id=%s) ORDER BY created_at DESC LIMIT %s""",
+                        (str(desk_id) if desk_id else None, str(desk_id) if desk_id else None, limit)).fetchall()
+    return {'items': _j([dict(r) for r in rs])}
+

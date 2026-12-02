@@ -438,3 +438,24 @@ td.up { color: var(--ready); } td.down { color: var(--danger); }
 .oc-screen > .oc-pick { padding: 6px 12px; border-bottom: 1px solid var(--line); margin: 0; flex: none; }
 .oc-screen > :last-child { flex: 1; min-height: 0; }
 .oc-setup { color: var(--warn, #c90); display: inline-flex; gap: 6px; align-items: center; }
+/* 0.91.0 Options desk (India) */
+.od { display: flex; flex-direction: column; gap: 8px; }
+.od-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.od-ul { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; color: inherit; cursor: pointer; text-align: left; }
+.od-ul.on { border-color: var(--accent, #4c8dff); }
+.od-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+@media (max-width: 1100px) { .od-cols { grid-template-columns: 1fr; } }
+.od-col { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 0; }
+.od-col h3 { margin: 0 0 6px; font-size: 1em; } .od-col h4 { margin: 10px 0 4px; font-size: .9em; color: var(--muted); }
+.od-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.od-row input[type=number] { width: 64px; } .od-row input[inputmode=decimal] { width: 90px; }
+.od-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.od-cal { margin: 4px 0; font-size: .9em; } .od-cal .od-next { display: block; color: var(--muted); }
+.od-step { display: grid; grid-template-columns: 22px 1fr; gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: .9em; }
+.od-sn { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: .8em; }
+.od-step.ok .od-sn { border-color: var(--ready); color: var(--ready); } .od-step.warn .od-sn { border-color: var(--warn, #c90); color: var(--warn, #c90); }
+.od-set { margin-top: 8px; } .od-chart { margin: 0; } .od-prov { margin-top: 8px; }
+td.warn { color: var(--warn, #c90); }
+.od-watch { table-layout: fixed; width: 100%; } .od-watch td, .od-watch th { overflow-wrap: anywhere; white-space: normal; }
+.od-col td button { padding: 1px 6px; margin: 1px 2px 1px 0; font-size: .85em; }
+.od-chart svg { max-height: 160px; }

@@ -270,7 +270,8 @@ def analyse(rows: list[dict], spot: float | None, meta: dict, expiry: date, now:
                'move_1sd': round(move_1sd, 2) if move_1sd else None, 'skew_rr25': rr, 'gex_total': round(total, 0), 'gamma_regime': regime_g,
                'gamma_flip': round(flip, 2) if flip else None, 'days_to_expiry': days, 'hours_to_expiry': round(t * 365 * 24, 1),
                'lot_size': spec.get('lot_size'), 'freeze_qty': spec.get('freeze_qty'), 'score': score, 'quality': q,
-               'ce_oi': ce_oi, 'pe_oi': pe_oi, 'vix': meta.get('vix')}
+               'ce_oi': ce_oi, 'pe_oi': pe_oi, 'vix': meta.get('vix'), 'future': meta.get('future'), 'basis': meta.get('basis'),
+               'provider': meta.get('provider')}
     levels = {'call_wall': call_wall, 'put_wall': put_wall, 'gamma_flip': metrics['gamma_flip'], 'max_pain': metrics['max_pain'], 'pin': pin,
               'gamma_call_wall': gwall_c, 'gamma_put_wall': gwall_p,
               'range_low': round(s0 - straddle, 2) if straddle else None, 'range_high': round(s0 + straddle, 2) if straddle else None}

@@ -1015,3 +1015,37 @@ Source scope is the recorded 0.80.0 audit, rechecked against the 0.83.0 workstat
 Evidence for a trade should join the evaluated inputs and plan, actual submitted terms, authority decision, broker state and resulting financial records. The audit changes preserve this evidence where the source is available and show when broker coverage, calibration or replay is incomplete. Live controls still depend on existing operator and risk authorization. Independent broker, regulatory and operational qualifications remain release decisions with their own evidence.
 
 The [audit remediation register](GAP_REGISTER.md#release-0900--end-to-end-audit-remediation) lists all 20 items, the implemented changes and evidence still required in the target environment.
+
+## DEC-135 · Options desk (India), broker-agnostic F&O providers, exchange expiry calendar, scheduled chain reads (release 0.91.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: "build my workspace specially for option chain … similar to custom 1 but specialised for Indian option
+trading"; "Indian market expiries for NSE/BSE, NIFTY, SENSEX etc are predefined, we need to follow this"; "in future we add
+other brokers like Zerodha, Angel One … our current build must be flexible, adaptable, scalable". Decided:
+
+- **Options desk** — a My Workspaces template (`OPTIONS`), settings in `processing.options` (`fno.options_engine.Settings`,
+  every field with a safe default). Processing steps: data → option-chain intelligence → volatility view (IV rank, IV −
+  realised, gamma regime; two votes needed) → direction (OC score, desk engine or both) → structure (matrix; defined risk
+  only by default; naked selling needs it switched off and is still refused while sizing is by max loss) → strikes (ATM ±
+  steps, delta, premium, OI wall; wing width) → plan and size (lots = ⌊budget ÷ exact per-lot expiry max loss⌋, capped) with
+  stop / target / time exits and named gates (data quality, read age, opening minutes, no entry after, days to expiry,
+  report-card rate). Same read + same settings → same plan. The decision uses the read's time; only the read-age gate uses
+  the clock.
+- **Plans are evidence**, recorded append-only (`oc_plans`) with the chain read they used. Sending options baskets (option
+  instruments from the contract master, buy legs first, freeze/margin checks, leg-failure rule) is the next release.
+- **Exchange expiry calendar** (`fno.calendar`): weekly series by date (`WEEKLY_SERIES`: NIFTY and SENSEX only since 20 Nov
+  2024), NSE weekly Tuesday / BSE Thursday, monthly last Tuesday / last Thursday, a holiday (stored exchange HOLIDAY events)
+  moves an expiry to the previous trading day. Expiry rules (nearest, current/next week, current/next month, at least n days)
+  resolve on the broker's listed contracts first; the calendar is the fall-back and every difference is reported.
+- **Providers** (`fno.providers`): one interface for chain, contracts and quotes; Upstox built; Zerodha, Angel One, Dhan,
+  Fyers, ICICI Breeze and Kotak Neo declared with capabilities and refused plainly (no fall-back to another broker). The
+  account's broker is found from its connection's API host.
+- **Scheduled reads** (`oc_watch`, `fno.scheduler.Reader` inside the collector): during the segment's market hours, each
+  watch reads at its interval (≥ 15 s), resolves its expiry rule each time, records last result/error. The Option chain
+  screen now refreshes from stored reads; the broker is asked only on "Read now" (before: every open screen read every 30 s).
+- **Futures basis and India VIX** read with the chain (provider LTP). Strikes are written as the exchange writes them
+  (25050, not 25050.0). **Retention**: per-strike rows older than 30 days are emptied nightly (metrics, intelligence and any
+  read a plan used are kept); the table trigger allows only that change. **Intraday series** (`/api/oc/intraday`): spot,
+  future, ATM straddle, PCR, max pain, walls and chosen strikes' OI per stored read.
+- Not built (stated): order sending for option baskets, slicing, broker margin, delta-based exposure limits, the V3 stream,
+  options paper simulator, options backtests. SENSEX 50's Upstox index key is not yet verified against a live call.
+

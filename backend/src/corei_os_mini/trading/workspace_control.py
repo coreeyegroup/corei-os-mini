@@ -46,7 +46,7 @@ from .workspaces import Layouts, PREF_KEY, Timeframe
 Environment = Literal['OBSERVE', 'PAPER', 'DEMO', 'LIVE']
 Handoff = Literal['SIGNAL_ONLY', 'APPROVE', 'AUTO']
 StopPolicy = Literal['KEEP', 'CANCEL_ORDERS', 'CLOSE_POSITIONS']
-Template = Literal['CUSTOM', 'INSTRUMENT', 'SCANNER', 'MULTI_STRATEGY', 'ACCOUNT', 'RESEARCH', 'EXECUTION']
+Template = Literal['CUSTOM', 'INSTRUMENT', 'SCANNER', 'MULTI_STRATEGY', 'ACCOUNT', 'RESEARCH', 'EXECUTION', 'OPTIONS']
 STRUCTURAL = ('STRATEGY_RETIRED', 'VERSION_NOT_APPROVED', 'INSTRUMENT_INACTIVE', 'NO_TRADING_SYMBOL_ON_ACCOUNT_CONNECTION', 'PAPER_ACCOUNT_IS_SIMULATED',
               'DATA_SOURCE_INACTIVE')
 CONTROL = ('OWNED', 'ADOPTED')
@@ -57,6 +57,9 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+from ..fno.options_engine import Settings as OptionsSettings   # noqa: E402 - the Options desk's processing settings
 
 
 class InputCfg(_Strict):
@@ -93,6 +96,8 @@ class ProcessingCfg(_Strict):
     signal_expiry_bars: int = Field(2, ge=1, le=500)
     selection: Selection = Field(default_factory=Selection)   # 0.73.0: what to pass, which one, when, how much
     decision: DecisionCfg = Field(default_factory=DecisionCfg)  # 0.82.0: engine recipe, AI analyst, route to execution
+    # 0.91.0 Options desk (India): underlyings, expiry rule, volatility view, structures, strikes, sizing, exits, gates
+    options: OptionsSettings | None = None
 
 
 class OutputCfg(_Strict):
