@@ -64,7 +64,7 @@ class Gateway(te.Execution):
     # ---------- passwords (owner decision 27 Nov 2026) ----------
 
     def test_password_minimum_is_two_characters_without_complexity(self):
-        # 0.66.0: 2 characters in Development mode (6 in Production: test_platform_mode).
+        # 0.66.0: 2 characters in Development mode (15 in Production: test_platform_mode).
         v = self.ok(self.alice.get('/api/config/platform-mode'))['version']
         self.ok(self.alice.put('/api/config/platform-mode', json={'mode': 'DEVELOPMENT', 'reason': 'test passwords', 'version': v}))
         self.ok(self.alice.post('/api/admin/users', json={'username': 'tester', 'display_name': 'Tester', 'roles': ['OBSERVER'], 'temporary_password': 'ab'}), 201)
@@ -250,6 +250,25 @@ class Gateway(te.Execution):
         with self.connect() as db:
             d = db.execute('SELECT event, payload FROM int_webhook_deliveries').fetchone()
         self.assertEqual((d['event'], d['payload']['data']['status']), ('job.failed', 'CANCELLED'))
+
+    def test_scan_job_freezes_only_price_sources_in_connection_scope(self):
+        from corei_os_mini import strategy_scan_runs
+        _connection, _a, b, _ins = self.feed()
+        s = self.ok(self.alice.post('/api/config/strategies', json={'code': 'GW_SCOPE', 'name': 'Scope test'}), 201)
+        v = self.ok(self.alice.post(f"/api/config/strategies/{s['id']}/versions",
+                                    json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 5}}), 201)
+        self.ok(self.bob.post(f"/api/config/strategy-versions/{v['id']}/approve", json={'version': v['version']}))
+        _client, key = self.connection(access={'accounts': {'ids': [b['id']]}, 'instruments': {'all': True}, 'strategies': {'all': True}})
+        job = self.ok(self.post(key, '/strategies/scan', {'mode': 'strategy', 'strategies': ['GW_SCOPE']}), 202)
+        while strategy_scan_runs.step():
+            pass
+        row = self.ok(self.get(key, f"/jobs/{job['job_id']}/results"))['items'][0]
+        self.assertEqual(row['blocked'], 'MAPPING')
+        self.assertEqual(row['candidate_sources'], [])
+        self.assertNotIn('account_id', row)
+        with self.connect() as db:
+            manifest = db.execute('SELECT manifest FROM studio_scan_runs WHERE id=%s', (job['job_id'],)).fetchone()['manifest']
+        self.assertEqual(manifest['source_account_scope'], [b['id']])
 
     # ---------- signals, risk and orders ----------
 

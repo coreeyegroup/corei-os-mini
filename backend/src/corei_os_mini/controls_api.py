@@ -104,8 +104,9 @@ def live_readiness(response: Response, _: str = Depends(require_operator)):
     from .trading import readiness
     with store.transaction('read') as db:
         status = readiness.live_policy(db)
+        coverage = readiness.release_coverage(db)
         items = [store.clean(r) for r in db.execute('SELECT * FROM cfg_policy_exceptions ORDER BY created_at DESC LIMIT 100').fetchall()]
-    return {**status, 'exceptions': items}
+    return {**status, 'exceptions': items, 'coverage': coverage}
 
 
 @router.post('/live-readiness/exceptions', status_code=201)

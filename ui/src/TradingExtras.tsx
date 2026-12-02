@@ -20,9 +20,13 @@ export function Table({ cols, rows, empty, rowKey }: { cols: [string, (r: Row) =
 const signed = (v: any, ccy?: string) => <span className={Number(v) >= 0 ? 'up' : 'down'}>{money(v, ccy)}</span>;
 const useAccounts = () => { const [a] = useData<Row>('config/accounts', 0); return (a?.items ?? []) as Row[]; };
 function AccountPick({ value, change, label = 'Account', all = false }: { value: string; change: (v: string) => void; label?: string; all?: boolean }) {
-  const accounts = useAccounts();
-  return <select aria-label={label} value={value} onChange={e => change(e.target.value)}><option value="">{all ? 'All accounts' : 'Choose an account…'}</option>
-    {accounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.environment}</option>)}</select>;
+  const [data, error] = useData<Row>('config/accounts', 30_000);
+  const accounts: Row[] = data?.items ?? [];
+  const unlisted = value && !accounts.some(a => a.id === value);
+  return <><select aria-label={label} value={value} onChange={e => change(e.target.value)}><option value="">{all ? 'All accounts' : 'Choose an account…'}</option>
+    {unlisted && <option value={value}>Linked account</option>}
+    {accounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.environment}</option>)}</select>
+    {value && (error || data && unlisted) && <span role="alert" className="cfg-error">The linked account is unavailable.</span>}</>;
 }
 const days = (n: number) => <>{[1, 7, 30, 90, 365].map(d => <option key={d} value={d}>{d === 1 ? 'Today' : `Last ${d} days`}</option>)}{n ? null : null}</>;
 
@@ -267,11 +271,16 @@ export function BrokerBook({ ctx }: { ctx: Ctx }) {
     {snap && !snap.ok && <p role="alert" className="cfg-error">Broker read failed {ago(snap.at)} · {snap.source} · {snap.error}</p>}
     {snap?.ok && <>
       <p className="cfg-note">Snapshot {when(snap.at)} · {snap.source}</p>
-      {snap.ok && <Kpis items={Object.entries(snap.money ?? {}).filter(([, v]) => v !== '').map(([k, v]) => [k.replace(/_/g, ' '), num(v)] as [string, string])} />}
+      {snap.source === 'UPSTOX' && <p className="cfg-note">Equity-segment margin in INR. Historical snapshots may include a balance label for available margin.</p>}
+      {snap.evidence?.read_errors?.money && <p className="cfg-error">Funds unavailable · {snap.evidence.read_errors.money}</p>}
+      {snap.ok && <Kpis items={Object.entries(snap.money ?? {}).filter(([k, v]) => v !== '' && (snap.source !== 'UPSTOX' || k !== 'balance')).map(([k, v]) => [k.replace(/_/g, ' '), num(v)] as [string, string])} />}
       <h4>Positions at the broker</h4>
       <Table cols={[['Ticket', r => r.ticket], ['Symbol', r => r.symbol], ['Side', r => r.side], ['Volume', r => r.volume], ['Open', r => r.price_open], ['Now', r => r.price_current ?? '–'], ['Profit', r => signed(r.profit)],
         ['Placed by', r => r.magic == null ? '–' : r.magic === 7770001 || r.magic === Number(r.magic) && r.comment?.startsWith?.('C') ? 'COREI' : `other (${r.magic})`]]} rows={snap.positions ?? []} empty="No positions at the broker." rowKey={r => String(r.ticket)} />
-      {(snap.orders ?? []).length > 0 && <><h4>Working orders at the broker</h4><Table cols={[['Ticket', r => r.ticket], ['Symbol', r => r.symbol], ['Type', r => r.type], ['Volume', r => r.volume_current], ['Price', r => r.price_open], ['Tag', r => r.comment]]} rows={snap.orders} empty="" rowKey={r => String(r.ticket)} /></>}
+      <h4>{snap.source === 'UPSTOX' ? 'Broker orders for the current IST day' : 'Working orders at the broker'}</h4>
+      {snap.evidence?.order_scope === 'UNAVAILABLE' ? <p className="cfg-error">Orders unavailable{snap.evidence.read_errors?.orders ? ` · ${snap.evidence.read_errors.orders}` : ''}</p> :
+        <Table cols={[['Ticket', r => r.ticket], ['Symbol', r => r.symbol], ['State', r => r.state], ['Type', r => r.type], ['Volume remaining', r => r.volume_current], ['Price', r => r.price_open], ['Tag', r => r.comment]]}
+          rows={snap.orders ?? []} empty={snap.evidence?.order_scope ? 'The broker returned an empty order list.' : 'Historical snapshot. Order coverage was unrecorded.'} rowKey={r => String(r.ticket)} />}
     </>}
     {data?.deals && <><h4>Deals</h4><Table cols={[['Time (broker)', r => <small>{when(r.at)}</small>], ['Ticket', r => r.ticket], ['Symbol', r => r.symbol], ['Side', r => r.side], ['Entry', r => r.entry], ['Volume', r => r.volume], ['Price', r => r.price],
       ['Commission', r => r.commission], ['Profit', r => signed(r.profit)], ['COREI order', r => r.client_order_id ? <code>{r.client_order_id.slice(0, 12)}…</code> : pill('outside COREI', 'warn')]]} rows={data.deals ?? []} empty="No deals stored yet." rowKey={r => String(r.ticket)} /></>}
@@ -318,11 +327,10 @@ export function Connections({ ctx }: { ctx: Ctx }) {
       <button onClick={reload}>Refresh status</button>
       {(ctx.canOps || ctx.canRisk) && <button onClick={() => { if (!window.confirm('Run dispatch for eligible broker orders and refresh broker outcomes now?')) return; void api('trading/execution/dispatch', 'POST').then(r => { setMsg(`Sent ${r.dispatch.sent}, refused ${r.dispatch.rejected}, unknown ${r.dispatch.unknown}; looked up ${r.sync.checked}.`); reload(); }).catch(x => setErr((x as Error).message)); }}>Send and look up now</button>}</div>
     {(data?.errors ?? []).length > 0 && <><h4>Recent dispatcher errors</h4><ul>{data!.errors.map((e: string, i: number) => <li key={i}><small>{e}</small></li>)}</ul></>}
-    <h4>Which accounts can take real orders</h4>
+    <h4>Configured broker order routes</h4>
     <Table cols={[['Account', r => <b>{r.account_code}</b>], ['Environment', r => pill(r.environment, r.environment === 'LIVE' ? 'live' : 'demo')], ['Platform', r => r.platform],
       ['Adapter', r => r.adapter ? pill(r.adapter.replace('_', ' '), 'ok') : pill('none', 'off')], ['Why not', r => <Reasons list={r.reasons} />]]} rows={data?.accounts ?? []} empty="No accounts." rowKey={r => r.account_id} />
-    <p className="cfg-note">MT5 (demo and live): the COREI terminal bridge on a Windows node executes with the official terminal, using the master password (bridge 0.43 or later; Setup › Bridge nodes,
-      then the account's route). Upstox: the order API with today's login. Every real order also needs: trading permission on the account, the instrument mapped to the broker symbol, order sending on for the environment.</p></section>;
+    <p className="cfg-note">MT5 demo and live orders use the official terminal through a Windows bridge (0.43 or later). Upstox uses the live order API with today’s login and requires separate broker eligibility and account approval. FIX provides market data. Orders also require account trading permission, instrument mapping and an enabled environment.</p></section>;
 }
 
 export function Routing() {
@@ -366,7 +374,13 @@ function reconCoverage(r: Row) {
   const internal = `${d.internal_books} internal position books`;
   if (d.broker_read === 'UNAVAILABLE') return `${internal} · broker unavailable`;
   if (d.broker_read === 'NOT_REQUESTED') return internal;
-  return `${internal} · ${d.broker_positions} broker position rows · ${d.cached_deals_checked} cached deals checked`;
+  const c = r.coverage ?? {};
+  const orderLabels: Record<string, string> = {COMPARED_CURRENT_SET: 'current set', PARTIAL_TODAY_ONLY: 'current IST day only', PARTIAL: 'partial', UNAVAILABLE: 'unavailable', NOT_COMPARED: 'unverified'};
+  const cash = c.cash === 'NO_COMPARABLE_LEDGER' ? 'unverified (no equivalent ledger)' : c.cash === 'UNAVAILABLE' ? 'unavailable' : 'unverified';
+  const orders = d.working_orders;
+  const orderCounts = orders?.checked != null ? ` (${orders.checked} checked${orders.skipped ? `, ${orders.skipped} skipped` : ''})` : '';
+  const dealWindow = c.deals === 'PARTIAL_TODAY_ONLY' ? ', current IST day read' : c.deals === 'PARTIAL_DAY_ROLLOVER' ? ', day-boundary read' : '';
+  return `${internal} · ${d.broker_positions} broker position rows · ${d.cached_deals_checked} cached deals checked${dealWindow} · working orders ${orderLabels[c.working_orders] ?? 'unrecorded'}${orderCounts} · cash ${cash}`;
 }
 
 function PtOverview({ ctx }: { ctx: Ctx }) {
@@ -403,7 +417,7 @@ function PtOverview({ ctx }: { ctx: Ctx }) {
       ['Open breaks now', r => <button onClick={() => openAccountView('breaks', r.account_id)}>{r.breaks} · Review</button>],
       ['Actions', r => <>{(ctx.canOps || ctx.canRisk) && <button disabled={!!busy} onClick={() => void run(r)}>{busy === r.account_id ? 'Checking…' : 'Reconcile now'}</button>}</>]]}
       rows={ov?.accounts ?? []} empty={error ? 'Account comparison status is unavailable.' : ov ? 'No accounts configured.' : 'Loading reconciliation status…'} rowKey={r => r.account_id} />
-    <p className="cfg-note">A break is a difference that needs review. Internal runs compare COREI positions with its fills. Broker runs add net position and cached deal checks. Cash and working orders are available as broker evidence where supported, outside the reconciliation checks.</p>
+    <p className="cfg-note">Broker runs compare net positions, link deals to COREI fills, and compare matched working orders by presence, side, symbol and remaining quantity. Cash and fees require separate statement evidence.</p>
   </section>;
 }
 
@@ -438,14 +452,14 @@ function Breaks({ ctx }: { ctx: Ctx }) {
         {b.detail?.ticket && <div><code>{b.detail.ticket}</code> <small>{when(b.detail.at)}</small></div>}
         {b.detail?.order_id && <button onClick={() => openOrder(b.detail.order_id)}>Open order</button>}
         {b.broker_symbol && <button onClick={() => openAccountView('broker', b.account_id)}>Broker book</button>}</>],
-      ['COREI position', b => b.corei_value ?? '–'], ['Comparison value', b => <>{b.broker_value ?? '–'} <small>{b.kind === 'INTERNAL_POSITION' ? 'COREI fills' : 'broker'}</small></>], ['Difference', b => b.difference ?? '–'], ['First seen · last seen', b => <small>{when(b.first_seen)} · {ago(b.last_seen)}</small>],
+      ['COREI value', b => b.corei_value ?? '–'], ['Comparison value', b => <>{b.broker_value ?? '–'} <small>{b.kind === 'INTERNAL_POSITION' ? 'COREI fills' : 'broker'}</small></>], ['Difference', b => b.difference ?? '–'], ['First seen · last seen', b => <small>{when(b.first_seen)} · {ago(b.last_seen)}</small>],
       ['State', b => <>{pill(b.state, b.state === 'OPEN' ? 'warn' : 'off')}{b.resolution && <><br /><small className="cfg-note">{b.resolution} · {b.resolved_by}</small></>}</>],
       ['Actions', b => b.state === 'OPEN' && ctx.canRisk && <>
         {b.kind === 'FILL_MISSING' && <button disabled={!!busy} className="primary" onClick={() => void act(b, 'APPLY_FILL', 'Apply the broker deal to the COREI order')}>Apply fill</button>}
         {['NOT_IN_COREI', 'POSITION_MISMATCH'].includes(b.kind) && <button disabled={!!busy} onClick={() => void act(b, 'ADOPT_POSITION', 'Record the broker position in COREI without sending an order')}>Adopt position</button>}
         <button disabled={!!busy} onClick={() => void act(b, 'ACCEPT', 'Accept as a known discrepancy')}>Accept as known</button>
         <button disabled={!!busy} onClick={() => void act(b, 'RESOLVE', 'Close this break with an operator note')}>Mark resolved</button></>]]}
-      rows={data?.items ?? []} empty={error ? 'Breaks could not be loaded.' : !data ? 'Loading breaks…' : state === 'OPEN' ? 'No open breaks in what was compared (COREI\'s own records, and broker positions and deals where the broker was read). Working orders and cash are not compared yet; each account\'s last run shows what it covered.' : 'No breaks match this view.'} />
+      rows={data?.items ?? []} empty={error ? 'Breaks could not be loaded.' : !data ? 'Loading breaks…' : state === 'OPEN' ? 'No open breaks. The latest run shows the coverage for each account.' : 'No breaks match this view.'} />
     <p className="cfg-note"><b>Position mismatch / missing at broker / not in COREI</b>: net positions differ (COREI's magic number on MT5). <b>Fill missing</b>: the broker has a deal for a COREI order that COREI has not applied.
       <b> External trade</b>: a deal or position placed outside COREI. <b>Internal</b>: a COREI position differs from its own fills. Review the broker deal or position before applying a correction. Accepting a known discrepancy records your decision and suppresses repeat alerts for the same values.</p></section>;
 }
@@ -456,7 +470,7 @@ function Runs() {
     <Table cols={[['When', r => <small>{when(r.at)}</small>], ['Account', r => r.account_code], ['Coverage', reconCoverage], ['Result', reconResult],
       ['Checks', r => r.checked], ['Open breaks', r => <button onClick={() => openAccountView('breaks', r.account_id)}>{r.breaks} at run · Review current</button>],
       ['New or error', r => <small>{[r.detail?.error, ...(r.detail?.new ?? [])].filter(Boolean).join(' · ')}</small>], ['By', r => r.actor]]} rows={data?.items ?? []} empty={error ? 'Run history is unavailable.' : data ? 'No reconciliation runs yet.' : 'Loading run history…'} />
-    <p className="cfg-note">Broker deal retrieval looks back three days on MT5 and covers today’s trades on Upstox. An older broker deal can also be checked if COREI has already cached it.</p>
+    <p className="cfg-note">MT5 reads up to 90 days of deals to reach the last verified point. Upstox reads only the current IST day. Cached deals linked to COREI orders remain eligible for checks.</p>
   </section>;
 }
 

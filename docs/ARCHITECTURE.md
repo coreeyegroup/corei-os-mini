@@ -70,3 +70,16 @@ record and hands one thing to the next. Setup feeds every stage; Monitor and the
 | Nightly jobs | Archive, verify, backup | COREI server |
 | MT5 bridge nodes | Official MT5 terminals behind TLS + token, a terminal pool; market data, account reads and (0.43+) orders | Windows VPS / PC |
 | PostgreSQL | Every record | COREI server |
+
+
+### Connector deployment
+
+The standard workstation uses native systemd units for the API, collector and scheduled jobs. Its PostgreSQL and Caddy services stay on their documented hosts. Connect an MT5 terminal through the TLS bridge on a dedicated Windows PC or VPS when the deployment calls for an external terminal. Keep the bridge port scoped to the approved workstation, pin the certificate and keep its token in the approved credential store.
+
+| Connector option | Classification | Where to qualify it |
+|---|---|---|
+| External Windows terminal bridge | Standard external-terminal topology | Confirm account, environment, route order, firewall scope, certificate pin and capacity with the [MT5 terminal bridge guide](MT5_TERMINAL_BRIDGE.md). |
+| Direct SDK, terminal push and host Wine | Available connector alternatives with separate requirements | Verify their supported capabilities and the broker's current build against the approved account. MetaQuotes documents the terminal on [Windows](https://www.metatrader5.com/en/terminal/help/start_advanced/installation) and [Wine](https://www.metatrader5.com/en/terminal/help/start_advanced/install_linux). |
+| `connectors/mt5-docker` and `scripts/use-mt5-docker.sh` | Optional legacy connector assets. Use only under a separately approved topology exception. | The helper builds a container and switches the account route. Qualify the container image, network binding, persistent volumes, terminal updates, credential custody, capacity, failover and rollback before approving that change. |
+
+Record the release, API and collector unit states, PostgreSQL and Caddy topology, network listeners and actual connector routes for the deployed accounts. The standard installer must leave containerized MT5 outside the deployment. The configured connector capabilities and account routes must match those approved for the environment. Use the [recovery qualification procedure](UPDATER.md#recovery-qualification) to check ambiguous orders and route loss.

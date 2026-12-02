@@ -4,7 +4,7 @@
  * links to the neighbouring stages), the grouped section bar (Overview · Work · Monitor · Configure, plus the stage
  * map), the section's title and one-line explanation, and the re-authentication dialog.
  * Must never: hold stage data (each stage view does). */
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { openWorkspace } from './workspaceLinks';
 import { SubWorkspace } from './SubWorkspace';
 import { useViewVisible } from './visibility';
@@ -33,6 +33,7 @@ export type Panel = { id: string; label: string; group: string; hint: string; re
 function readJson<T>(k: string, fallback: T): T { try { const v = JSON.parse(localStorage.getItem(k) ?? 'null'); return v ?? fallback; } catch { return fallback; } }
 function writeJson(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } }
 export function Workspace({ view, sections, alone, groups = GROUPS }: { view: View; sections: Panel[]; alone: (id: string) => void; groups?: readonly string[] }) {
+  const panelGroup = useId();
   const storeKey = `corei.workspace.closed.${view}`;
   const [closed, setClosed] = useState<string[]>(() => readJson(storeKey, []));
   const save = (next: string[]) => { setClosed(next); writeJson(storeKey, next); };
@@ -43,15 +44,20 @@ export function Workspace({ view, sections, alone, groups = GROUPS }: { view: Vi
       <span className="ws-index-all"><button onClick={() => save([])}>Open all</button><button onClick={() => save(sections.map(x => x.id))}>Close all</button></span>
     </nav>
     {sections.map(s => <section key={s.id} id={`ws-${view}-${s.id}`} className={`ws-panel ${closed.includes(s.id) ? 'closed' : ''}`} aria-label={s.label}>
-      <header className="ws-head" onClick={() => toggle(s.id)} title="Click to open or close">
-        <span className="ws-caret">{closed.includes(s.id) ? '▸' : '▾'}</span><b>{s.label}</b><small className="cfg-pill">{s.group}</small><span onClick={e => e.stopPropagation()}><Info label={`About ${s.label}`}>{s.hint}</Info></span>
-        <span className="ws-tools" onClick={e => e.stopPropagation()}>
+      <header className="ws-head" onClick={event => { if (event.target === event.currentTarget) toggle(s.id); }}>
+        <button type="button" className="ws-toggle" aria-expanded={!closed.includes(s.id)} aria-controls={`${panelGroup}-${s.id}`} onClick={() => toggle(s.id)}>
+          <span className="ws-caret" aria-hidden="true">{closed.includes(s.id) ? '▸' : '▾'}</span><b>{s.label}</b>
+        </button>
+        <small className="cfg-pill">{s.group}</small><Info label={`About ${s.label}`}>{s.hint}</Info>
+        <span className="ws-tools">
           <button className="ws-ico" aria-label={`Open ${s.label} alone`} title="Open as its own sub-tab" onClick={() => alone(s.id)}>⤢</button>
           <button className="ws-ico" aria-label={`Open ${s.label} in new tab`} title="Open this item in a new browser tab" onClick={() => openWorkspace(view, false, s.id)}>↗</button>
           <button className="ws-ico" aria-label={`Open ${s.label} in new window`} title="Open this item in a new browser window" onClick={() => openWorkspace(view, true, s.id)}>⧉</button>
         </span>
       </header>
-      {!closed.includes(s.id) && <div className="ws-body"><ErrorBoundary name={s.label}>{s.render()}</ErrorBoundary></div>}
+      <div id={`${panelGroup}-${s.id}`} className={closed.includes(s.id) ? undefined : "ws-body"} hidden={closed.includes(s.id)}>
+        {!closed.includes(s.id) && <ErrorBoundary name={s.label}>{s.render()}</ErrorBoundary>}
+      </div>
     </section>)}
   </div>;
 }

@@ -212,7 +212,7 @@ function TechPanel({ tech, data, canEdit, select, done, navigate }: { tech: Row;
     {!tech.platform && <p className="cfg-note ct-planned">Not built yet: nothing can be added here. {tech.id === 'FEED' ? 'A vendor that offers FIX can be added under FIX 4.4 / 4.2 now.' : tech.id === 'EXCHANGE' ? 'Exchanges and futures gateways that offer FIX can be added under FIX 4.4 / 4.2 now.' : ''}</p>}
     <h3 className="ct-sub">Adapters</h3>
     <table className="cfg-table"><thead><tr><th>Adapter</th><th>Prices</th><th>Orders</th><th>How it works</th><th>Login</th><th>Examples</th></tr></thead>
-      <tbody>{tech.adapter_details.map((a: Row) => <tr key={a.id}><td>{a.label}</td><td>{pill(a.data)}</td><td>{pill(a.orders)}</td><td className="cfg-note">{a.how}</td>
+      <tbody>{tech.adapter_details.map((a: Row) => <tr key={a.id}><td>{a.label}</td><td>{pill(a.data)}</td><td>{pill(a.orders)}{a.order_environments?.length ? <small className="cfg-note"> {a.order_environments.join(' / ')}</small> : null}</td><td className="cfg-note">{a.how}</td>
         <td className="cfg-note">{a.credential}</td><td className="cfg-note">{a.examples}</td></tr>)}</tbody></table>
     <h3 className="ct-sub">Who ({tech.counts.who})</h3>
     {tech.counts.who === 0 ? <p className="cfg-empty">Nobody connected through {tech.label} yet.</p>

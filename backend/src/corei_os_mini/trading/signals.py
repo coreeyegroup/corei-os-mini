@@ -20,8 +20,8 @@ records, whatever the policy or source.
 Selection (0.73.0): with the desk's policy on, a runtime entry passes only if its trade idea (trading.ideas) meets
 it — refused at the 'selection' stage with every reason otherwise; a passing entry takes the idea's stop, target, size
 basis and (pullback) entry. Exits, reductions and manual signals are never filtered.
-Note on time: a signal is stamped with its bar's close time (event time); the freshness of the live price is
-measured against the time of the decision, which is the only place the machine clock enters a decision.
+Note on time: the bar timestamp identifies the bar opening, and runtime evidence records when it closed. The
+operational clock still governs freshness, market-session safety and expiration at execution.
 """
 from __future__ import annotations
 
@@ -55,7 +55,9 @@ def _set(db, signal_id, state: str, actor: str, detail: str = '', reasons: list[
 def create(db, dep: dict, *, side: str, strength: int, bar_time: datetime, timeframe: str, features: dict, explanation: list[str],
            source: str, actor: str, price: Decimal | None, bar_evidence: dict | None = None) -> dict | None:
     """Record a signal (once per deployment and bar for the runtime). Returns None when that bar already has one."""
-    expiry = bar_time + timedelta(seconds=TIMEFRAME_SECONDS.get(timeframe, 60) * int(dep.get('signal_expiry_bars') or 2))
+    closed_at = (bar_evidence or {}).get('closed_at')
+    event_time = datetime.fromisoformat(closed_at) if closed_at else bar_time
+    expiry = event_time + timedelta(seconds=TIMEFRAME_SECONDS.get(timeframe, 60) * int(dep.get('signal_expiry_bars') or 2))
     stored_features = {k: v for k, v in features.items() if isinstance(v, (int, float)) and k in KEEP}
     if bar_evidence is not None:
         stored_features['_workspace_bar'] = bar_evidence
@@ -88,11 +90,12 @@ def validate(db, sig: dict, dep: dict, now: datetime, cfg: dict, q: dict | None)
         age = (now - q['received_at']).total_seconds()
         if age > int(cfg['max_quote_age_seconds']):
             reasons.append(f"STALE_PRICE: the last price is {age:.0f} s old (limit {cfg['max_quote_age_seconds']} s)")
-        atr = (sig.get('features') or {}).get('atr14')
-        if atr:
-            spread_pct = float(q['ask'] - q['bid']) / atr * 100
-            if spread_pct > float(cfg['max_spread_atr_pct']):
-                reasons.append(f"SPREAD_TOO_WIDE: spread is {spread_pct:.0f}% of ATR (limit {D(cfg['max_spread_atr_pct']).normalize()}%)")
+        atr = D((sig.get('features') or {}).get('atr14'))
+        if atr is not None and atr.is_finite() and atr > 0:
+            spread = (D(q['ask']) - D(q['bid'])) * 100
+            limit = D(cfg['max_spread_atr_pct'])
+            if spread > atr * limit:
+                reasons.append(f"SPREAD_TOO_WIDE: spread is {spread / atr:.4g}% of ATR (limit {limit.normalize()}%)")
     market = markets.market_for(dep.get('instrument_market'), q['broker_symbol'] if q else '', dep.get('platform') or '', dep.get('asset_class') or '')
     if not markets.is_open(market, now):
         reasons.append(f'MARKET_CLOSED: {market} is closed')
@@ -122,8 +125,9 @@ def decide(db, sig: dict, dep: dict, cfg: dict) -> tuple[str | None, str]:
     target = SIDE_TARGET[sig['side']]
     if cfg.get('decision_mode') == 'AGREE' and target != 'FLAT':
         n = int(cfg.get('agree_count') or 2)
-        recent = db.execute("SELECT side FROM tr_signals WHERE deployment_id=%s AND state IN ('VALID','ACTED') AND side<>'FLAT' ORDER BY bar_time DESC LIMIT %s",
-                            (str(dep['id']), n)).fetchall()
+        recent = db.execute("SELECT side FROM tr_signals WHERE deployment_id=%s AND state IN ('VALID','ACTED') AND side<>'FLAT' "
+                            "AND (bar_time, created_at, id) <= (%s, %s, %s) ORDER BY bar_time DESC, created_at DESC, id DESC LIMIT %s",
+                            (str(dep['id']), sig['bar_time'], sig['created_at'], sig['id'], n)).fetchall()
         if len(recent) < n or any(r['side'] != sig['side'] for r in recent):
             return None, f'waiting for {n} agreeing signals'
     return target, 'latest signal' if cfg.get('decision_mode') != 'AGREE' else 'signals agree'

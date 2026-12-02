@@ -24,10 +24,11 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 ENV_FILE = Path('/etc/corei-os-mini/workstation.env')
-SCRATCH = 'corei_restore_rehearsal'
+SCRATCH_PREFIX = 'corei_restore_rehearsal_'
 # Economic and operational records: what a restore must bring back.
 TABLES = ('cfg_providers', 'cfg_connections', 'cfg_accounts', 'cfg_instruments', 'cfg_symbol_mappings', 'cfg_strategies',
           'cfg_strategy_versions', 'cfg_deployments', 'risk_limits', 'risk_kill_switches', 'oms_orders', 'oms_fills',
@@ -97,29 +98,46 @@ def main() -> int:
     ap = argparse.ArgumentParser(description='Restore the newest backup into a scratch database and compare it with the live one.')
     ap.add_argument('--env', type=Path, default=ENV_FILE)
     ap.add_argument('--dump', type=Path, help='a specific corei-*.dump (default: the newest in COREI_BACKUP_DIR/db)')
-    ap.add_argument('--keep', action='store_true', help=f'keep the {SCRATCH} database for inspection')
+    ap.add_argument('--keep', action='store_true', help='keep the new rehearsal database for inspection')
     a = ap.parse_args()
     env = read_env(a.env)
-    live_db = urlparse(env.get('COREI_DATABASE_URL', '')).path.lstrip('/') or 'corei_os_mini'
+    database_url = env.get('COREI_DATABASE_URL', 'postgresql:///corei_os_mini')
+    try:
+        live_url = urlparse(database_url)
+        live_db = live_url.path.lstrip('/')
+        routing = set(parse_qs(live_url.query, keep_blank_values=True))
+        valid_reference = (live_url.scheme in ('postgres', 'postgresql')
+                           and live_url.hostname in (None, 'localhost', '127.0.0.1', '::1')
+                           and live_url.port in (None, 5432)
+                           and not routing.intersection({'host', 'hostaddr', 'port', 'dbname', 'service'})
+                           and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,62}', live_db))
+    except ValueError:
+        valid_reference = False
+    if not valid_reference:
+        print('Use a named rehearsal reference database on the local PostgreSQL cluster and default port.', file=sys.stderr)
+        return 2
     backup_dir = Path(env.get('COREI_BACKUP_DIR', '')) if env.get('COREI_BACKUP_DIR') else None
     dump = a.dump or (newest_dump(backup_dir) if backup_dir else None)
     if not dump or not dump.is_file():
         print('No backup to rehearse: set COREI_BACKUP_DIR and run a backup first (Market data › Archive and backups).', file=sys.stderr)
         return 2
     now = datetime.now(timezone.utc)
+    scratch = SCRATCH_PREFIX + uuid4().hex
     report = {'at': now.isoformat(), 'dump': str(dump), 'bytes': dump.stat().st_size,
-              'backup_age_hours': round((now - dump_time(dump)).total_seconds() / 3600, 2), 'live_database': live_db}
+              'backup_age_hours': round((now - dump_time(dump)).total_seconds() / 3600, 2),
+              'live_database': live_db, 'scratch_database': scratch, 'scratch_cleanup': 'NOT_CREATED'}
     started = time.monotonic()
+    created = False
     try:
-        _pg([_bin('dropdb'), '--if-exists', SCRATCH])
-        r = _pg([_bin('createdb'), SCRATCH])
+        r = _pg([_bin('createdb'), scratch])
         if r.returncode:
             raise RuntimeError(f'createdb: {r.stderr.strip()[:300]}')
-        r = _pg([_bin('pg_restore'), '--no-owner', '--no-privileges', '--exit-on-error', '-d', SCRATCH, str(dump)])
+        created = True
+        r = _pg([_bin('pg_restore'), '--no-owner', '--no-privileges', '--exit-on-error', '-d', scratch, str(dump)])
         if r.returncode:
             raise RuntimeError(f'pg_restore: {r.stderr.strip()[:300]}')
         report['restore_seconds'] = round(time.monotonic() - started, 1)
-        report['tables'] = compare(counts(live_db), counts(SCRATCH))
+        report['tables'] = compare(counts(live_db), counts(scratch))
         bad = [t for t in report['tables'] if t['state'] in ('MISSING_IN_RESTORE', 'MORE_THAN_LIVE')]
         if all(t['state'] == 'NOT_IN_LIVE' for t in report['tables']):
             raise RuntimeError(f'The live database {live_db} has none of the key tables: check COREI_DATABASE_URL.')
@@ -127,8 +145,16 @@ def main() -> int:
     except (RuntimeError, OSError) as exc:
         report.update(result='FAILED', error=str(exc), restore_seconds=round(time.monotonic() - started, 1))
     finally:
-        if not a.keep:
-            _pg([_bin('dropdb'), '--if-exists', SCRATCH])
+        if created and a.keep:
+            report['scratch_cleanup'] = 'KEPT'
+        elif created:
+            try:
+                cleanup = _pg([_bin('dropdb'), scratch])
+                if cleanup.returncode:
+                    raise RuntimeError(cleanup.stderr.strip()[:300])
+                report['scratch_cleanup'] = 'DROPPED'
+            except (RuntimeError, OSError) as exc:
+                report.update(result='FAILED', scratch_cleanup='FAILED', cleanup_error=str(exc))
     if backup_dir and backup_dir.is_dir():
         with (backup_dir / 'restore-rehearsals.jsonl').open('a') as f:
             f.write(json.dumps(report) + '\n')
@@ -138,6 +164,10 @@ def main() -> int:
         print(f"  {t['table']:<24} live {t['live']!s:>9} · restored {t['restored']!s:>9} · {t['state']}")
     if report.get('error'):
         print('  ' + report['error'], file=sys.stderr)
+    if report['scratch_cleanup'] in ('KEPT', 'FAILED'):
+        print(f"  Scratch database {scratch}: {report['scratch_cleanup'].lower()}")
+    if report.get('cleanup_error'):
+        print('  ' + report['cleanup_error'], file=sys.stderr)
     return 0 if report['result'] == 'PASSED' else 1
 
 

@@ -283,7 +283,7 @@ def workstation(response: Response) -> dict[str, object]:
             {"id": "configuration", "label": "Configuration", "available": config_ready,
              "reason": "Providers, connections, accounts, instruments, symbol mappings, credentials, order-sending controls and audit. Requires migration 009."},
             {"id": "users", "label": "Users and roles", "available": config_ready,
-             "reason": "Administrator, trading operations, risk approver and observer roles. Requires migration 010."},
+             "reason": "Administrator, trading operations, risk approver and observer roles. Assigned observers are scoped to accounts. Requires migrations 010 and 065."},
             {"id": "strategies", "label": "Strategies and deployments", "available": config_ready,
              "reason": "Strategy versions with approval and the deployment matrix. Requires migration 011."},
             {"id": "mt5_routing", "label": "MT5 servers and routing", "available": config_ready,

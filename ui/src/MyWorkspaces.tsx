@@ -42,7 +42,7 @@ const templates: Record<string, PanelId[]> = {
   'Account operations': ['execution', 'portfolio', 'posttrade', 'risk', 'strategy', 'signals', 'market', 'intelligence'],
 };
 const newWorkspace = (number: number): Workspace => ({
-  number, name: '', mode: 'PAPER', timeframe: 'H1', account: null, instrument: null, deployment: null, source: null, symbol: '',
+  number, name: '', arrangement: 'SCAN_FIRST', mode: 'PAPER', timeframe: 'H1', account: null, instrument: null, deployment: null, source: null, symbol: '',
   panels: panelIds.map(id => ({ id, visible: true, wide: id === 'execution' || id === 'posttrade' })),
 });
 const initial = (): Layouts => ({ revision: 0, next_number: 2, active: 1, items: [newWorkspace(1)] });
@@ -375,7 +375,7 @@ function WorkspaceBody({ workspace: w, update, locked, expanded, togglePanel, de
         {orders.map(o => <p key={o.id}>{o.client_order_id} · {o.risk ? (o.risk.approved ? 'Approved' : 'Refused') : 'Risk result unavailable'}
           {o.risk?.approved_qty != null && ` · allowed quantity ${o.risk.approved_qty}`}
           {o.risk?.reasons?.length > 0 && ` · ${o.risk.reasons.join(', ')}`}</p>)}
-        <button onClick={() => orders.length === 1 ? openOrderRisk(orders[0].id, orders[0].client_order_id) : goto('Risk', 'decisions')}>Open Risk decisions</button></> },
+        <button onClick={() => orders.length === 1 ? openOrderRisk(orders[0].id) : goto('Risk', 'decisions')}>Open Risk decisions</button></> },
     execution: { status: lineageError ? 'Linked orders unavailable' : orders.length ? `${orders.length}${lineage?.more ? '+' : ''} linked orders`
       : decision?.parent_id ? 'Algorithm parent recorded' : decision?.order_id ? 'Linked order recorded' : decision ? 'No order for this decision' : 'No order linked to this evaluation',
       body: <><Msg error={lineageError} />

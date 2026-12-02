@@ -47,7 +47,7 @@ export function DecisionFlow({ ctx, compact = false }: { ctx: Ctx; compact?: boo
   const sum = data?.summary ?? {}, today = sum.today ?? {};
   const rows: Row[] = (data?.items ?? []).filter((r: Row) => !q || `${r.strategy_code} ${r.symbol} ${r.account_code}`.toLowerCase().includes(q.toLowerCase()));
   return <section className="intel">
-    {focus && <DeploymentFilter label={focus.label} clear={clear} />}
+    {focus && <DeploymentFilter label={rows.find(row => row.deployment_id === focus.id)?.strategy_code ?? 'Selected deployment'} clear={clear} />}
     {!compact && <Kpis items={[['Waiting for execution', sum.pending ?? 0, sum.next_expiry ? `First window closes in ${left(sum.next_expiry)}` : 'Nothing waiting', sum.pending ? 'warn' : ''],
       ['Ordered today', today.ORDERED ?? 0, 'Decisions that became orders (risk passed)', 'up'], ['Refused today', today.REFUSED ?? 0, 'By risk or the order checks: see the reasons', today.REFUSED ? 'warn' : ''],
       ['No change', today.NO_CHANGE ?? 0, 'Already at the target'], ['Recorded only', today.RECORDED ?? 0, 'Signal-only strategies'],
@@ -129,11 +129,11 @@ export function DecisionQueue({ ctx }: { ctx: Ctx }) {
     setMsg(`${ok} requests processed. Inspect order states for acceptance and fills.`); setErr(bad.join(' · ')); setBusy(false); reload();
   };
   return <section className="intel">
-    {focus && <DeploymentFilter label={focus.label} clear={clear} />}
+    {focus && <DeploymentFilter label={rows.find(row => row.deployment_id === focus.id)?.strategy_code ?? 'Selected deployment'} clear={clear} />}
     <div className="intel-bar">{(ctx.canOps || ctx.canRisk) && rows.length > 1 && <button className="primary" disabled={busy} onClick={() => void all()}>Execute all {rows.length}</button>}
       <small className="cfg-note">Decisions from strategies whose handoff is <b>Trader approves</b>. Refreshes every 5 s. A window that closes expires the decision; a newer decision of the same strategy replaces an older one.</small></div>
     <Msg error={error || err} notice={msg} />
-    {!data ? !error && <p role="status">Loading decision queue…</p> : !rows.length ? <p className="cfg-note ex-empty">{focus?.intentId ? 'This decision is no longer waiting. Return to the workspace for its latest status.' :
+    {!data ? !error && <p role="status">Loading decision queue…</p> : !rows.length ? <p className="cfg-note ex-empty">{focus?.intentId ? 'The linked decision is unavailable or no longer waiting. Return to its workspace for the latest status.' : focus ? 'No waiting decisions are available for the linked deployment.' :
       <>Nothing is waiting. Set a strategy's handoff to <b>Trader approves</b> under Execution policy to review its decisions here before they are sent.</>}</p>
       : <div className="ex-cards">{rows.map(r => <div key={r.id} className="ex-card">
         <header><b>{r.strategy_code}</b> <small className="cfg-note">v{r.version_number} · {r.algorithm}</small><span className="ex-timer">closes in {left(r.expires_at)}</span></header>

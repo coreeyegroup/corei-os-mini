@@ -191,9 +191,17 @@ def _runs(db, desk_id) -> list[dict]:
     return [dict(r) for r in db.execute("""
         SELECT r.deployment_id, r.role, r.prior_status, r.added_by, r.added_at, d.status, d.mode, d.version,
                s.code AS strategy_code, v.number AS version_number, v.parameters->>'timeframe' AS timeframe,
-               i.symbol, a.code AS account_code, c.environment, COALESCE(d.execution->>'handoff', 'AUTO') AS handoff,
+               i.symbol, a.code AS account_code, COALESCE(r.run_environment, CASE
+                   WHEN d.mode='BROKER' AND (w.config->'output'->'environments' ? c.environment
+                        OR w.config->'output'->>'environment'=c.environment) THEN c.environment
+                   WHEN d.mode='PAPER' AND (w.config->'output'->'environments' ? 'PAPER'
+                        OR w.config->'output'->>'environment'='PAPER') THEN 'PAPER'
+                   WHEN d.mode='PAPER' AND (w.config->'output'->'environments' ? 'OBSERVE'
+                        OR w.config->'output'->>'environment'='OBSERVE') THEN 'OBSERVE' END) AS environment,
+               c.environment AS account_environment, r.activation_hold, COALESCE(d.execution->>'handoff', 'AUTO') AS handoff,
                t.last_run_at, t.last_error, t.last_bar_time, t.last_evaluation
-        FROM ws_runs r JOIN cfg_deployments d ON d.id=r.deployment_id JOIN cfg_strategies s ON s.id=d.strategy_id
+        FROM ws_runs r JOIN ws_workspaces w ON w.id=r.workspace_id
+        JOIN cfg_deployments d ON d.id=r.deployment_id JOIN cfg_strategies s ON s.id=d.strategy_id
         JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id JOIN cfg_instruments i ON i.id=d.instrument_id
         JOIN cfg_accounts a ON a.id=d.account_id JOIN cfg_connections c ON c.id=a.connection_id
         LEFT JOIN tr_runtime_state t ON t.deployment_id=d.id
@@ -210,6 +218,7 @@ def _summary(db, desk_ids: list) -> dict:
                count(*) FILTER (WHERE r.role IN ('OWNED','ADOPTED')) AS controlled,
                count(*) FILTER (WHERE r.role='WATCH') AS watched,
                count(*) FILTER (WHERE r.role IN ('OWNED','ADOPTED') AND d.status='ACTIVE') AS active,
+               count(*) FILTER (WHERE r.role IN ('OWNED','ADOPTED') AND d.status <> 'ACTIVE' AND r.activation_hold IS NOT NULL) AS held,
                count(*) FILTER (WHERE t.last_error IS NOT NULL AND t.last_error <> '') AS errors,
                (SELECT count(*) FROM tr_signals s WHERE s.deployment_id = ANY(array_agg(r.deployment_id)) AND s.created_at >= %s) AS signals_today,
                (SELECT count(*) FROM oms_orders o WHERE o.deployment_id = ANY(array_agg(r.deployment_id)) AND o.created_at >= %s) AS orders_today,
@@ -232,7 +241,14 @@ def public(db, row: dict, summary: dict | None = None) -> dict:
         attention.append(f"{s['errors']} run(s) reported an error")
     if row['staged']:
         attention.append('Changes are staged: review and apply')
-    return {**store.clean(row), 'summary': s, 'attention': attention}
+    run_state = row['state']
+    if run_state == 'RUNNING' and s.get('active', 0) < s.get('controlled', 0):
+        run_state = 'PARTIAL' if s.get('active') else 'HELD'
+        attention.append(f"{s['controlled'] - s.get('active', 0)} controlled run(s) inactive. Review the Runs tab.")
+    elif run_state == 'PAUSED' and s.get('held'):
+        run_state = 'HELD'
+        attention.append(f"{s['held']} controlled run(s) held. Review the Runs tab.")
+    return {**store.clean(row), 'run_state': run_state, 'summary': s, 'attention': attention}
 
 
 def listing(db, user) -> list[dict]:
@@ -759,7 +775,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
               (ENV_WORDS[used_envs[0]] if len(used_envs) == 1 else
                ' '.join(f"{ENV_WORDS[e]} ({', '.join(accounts[a]['code'] for a in usable_acc if acc_env[a] == e)})" for e in used_envs)))
     controls = store.execution_controls(db)
-    for be in (e for e in envs if e in ('DEMO', 'LIVE')):
+    for be in (e for e in used_envs if e in ('DEMO', 'LIVE')):
         if not controls.get(be, {}).get('trading_enabled'):
             check('Output', 'FAIL', f'{be} order sending is off',
                   'LIVE order sending is an owner control; a workspace never turns it on.' if be == 'LIVE' else 'DEMO order sending is off in Controls.',
@@ -779,7 +795,7 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
             for o in gates['overridden']:
                 check('Setup', 'WARN', f"Setup gate: {o['name']} overridden until {str(o['until'])[:16]}{tag}",
                       '; '.join(i['text'] for i in o['items'][:4]))
-    if env == 'LIVE':
+    if 'LIVE' in used_envs:
         from . import readiness
         live = readiness.live_policy(db)
         if not live['ok']:
@@ -1055,20 +1071,50 @@ def _set_status(db, dep_id, status: str, actor: str, reason: str) -> dict:
     return after
 
 
-def _activate(db, dep_id, actor: str, reason: str, env: str) -> str | None:
-    """Activate under the same rules as Strategies; return why it was held, or None."""
+def _activate(db, dep_id, actor: str, reason: str, env: str | None, *, resume: bool = False) -> dict | None:
+    """Activate the run in its assigned environment or report the hold and the next action."""
+    db.execute('SELECT 1 FROM cfg_deployments WHERE id=%s FOR UPDATE', (str(dep_id),))
     current = registry_deployment(db, UUID(str(dep_id)))
-    structural = [b for b in current['blockers'] if b in STRUCTURAL]
+    if current['status'] == 'ENDED':
+        return {'why': 'This deployment has ended.', 'fix': 'Replace it from the desk settings and apply the changes.'}
+    structural = [b for b in current['blockers'] if b in (*STRUCTURAL, 'STRATEGY_NOT_APPLICABLE', 'TRADING_SYMBOL_INACTIVE')]
     if structural:
-        return ', '.join(b.replace('_', ' ').lower() for b in structural)
+        sections = {'STRATEGY_RETIRED': 'Strategies', 'VERSION_NOT_APPROVED': 'Strategies', 'STRATEGY_NOT_APPLICABLE': 'Strategies',
+                    'INSTRUMENT_INACTIVE': 'Setup › Instruments', 'NO_TRADING_SYMBOL_ON_ACCOUNT_CONNECTION': 'Setup › Symbols',
+                    'TRADING_SYMBOL_INACTIVE': 'Setup › Symbols', 'PAPER_ACCOUNT_IS_SIMULATED': 'Output › Accounts',
+                    'DATA_SOURCE_INACTIVE': 'Input › Sources and Setup › Symbols'}
+        return {'why': ', '.join(b.replace('_', ' ').lower() for b in structural),
+                'fix': 'Review ' + ', '.join(dict.fromkeys(sections[b] for b in structural)) + '.'}
+    if env is None or mode_of(env) != current['mode'] or (env in ('DEMO', 'LIVE') and current['environment'] != env):
+        return {'why': 'The deployment no longer matches the desk’s saved run environment.',
+                'fix': 'Review the account and deployment mode, then apply the desk settings.'}
+    if env == 'OBSERVE' and handoff.policy(current)['handoff'] != 'SIGNAL_ONLY':
+        return {'why': 'The Observe run has a hand-off that can create orders.',
+                'fix': 'Set the deployment hand-off to Signal only, then retry.'}
     from .. import platform_mode
     if env == 'LIVE' and not platform_mode.second_person_ok(db, current['proposed_by'], actor):
-        return 'on LIVE a different person must activate than the one who proposed it'
+        return {'why': 'On LIVE, a different person must activate the deployment than the one who proposed it.',
+                'fix': 'Ask a different Risk approver to retry the held LIVE run.'}
     if env == 'LIVE':
         from . import governance
         gap = governance.live_evidence_gap(db, current['strategy_version_id'])
         if gap:
-            return gap
+            return {'why': gap, 'fix': 'Complete the required Paper record in Strategies › Evidence.'}
+    if resume and env in ('DEMO', 'LIVE'):
+        from . import readiness, setup_gates
+        if not store.execution_controls(db).get(env, {}).get('trading_enabled'):
+            return {'why': f'{env} order sending is off.', 'fix': 'Review order sending in Setup › Controls.'}
+        if env == 'LIVE':
+            status = readiness.live_policy(db)
+            if not status['ok']:
+                return {'why': ' '.join(item['detail'] for item in status['unmet']),
+                        'fix': 'Review the local LIVE policy in Setup › Controls.'}
+        gates = setup_gates.check(db, env, accounts=[current['account_id']], instruments=[current['instrument_id']],
+                                  strategies=[current['strategy_id']])
+        if gates['blocking']:
+            items = [item for group in gates['blocking'] for item in group['items']]
+            return {'why': ' '.join(item['text'] for item in items),
+                    'fix': ' '.join(dict.fromkeys(item['fix'] for item in items))}
     _set_status(db, dep_id, 'ACTIVE', actor, reason)
     return None
 
@@ -1121,12 +1167,13 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
                        (str(desk['id']), dep_id, r['status'], actor))
             store.audit(db, actor, 'ADOPT', 'deployment', dep_id, None, {'workspace': str(desk['id']), 'prior_status': r['status']},
                         f"Adopted by workspace {desk['name']} with confirmation")
-            if r.get('switch_mode'):
+            if r.get('switch_mode') or env == 'OBSERVE':
                 before = dict(db.execute('SELECT * FROM cfg_deployments WHERE id=%s FOR UPDATE', (dep_id,)).fetchone())
-                after = dict(db.execute('UPDATE cfg_deployments SET mode=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *',
-                                        (mode, dep_id)).fetchone())
+                execution = ({**before['execution'], 'handoff': 'SIGNAL_ONLY'} if env == 'OBSERVE' else before['execution'])
+                after = dict(db.execute('UPDATE cfg_deployments SET mode=%s, execution=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *',
+                                        (mode, Jsonb(execution), dep_id)).fetchone())
                 store.audit(db, actor, 'UPDATE', 'deployment', dep_id, before, after,
-                            f"Moved from {before['mode'].lower()} to {mode.lower()} on adoption by workspace {desk['name']} (confirmed)")
+                            f"Applied {env} scope on adoption by workspace {desk['name']} (confirmed)")
                 out['updated'].append(dep_id)
             out['adopted'].append(dep_id)
             wanted.add(dep_id)
@@ -1138,10 +1185,13 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
             continue
         else:
             continue
-        if activate:
-            held = _activate(db, dep_id, actor, reason, env)
-            (out['held'].append({'deployment_id': dep_id, 'run': f"{r['strategy_code']} × {r['symbol']} × {r['account_code']}", 'why': held})
-             if held else out['activated'].append(dep_id))
+        held = _activate(db, dep_id, actor, reason, env) if activate else None
+        _record_activation(db, desk['id'], dep_id, env, held)
+        if held:
+            out['held'].append({'deployment_id': dep_id, 'run': f"{r['strategy_code']} × {r['symbol']} × {r['account_code']}",
+                                'environment': env, **held})
+        elif activate:
+            out['activated'].append(dep_id)
     for link in db.execute('SELECT r.deployment_id, r.role, d.status FROM ws_runs r JOIN cfg_deployments d ON d.id=r.deployment_id '
                            'WHERE r.workspace_id=%s', (str(desk['id']),)).fetchall():
         dep_id = str(link['deployment_id'])
@@ -1156,9 +1206,14 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
     return out
 
 
-def _four_eyes(desk: dict, cfg: Config, actor: str, settings_by: str) -> None:
+def _record_activation(db, desk_id, dep_id, env: str | None, hold: dict | None) -> None:
+    db.execute('UPDATE ws_runs SET run_environment=%s, activation_hold=%s WHERE workspace_id=%s AND deployment_id=%s',
+               (env, Jsonb(hold) if hold else None, str(desk_id), str(dep_id)))
+
+
+def _four_eyes(db, result: dict, actor: str, settings_by: str) -> None:
     from .. import platform_mode
-    if cfg.output.environment == 'LIVE' and settings_by == actor and not platform_mode.current()['operating'] == 'SOLO':
+    if 'LIVE' in result['account_environments'].values() and not platform_mode.second_person_ok(db, settings_by, actor):
         raise HTTPException(422, 'On LIVE a different person must start or apply this workspace than the one who last changed its settings.')
 
 
@@ -1173,7 +1228,7 @@ def start(db, user, desk_id: UUID, data: StartIn) -> dict:
     result = plan(db, cfg, desk_id)
     if not result['ready']:
         raise HTTPException(422, {'message': 'Fix the failed checks before starting.', 'plan': json.loads(json.dumps(result, default=str))})
-    _four_eyes(desk, cfg, user.username, desk['config_by'])
+    _four_eyes(db, result, user.username, desk['config_by'])
     adopt = {str(a) for a in data.adopt}
     unknown = adopt - {r['deployment_id'] for r in result['runs'] if r['action'] == 'ADOPT'}
     if unknown:
@@ -1198,7 +1253,7 @@ def apply_staged(db, user, desk_id: UUID, data: StartIn) -> dict:
     result = plan(db, cfg, desk_id)
     if not result['ready']:
         raise HTTPException(422, {'message': 'The staged settings fail validation.', 'plan': json.loads(json.dumps(result, default=str))})
-    _four_eyes(desk, cfg, user.username, desk['staged_by'])
+    _four_eyes(db, result, user.username, desk['staged_by'])
     adopt = {str(a) for a in data.adopt}
     staged_desk = {**desk, 'config_by': desk['staged_by']}
     done = _converge(db, staged_desk, cfg, result, user.username, adopt, desk['state'] == 'RUNNING', data.reason)
@@ -1223,6 +1278,8 @@ def pause(db, user, desk_id: UUID, data: ActIn) -> dict:
     paused = [str(d['id']) for d in _controlled(db, desk_id) if d['status'] == 'ACTIVE']
     for dep in paused:
         _set_status(db, dep, 'PAUSED', user.username, f"Workspace {desk['name']} paused: {data.reason}")
+    db.execute("UPDATE ws_runs SET activation_hold=NULL WHERE workspace_id=%s AND role IN ('OWNED','ADOPTED') "
+               "AND activation_hold IS NOT NULL", (str(desk_id),))
     after = dict(db.execute("""UPDATE ws_workspaces SET state='PAUSED', state_reason=%s, state_by=%s, state_at=now(), version=version+1,
                                updated_at=now() WHERE id=%s RETURNING *""", (data.reason, user.username, str(desk_id))).fetchone())
     _audit_desk(db, user.username, 'PAUSE', desk, after, data.reason)
@@ -1232,17 +1289,32 @@ def pause(db, user, desk_id: UUID, data: ActIn) -> dict:
 def resume(db, user, desk_id: UUID, data: ActIn) -> dict:
     desk = _row(db, desk_id, user, lock=True)
     _check_version(desk, data.version)
-    if desk['state'] != 'PAUSED':
-        raise HTTPException(409, 'Only a paused workspace can be resumed.')
-    cfg = Config.model_validate(desk['config'])
-    _four_eyes(desk, cfg, user.username, desk['config_by'])
+    if desk['state'] not in ('PAUSED', 'RUNNING'):
+        raise HTTPException(409, 'Only a paused workspace or its held runs can be resumed.')
+    from .. import platform_mode
     out = {'activated': [], 'held': []}
-    for d in _controlled(db, desk_id):
-        if d['status'] in ('PAUSED', 'PROPOSED'):
-            held = _activate(db, d['id'], user.username, f"Workspace {desk['name']} resumed: {data.reason}", cfg.output.environment)
-            (out['held'].append({'deployment_id': str(d['id']), 'why': held}) if held else out['activated'].append(str(d['id'])))
-    after = dict(db.execute("""UPDATE ws_workspaces SET state='RUNNING', state_reason=%s, state_by=%s, state_at=now(), version=version+1,
-                               updated_at=now() WHERE id=%s RETURNING *""", (data.reason, user.username, str(desk_id))).fetchone())
+    runs = [run for run in _runs(db, desk_id) if run['role'] in CONTROL]
+    retry = desk['state'] == 'RUNNING'
+    if retry and not any(run['activation_hold'] and run['status'] != 'ACTIVE' for run in runs):
+        raise HTTPException(409, 'This workspace has no held runs to retry.')
+    for run in runs:
+        if run['status'] == 'ACTIVE' or (retry and not run['activation_hold']):
+            continue
+        dep_id, env = str(run['deployment_id']), run['environment']
+        if env == 'LIVE' and not platform_mode.second_person_ok(db, desk['config_by'], user.username):
+            held = {'why': 'On LIVE, a different person must resume the run than the one who last edited the desk.',
+                    'fix': 'Ask a different Risk approver to retry the held LIVE run.'}
+        else:
+            held = _activate(db, dep_id, user.username, f"Workspace {desk['name']} resumed: {data.reason}", env, resume=True)
+        _record_activation(db, desk_id, dep_id, env, held)
+        if held:
+            out['held'].append({'deployment_id': dep_id, 'run': f"{run['strategy_code']} × {run['symbol']} × {run['account_code']}",
+                                'environment': env, **held})
+        else:
+            out['activated'].append(dep_id)
+    state = 'RUNNING' if out['activated'] or any(run['status'] == 'ACTIVE' for run in runs) else 'PAUSED'
+    after = dict(db.execute("""UPDATE ws_workspaces SET state=%s, state_reason=%s, state_by=%s, state_at=now(), version=version+1,
+                               updated_at=now() WHERE id=%s RETURNING *""", (state, data.reason, user.username, str(desk_id))).fetchone())
     _audit_desk(db, user.username, 'RESUME', desk, after, data.reason)
     return {**public(db, after), 'result': out}
 
@@ -1356,7 +1428,7 @@ def delete(db, user, desk_id: UUID, version: int) -> None:
 
 def test_run(db, user, desk_id: UUID) -> dict:
     """A read-only research scan of the desk's instruments and strategies: no runs, no orders."""
-    from ..strategy_scan_runs import _json, _public
+    from ..strategy_scan_runs import _public, create_scan_run
     from ..strategy_studio import SignalScanIn, resolve_scan_scope
     from .common import data_source
     desk = _row(db, desk_id, user, lock=True)
@@ -1393,10 +1465,7 @@ def test_run(db, user, desk_id: UUID) -> dict:
                            stop_atr=max(Decimal('0.1'), min(Decimal('20'), Decimal(stop_atr))).quantize(Decimal('0.01')),
                            reward_risk=max(Decimal('0.1'), min(Decimal('20'), Decimal(reward_risk))).quantize(Decimal('0.01')), pairs=pairs)
     instruments, strategies = resolve_scan_scope(db, request)
-    row = db.execute("""INSERT INTO studio_scan_runs (id,operator,mode,request,instruments,strategies,name)
-                        VALUES (%s,%s,'instrument',%s,%s,%s,%s) RETURNING *""",
-                     (uuid4(), user.username, _json(request.model_dump(mode='json')), _json(instruments), _json(strategies),
-                      f"Test: {desk['name']}"[:80])).fetchone()
+    row = create_scan_run(db, user.username, 'instrument', request, instruments, strategies, f"Test: {desk['name']}"[:80])
     db.execute('UPDATE ws_workspaces SET test_run_id=%s WHERE id=%s', (row['id'], str(desk_id)))
     store.audit(db, user.username, 'TEST_RUN', 'workspace', desk_id, None, {'scan_run': str(row['id'])}, 'No runs, no orders')
     return _public(row)

@@ -8,12 +8,12 @@
 import { RiskProfiles } from './Governance';
 import { PaperAccounts } from './PaperAccounts';
 import { StrategyLibrary } from './StrategyLibrary';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, Choice, Field } from './Configuration';
 import { useViewVisible } from './visibility';
 import FloatingWindow from './FloatingWindow';
 import StageShell, { DeploymentFilter, ago, key, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
-import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, readRiskOrder, takeOrder, takeTicketScope, useScanEvidence } from './nav';
+import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, watchTicketScope, useScanEvidence } from './nav';
 import GraphWorkbench from './calc/GraphWorkbench';
 import { AlgoBlotter, AlgoTicket } from './ExecutionAlgos';
 import { AlgorithmEquations, BlendEditor, Formulas, ResearchAll, SignalBoardLive, SignalCorrelation, SignalDashboard, SignalExplain, SignalFlips, SignalLibrary, SignalResearch, SignalTimeframes } from './SignalLibrary';
@@ -26,7 +26,8 @@ import { Allocation, Attribution, BrokerBook, Connections, CopyTrading, Drift, O
 function Lists() {
   const [accounts] = useData<Row>('config/accounts', 0), [instruments] = useData<Row>('config/instruments', 0);
   const [strategies] = useData<Row>('config/strategies', 0), [deployments] = useData<Row>('config/deployments', 0);
-  return { accounts: accounts?.items ?? [], instruments: instruments?.items ?? [], strategies: strategies?.items ?? [], deployments: deployments?.items ?? [] };
+  return { accounts: accounts?.items ?? [], instruments: instruments?.items ?? [], strategies: strategies?.items ?? [], deployments: deployments?.items ?? [],
+    ticketListsReady: !!accounts && !!instruments };
 }
 const depName = (d: Row) => `${d.strategy_code} v${d.version_number} · ${d.instrument_symbol} · ${d.account_code}`;
 
@@ -128,7 +129,7 @@ function SignalBoard({ ctx }: { ctx: Ctx }) {
   };
   return <section className="intel">
     <div className="intel-bar">
-      {focus && <DeploymentFilter label={focus.label} clear={clear} />}
+      {focus && <DeploymentFilter label={deployments.find((d: Row) => d.id === focus.id)?.strategy_code ?? 'Selected deployment'} clear={clear} />}
       <select aria-label="Signal state" value={state} onChange={e => setState(e.target.value)}><option value="">All states</option>{['NEW', 'VALID', 'ACTED', 'REJECTED', 'EXPIRED', 'CANCELLED'].map(s => <option key={s}>{s}</option>)}</select>
       {ctx.canOps && <button className="primary" onClick={() => setManual({ deployment_id: focus?.id ?? deployments.find((d: Row) => d.status === 'ACTIVE')?.id ?? '', side: 'BUY', strength: 60, reason: '' })}>Manual signal</button>}
       <button onClick={reload}>Reload</button>
@@ -143,7 +144,7 @@ function SignalBoard({ ctx }: { ctx: Ctx }) {
         <p><b>Why it was raised:</b> {(detail.explanation ?? []).join('; ')}</p>
         {detail.reasons?.length > 0 && <><b>Why it was refused:</b><Reasons list={detail.reasons} /></>}
         {detail.intent && <p><b>Decision:</b> target {detail.intent.target.toLowerCase()} · held {num(detail.intent.current_qty, 2)} → wanted {num(detail.intent.target_qty, 2)} · {statePill(detail.intent.outcome)}
-          {detail.intent.order_id && <> · <button className="link" onClick={() => goto('Execution', 'orders')}>see the order →</button></>}</p>}
+          {detail.intent.order_id && <> · <button className="link" onClick={() => openOrder(detail.intent.order_id)}>see the order →</button></>}</p>}
         <h4>History</h4><table className="cfg-table compact"><tbody>{detail.events.map((e: Row) => <tr key={e.id}><td><small>{when(e.at)}</small></td><td>{statePill(e.state)}</td><td><small>{e.actor}</small></td><td><small>{e.detail}</small></td></tr>)}</tbody></table>
         <h4>Features on the bar</h4><p className="cfg-note">{Object.entries(detail.features ?? {}).map(([k, v]) => `${k} ${num(v, 4)}`).join(' · ') || '—'}</p>
       </div>
@@ -196,8 +197,9 @@ export function SignalsView() {
 function Runtime({ ctx }: { ctx: Ctx }) {
   const [focus, clear] = useDeploymentFocus('runtime');
   const [data, error] = useData<Row>('trading/runtime', 15_000);
+  const deployment = data?.items?.find((r: Row) => r.deployment_id === focus?.id);
   return <section className="intel">
-    {focus && <DeploymentFilter label={focus.label} clear={clear} />}
+    {focus && <DeploymentFilter label={deployment?.strategy_code ?? 'Selected deployment'} clear={clear} />}
     <RuntimeLine canRun={ctx.canOps || ctx.canRisk} />
     <div className="intel-bar"><button onClick={() => goto('Configuration', 'strategies')}>Strategies and versions (Setup)</button><button onClick={() => goto('Configuration', 'deployments')}>Deployments (Setup)</button></div>
     <Msg error={error} />
@@ -206,7 +208,7 @@ function Runtime({ ctx }: { ctx: Ctx }) {
         <td>{(r.mode ?? 'PAPER').toLowerCase()}</td><td>{r.timeframe}</td><td><small>{r.source_symbol ?? '—'}</small></td><td><small>{r.last_bar_time ? new Date(r.last_bar_time).toISOString().slice(5, 16).replace('T', ' ') : '—'}</small></td>
         <td>{r.last_target ?? '—'}</td><td>{r.status !== 'ACTIVE' ? pill(r.status, 'off') : r.last_error ? <small className="cfg-error-text">{r.last_error}</small> : pill('running', 'ok')}</td></tr>)}
       {data && !(data.items ?? []).some((r: Row) => !focus || r.deployment_id === focus.id) && <tr><td colSpan={10} className="cfg-note">
-        {focus ? 'This deployment has no runtime record yet.' : 'No deployment has run yet. Approve a version in Setup, then configure and activate a deployment.'}
+        {focus ? 'The linked deployment or its runtime evidence is unavailable.' : 'No deployment has run yet. Approve a version in Setup, then configure and activate a deployment.'}
       </td></tr>}
     </tbody></table></div>
     <p className="cfg-note">Each active deployment is evaluated once per newly closed bar of its timeframe, from its data source's bars and the same features as Market intelligence. The first bar after activation is only recorded; signals start from the next one.</p>
@@ -267,7 +269,8 @@ function Backtest({ ctx }: { ctx: Ctx }) {
   const algo = (algos?.items ?? []).find((a: Row) => a.id === f.algorithm);
   const run = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
-    const [account_id, broker_symbol] = String(f.source).split('|');
+    const source = String(f.source), separator = source.indexOf('|');
+    const account_id = source.slice(0, separator), broker_symbol = source.slice(separator + 1);
     try {
       const body: Row = { account_id, broker_symbol, range_from: new Date(f.range_from).toISOString(), range_to: new Date(f.range_to + 'T23:59:59Z').toISOString(),
         quantity: String(f.quantity), spread_ticks: Number(f.spread_ticks), commission_per_lot: String(f.commission_per_lot), starting_capital: String(f.starting_capital) };
@@ -559,30 +562,25 @@ function Decisions() {
   const [filter, setFilter] = useState('');
   const [account, setAccount] = useState('');
   const [q, setQ] = useState('');
-  const [focus, setFocus] = useState<{ id: string; label: string } | null>(null);
+  const focus = useRiskOrder();
   const [selected, setSelected] = useState<string | null>(null);
   useEffect(() => {
-    const inspect = () => {
-      setFocus(readRiskOrder());
-      setFilter('');
-      setAccount('');
-      setSelected(null);
-    };
-    inspect();
-    window.addEventListener('corei-risk-order', inspect);
-    return () => window.removeEventListener('corei-risk-order', inspect);
-  }, []);
+    setFilter('');
+    setAccount('');
+    setQ('');
+    setSelected(null);
+  }, [focus]);
   const query = new URLSearchParams({ limit: '200' });
   if (filter) query.set('approved', filter);
   if (account) query.set('account_id', account);
-  if (focus) query.set('order_id', focus.id);
+  if (focus) query.set('order_id', focus);
   const [data, error, reload] = useData<Row>(`trading/risk/decisions?${query}`, 20_000);
   const all: Row[] = data?.items ?? [];
   // Text search over the loaded checks: symbol, account, strategy or a refusal reason (e.g. MAX_VAR_PCT).
   const rows = q ? all.filter(d => `${d.symbol} ${d.account_code} ${d.strategy_code ?? ''} ${JSON.stringify(d.reasons ?? [])}`.toLowerCase().includes(q.toLowerCase())) : all;
   const detail = rows.find(row => row.id === selected);
   return <section className="intel">
-    {focus && <div className="intel-bar"><strong>Order · {focus.label}</strong><button onClick={clearRiskOrder}>Show all orders</button></div>}
+    {focus && <div className="intel-bar"><strong>Risk checks for the linked order</strong><button onClick={clearRiskOrder}>Show all orders</button></div>}
     <div className="intel-bar">
       <select aria-label="Decision filter" value={filter} onChange={e => { setFilter(e.target.value); setSelected(null); }}><option value="">All outcomes</option><option value="false">Refused</option><option value="true">Approved</option></select>
       {!focus && <select aria-label="Risk account" value={account} onChange={e => { setAccount(e.target.value); setSelected(null); }}>
@@ -598,7 +596,7 @@ function Decisions() {
       {rows.map(d => <tr key={d.id}><td><small>{when(d.at)}</small></td><td>{d.approved ? pill('approved', 'ok') : pill('refused', 'live')}</td><td><Reasons list={d.reasons} /></td>
         <td>{d.account_code}</td><td>{d.symbol}</td><td>{d.side}</td><td>{d.requested_qty}</td><td>{d.strategy_code ?? '—'}</td>
         <td><button onClick={() => setSelected(d.id)}>Inspect check</button></td></tr>)}
-      {!rows.length && <tr><td colSpan={9} className="cfg-note">No risk checks match this selection.</td></tr>}</tbody></table></div>}
+      {!rows.length && <tr><td colSpan={9} className="cfg-note">{focus && !q && !filter ? 'Risk checks for the linked order are unavailable.' : 'No risk checks match this selection.'}</td></tr>}</tbody></table></div>}
     {detail && <RiskCheckDetail row={detail} close={() => setSelected(null)} />}
   </section>;
 }
@@ -688,8 +686,10 @@ function Accounts({ ctx }: { ctx: Ctx }) {
 
 function Positions({ ctx }: { ctx: Ctx }) {
   const [closed, setClosed] = useState(false), [data, error, reload] = useData<Row>(`trading/portfolio/positions${closed ? '?include_closed=true' : ''}`, 10_000, [closed]);
-  const { accounts } = Lists();
+  const [accountData, accountError] = useData<Row>('config/accounts', 30_000);
+  const accounts: Row[] = accountData?.items ?? [];
   const [account, setAccount] = useAccountView('positions');
+  const accountUnavailable = Boolean(account && (accountError || accountData && !accounts.some(a => a.id === account)));
   const [mode, setMode] = useState('');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -697,7 +697,7 @@ function Positions({ ctx }: { ctx: Ctx }) {
   const [msg, setMsg] = useState(''), [err, setErr] = useState('');
   const rows: Row[] = data?.items ?? [];
   const query = search.trim().toLowerCase();
-  const visible = rows.filter(p => (!account || p.account_id === account) && (!mode || p.mode === mode)
+  const visible = rows.filter(p => !accountUnavailable && (!account || p.account_id === account) && (!mode || p.mode === mode)
     && (!query || `${p.symbol} ${p.strategy_code ?? 'manual'}`.toLowerCase().includes(query)));
   const detail = visible.find(p => p.id === selected);
   const flatten = async (p: Row) => {
@@ -715,7 +715,7 @@ function Positions({ ctx }: { ctx: Ctx }) {
   return <section className="intel">
     <div className="intel-bar">
       <select aria-label="Position account" value={account} onChange={e => { setSelected(null); setAccount(e.target.value); }}>
-        <option value="">All accounts</option>{accounts.map((a: Row) => <option key={a.id} value={a.id}>{a.code} · {a.environment}</option>)}
+        <option value="">All accounts</option>{account && !accounts.some(a => a.id === account) && <option value={account}>Linked account</option>}{accounts.map((a: Row) => <option key={a.id} value={a.id}>{a.code} · {a.environment}</option>)}
       </select>
       <select aria-label="Position mode" value={mode} onChange={e => setMode(e.target.value)}>
         <option value="">All modes</option><option value="PAPER">Paper</option><option value="BROKER">Broker</option>
@@ -724,6 +724,7 @@ function Positions({ ctx }: { ctx: Ctx }) {
       <label className="intel-check"><input type="checkbox" checked={closed} onChange={e => setClosed(e.target.checked)} /> Include closed</label>
       {data && <small>{visible.length} of {rows.length} positions</small>}
     </div>
+    {accountUnavailable && <p role="alert" className="cfg-error">The linked position account is unavailable.</p>}
     {!data && !error && <p role="status">Loading positions…</p>}
     <Msg error={error || err} notice={msg} />
     <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>Account</th><th>Instrument</th><th>Strategy</th><th>Mode</th><th>Quantity</th><th>Average</th><th>Mark</th><th>Unrealised</th><th>Realised</th><th>Value</th><th>Stop / target</th><th>Opened</th><th /></tr></thead><tbody>
@@ -794,9 +795,12 @@ function OrderTable({ rows, open }: { rows: Row[]; open: (r: Row) => void }) {
 }
 
 function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: Ctx }) {
-  const [o, error, reload] = useData<Row>(`trading/orders/${id}`, 0, [id]);
+  const [o, error, reload] = useData<Row>(`trading/orders/${encodeURIComponent(id)}`, 10_000, [id]);
   const [err, setErr] = useState(''), [res, setRes] = useState<Row | null>(null), [amend, setAmend] = useState<Row | null>(null), [amending,setAmending]=useState(false);
-  if (!o) return <Msg error={error} />;
+  if (error || !o) return <FloatingWindow storageKey="corei.order.v1" title="Linked order" onClose={close}>
+    {error ? <p role="alert" className="cfg-error">The linked order is unavailable for your current session.</p>
+      : <p role="status">Loading linked order…</p>}
+  </FloatingWindow>;
   const upstox = o.mode === 'BROKER' && o.adapter === 'UPSTOX';
   const working = ['ACKNOWLEDGED', 'PARTIALLY_FILLED'].includes(o.state);
   const sendAmend = async (e: FormEvent) => { e.preventDefault(); if(amending)return; setErr(''); setAmending(true);
@@ -818,15 +822,29 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
         {o.stop_loss || o.take_profit ? <> · SL {o.stop_loss ?? '–'} / TP {o.take_profit ?? '–'}</> : null}{o.released_by && <> · released by {o.released_by}</>}</p>}
       {upstox && <p className="cfg-note">Upstox V3 · {o.time_in_force === 'IOC' ? 'IOC' : 'DAY'} at the broker{o.order_type !== 'LIMIT' ? ' · automatic market protection' : ''}</p>}
       {o.routing && <p className="cfg-note">Routed ({o.routing.rule?.toLowerCase().replace('_', ' ')}): {o.routing.because}</p>}
+      {o.mode === 'PAPER' && (o.stop_loss || o.take_profit) && <p className="cfg-note">Paper protection · stop-loss {o.stop_loss ?? '–'} · take-profit {o.take_profit ?? '–'}</p>}
+      {o.ticket_origin && <details>
+        <summary>{o.ticket_origin.kind === 'EI_EVALUATION' ? 'Execution Intelligence evaluation' : 'Research scan result'}</summary>
+        <p>{when(o.ticket_origin.bar_time ?? o.ticket_origin.result?.bar_time)} · {o.ticket_origin.symbol ?? o.ticket_origin.instrument}
+          {' · '}{o.ticket_origin.decision ?? o.ticket_origin.result?.status}{o.ticket_origin.strategy && ` · ${o.ticket_origin.strategy}`}</p>
+        <p>Reference <code>{o.ticket_origin.evaluation_id ?? o.ticket_origin.run_id}</code></p>
+        <p>Original plan · entry {o.ticket_origin.plan?.entry ?? o.ticket_origin.result?.entry ?? '–'} · stop-loss
+          {' '}{o.ticket_origin.plan?.stop ?? o.ticket_origin.result?.stop_loss ?? '–'} · take-profit {o.ticket_origin.plan?.target1 ?? o.ticket_origin.result?.take_profit ?? '–'}</p>
+        {o.submitted_terms && <p>Submitted by {o.created_by} · {o.submitted_terms.side} {o.submitted_terms.quantity} {o.submitted_terms.order_type}
+          {' · '}price {o.submitted_terms.limit_price ?? o.submitted_terms.stop_price ?? 'market'} · stop-loss {o.submitted_terms.stop_loss ?? '–'}
+          {' · '}take-profit {o.submitted_terms.take_profit ?? '–'}</p>}
+      </details>}
+      {o.decision_quote && <p className="cfg-note">Decision quote · {o.decision_quote.broker_symbol} · bid {o.decision_quote.bid} / ask {o.decision_quote.ask} · {when(o.decision_quote.received_at)}</p>}
       {o.reasons?.length > 0 && <><b>Refused because</b><Reasons list={o.reasons} /></>}
       <h4>What happened</h4>
       <ol className="st-timeline">{o.events.map((e: Row) => <li key={e.id}><b>{e.state_to.toLowerCase().replace(/_/g, ' ')}</b> <small className="cfg-note">{when(e.at)} · {e.actor}</small>
         {e.detail?.price && <small> · price {e.detail.price}{e.detail.slippage ? ` (slippage ${e.detail.slippage})` : ''}</small>}{e.detail?.reason && <small> · {e.detail.reason}</small>}{e.detail?.reasons && <small> · {e.detail.reasons.join('; ')}</small>}
         {e.detail?.modified && <small> · amended {Object.entries(e.detail.modified).map(([k, v]: [string, any]) => `${k.replace('_', ' ')} ${v[0] ?? '–'} → ${v[1] ?? '–'}`).join(', ')}</small>}
+        {e.detail?.match_blocked && <small> · paper match waiting · {e.detail.match_blocked.join(', ')}</small>}
         {e.detail?.deal && <small> · deal {e.detail.deal}</small>}{e.detail?.found && <small> · {e.detail.found}</small>}{e.detail?.not_sent && <small> · not sent</small>}</li>)}</ol>
       {o.risk && <><h4>Risk check</h4><p className="cfg-note">{o.risk.approved ? 'Approved' : 'Refused'} · position {o.risk.inputs?.position_before} → {o.risk.inputs?.position_after}
         {o.risk.inputs?.limits && Object.keys(o.risk.inputs.limits).length ? ` · ${Object.keys(o.risk.inputs.limits).length} applicable limits` : ''}</p>
-        <button onClick={() => { close(); openOrderRisk(id, o.client_order_id ?? o.symbol); }}>Inspect risk checks</button></>}
+        <button onClick={() => openOrderRisk(id)}>Inspect risk checks</button></>}
       {o.fills.length > 0 && <><h4>Fills</h4><table className="cfg-table compact"><tbody>{o.fills.map((f: Row) => <tr key={f.id}><td>{f.quantity} at {f.price}</td><td><small>bid {f.quote_bid ?? '–'} / ask {f.quote_ask ?? '–'}</small></td><td><small>realised {f.realised_pnl} {f.currency}</small></td><td><small>{f.broker_deal_id ? `deal ${f.broker_deal_id}` : ''}{f.latency_ms != null ? ` · ${f.latency_ms} ms` : ''}</small></td></tr>)}</tbody></table></>}
       {amend && <form className="intel-edit" onSubmit={sendAmend} aria-label="Amend order">
         <p className="cfg-note">{upstox?'Update the working limit or trigger price at Upstox. Corei records the change once Upstox accepts it.':'New prices pass the pre-trade checks. Broker amendments are recorded after acceptance.'}</p>
@@ -852,21 +870,12 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
 
 function Blotter({ ctx, openOnly = false }: { ctx: Ctx; openOnly?: boolean }) {
   const [state, setState] = useState(''), [data, error] = useData<Row>(`trading/orders?limit=500${state ? `&state=${state}` : ''}${openOnly ? '&open_only=true' : ''}`, 10_000, [state]);
-  const [id, setId] = useState<string | null>(null);
+  const section = openOnly ? 'today' : 'orders';
+  const id = useOrderFocus(section);
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const rows: Row[] = (data?.items ?? []).filter((row: Row) => !query
     || [row.account_code, row.symbol, row.strategy_code, row.client_order_id, row.broker_order_id].some(value => String(value ?? '').toLowerCase().includes(query)));
-  useEffect(() => {
-    if (openOnly) return;
-    const inspect = () => {
-      const orderId = takeOrder();
-      if (orderId) setId(orderId);
-    };
-    inspect();
-    window.addEventListener('corei-order-focus', inspect);
-    return () => window.removeEventListener('corei-order-focus', inspect);
-  }, [openOnly]);
   return <section className="intel">
     {!openOnly && <div className="intel-bar"><select aria-label="Order state" value={state} onChange={e => setState(e.target.value)}><option value="">All states</option>
       {['APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'FILLED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].map(s => <option key={s}>{s}</option>)}</select>
@@ -874,42 +883,53 @@ function Blotter({ ctx, openOnly = false }: { ctx: Ctx; openOnly?: boolean }) {
       {data && <small>{rows.length} shown · latest 500 matching state</small>}</div>}
     <Msg error={error} />
     {!data && !error && <p role="status">Loading orders…</p>}
-    {data && <OrderTable rows={rows} open={o => setId(o.id)} />}
-    {id && <OrderDetail key={id} id={id} close={() => setId(null)} ctx={ctx} />}
+    {data && <OrderTable rows={rows} open={o => openOrder(o.id, section)} />}
+    {id && <OrderDetail key={id} id={id} close={() => clearOrderFocus(section)} ctx={ctx} />}
   </section>;
 }
 
+const blankTicket = { mode: 'PAPER', account_id: '', route: 'NONE', route_accounts: [] as string[], instrument_id: '', side: 'BUY', quantity: '', order_type: 'MARKET', limit_price: '', stop_price: '',
+  stop_loss: '', take_profit: '', time_in_force: 'GTC', reason: '' };
+
 function Ticket({ ctx }: { ctx: Ctx }) {
-  const { accounts, instruments } = Lists();
-  const blank = { mode: 'PAPER', account_id: '', route: 'NONE', route_accounts: [] as string[], instrument_id: '', side: 'BUY', quantity: '', order_type: 'MARKET', limit_price: '', stop_price: '',
-    stop_loss: '', take_profit: '', time_in_force: 'GTC', reason: '' };
-  const [f, setF] = useState<Row>(blank);
+  const { accounts, instruments, ticketListsReady } = Lists();
+  const [f, setF] = useState<Row>(blankTicket);
   const [k, setK] = useState(key()), [out, setOut] = useState<Row | null>(null), [err, setErr] = useState(''), [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false), linked = useRef<string | null>(null);
   const visible = useViewVisible();
   useEffect(() => {
     if (!visible) return;
     const loadScope = () => {
       const scope = takeTicketScope();
-      if (!scope) return;
-      setF({ ...blank, ...scope });
-      setK(key()); setOut(null); setErr(''); setConfirm(false);
+      const scopeId = scope ? `${scope.account_id}/${scope.instrument_id}/${scope.mode}` : null;
+      if (scopeId === linked.current && !scope?.ticket_key) return;
+      linked.current = scopeId;
+      const { ticket_key, ...fields } = scope ?? {};
+      setF({ ...blankTicket, ...fields });
+      setK(ticket_key ?? key()); setOut(null); setErr(''); setConfirm(false);
     };
     loadScope();
-    window.addEventListener('corei-ticket-scope', loadScope);
-    return () => window.removeEventListener('corei-ticket-scope', loadScope);
+    return watchTicketScope(loadScope);
   }, [visible]);
   const acct = accounts.find((a: Row) => a.id === f.account_id);
+  const validInstrument = instruments.some((i: Row) => i.id === f.instrument_id);
+  const validAccounts = f.route === 'NONE' ? !!acct : f.route_accounts.length > 0 && f.route_accounts.every((id: string) => accounts.some((a: Row) => a.id === id));
+  const unavailable = ticketListsReady && ((!!f.instrument_id && !validInstrument) || (f.route === 'NONE' && !!f.account_id && !acct));
   const real = f.mode === 'BROKER', live = real && (f.route === 'NONE' ? acct?.environment === 'LIVE' : accounts.some((a: Row) => f.route_accounts.includes(a.id) && a.environment === 'LIVE'));
   const send = async (e: FormEvent) => { e.preventDefault(); setErr('');
+    if (busy || !validInstrument || !validAccounts) return;
     if (real && !confirm) { setConfirm(true); return; }
     setConfirm(false);
+    setBusy(true);
     try { const o = await api('trading/orders', 'POST', { ...f, account_id: f.route === 'NONE' ? f.account_id : null, route_accounts: f.route === 'NONE' ? [] : f.route_accounts,
       limit_price: f.order_type === 'LIMIT' ? f.limit_price : null, stop_price: f.order_type === 'STOP' ? f.stop_price : null, stop_loss: f.stop_loss || null, take_profit: f.take_profit || null, ticket_key: k });
-      setOut(o); setK(key()); } catch (x) { setErr((x as Error).message); } };
+      setOut(o); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
   if (!ctx.canOps) return <p className="cfg-note">Trading operations place orders.</p>;
-  const set = (patch: Row) => { setF({ ...f, ...patch }); setConfirm(false); };
+  const newTicket = () => { setK(key()); setOut(null); setErr(''); setConfirm(false); };
+  const set = (patch: Row) => { setF({ ...f, ...patch }); setConfirm(false); if (out) newTicket(); };
   return <section className="intel">
     <form className="cfg-form" onSubmit={send}>
+      {unavailable && <p role="alert" className="cfg-error">The linked account or instrument is unavailable for your current session. Choose from the available options.</p>}
       <Field label="Order"><Choice label="Ticket mode" value={f.mode} options={[['PAPER', 'Paper (COREI fills it)'], ['BROKER', 'Real (sent to the broker)']]} onChange={v => set({ mode: v })} /></Field>
       {real && <p className={live ? 'cfg-error' : 'cfg-note'}>{live ? 'LIVE account: real money. ' : 'Real order on a demo account. '}Sent through the account's broker connection after the risk check, only when order sending is on for its environment
         {live ? '; manual LIVE orders wait for a second person (four-eyes) unless switched off in Execution settings' : ''}.</p>}
@@ -926,14 +946,20 @@ function Ticket({ ctx }: { ctx: Ctx }) {
         {f.order_type === 'LIMIT' && <Field label="Limit price"><input aria-label="Ticket limit" required inputMode="decimal" value={f.limit_price} onChange={e => set({ limit_price: e.target.value })} /></Field>}
         {f.order_type === 'STOP' && <Field label="Stop price"><input aria-label="Ticket stop" required inputMode="decimal" value={f.stop_price} onChange={e => set({ stop_price: e.target.value })} /></Field>}
         <Field label="Time in force"><Choice label="Ticket TIF" value={f.time_in_force} options={[['GTC', 'Until cancelled'], ['DAY', 'Today (market close)'], ['IOC', 'Immediate or cancel']]} onChange={v => set({ time_in_force: v })} /></Field></div>
-      {real && <div className="cfg-pair"><Field label="Stop-loss (at the broker)" hint="Optional; MT5 attaches it to the position"><input aria-label="Ticket stop loss" inputMode="decimal" value={f.stop_loss} onChange={e => set({ stop_loss: e.target.value })} /></Field>
-        <Field label="Take-profit (at the broker)"><input aria-label="Ticket take profit" inputMode="decimal" value={f.take_profit} onChange={e => set({ take_profit: e.target.value })} /></Field></div>}
+      <div className="cfg-pair"><Field label="Stop-loss" hint={real ? 'Optional. MT5 attaches it to the position.' : 'Optional. Applies when the order opens or reverses the paper position.'}><input aria-label="Ticket stop loss" inputMode="decimal" value={f.stop_loss} onChange={e => set({ stop_loss: e.target.value })} /></Field>
+        <Field label="Take-profit"><input aria-label="Ticket take profit" inputMode="decimal" value={f.take_profit} onChange={e => set({ take_profit: e.target.value })} /></Field></div>
       <Field label="Reason (audit log)"><input aria-label="Ticket reason" value={f.reason} onChange={e => set({ reason: e.target.value })} /></Field>
       {confirm && <p className="cfg-error" role="alert">Send {f.side} {f.quantity} {instruments.find((i: Row) => i.id === f.instrument_id)?.symbol ?? ''} {f.order_type.toLowerCase()} to the broker{f.route === 'NONE' ? ` on ${acct?.code ?? ''}` : ` (${f.route.toLowerCase().replace('_', ' ')})`}? Press again to confirm.</p>}
-      <div className="cfg-actions"><button className={real ? 'danger' : 'primary'}>{real ? (confirm ? 'Confirm: send the real order' : 'Place real order') : 'Place paper order'}</button></div>
+      <div className="cfg-actions"><button className={real ? 'danger' : 'primary'} disabled={busy || !validInstrument || !validAccounts}>{busy ? 'Sending…' : real ? (confirm ? 'Confirm: send the real order' : 'Place real order') : 'Place paper order'}</button>
+        {(out || err) && <button type="button" disabled={busy} onClick={newTicket}>Start a new ticket</button>}</div>
     </form>
     <Msg error={err} />
-    {out && <div className="intel-edit">{(out.legs ?? [out]).map((o: Row) => <p key={o.id}><b>{o.duplicate ? 'Already placed (same ticket): ' : ''}{o.side} {o.quantity}</b> → {statePill(o.state)}{o.avg_fill_price ? ` at ${o.avg_fill_price}` : ''}
+    {out && <div className="intel-edit">
+      {out.route_progress && <p role="status">Split at submission · requested {out.route_progress.requested_quantity} · routed {out.route_progress.routed_quantity}
+        {' · '}filled {out.route_progress.filled_quantity} · working {out.route_progress.working_quantity} · uncertain {out.route_progress.uncertain_quantity}
+        {' · '}unrouted {out.route_progress.unrouted_quantity} · closed unfilled {out.route_progress.closed_unfilled_quantity}
+        {Number(out.route_progress.overfilled_quantity) > 0 && ` · excess fills ${out.route_progress.overfilled_quantity}`}</p>}
+      {(out.legs ?? [out]).map((o: Row) => <p key={o.id}><b>{o.duplicate ? 'Already placed (same ticket): ' : ''}{o.side} {o.quantity}</b> → {statePill(o.state)}{o.avg_fill_price ? ` at ${o.avg_fill_price}` : ''}
       {o.hold_for_approval ? <> · {pill('waiting for a second person', 'warn')}</> : null}{o.routing ? <small className="cfg-note"> · {o.routing.because}</small> : null}
       {o.id && <button className="link" onClick={() => openOrder(o.id)}>Inspect order</button>}</p>)}<Reasons list={out.reasons} /></div>}
   </section>;
@@ -993,9 +1019,9 @@ function AlgoDesk({ ctx }: { ctx: Ctx }) {
   return <section className="intel"><AlgoBlotter ctx={ctx} /><h4>Start an algorithm</h4><AlgoTicket ctx={ctx} accounts={accounts} instruments={instruments} /></section>;
 }
 
-function WithDetail({ ctx, body }: { ctx: Ctx; body: (open: (id: string) => void) => ReactNode }) {
-  const [id, setId] = useState<string | null>(null);
-  return <>{body(setId)}{id && <OrderDetail id={id} close={() => setId(null)} ctx={ctx} />}</>;
+function WithDetail({ ctx, section, body }: { ctx: Ctx; section: 'waiting' | 'unknown'; body: (open: (id: string) => void) => ReactNode }) {
+  const id = useOrderFocus(section);
+  return <>{body(order => openOrder(order, section))}{id && <OrderDetail key={id} id={id} close={() => clearOrderFocus(section)} ctx={ctx} />}</>;
 }
 
 export function OrdersView() {
@@ -1006,8 +1032,8 @@ export function OrdersView() {
     { id: 'orders', label: 'Orders', group: 'Work', hint: 'Every order with its full history: open one to see each step, the risk check and the fills.', render: ctx => <Blotter ctx={ctx} /> },
     { id: 'algos', label: 'Algorithms', group: 'Work', hint: 'Work an order over time as child orders: TWAP, VWAP, POV or iceberg, with a price cap; progress, average against arrival in bp, pause, resume, cancel.', render: ctx => <AlgoDesk ctx={ctx} /> },
     { id: 'ticket', label: 'Order ticket', group: 'Work', hint: 'Place a paper or real order by hand, on one account or routed; same risk check.', render: ctx => <Ticket ctx={ctx} /> },
-    { id: 'waiting', label: 'Waiting', group: 'Work', hint: 'Real orders waiting for a second person (four-eyes) or for the dispatcher.', render: ctx => <WithDetail ctx={ctx} body={open => <Waiting ctx={ctx} open={open} />} /> },
-    { id: 'unknown', label: 'Unknown', group: 'Work', hint: 'Orders sent with no answer: looked up at the broker, never sent again.', render: ctx => <WithDetail ctx={ctx} body={open => <Unknown ctx={ctx} open={open} />} /> },
+    { id: 'waiting', label: 'Waiting', group: 'Work', hint: 'Real orders waiting for a second person (four-eyes) or for the dispatcher.', render: ctx => <WithDetail ctx={ctx} section="waiting" body={open => <Waiting ctx={ctx} open={open} />} /> },
+    { id: 'unknown', label: 'Unknown', group: 'Work', hint: 'Orders sent with no answer: looked up at the broker, never sent again.', render: ctx => <WithDetail ctx={ctx} section="unknown" body={open => <Unknown ctx={ctx} open={open} />} /> },
     { id: 'fills', label: 'Fills', group: 'Monitor', hint: 'Every fill with the price at the time, the slippage and the latency.', render: () => <Fills /> },
     { id: 'connections', label: 'Broker connections', group: 'Monitor', hint: 'The dispatcher, order sending, and which accounts can take real orders through what.', render: ctx => <Connections ctx={ctx} /> },
     { id: 'routing', label: 'Routing', group: 'Monitor', hint: 'Compare accounts for one order: price, spread, slippage, eligibility.', render: () => <Routing /> },

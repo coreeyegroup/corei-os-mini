@@ -309,7 +309,7 @@ def _job(row: dict) -> dict:
 
 def _enqueue_scan(c: Client, body: ScanIn) -> dict:
     from ..strategy_studio import SignalScanIn, resolve_scan_scope
-    from ..strategy_scan_runs import _json
+    from ..strategy_scan_runs import create_scan_run
     with store.transaction('write') as db:
         if body.request_id:
             prev = db.execute("SELECT * FROM studio_scan_runs WHERE operator=%s AND name=%s ORDER BY created_at DESC LIMIT 1",
@@ -325,10 +325,9 @@ def _enqueue_scan(c: Client, body: ScanIn) -> dict:
         ins, strats = resolve_scan_scope(db, req)
         if not ins or not strats:
             raise GatewayError(422, 'NOTHING_TO_SCAN', 'The scan needs active instruments and strategies in scope.')
-        row = db.execute("""INSERT INTO studio_scan_runs (id, operator, mode, request, instruments, strategies, name)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
-                         (uuid4(), c.actor, body.mode, _json(req.model_dump(mode='json')), _json(ins), _json(strats),
-                          f'req:{body.request_id}' if body.request_id else (body.name or None))).fetchone()
+        row = create_scan_run(db, c.actor, body.mode, req, ins, strats,
+                              f'req:{body.request_id}' if body.request_id else (body.name or None),
+                              source_account_ids=c.ids('accounts'))
         store.audit(db, c.actor, 'API_SCAN_JOB', 'scan_run', row['id'], None, {'mode': body.mode, 'instruments': len(ins), 'strategies': len(strats)},
                     'Integration gateway scan')
     return _job(dict(row))

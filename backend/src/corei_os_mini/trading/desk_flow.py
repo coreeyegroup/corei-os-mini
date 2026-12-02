@@ -39,8 +39,11 @@ def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     deps = [str(r['deployment_id']) for r in db.execute('SELECT deployment_id FROM ws_runs WHERE workspace_id=%s', (str(desk_id),)).fetchall()]
     dep_rows = {str(r['id']): dict(r) for r in db.execute(
-        """SELECT d.id, d.status, d.mode, d.instrument_id, d.account_id, d.strategy_id, s.code AS strategy FROM cfg_deployments d
-           JOIN cfg_strategies s ON s.id=d.strategy_id WHERE d.id = ANY(%s)""", (deps,)).fetchall()}
+        """SELECT d.id, d.status, d.mode, d.instrument_id, d.account_id, d.strategy_id, r.role, r.activation_hold
+           FROM ws_runs r JOIN cfg_deployments d ON d.id=r.deployment_id WHERE r.workspace_id=%s""", (str(desk_id),)).fetchall()}
+    controlled = [d for d in dep_rows.values() if d['role'] in wc.CONTROL]
+    active = sum(d['status'] == 'ACTIVE' for d in controlled)
+    held = sum(d['status'] != 'ACTIVE' and d['activation_hold'] is not None for d in controlled)
     accounts = sorted({str(a) for a in cfg.output.accounts} | {str(d['account_id']) for d in dep_rows.values()})
     ins_ids = [str(i) for i in cfg.input.instruments]
     # the data account behind each instrument's price source (the collection plan on that connection)
@@ -91,7 +94,10 @@ def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
         last = db.execute("""SELECT g.side, g.strength, g.state, g.bar_time, s.code FROM tr_signals g JOIN cfg_deployments d ON d.id=g.deployment_id
                              JOIN cfg_strategies s ON s.id=d.strategy_id WHERE g.deployment_id = ANY(%s) ORDER BY g.bar_time DESC LIMIT 1""", (ids,)).fetchone() if ids else None
         n_today = db.execute('SELECT count(*) AS n FROM tr_signals WHERE deployment_id = ANY(%s) AND created_at >= %s', (ids, day)).fetchone()['n'] if ids else 0
-        r['st'] = {'runs': len(mine), 'active': sum(1 for d in mine if d['status'] == 'ACTIVE'), 'signals_today': n_today,
+        own = [d for d in mine if d['role'] in wc.CONTROL]
+        r['st'] = {'runs': len(own), 'active': sum(d['status'] == 'ACTIVE' for d in own),
+                   'held': sum(d['status'] != 'ACTIVE' and d['activation_hold'] is not None for d in own),
+                   'watched': len(mine) - len(own), 'signals_today': n_today,
                    'last': {**dict(last), 'bar_time': str(last['bar_time'])} if last else None}
         totals['signals_today'] += n_today
         # 5 decision
@@ -161,8 +167,9 @@ def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
          'headline': f"{totals['mi_ready']}/{len(ins_ids)} classified · {tf}", 'detail': 'Regime, volatility and trend per timeframe.'},
         {'key': 'si', 'name': 'Signal intelligence', 'view': 'Signals', 'section': None, 'status': st(totals['si_live'] > 0, False),
          'headline': f"{totals['si_live']} live scores · {len(defs)} signals", 'detail': 'Live score −100…+100 of each signal definition.'},
-        {'key': 'st', 'name': 'Strategies', 'view': 'Strategies', 'section': None, 'status': st(any(d['status'] == 'ACTIVE' for d in dep_rows.values()), bool(dep_rows)),
-         'headline': f"{sum(1 for d in dep_rows.values() if d['status'] == 'ACTIVE')}/{len(dep_rows)} runs · {totals['signals_today']} signals today", 'detail': 'This desk’s strategy runs.'},
+        {'key': 'st', 'name': 'Strategies', 'view': 'Strategies', 'section': None, 'status': st(bool(controlled) and active == len(controlled), bool(dep_rows)),
+         'headline': f"{active}/{len(controlled)} controlled runs active" + (f" · {held} held" if held else ''),
+         'detail': 'Watched runs contribute to the signal and order counts. The desk controls Owned and Adopted runs.'},
         {'key': 'dec', 'name': 'Decision', 'view': None, 'section': None, 'status': st(totals['pass'] > 0 or dec.route == 'STRATEGY', totals['hold'] > 0),
          'headline': f"{dec.route.replace('_', ' ').lower()} · {totals['pass']} pass / {totals['hold']} held today", 'detail': 'Engine and AI analyst on each strategy entry.'},
         {'key': 'risk', 'name': 'Risk', 'view': 'Risk', 'section': None, 'status': st(not kills and not totals['risk_no'], totals['risk_no'] > 0, bool(kills)),

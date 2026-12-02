@@ -123,7 +123,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        ...(brokerSymbolCollected?[{symbol:'BROKER1255',has_source:true}]:[])],
      strategies:[...registeredStrategies,...(largeScanCatalog?Array.from({length:100},(_,i)=>({code:'BATCH_STRAT_'+i})):[])],
      catalogues:[{account_id:'a1',account_code:'VTM_A',catalogue:1255,collected:2}],
-     counts:{registered:2,with_source:2,strategies:registeredStrategies.length,approved:1}
+     counts:{
+       registered:2+(largeScanCatalog?99:0)+(beyondRegistryLimit?1100:0)+(brokerSymbolCollected?1:0),
+       with_source:2+(brokerSymbolCollected?1:0),with_active_source:2+(brokerSymbolCollected?1:0),
+       with_usable_key:2+(brokerSymbolCollected?1:0),library:100,eligible_formulas:60,
+       strategies:registeredStrategies.length+(largeScanCatalog?100:0),approved:1,approved_versions:1
+     }
    });
    if(url.endsWith('/md/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',provider_name:'Demo'}]});
    if(url.endsWith('/md/catalog/a1/collect')&&method==='POST'){
@@ -312,13 +317,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/trading/ei/profiles'))return ok({items:eiCalls.some(c=>c[0]==='profile')?[{id:'eip1',code:'TREND_CONFLUENCE',name:'Trend confluence',version:1,profile:{method:'FORMULA',formula:'mi_score'}}]:[]});
    if(url.endsWith('/trading/ei/check')||url.endsWith('/trading/desks/check-program')){eiCalls.push(['check',body]);if(body.method==='PROGRAM'){if(/\[t\+/.test(body.program))return fail(422,'Program line 2: look-ahead');return ok({ok:true,uses:['mi_trend'],lookback:3,steps:body.program.split('\n').filter(l=>l.includes('=')&&!l.trim().startsWith('#')).map((l,i)=>({line:i+1,name:l.split('=')[0].trim(),kind:l.startsWith('allow_')?'bool':'num'}))});}
      return ok({ok:true,uses:['mi_score','si_ema_trend'],lookback:0});}
-   if(url.endsWith('/trading/ei/evaluate')){eiCalls.push(['evaluate',body]);return ok({symbol:'EURUSD',timeframe:'H1',bar_time:'2026-11-18T09:00:00Z',bars:500,input_fingerprint:'abc123',close:'1.08500',
+   if(url.endsWith('/trading/ei/evaluate')){eiCalls.push(['evaluate',body]);return ok({evaluation_id:'eval-1',symbol:'EURUSD',timeframe:'H1',bar_time:'2026-11-18T09:00:00Z',bars:500,input_fingerprint:'abc123',close:'1.08500',
      decision:'BUY',side_considered:'BUY',score:58.2,agreement:80,holds:[],method:'FORMULA',groups:{mi:70,si:44,st:100},
      components:[{name:'mi_trend',group:'mi',value:70,vote:'BUY',weight:'1'},{name:'si_ema_trend',group:'si',value:44,vote:'BUY',weight:'1'},{name:'st_ema_fast',group:'st',value:100,vote:'BUY',weight:'1'}],
      market:{regime:'TREND_UP',volatility:'NORMAL'},plan:{side:'BUY',entry:'1.08500',entry_from:'market (last close)',stop:'1.08300',stop_from:'beyond swing low at 1.0832',target1:'1.08800',target1_from:'swing high',
        target2:'1.09100',target2_from:'daily R1',risk:'0.00200',risk_atr:1.4,rr:1.5},levels:{resistances:[{price:'1.08800',touches:2,from:['swing high']},{price:'1.09100',touches:1,from:['daily R1']}],
        supports:[{price:'1.08320',touches:3,from:['swing low']}],pivots:{}},calibration:{rr:1.5,stop_atr:1.5,horizon_bars:20,bands:[{side:'BUY',band:'50–70',trades:64,hit_rate:56.3,avg_r:0.41}],
-       now:{trades:64,probability:56.3,expected_r:0.41,basis:'BUY with score 50–70',thin:false}},score_history:[{score:10},{score:30},{score:58.2}],notes:[]});}
+       cost_basis:'FIXED_TICKS',cost_ticks:3,paper_evidence:'UNAVAILABLE',validation_start:now,
+       now:{trades:64,attempts:70,no_fill:4,unpriced:2,probability:56.3,expected_r:0.41,basis:'BUY with score 50–70',thin:false}},score_history:[{score:10},{score:30},{score:58.2}],notes:[]});}
    if(url.endsWith('/trading/workspaces')&&method==='PUT'){
      savedWorkspaces={...body,revision:body.revision+1};return ok(savedWorkspaces);
    }
@@ -458,7 +464,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual($$('.ws-panel .ws-head b').map(b=>b.textContent),PANELS);
  assert.ok($$('.ws-panel .ws-body').length===PANELS.length,'all panels open');
  assert.ok($('.ws-panel [aria-label="Min strength"], .ws-panel input')!==null,'settings controls are on the workspace');
- $$('.ws-head')[7].click();await settle(2);
+ const panelToggle = $$('.ws-head .ws-toggle')[7];
+ assert.equal(panelToggle.getAttribute('aria-expanded'), 'true');
+ panelToggle.focus();
+ panelToggle.click();await settle(2);
+ assert.equal(panelToggle.getAttribute('aria-expanded'), 'false');
+ assert.equal(w.document.getElementById(panelToggle.getAttribute('aria-controls')).hidden, true);
  assert.equal($$('.ws-panel .ws-body').length,PANELS.length-1,'a panel closes');
  assert.match(w.localStorage.getItem('corei.workspace.closed.Signals'),/correlation/);
  button('Open all').click();await settle(2);
@@ -603,15 +614,54 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(first.length,1);assert.equal(first[0].body.side,'BUY');assert.match(first[0].body.ticket_key,/^k/);
  await submit($('.intel form'));
  const second=calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST');
- assert.notEqual(second[1].body.ticket_key,first[0].body.ticket_key,'after a placed order the next ticket is a new order');
+ assert.equal(second[1].body.ticket_key,first[0].body.ticket_key,'an unchanged submission reuses the original ticket key');
+ button('Start a new ticket').click();await settle(2);
+ await submit($('.intel form'));
+ const third=calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST');
+ assert.notEqual(third[2].body.ticket_key,first[0].body.ticket_key,'starting a new ticket explicitly makes a new order');
  nav('Orders').click();await settle(6);
  fill($('[aria-label="Find an order"]'),'missing-symbol');await settle(2);
  assert.match($('.intel-table').textContent,/No orders/);
  fill($('[aria-label="Find an order"]'),'EURUSD');await settle(2);
  button('EURUSD').click();await settle(8);
  assert.deepEqual($$('.st-timeline li b').map(b=>b.textContent),['new','approved','submitted','acknowledged','filled']);
+ const orderLink = w.location.href;
+ assert.equal(new URL(orderLink).searchParams.get('order'), 'o1');
+ const originalOpen = w.open;
+ let detachedOrder;
+ w.open = url => { detachedOrder = url; };
+ w.document.querySelector('.group.focused .tabs [aria-label="Open Execution in new tab"]').click();
+ w.open = originalOpen;
+ assert.deepEqual([...new URL(detachedOrder).searchParams.entries()],
+   [['view','Execution'],['section','orders'],['detached','1'],['order','o1']]);
+ const reopen = async (url, deny = false) => {
+   const copied = new JSDOM('<div id="root"></div>', {url, runScripts:'outside-only',pretendToBeVisual:true});
+   copied.window.HTMLElement.prototype.scrollIntoView = function(){};
+   copied.window.fetch = (input, options) => deny && String(input).endsWith('/trading/orders/o1')
+     ? Promise.resolve(fail(403,'Forbidden')) : w.fetch(input, options);
+   copied.window.eval(js);
+   await settle(6);
+   return copied;
+ };
+ const orderCopy = await reopen(detachedOrder);
+ assert.match(orderCopy.window.document.querySelector('.fw').textContent,/Order · EURUSD/);
+ orderCopy.window.close();
+ const deniedCopy = await reopen(orderLink, true);
+ assert.match(deniedCopy.window.document.querySelector('.fw [role="alert"]').textContent,/unavailable/);
+ assert.equal(deniedCopy.window.document.querySelector('.st-timeline'), null);
+ deniedCopy.window.close();
  button('Inspect risk checks').click();await settle(6);
  assert.ok(calls.some(c=>c.url.includes('/trading/risk/decisions?limit=200&order_id=o1')));
+ assert.equal(new URL(w.location.href).searchParams.get('order'), 'o1');
+ const recordHistorySize = w.history.length;
+ w.history.back();await settle(5);
+ assert.equal(w.location.href, orderLink);
+ assert.match($('.fw').textContent,/Order · EURUSD/);
+ w.history.forward();await settle(5);
+ assert.equal(new URL(w.location.href).searchParams.get('view'), 'Risk');
+ assert.equal(new URL(w.location.href).searchParams.get('order'), 'o1');
+ assert.equal(w.history.length, recordHistorySize);
+ console.log('PASS: order and risk URLs restore identity across Back, Forward and detached tabs; a denied order displays an unavailable notice.');
  fill($('[aria-label="Search risk checks"]'),'nothing-like-this');await settle();
  assert.match($('.intel-table').textContent,/No risk checks match/);fill($('[aria-label="Search risk checks"]'),'vtm');await settle();
  assert.deepEqual($$('.intel-table th').slice(0,3).map(t=>t.textContent),['Time','Result','Reasons'],'result and reasons come first');
@@ -1170,6 +1220,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('.intel-table').textContent,/NEW_ACCOUNT.*never checked/i);
  button('1 · Review').click();await settle(6);
  assert.equal($('[aria-label="Break account"]').value,'a1');
+ assert.equal(new URL(w.location.href).searchParams.get('account'), 'a1');
+ const breaksCopy = await reopen(w.location.href);
+ assert.equal(breaksCopy.window.document.querySelector('[aria-label="Break account"]').value, 'a1');
+ breaksCopy.window.close();
  assert.match($('.intel-table').textContent,/position quantity differs.*EURUSD.*0\.3.*0\.4/i);
  assert.ok(calls.some(c=>c.url.includes('/posttrade/breaks?state=OPEN&account_id=a1')));
  assert.match($('.intel a').getAttribute('href'),/state=OPEN&account_id=a1/);
@@ -1376,7 +1430,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual(lastScan(),quickReadinessScope);
  const ranked=()=>studio.querySelector('[aria-label="Ranked signals"]');
  assert.match(ranked().textContent,/EMA_EXISTING v2.*BUY.*85.*1.0860.*1.0840.*1.0900/);
- assert.deepEqual([...studio.querySelectorAll('.studio-scan-summary dd')].map(el=>el.textContent),['2','1','1','0']);
+ assert.deepEqual([...studio.querySelectorAll('.studio-scan-summary dd')].map(el=>el.textContent),['2','1','0','1','0']);
  assert.match(studio.querySelector('[aria-label="Recorded signals"]').textContent,/STALE_PRICE/);
  await clickStudio('Back to scan');
  await actSelection(checks('Instruments')[1]);
@@ -1455,11 +1509,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal($('[aria-label="Backtest strategy"]').value,'existing-strategy');
  assert.equal($('[aria-label="Backtest version"]').value,'scan-version');
  assert.equal($('[aria-label="Backtest source"]').value,'a1|EURUSD');
- await go('Strategy Studio');await settle(6);
+ const backtestLink = new URL(w.location.href);
+ assert.equal(backtestLink.searchParams.get('strategy_version'), 'scan-version');
+ assert.equal(backtestLink.searchParams.get('broker_symbol'), 'EURUSD');
+ const backtestCopy = await reopen(backtestLink.href);
+ assert.equal(backtestCopy.window.document.querySelector('[aria-label="Backtest source"]').value, 'a1|EURUSD');
+ assert.equal(backtestCopy.window.document.querySelector('[aria-label="Backtest version"]').value, 'scan-version');
+ backtestCopy.window.close();
+ w.history.back();await settle(12);
+ assert.match(studio.querySelector('[aria-label="Run results"]')?.textContent ?? '',/EURUSD.*EMA_EXISTING/);
  await actSelection(studio.querySelector('[aria-label="Run results"] tbody button'));
  await clickStudio('Open chart');
  assert.ok(calls.some(c=>c.url.includes('/intel/instrument/a1/EURUSD?timeframe=H1')));
- await go('Strategy Studio');await settle(6);
+ w.history.back();await settle(12);
  await clickStudio('Rerun with current data');
  assert.equal(savedRuns.length,2);
  assert.deepEqual(savedRuns[0].request,savedRuns[1].request);
@@ -1469,7 +1531,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  beyondRegistryLimit=true;
  await clickStudio('Back to scan');
  await clickStudio('Refresh data');
- assert.match(studio.querySelector('[aria-label="Instrument scope"]').textContent,/1,201 registered active/);
+ assert.match(studio.querySelector('[aria-label="Instrument scope"]').textContent,/1,201 active instruments/);
  fill(studioField('Instruments to scan'),'selected');await tick();
  fill(studio.querySelector('[aria-label="Search instruments"]'),'REG1099');await tick();
  assert.equal(checks('Instruments').length,1);
@@ -1539,7 +1601,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(res.querySelector('.ei-call').textContent,'BUY');
  assert.match($('[aria-label="Trade plan"]').textContent,/Entry1\.08500.*Stop loss1\.08300.*Target 11\.08800.*Target 21\.09100.*Reward : risk1\.5/);
  assert.match($('[aria-label="Support and resistance"]').textContent,/R21\.09100.*R11\.08800.*Now1\.08500.*S11\.08320/);
- assert.match($('[aria-label="Measured odds"]').textContent,/Hit rate56\.3%.*Expected R0\.41.*Trades64/);
+ assert.match($('[aria-label="Measured odds"]').textContent,/Target 1 hit rate56\.3%.*Average R after modeled costs0\.41.*Priced trades \/ attempts64 \/ 70/);
+ assert.match($('[aria-label="Measured odds"]').textContent,/3 ticks round trip.*Paper outcomes unavailable/s);
  assert.match(res.textContent,/This is a decision, not an order yet/);
  // 0.79.0: execute the plan inline, the ticket filled from it.
  $$('button').find(b=>b.textContent.startsWith('Execute this plan')).click();await settle(4);
@@ -1551,7 +1614,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   const sent=calls.filter(c=>c.url.endsWith('/trading/orders')&&c.method==='POST');
   assert.equal(sent.length,n0+1);
   const b=sent.at(-1).body;
-  assert.deepEqual([b.mode,b.account_id,b.instrument_id,b.side,b.quantity,b.order_type,b.stop_loss],['PAPER','a1','i1','BUY','0.10','MARKET',null],'paper: no broker stops attached');
+  assert.deepEqual([b.mode,b.account_id,b.instrument_id,b.side,b.quantity,b.order_type,b.stop_loss,b.take_profit],
+    ['PAPER','a1','i1','BUY','0.10','MARKET','1.08300','1.08800'],'paper protections survive the handoff');
+  assert.deepEqual(b.origin,{kind:'EI_EVALUATION',evaluation_id:'eval-1'});
   assert.match(b.reason,/Execution intelligence BUY · score 58\.2/);
   fill(ex.querySelector('[aria-label="Execute mode"]'),'BROKER');await settle(1);
   [...ex.querySelectorAll('button')].find(b=>b.textContent==='Place real order').click();await settle(3);

@@ -95,6 +95,36 @@ def live_policy(db) -> dict:
     return {'ok': not unmet, 'unmet': unmet, 'waived': waived, 'accounts': [a['code'] for a in accounts]}
 
 
+def release_coverage(db) -> dict:
+    """Evidence visible in the release checklist. Scope and state are independent of order authorization."""
+    from .. import platform_mode
+    from . import setup_gates
+
+    setup = setup_gates.status(db, ('LIVE',))['tracks']['LIVE']
+    control = store.execution_controls(db).get('LIVE', {})
+    recon = db.execute("""SELECT a.code, r.status, r.at, r.coverage, r.interval_from, r.interval_to,
+                                 (SELECT count(*) FROM pt_breaks b WHERE b.account_id=a.id AND b.state='OPEN') AS open_breaks,
+                                 (SELECT count(*) FROM oms_orders o WHERE o.account_id=a.id AND o.mode='BROKER' AND o.state='UNKNOWN') AS unknown_orders
+                          FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id
+                          LEFT JOIN LATERAL (
+                              SELECT status, at, coverage, interval_from, interval_to FROM pt_recon_runs
+                              WHERE account_id=a.id AND kind='BROKER' ORDER BY at DESC, id DESC LIMIT 1
+                          ) r ON true
+                          WHERE c.environment='LIVE' AND a.trading_permission='TRADING'
+                          ORDER BY a.code""").fetchall()
+    return {
+        'setup': [{k: g[k] for k in ('id', 'name', 'level', 'state', 'goto')} for g in setup['gates'] if g['id'] != 'ORDER_SENDING'],
+        'order_sending': {'enabled': bool(control.get('trading_enabled')), 'platform_blocked': platform_mode.get(db)['live_blocked']},
+        'broker_comparisons': [store.clean(dict(row)) for row in recon],
+        'external_signoffs': [
+            {'id': 'SANDBOX', 'state': 'UNVERIFIED', 'name': 'Provider qualification',
+             'required': 'Independent sign-off for the release and each provider/environment, with sandbox or demo order, cancel, reject, uncertain-result recovery and reconciliation evidence.'},
+            {'id': 'OPERATIONS', 'state': 'UNVERIFIED', 'name': 'Operations qualification',
+             'required': 'Independent sign-off for the release and host, with book isolation, alert delivery, recovery and restore rehearsals, and the measured workload.'},
+        ],
+    }
+
+
 def require_live_policy(db) -> None:
     status = live_policy(db)
     if not status['ok']:

@@ -61,16 +61,26 @@ Scheduled update window · "roll back to the previous release" button · automat
 
 ## Restore rehearsal (0.75.0)
 
-A backup is proven only by restoring it. On the workstation, as your normal user:
+The local rehearsal checks whether the backup can be restored and compares row counts for the trading and operational tables. Run it as the repository user on a workstation whose reference database is in the local PostgreSQL cluster on the default port.
 
-```
-cd ~/corei-os-mini && bash scripts/restore-rehearsal.sh
+```sh
+bash scripts/restore-rehearsal.sh
 ```
 
-It restores the newest `COREI_BACKUP_DIR/db/corei-*.dump` into a scratch database (`corei_restore_rehearsal`), compares
-the key tables (connections, accounts, instruments, strategies and versions, deployments, limits, kill switches, orders,
-fills, positions, collection plans, audit log) with the live database, prints the backup age (RPO) and the restore time
-(RTO), appends the result to `COREI_BACKUP_DIR/restore-rehearsals.jsonl` and drops the scratch database. It never writes
-to the live database. Fewer rows in the restore is normal (records written since the backup); a table missing from the
-restore, or more rows than live, fails the rehearsal. Options: `--dump FILE` for a specific backup, `--keep` to keep the
-scratch copy for inspection. Run it after each upgrade and at least monthly.
+By default the script uses the newest `COREI_BACKUP_DIR/db/corei-*.dump`. Use `--dump FILE` for a chosen backup. It restores into a new database with the prefix `corei_restore_rehearsal_`, compares counts against the reference database, records the result in `COREI_BACKUP_DIR/restore-rehearsals.jsonl` and removes its own scratch database. `--keep` retains that database and prints its name. A cleanup failure is reported with the database name and counts as a failed rehearsal. Backup age and restore duration are measurements of this step. Row counts can differ after trading resumes or data is pruned.
+
+## Recovery qualification
+
+Use a separately approved exercise in an isolated environment with PAPER or explicitly approved DEMO accounts, isolated callback recipients, and a release and data set chosen by the operations and risk owners. Document the account and environment boundaries before the fault. Preserve broker records, logs and identifiers at the fault boundary. If an order outcome is unknown, keep that scope contained until the broker result can be identified or risk records an exception. Avoid resubmitting an unresolved request.
+
+| Exercise | Evidence to capture | Passing condition |
+|---|---|---|
+| Application host loss | Last known persisted order and broker reference, UTC fault and containment times, recovered process versions and the exact scope of the kill switch | Recovered processes start with order sending disabled. In-flight orders are accounted for against the broker. Each original request retains a single broker effect. |
+| Off-site restore | Backup source, checksum, verified backup timestamp, restore start, application-ready time, release and schema, journal/archive lineage and credential availability through the approved recovery channel | The host can be rebuilt from the chosen backup and approved recovery materials. Report the time to sustained service and the last recovered business event against the owner-approved recovery objectives. |
+| Broker or bridge loss near acknowledgement | Client order ID, broker tag, order and deal IDs, order state timeline, independent broker book and comparison coverage | Resolve the outcome by lookup. Verify one placement, or verified absence, and match net quantity, fills, cash and working-order evidence where the adapter supplies it. List each unavailable or incomplete comparison. |
+| Webhook receiver disconnect | Stable event ID, attempts, successful delivery or terminal failure, receiver deduplication evidence and final active outbox count | The receiver processes each event once using its event ID. Retry and replay preserve the same event identity. No delivery action enables order sending. |
+| Market data interruption and replay | Source, affected instruments and intervals, last pre-fault and first restored timestamps, backfill evidence and an affected strategy's inputs | Closed-bar gaps are resolved or reported. Recovered strategies use the intended source and do not produce duplicate effects from replayed inputs. |
+
+Record the environment, release, scenario, approver, operator, UTC timestamps, measured recovery point and recovery time, and the final OMS, portfolio, broker, and data reconciliation evidence. Include exceptions with owners and disposition. Obtain operations and risk sign-off before restoring order sending to its prior approved scope. Store the signed record with the exercise evidence and use the measured results to decide whether each environment qualifies.
+
+The repository rehearsal compares row counts and measures a PostgreSQL restore step. Business-level evidence and an independent off-site restore require the exercises above. PostgreSQL describes the database restore tool and format in its [pg_restore documentation](https://www.postgresql.org/docs/current/app-pgrestore.html). See also the [MT5 bridge guide](MT5_TERMINAL_BRIDGE.md) and [integration gateway delivery contract](INTEGRATION_GATEWAY.md).

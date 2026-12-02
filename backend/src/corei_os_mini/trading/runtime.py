@@ -34,13 +34,15 @@ log = logging.getLogger(__name__)
 STATUS: dict[str, Any] = {'last_run_at': None, 'duration_ms': None, 'deployments': 0, 'signals': 0, 'orders': 0, 'errors': []}
 
 
-def series(db, source: tuple, timeframe: str) -> tuple[list[dict], list[dict]]:
+def series(db, source: tuple, timeframe: str, *, cutoff: datetime | None = None) -> tuple[list[dict], list[dict]]:
     """Closed bars of the timeframe by the Stage 2 bar-source policy (engine.bars_for: the broker's own bars, or their
     history continued with M1-built bars, on the market's session grid) and their features; the same bars and
     features Market intelligence shows. The last feature row carries feature_version and bars_source."""
     account_id, symbol = source
     market = engine.market_of(db, account_id, symbol)
-    bars, used = engine.bars_for(db, account_id, symbol, timeframe, market)
+    bars, used = engine.bars_for(db, account_id, symbol, timeframe, market, cutoff=cutoff)
+    if cutoff is not None:
+        bars = [bar for bar in bars if engine.bar_end(bar['bar_time'], timeframe, market) <= cutoff]
     if not bars:
         return [], []
     custom = [d for d in engine.custom_definitions() if timeframe in (d.get('timeframes') or engine.TIMEFRAMES)]
@@ -58,7 +60,7 @@ def evaluate(db, dep: dict, now: datetime) -> dict:
         err = f"NO_DATA_SOURCE: nothing collects {dep['data_symbol']} on the data source's server (Market data › plans)"
         _state(db, dep, tf, None, state and state['last_bar_time'], state and state['last_target'], err)
         return {'error': err}
-    bars, rows = series(db, src, tf)
+    bars, rows = series(db, src, tf, cutoff=now)
     need = algorithms.warmup(dep['algorithm'], dep['parameters'] or {})
     if len(bars) < need + 2:
         err = f'WARMING_UP: {len(bars)} closed {tf} bars, {need + 2} needed (Market intelligence › Get history)'
@@ -79,8 +81,10 @@ def evaluate(db, dep: dict, now: datetime) -> dict:
         _evaluation(db, dep, src, tf, bars[-1], last, 'BASELINE' if first else 'TARGET_UNCHANGED')
         return {'evaluated': bar_time, 'signal': None, 'first': first, 'closes': closes}
     side = {'LONG': 'BUY', 'SHORT': 'SELL', 'FLAT': 'FLAT'}[last['target']]
+    market = engine.market_of(db, *src)
+    closed_at = engine.bar_end(bar_time, tf, market)
     sig = signals.create(db, dep, side=side, strength=last['strength'], bar_time=bar_time, timeframe=tf, features=rows[-1],
-                         bar_evidence=_bar_evidence(src, tf, bars[-1]),
+                         bar_evidence={**_bar_evidence(src, tf, bars[-1]), 'closed_at': closed_at.isoformat()},
                          explanation=[realign] if realign else [last['reason']], source='RUNTIME', actor='runtime', price=D(bars[-1]['close']))
     if not sig:
         _evaluation(db, dep, src, tf, bars[-1], last, 'SIGNAL_ALREADY_RECORDED')

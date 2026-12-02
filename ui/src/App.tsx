@@ -446,6 +446,10 @@ export default function App() {
   const multi=layout.groups.length>1;
   return (
     <div data-studio-active={active === 'Strategy Studio' ? true : undefined} className={`app help-${setting<string>('workbench.help')==='INLINE'?'inline':'icon'} density-${appearance.density.toLowerCase()} ${appearance.wrapTabs?"wrap-tabs":""} ${showLeft?"with-sidebar":""} ${narrow?"narrow":""}`}>
+      <a className="skip-workspace" href="#workspace-content" onClick={event => {
+        event.preventDefault();
+        document.getElementById("workspace-content")?.focus();
+      }}>Skip to workspace content</a>
       <BlockerPanel />
       <header className="top">
         <div className="brand"><b>◈</b> COREI<span>OS MINI</span></div>
@@ -486,7 +490,7 @@ export default function App() {
           </aside>
         )}
         {showLeft && !narrow && <ResizeHandle label="Resize explorer" value={layout.leftWidth} min={160} max={380} change={leftWidth=>patch({leftWidth})}/>}
-        <main>
+        <main id="workspace-content" tabIndex={-1}>
           <div className={`groups count-${layout.groups.length}`} style={{ flexDirection: layout.axis }}>
             {layout.groups.map((group, i) => (
               <section hidden={layout.maximized && layout.focus!==i} className={`group ${layout.focus === i ? "focused" : ""}`} key={i}
@@ -502,7 +506,7 @@ export default function App() {
                       <button role="tab" aria-selected={layout.active[i] === v} tabIndex={layout.active[i]===v?0:-1}
                         onKeyDown={e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const tabs=[...e.currentTarget.closest('.tabs')!.querySelectorAll<HTMLButtonElement>('[role="tab"]')];const at=tabs.indexOf(e.currentTarget);const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(at+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].click();tabs[next].focus();}}}
                         onClick={() => open(v, i)} title={descriptions[v]} data-n={stageOf(v)?.n}><span className="tab-ico" aria-hidden="true"><WorkbenchIcon index={iconIndex[v]}/></span>{pinned.includes(v)?"◆ ":""}{viewTitle[v]}</button>
-                      <button disabled={pinned.includes(v)} title={pinned.includes(v)?"Unpin this tab to close it":"Close tab"} aria-label={`Close ${v} in group ${i + 1}`} onClick={() => close(v, i)}>×</button>
+                      <button tabIndex={layout.active[i] === v ? 0 : -1} disabled={pinned.includes(v)} title={pinned.includes(v)?"Unpin this tab to close it":"Close tab"} aria-label={`Close ${v} in group ${i + 1}`} onClick={() => close(v, i)}>×</button>
                     </div>
                   ))}
                   <span className="tab-tools" role="toolbar" aria-label={`${viewTitle[layout.active[i]]} workspace actions`}>

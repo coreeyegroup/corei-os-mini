@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { NextStep } from './NextStep';
 import { api } from './Configuration';
-import { goto, hasCatalogueSearch, openScanEvidence, publishSections, setUrlParam, takeScanRun, urlParam, useSection } from './nav';
+import { clearScanRun, goto, hasCatalogueSearch, openScanEvidence, openScanRun, publishSections, setUrlParam, urlParam, useScanRun, useSection } from './nav';
 import UniversalCanvas, { readWorkflow, type NodeSpec } from './UniversalCanvas';
 import StudioBrokerCatalogue from './StudioBrokerCatalogue';
 import StudioDrafts, { type DraftVersion } from './StudioDrafts';
@@ -24,9 +24,15 @@ type ScanPreset = { name: string; mode: ScanScope; request: ScanRequest; allInst
 const presetKey = 'corei.studio.scan-presets';
 const scanRunsPath = 'trading/studio/scan-runs';
 type ScanJob = { id: string; mode: ScanScope; status: string; total: number; created_at: string; updated_at: string;
-  name?: string; request: ScanRequest; failure?: string; retrying?: boolean; processed_instruments?: number; instruments: string[]; strategies: string[]; summary: Row[] };
+  name?: string; request: ScanRequest; failure?: string; retrying?: boolean; processed_instruments?: number;
+  manifest?: { as_of: string; digest: string }; retry_supported?: boolean; instruments: string[]; strategies: string[]; summary: Row[] };
 type ScanJobListItem = Pick<ScanJob, 'id' | 'mode' | 'status' | 'created_at' | 'name'> & { instruments: number; strategies: number };
 const running = (status: string) => status === 'RUNNING' || status === 'QUEUED';
+const dispositions: Record<string, string> = { SIGNAL: 'Signal', BLOCKED: 'Blocked', NO_TRIGGER: 'No trigger', ERROR: 'Error' };
+const blockers: Record<string, string> = { VERSION: 'Approved version', APPLICABILITY: 'Strategy applicability',
+  CONTRACT: 'Contract or pricing', MAPPING: 'Source mapping', CANONICAL_KEY: 'Broker key', ACCOUNT: 'Source account',
+  HISTORY: 'Closed-bar history', FRESHNESS: 'Bar freshness', ERROR: 'Evaluation error' };
+const resultOutcome = (row: Row) => String(row.disposition ?? (row.status === 'WAIT' ? row.blocked ? 'BLOCKED' : 'NO_TRIGGER' : row.status));
 
 type ScanFailure = { scope: ScanScope; selection: string; message: string };
 const buildSteps = [
@@ -129,11 +135,12 @@ function SignalDetail({ row, close }: { row: Row; close: () => void }) {
     ['Bar series', row.series === 'NATIVE' ? 'Native timeframe' : row.series === 'RESAMPLED_M1' ? 'Built from M1 bars' : undefined],
     ['History', typeof row.available_bars === 'number' && typeof row.required_bars === 'number'
       ? `${row.available_bars} available · ${row.required_bars} required` : undefined],
-    ['Outcome', row.status], ['Side', row.side], ['Strength within strategy', row.strength],
+    ['Outcome', dispositions[resultOutcome(row)]], ['Blocker', blockers[String(row.blocked)]],
+    ['Side', row.side], ['Strength within strategy', row.strength],
     ['Entry', row.entry], ['Stop loss', row.stop_loss], ['Target', row.take_profit],
     ['Evaluated bar (UTC)', row.bar_time], ['Trigger bar (UTC)', row.trigger_bar_time], ['Bars since trigger', row.bars_since_trigger],
     ['Risk per contract', row.risk_per_contract && [row.risk_per_contract, row.quote_currency].join(' ')],
-    ['Reward / risk', row.reward_risk],
+    ['Reward / risk', row.reward_risk], ['Source revision', row.source_revision], ['Prior failed attempts', row.prior_attempts],
   ];
   return <section className="studio-panel studio-evidence" aria-label="Scan result detail" tabIndex={-1}
     ref={element => { if (element && !element.contains(document.activeElement)) element.focus(); }}>
@@ -151,11 +158,13 @@ function SignalDetail({ row, close }: { row: Row; close: () => void }) {
 }
 
 function runCounts(run: ScanJob | null) {
-  return (run?.summary ?? []).reduce<{ checked: number; signals: number; errors: number }>((counts, row) => ({
+  return (run?.summary ?? []).reduce<{ checked: number; signals: number; errors: number; blocked: number; noTrigger: number }>((counts, row) => ({
     checked: counts.checked + Number(row.checked),
     signals: counts.signals + Number(row.signals),
     errors: counts.errors + Number(row.errors),
-  }), { checked: 0, signals: 0, errors: 0 });
+    blocked: counts.blocked + Number(row.blocked ?? 0),
+    noTrigger: counts.noTrigger + Number(row.no_trigger ?? 0),
+  }), { checked: 0, signals: 0, errors: 0, blocked: 0, noTrigger: 0 });
 }
 
 function ScanSelection({ label, items, selected, change, disabled, loading }: {
@@ -196,6 +205,7 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
   const [job, setJob] = useState<ScanJob | null>(null);
   const [history, setHistory] = useState<ScanJobListItem[]>([]);
   const [historyOffset, setHistoryOffset] = useState(0);
+  const [previousRun, setPreviousRun] = useState(runId);
   const [older, setOlder] = useState(false);
   const [results, setResults] = useState<Row[]>([]);
   const [more, setMore] = useState(false);
@@ -215,7 +225,19 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
   const [compareId, setCompareId] = useState('');
   const [comparison, setComparison] = useState<ScanJob | null>(null);
   const [compareError, setCompareError] = useState('');
-  const current = job?.id === runId ? job : null;
+  const current = job?.id === runId && !runError ? job : null;
+  useEffect(() => {
+    pendingPair.current = urlParam('pair');
+  }, [runId]);
+  if (previousRun !== runId) {
+    setPreviousRun(runId);
+    setGroup(urlParam('group'));
+    setStatus(urlParam('status') || 'SIGNAL');
+    setOffset(Math.max(0, Number(urlParam('offset')) || 0));
+    setRunError('');
+    setResults([]);
+    setDetail(null);
+  }
 
   useEffect(() => {
     let live = true;
@@ -268,7 +290,7 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
     if (!runId) return;
     let live = true;
     const params = new URLSearchParams({group, offset: String(offset)});
-    if (status) params.set('status', status);
+    if (status) params.set(status === 'WAIT' ? 'status' : 'disposition', status);
     setLoadingResults(true);
     api(scanRunsPath + '/' + runId + '/results?' + params).then(data => {
       if (live) {
@@ -308,7 +330,7 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
     finally { setBusy(false); }
   }
 
-  const { checked, errors, signals: signalCount } = runCounts(current);
+  const { checked, errors, blocked, noTrigger, signals: signalCount } = runCounts(current);
   const compared = compareId && compareId !== runId && comparison?.id === compareId ? comparison : null;
   return <section className="studio-panel">
     <h3>Saved runs</h3>
@@ -321,30 +343,36 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
       <button disabled={!older} onClick={() => setHistoryOffset(historyOffset + 20)}>Older runs</button>
     </div>
     {historyError && <p role="alert" className="cfg-error-text">{historyError}</p>}
-    {runError && <p role="alert" className="cfg-error-text">{runError}</p>}
+    {runError && <p role="alert" className="cfg-error-text">The linked scan run is unavailable for your current session.</p>}
     {runId && !current && !runError && <p role="status">Loading run…</p>}
     {current && <>
       <div className="studio-actions">
-        <p role="status">{current.name && current.name + ' · '}{new Date(current.created_at).toLocaleString()} · {current.status} · {checked.toLocaleString()} / {current.total.toLocaleString()} checked · {signalCount} signals · {errors} errors
+        <p role="status">{current.name && current.name + ' · '}{new Date(current.created_at).toLocaleString()} · {current.status} · {checked.toLocaleString()} / {current.total.toLocaleString()} checked · {signalCount} signals · {blocked} blocked · {noTrigger} without a trigger · {errors} errors
           {current.retrying && running(current.status) && ` · Retrying errors · ${current.processed_instruments ?? 0}/${current.instruments.length} instruments visited`}</p>
         {running(current.status) && <button disabled={busy} onClick={() => void action('cancel')}>Cancel run</button>}
-        {(!running(current.status) && (errors > 0 || current.status !== 'COMPLETED')) &&
+        {(!running(current.status) && current.retry_supported !== false && (errors > 0 || current.status !== 'COMPLETED')) &&
           <button disabled={busy} onClick={() => void action('retry')}>{current.status === 'COMPLETED' ? 'Retry errors' : 'Resume run'}</button>}
         <button disabled={busy || running(current.status) || !current.request} onClick={() => void rerun()}>Rerun with current data</button>
         <button onClick={() => setRevision(value => value + 1)}>Refresh results</button>
       </div>
+      <p className="cfg-note">{current.manifest
+        ? <>Frozen inputs from {new Date(current.manifest.as_of).toLocaleString()} · manifest <code title={current.manifest.digest}>{current.manifest.digest.slice(0, 16)}</code></>
+        : 'This run predates frozen input manifests.'}</p>
       <progress className="studio-run-progress" aria-label="Scan progress" value={checked} max={current.total || 1} />
       {/* 0.77.0: the run says what to do next */}
       {running(current.status) ? <NextStep tone="wait" label="Running" text="Results appear below as each instrument finishes; you can leave and come back (the link keeps this run)." />
+        : current.retry_supported === false && (current.status !== 'COMPLETED' || errors > 0) ? <NextStep text="The evaluator revision has changed. Start a new run to use the current version." action="Rerun with current data" onAction={() => void rerun()} />
         : current.status !== 'COMPLETED' ? <NextStep text="This run stopped before the end. Resume continues from the last saved instrument." action="Resume run" onAction={() => void action('retry')} />
         : errors > 0 ? <NextStep text={`${errors} pair(s) failed. Retry only those.`} action="Retry errors" onAction={() => void action('retry')} />
         : signalCount > 0 ? <NextStep tone="done" label="Next" text="Open a signal below for entry, stop and target, then chart it or put the strategy on a desk." />
+        : blocked > 0 ? <NextStep text={`${blocked} checks need an input or configuration change. Open the blocked results to see each reason.`} action="Show blocked checks" onAction={() => { setGroup(''); setStatus('BLOCKED'); setOffset(0); }} />
         : <NextStep tone="done" label="Done" text="No setups now. Rerun later with fresh bars, or widen the trigger window." action="Rerun with current data" onAction={() => void rerun()} />}
       {current.failure && <p role="alert" className="cfg-error-text">{current.failure}</p>}
       {actionError && <p role="alert" className="cfg-error-text">{actionError}</p>}
       <p className="cfg-note">Ranking basis: signal strength 0–100, measured by each strategy its own way — compare it within one strategy, never across strategies, and never read it as a probability of profit. Results are grouped by strategy and ordered by strength within each strategy.</p>
       <StudioTable title="Run summary" items={current.summary} onGroup={value => { setGroup(value); setOffset(0); }}
-        columns={[[current.mode === 'instrument' ? 'Instrument' : 'Strategy', 'scope'], ['Checked', 'checked'], ['Signals', 'signals'],
+        columns={[[current.mode === 'instrument' ? 'Instrument' : 'Strategy', 'scope'], ['Requested', 'requested'],
+          ['Checked', 'checked'], ['Signals', 'signals'], ['Blocked', 'blocked'], ['No trigger', 'no_trigger'],
           ['Errors', 'errors'], ...(current.mode === 'instrument'
             ? [['Strategies with signals', 'signal_strategies'] as [string, string]]
             : [['Strongest matches', 'strongest'], ['Strength', 'strength']] as [string, string][])]} empty="Waiting for the first checks." />
@@ -354,15 +382,18 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
           {(current.mode === 'instrument' ? current.instruments : current.strategies).map(item => <option key={item} value={item}>{item}</option>)}
         </select></label>
         <label>Outcome<select value={status} onChange={event => { setStatus(event.target.value); setOffset(0); }}>
-          <option value="">All outcomes</option><option value="SIGNAL">Signals</option><option value="WAIT">Waiting</option><option value="ERROR">Errors</option>
+          <option value="">All outcomes</option><option value="SIGNAL">Signals</option><option value="BLOCKED">Blocked</option>
+          <option value="NO_TRIGGER">No trigger</option><option value="ERROR">Errors</option>
+          {status === 'WAIT' && <option value="WAIT">Blocked or no trigger</option>}
         </select></label>
         <button disabled={!offset || loadingResults} onClick={() => setOffset(offset - 50)}>Previous page</button>
         <button disabled={!more || loadingResults} onClick={() => setOffset(offset + 50)}>Next page</button>
       </div>
       {resultError && <p role="alert" className="cfg-error-text">{resultError}</p>}
-      <StudioTable title="Run results" onInspect={setDetail} items={loadingResults ? [] : results}
+      <StudioTable title="Run results" onInspect={setDetail} items={loadingResults ? [] : results.map(row => ({
+        ...row, outcome: dispositions[resultOutcome(row)] }))}
         columns={[[ 'Instrument', 'instrument_symbol' ], ['Strategy', 'strategy_code'], ['Version', 'version'], ['Timeframe', 'timeframe'],
-          ['Status', 'status'], ['Side', 'side'], ['Strength', 'strength'], ['Entry', 'entry'], ['Stop', 'stop_loss'],
+          ['Outcome', 'outcome'], ['Side', 'side'], ['Strength', 'strength'], ['Entry', 'entry'], ['Stop', 'stop_loss'],
           ['Target', 'take_profit'], ['Trigger', 'trigger_bar_time'], ['Risk / contract', 'risk_per_contract'], ['Currency', 'quote_currency'],
           ['Reward / risk', 'reward_risk'], ['Source', 'account_code'], ['Reason', 'reason']]}
         empty={loadingResults || !results.length && running(current.status) ? 'Waiting for results…' : 'No records on this page.'} />
@@ -427,6 +458,7 @@ export default function StrategyStudio() {
   const [output, setOutput] = useState<TestOutput | null>(null);
   const [instruments, setInstruments] = useState<Row[]>([]);
   const [strategies, setStrategies] = useState<Row[]>([]);
+  const [universeCounts, setUniverseCounts] = useState<Record<string, number>>({});
   const [deployments, setDeployments] = useState<Row[]>([]);
   const [marketSnapshots, setMarketSnapshots] = useState<Row[]>([]);
   const [signals, setSignals] = useState<Row[]>([]);
@@ -446,13 +478,8 @@ export default function StrategyStudio() {
   const [refreshError, setRefreshError] = useState('');
   const [updated, setUpdated] = useState('');
   const [background, setBackground] = useState(false);
-  const [backgroundId, setBackgroundId] = useState(() => takeScanRun() ?? urlParam('run'));
-  useEffect(() => { setUrlParam('run', backgroundId || null); }, [backgroundId]);   // 0.75.0: refresh / a copied link keep the run
-  useEffect(() => {   // 0.74.0: a desk or workspace link opens its exact run
-    const on = () => { const id = takeScanRun(); if (id) { setBackgroundId(id); setSection('results'); } };
-    window.addEventListener('corei-scan-run', on);
-    return () => window.removeEventListener('corei-scan-run', on);
-  }, []);
+  const backgroundId = useScanRun();
+  const setBackgroundId = (id: string) => { if (id) openScanRun(id); else clearScanRun(); };
   const [watchlists, setWatchlists] = useState<Row[]>([]);
   const [watchSources, setWatchSources] = useState<Row[]>([]);
   const [watchlistError, setWatchlistError] = useState('');
@@ -469,7 +496,9 @@ export default function StrategyStudio() {
     } catch { return []; }
   });
   const [runName, setRunName] = useState('');
-  const [readiness, setReadiness] = useState<{ key: string; data?: { requested: number; ready: number; items: Row[]; strategies?: Row[]; checked_at: string }; error?: string } | null>(null);
+  const [readiness, setReadiness] = useState<{ key: string; data?: { requested: number; ready: number; items: Row[];
+    strategies?: Row[]; outcomes?: Record<string, number>; checked_at: string }; error?: string } | null>(null);
+  const [readinessPage, setReadinessPage] = useState(0);
   const [readinessBusy, setReadinessBusy] = useState(false);
   const [quickDetail, setQuickDetail] = useState<Row | null>(null);
   const [presetError, setPresetError] = useState('');
@@ -533,6 +562,7 @@ export default function StrategyStudio() {
     const data = await api('trading/studio/scan-universe');
     setInstruments(data.instruments ?? []);
     setStrategies(data.strategies ?? []);
+    setUniverseCounts(data.counts ?? {});
     setUniverseReady(true);
     setReadiness(null);
     return (data.instruments ?? []) as Row[];
@@ -691,7 +721,8 @@ export default function StrategyStudio() {
   const scanCounts = scan && [
     ['Checked', resultItems.length],
     ['Signals', rankedSignals.length],
-    ['Waiting', resultItems.filter(item => item.status === 'WAIT').length],
+    ['Blocked', resultItems.filter(item => resultOutcome(item) === 'BLOCKED').length],
+    ['No trigger', resultItems.filter(item => resultOutcome(item) === 'NO_TRIGGER').length],
     ['Errors', resultItems.filter(item => item.status === 'ERROR').length],
   ] as const;
 
@@ -753,6 +784,7 @@ export default function StrategyStudio() {
     setReadinessBusy(true);
     try {
       const data = await api('trading/studio/scan-readiness', 'POST', frozenRequest);
+      setReadinessPage(0);
       setReadiness({ key: readinessKey, data });
     } catch (error) {
       setReadiness({ key: readinessKey, error: message(error) });
@@ -799,8 +831,10 @@ export default function StrategyStudio() {
       if (useBackground) {
         const result = await api(scanRunsPath, 'POST', { mode: scope,
           name: runName.trim() || undefined, request: frozenRequest });
-        setBackgroundId(result.id);
-        if (currentSection.current === scanSection) advanceResearch('results');
+        if (currentSection.current === scanSection) {
+          setBackgroundId(result.id);
+          advanceResearch('results');
+        }
         return;
       }
       setBackgroundId('');
@@ -849,7 +883,9 @@ export default function StrategyStudio() {
   };
   const instrumentScopeCard = <section key="instruments" className="studio-scope-card" aria-label="Instrument scope">
     <h4>{byInstrument ? '1. Instruments' : '2. Instruments'} <small>{instrumentScope.length.toLocaleString()} in scope</small></h4>
-    <small className="cfg-note">{activeInstruments.length.toLocaleString()} registered active · {activeInstruments.filter(row => row.has_source).length.toLocaleString()} with a mapped source</small>
+    {universeReady && <small className="cfg-note">{universeCounts.registered?.toLocaleString()} active instruments ·
+      {' '}{universeCounts.with_source?.toLocaleString()} mapped · {universeCounts.with_active_source?.toLocaleString()} with an active source account ·
+      {' '}{universeCounts.with_usable_key?.toLocaleString()} with a usable broker key</small>}
     <p className="cfg-note studio-scope-note">Search broker symbols to add instruments. The registered list shows instruments COREI can identify across sources. Check readiness to see which pairs have usable bars.</p>
     <div className="studio-actions"><label>Instruments to scan
       <select value={selectInstruments ? 'selected' : 'all'} disabled={scanBusy} onChange={event => {
@@ -896,12 +932,16 @@ export default function StrategyStudio() {
     </details>}
     {selectInstruments && <ScanSelection label="Instruments" items={activeInstruments.map(item => ({
       value: instrumentLabel(item),
-      label: [instrumentLabel(item), item.name, item.has_source === false ? 'Needs data source' : ''].filter(Boolean).join(' · '),
+      label: [instrumentLabel(item), item.name, item.has_source === false ? 'Needs data source'
+        : item.has_active_source === false ? 'Source account inactive' : item.has_usable_key === false ? 'Check broker key' : ''].filter(Boolean).join(' · '),
       search: [item.asset_class, ...(Array.isArray(item.aliases) ? item.aliases : [])].filter(Boolean).join(' ')
     }))} selected={selectedSymbols} change={symbols => { setScanInstruments(symbols); setWatchlistReview(null); }} disabled={scanBusy} loading={refreshing} />}
   </section>;
   const strategyScopeCard = <section key="strategies" className="studio-scope-card" aria-label="Strategy scope">
     <h4>{byInstrument ? '2. Strategies' : '1. Strategies'} <small>{strategyScope.length.toLocaleString()} in scope</small></h4>
+    {universeReady && <small className="cfg-note">{universeCounts.library?.toLocaleString()} library entries ·
+      {' '}{universeCounts.eligible_formulas?.toLocaleString()} eligible signal formulas · {universeCounts.strategies?.toLocaleString()} active strategies ·
+      {' '}{universeCounts.approved?.toLocaleString()} with approval ({universeCounts.approved_versions?.toLocaleString()} approved versions)</small>}
     <p className="cfg-note studio-scope-note">Each strategy uses its latest approved version and that version’s timeframe. A strategy without an approved version appears in the checks with a reason.</p>
     <div className="studio-actions"><label>Strategies to scan
       <select value={selectStrategies ? 'selected' : 'all'} disabled={scanBusy} onChange={event => {
@@ -1184,7 +1224,10 @@ export default function StrategyStudio() {
           <h3>Scan readiness</h3>
           <p role="status">{currentReadiness.data.requested.toLocaleString()} requested · {currentReadiness.data.ready.toLocaleString()} ready ·
             {' '}{(currentReadiness.data.requested - currentReadiness.data.ready).toLocaleString()} blocked</p>
-          <p className="cfg-note">Ready means the pair has an approved strategy and sufficient fresh closed bars. A scan can still find no qualifying entry.</p>
+          <p className="cfg-note">Ready pairs have a usable contract and source, an approved version, and enough fresh closed bars. A scan can still find no qualifying entry.</p>
+          {!!currentReadiness.data.outcomes && <dl className="studio-scan-summary">{Object.entries(currentReadiness.data.outcomes)
+            .filter(([key, count]) => key !== 'READY' && count > 0)
+            .map(([key, count]) => <div key={key}><dt>{blockers[key] ?? key}</dt><dd>{count.toLocaleString()}</dd></div>)}</dl>}
           <p className="cfg-note">Checked at {new Date(currentReadiness.data.checked_at).toLocaleString()}. Readiness uses the latest approved strategy settings and available closed bars.</p>
           {!!currentReadiness.data.strategies?.length && <details><summary>Strategy versions and timeframes</summary>
             <StudioTable title="Strategy readiness" columns={[[ 'Strategy', 'strategy' ], ['Approved version','version'],
@@ -1202,9 +1245,15 @@ export default function StrategyStudio() {
           <details><summary>Data sources and readiness by instrument</summary>
             <StudioTable title="Instrument readiness" columns={[[ 'Instrument', 'instrument' ], ['Sources','sources'],
               ['Ready','ready'], ['Blocked','blocked'], ['Blockers','reason']]}
-              items={currentReadiness.data.items.map(row => ({ ...row,
+              items={currentReadiness.data.items.slice(readinessPage * 50, (readinessPage + 1) * 50).map(row => ({ ...row,
                 reason: Object.entries(row.reasons as Record<string, number>).map(([reason, count]) => reason + ' (' + count + ')') }))}
               empty="No instruments in scope." />
+            {currentReadiness.data.items.length > 50 && <div className="studio-actions">
+              <button disabled={readinessPage === 0} onClick={() => setReadinessPage(page => page - 1)}>Previous instruments</button>
+              <span>Page {readinessPage + 1} of {Math.ceil(currentReadiness.data.items.length / 50)}</span>
+              <button disabled={(readinessPage + 1) * 50 >= currentReadiness.data.items.length}
+                onClick={() => setReadinessPage(page => page + 1)}>Next instruments</button>
+            </div>}
           </details>
         </section>}
         {!observing && !validProtection && <p role="alert" className="cfg-error-text">Use values from 0.10 to 20 with up to two decimal places.</p>}
@@ -1300,9 +1349,10 @@ export default function StrategyStudio() {
             empty={resultItems.length ? 'No qualifying entry for this scan. See Scan checks for the reason.' : 'No instruments or strategies were available for this scan.'} />
           {resultItems.length > rankedSignals.length && <details key={viewedRun + String(scan.completedAt.getTime())} open={rankedSignals.length === 0} className="studio-scan-settings">
             <summary>Scan checks · {resultItems.length - rankedSignals.length} without a signal</summary>
-            <StudioTable title="Scan checks" onInspect={setQuickDetail} items={resultItems.filter(row => row.status !== 'SIGNAL')}
+            <StudioTable title="Scan checks" onInspect={setQuickDetail} items={resultItems.filter(row => row.status !== 'SIGNAL')
+              .map(row => ({ ...row, outcome: dispositions[resultOutcome(row)] }))}
               columns={[[ 'Instrument', 'instrument_symbol' ], [ 'Strategy', 'strategy_code' ], [ 'Timeframe', 'timeframe' ],
-                [ 'Status', 'status' ], [ 'Closed bar', 'bar_time' ], [ 'Reason', 'reason' ]]} empty="No scan checks." />
+                [ 'Outcome', 'outcome' ], [ 'Closed bar', 'bar_time' ], [ 'Reason', 'reason' ]]} empty="No scan checks." />
           </details>}
           {quickDetail && <SignalDetail row={quickDetail} close={() => setQuickDetail(null)} />}
         </>}

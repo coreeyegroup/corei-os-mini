@@ -137,7 +137,9 @@ export function FlowTable({ flow }: { flow: Row }) {
         <td>{r.mi.now ? <><span className={`pill ${r.mi.now.regime === 'TREND_UP' ? 'ok' : r.mi.now.regime === 'TREND_DOWN' ? 'bad' : 'muted'}`}>{REG[r.mi.now.regime] ?? r.mi.now.regime}</span>
           <br /><small>{Object.entries(r.mi.by_tf ?? {}).map(([t, g]) => `${t}${String(g) === 'TREND_UP' ? '▲' : String(g) === 'TREND_DOWN' ? '▼' : '·'}`).join(' ')}</small></> : <small className="cfg-note">not computed</small>}</td>
         <td>{r.si.mean == null ? <small className="cfg-note">no live score</small> : <><span className={`pill num ${tone(r.si.mean)}`}>{r.si.mean}</span><br /><small>▲{r.si.long} ▼{r.si.short} of {r.si.items.length}</small></>}</td>
-        <td>{r.st.active}/{r.st.runs} active · {r.st.signals_today} today{r.st.last && <><br /><small>{r.st.last.code} {r.st.last.side} · {String(r.st.last.state).toLowerCase()}</small></>}</td>
+        <td>{r.st.active}/{r.st.runs} controlled runs active{r.st.held > 0 && <><br /><small className="bad">{r.st.held} held</small></>}
+          {r.st.watched > 0 && <><br /><small>{r.st.watched} watched</small></>}
+          <br /><small>{r.st.signals_today} signals today{r.st.last && ` · ${r.st.last.code} ${r.st.last.side} · ${String(r.st.last.state).toLowerCase()}`}</small></td>
         <td>{r.decision.last ? <><span className={`pill ${r.decision.last.outcome === 'PASS' ? 'ok' : r.decision.last.outcome === 'HOLD' ? 'bad' : 'muted'}`}>{r.decision.last.outcome}</span>
           {' '}<small>{r.decision.last.engine ?? ''} {r.decision.last.score ?? ''}{r.decision.last.ai ? ` · AI ${r.decision.last.ai}` : ''}</small></> : <small className="cfg-note">none yet</small>}
           <br /><small>{r.decision.pass} pass · {r.decision.hold} held today</small></td>

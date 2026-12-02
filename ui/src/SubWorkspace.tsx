@@ -6,7 +6,7 @@
  * any item), up to four panes side by side with resizable widths, the item in focus mirrored to the domain's own
  * section (side bar, links and the search open items here). Remembered per domain in this browser.
  * Must never: show an item twice, or poll from a hidden sub-tab (ViewVisible is false there). */
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import ErrorBoundary from './ErrorBoundary';
 import type { View } from './layout';
 import { useViewVisible, ViewVisible } from './visibility';
@@ -40,6 +40,7 @@ export function normaliseSub(saved: unknown, ids: string[], initial: string[], f
 export function SubWorkspace({ view, items, tab, setTab, render, initial, label }: {
   view: View; items: SubItem[]; tab: string; setTab: (id: string) => void; render: (id: string) => ReactNode; initial?: string[]; label: string;
 }) {
+  const tabGroup = useId();
   const ids = items.map(i => i.id), key = `corei.subworkspace.v2.${view}`;
   const [st, setSt] = useState<State>(() => normaliseSub(read(key), ids, initial ?? ids, tab));
   const [drag, setDrag] = useState<string | null>(null), [over, setOver] = useState<number | null>(null);
@@ -129,9 +130,20 @@ export function SubWorkspace({ view, items, tab, setTab, render, initial, label 
           <span className="sw-tabs">{p.tabs.map(id => { const it = byId.get(id); if (!it) return null;
             return <span key={id} className={`sw-tab ${p.active === id ? 'active' : ''}`} draggable onDragStart={e => { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; setDrag(id); }}
               onDragEnd={() => { setDrag(null); setOver(null); }}>
-              <button role="tab" aria-selected={p.active === id} title={it.hint ?? it.label} onClick={() => activate(k, id)}
+              <button role="tab" id={`${tabGroup}-tab-${id}`} aria-controls={`${tabGroup}-panel-${id}`}
+                aria-selected={p.active === id} tabIndex={p.active === id ? 0 : -1} title={it.hint ?? it.label} onClick={() => activate(k, id)}
+                onKeyDown={event => {
+                  const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+                  if (direction === undefined && event.key !== 'Home' && event.key !== 'End') return;
+                  event.preventDefault();
+                  const position = p.tabs.indexOf(id);
+                  const next = event.key === 'Home' ? p.tabs[0] : event.key === 'End' ? p.tabs.at(-1)!
+                    : p.tabs[(position + direction! + p.tabs.length) % p.tabs.length];
+                  activate(k, next);
+                  document.getElementById(`${tabGroup}-tab-${next}`)?.focus();
+                }}
                 onAuxClick={e => { if (e.button === 1) { e.preventDefault(); close(k, id); } }}>{it.label}</button>
-              <button className="sw-x" aria-label={`Close ${it.label}`} title="Close (middle-click also closes)" onClick={() => close(k, id)}>×</button>
+              <button className="sw-x" tabIndex={p.active === id ? 0 : -1} aria-label={`Close ${it.label}`} title="Close (middle-click also closes)" onClick={() => close(k, id)}>×</button>
             </span>; })}</span>
           <span className="sw-tools">
             {unopened.length > 0 && <select aria-label={`Open a ${label} item${multi ? ` in pane ${k + 1}` : ''}`} value="" title="Open another item here"
@@ -145,9 +157,12 @@ export function SubWorkspace({ view, items, tab, setTab, render, initial, label 
           </span>
         </div>
         <div className="sw-body">
-          {p.tabs.filter(id => id === p.active || mounted.current.has(id)).map(id => { mounted.current.add(id);
-            return <div key={id} className="sw-item" hidden={id !== p.active} role="tabpanel" aria-label={byId.get(id)?.label}>
-              <ViewVisible.Provider value={visible && id === p.active}><ErrorBoundary name={byId.get(id)?.label ?? id}>{render(id)}</ErrorBoundary></ViewVisible.Provider></div>; })}
+          {p.tabs.map(id => {
+            if (id === p.active) mounted.current.add(id);
+            return <div key={id} className="sw-item" hidden={id !== p.active} role="tabpanel" id={`${tabGroup}-panel-${id}`} aria-labelledby={`${tabGroup}-tab-${id}`}>
+              {mounted.current.has(id) && <ViewVisible.Provider value={visible && id === p.active}><ErrorBoundary name={byId.get(id)?.label ?? id}>{render(id)}</ErrorBoundary></ViewVisible.Provider>}
+            </div>;
+          })}
         </div>
       </section>
       {multi && k < st.panes.length - 1 && <Handle onMove={dx => resize(k, dx)} />}

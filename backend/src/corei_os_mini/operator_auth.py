@@ -52,6 +52,7 @@ class Principal:
     user_id: UUID | None = None
     display_name: str = ''
     must_change_password: bool = False
+    account_scope: frozenset[UUID] | None = None
 
     def has(self, *roles: str) -> bool:
         return bool(self.roles.intersection(roles))
@@ -75,9 +76,7 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-# Owner decisions 27 Nov 2026: no complexity rules. Development mode: at least 2 characters (COREI_PASSWORD_MIN_LENGTH
-# changes it); Production mode: at least 6 (or COREI_PASSWORD_MIN_LENGTH if higher). Existing passwords keep working;
-# the rule applies when a password is set.
+# Development keeps its configurable test minimum. Production applies its verifier policy when a password is set.
 PASSWORD_MIN = max(1, int(os.environ.get('COREI_PASSWORD_MIN_LENGTH', '2') or 2))   # the Development minimum
 Password = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 
@@ -111,10 +110,12 @@ def _token_hash(token: str) -> bytes:
 
 
 def _principal(row: dict) -> Principal:
-    return Principal(row['username'], frozenset(row['roles']), row['id'], row['display_name'], row['must_change_password'])
+    scope = row.get('account_scope')
+    return Principal(row['username'], frozenset(row['roles']), row['id'], row['display_name'],
+                     row['must_change_password'], None if scope is None else frozenset(scope))
 
 
-def current_user(request: Request) -> Principal:
+def session_user(request: Request) -> Principal:
     """Any signed-in user. Users who must change their password can only do that."""
     token = request.cookies.get(COOKIE, '')
     if not token or len(token) > 128:
@@ -123,7 +124,7 @@ def current_user(request: Request) -> Principal:
         row = db.execute(
             "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u "
             "WHERE s.token_hash=%s AND s.expires_at > now() AND u.id=s.user_id AND u.status='ACTIVE' "
-            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password", (_token_hash(token),)).fetchone()
+            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope", (_token_hash(token),)).fetchone()
     if not row:
         raise HTTPException(401, 'Sign in to access operational records')
     if request.method not in ('GET', 'HEAD'):
@@ -132,6 +133,27 @@ def current_user(request: Request) -> Principal:
     if principal.must_change_password and request.url.path not in ('/api/operator/password', '/api/operator/logout', '/api/operator/session'):
         raise HTTPException(403, 'Change your password before continuing.')
     return principal
+
+
+def current_user(user: Principal = Depends(session_user)) -> Principal:
+    """Default gate for the platform workbench.
+
+    Account-scoped users use only handlers that explicitly enforce their account grants.
+    """
+    if user.account_scope is not None:
+        raise HTTPException(403, 'Open Assigned accounts to view the accounts an administrator assigned to you.')
+    return user
+
+
+def scoped_accounts(user: Principal, account_id: UUID | None = None) -> list[UUID] | None:
+    """None denotes platform-wide permission. An empty list denotes no permitted accounts."""
+    if user.account_scope is None:
+        return None if account_id is None else [account_id]
+    if account_id is not None:
+        if account_id not in user.account_scope:
+            raise HTTPException(404, 'Account not found.')
+        return [account_id]
+    return sorted(user.account_scope)
 
 
 def require_role(*roles: str):
@@ -195,6 +217,9 @@ def _bootstrap(db, username: str, password: str) -> dict | None:
         raise HTTPException(503, 'No users exist and the server login is not configured. Run the server setup command.')
     if not (hmac.compare_digest(username.encode(), env_user.encode()) and verify_password(password, env_hash)):
         return None
+    from . import platform_mode
+    if len(password) < platform_mode.password_min_for('PRODUCTION'):
+        raise HTTPException(503, 'The bootstrap password needs the Production minimum. Update it using the server setup command.')
     name = env_user.lower()
     row = db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password) "
                      "VALUES (%s,%s,%s,%s,%s,false) RETURNING *",
@@ -247,11 +272,12 @@ def _session_body(user: Principal) -> dict:
     except Exception:  # noqa: BLE001 - mode unreadable: report the stricter defaults
         mode = {'mode': 'PRODUCTION', 'password_min': platform_mode.password_min_for('PRODUCTION')}
     return {'username': user.username, 'display_name': user.display_name, 'roles': sorted(user.roles),
-            'must_change_password': user.must_change_password, 'platform_mode': mode['mode'], 'password_min': mode['password_min']}
+            'must_change_password': user.must_change_password, 'platform_mode': mode['mode'], 'password_min': mode['password_min'],
+            'account_scoped': user.account_scope is not None}
 
 
 @router.get('/session')
-def session(response: Response, user: Principal = Depends(current_user)):
+def session(response: Response, user: Principal = Depends(session_user)):
     response.headers['Cache-Control'] = 'no-store'
     return _session_body(user)
 
@@ -277,18 +303,23 @@ def reauthenticate(payload: Reauth, request: Request, response: Response, user: 
     response.headers['Cache-Control'] = 'no-store'
     _rate_limit()
     token = request.cookies.get(COOKIE, '')
+    from . import platform_mode
     with store.transaction('update') as db:
         row = db.execute('SELECT password_hash FROM cfg_users WHERE id=%s', (user.user_id,)).fetchone()
         if not row or not verify_password(payload.password, row['password_hash']):
             store.audit(db, user.username, 'REAUTH_FAILED', 'user', user.user_id, None, None)
-            ok = False
+            failure = (401, 'Password is not correct.')
+        elif len(payload.password) < platform_mode.get(db)['password_min']:
+            store.audit(db, user.username, 'REAUTH_POLICY_BLOCKED', 'user', user.user_id, None, None,
+                        'The existing password is shorter than the current environment minimum.')
+            failure = (409, 'Change your password to meet the current minimum before confirming this action.')
         else:
             minutes = int(store.policy(db, 'reauth_minutes', 5))
             db.execute("UPDATE cfg_sessions SET reauth_until = now() + make_interval(mins => %s) WHERE token_hash=%s",
                        (minutes, _token_hash(token)))
-            ok = True
-    if not ok:
-        raise HTTPException(401, 'Password is not correct.')
+            failure = None
+    if failure:
+        raise HTTPException(*failure)
     return {'reauthenticated': True, 'minutes': minutes}
 
 
@@ -329,7 +360,7 @@ class PasswordChange(BaseModel):
 
 
 @router.post('/password')
-def change_password(payload: PasswordChange, request: Request, response: Response, user: Principal = Depends(current_user)):
+def change_password(payload: PasswordChange, request: Request, response: Response, user: Principal = Depends(session_user)):
     response.headers['Cache-Control'] = 'no-store'
     password_rules(payload.new_password, user.username)
     if payload.new_password == payload.current_password:
@@ -360,6 +391,7 @@ class UserCreate(BaseModel):
     display_name: DisplayName
     roles: Annotated[list[Role], Field(min_length=1, max_length=4)]
     temporary_password: Password
+    account_scope: list[UUID] | None = Field(default=None, max_length=200)
 
 
 class UserUpdate(BaseModel):
@@ -368,6 +400,7 @@ class UserUpdate(BaseModel):
     roles: Annotated[list[Role], Field(min_length=1, max_length=4)]
     status: Literal['ACTIVE', 'DISABLED']
     version: int = Field(ge=1)
+    account_scope: list[UUID] | None = Field(default=None, max_length=200)
 
 
 class PasswordReset(BaseModel):
@@ -376,7 +409,22 @@ class PasswordReset(BaseModel):
 
 
 def _public(row: dict) -> dict:
-    return {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k not in ('password_hash',)}
+    public = {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k != 'password_hash'}
+    if public.get('account_scope') is not None:
+        public['account_scope'] = [str(account) for account in public['account_scope']]
+    return public
+
+
+def _validated_scope(db, roles: list[str], accounts: list[UUID] | None) -> list[UUID] | None:
+    if accounts is None:
+        return None
+    if roles != ['OBSERVER']:
+        raise HTTPException(422, 'Assigned accounts require the Observer role only.')
+    accounts = sorted(set(accounts))
+    found = db.execute('SELECT count(*) AS n FROM cfg_accounts WHERE id = ANY(%s)', (accounts,)).fetchone()['n']
+    if found != len(accounts):
+        raise HTTPException(422, 'One or more selected accounts no longer exist.')
+    return accounts
 
 
 def _admins_remaining(db, excluding: UUID) -> int:
@@ -393,6 +441,14 @@ def list_users(response: Response, _: Principal = Depends(require_role('ADMIN'))
     return {'items': [_public(r) for r in rows]}
 
 
+@admin_router.get('/user-account-options')
+def user_account_options(response: Response, _: Principal = Depends(require_role('ADMIN'))):
+    response.headers['Cache-Control'] = 'no-store'
+    with store.transaction('read') as db:
+        rows = db.execute('SELECT id, code FROM cfg_accounts ORDER BY code').fetchall()
+    return {'items': [store.clean(row) for row in rows]}
+
+
 @admin_router.post('/users', status_code=201)
 def create_user(payload: UserCreate, response: Response, admin: Principal = Depends(require_role('ADMIN')), _: Principal = Depends(require_reauth)):
     response.headers['Cache-Control'] = 'no-store'
@@ -400,9 +456,12 @@ def create_user(payload: UserCreate, response: Response, admin: Principal = Depe
     with store.transaction('create') as db:
         if db.execute('SELECT 1 FROM cfg_users WHERE username=%s', (payload.username,)).fetchone():
             raise HTTPException(409, 'A user with this username already exists.')
-        row = db.execute('INSERT INTO cfg_users(id, username, display_name, password_hash, roles) VALUES (%s,%s,%s,%s,%s) RETURNING *',
+        roles = sorted(set(payload.roles))
+        scope = _validated_scope(db, roles, payload.account_scope)
+        row = db.execute('INSERT INTO cfg_users(id, username, display_name, password_hash, roles, account_scope) '
+                         'VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), payload.username, payload.display_name, hash_password(payload.temporary_password),
-                          sorted(set(payload.roles)))).fetchone()
+                          roles, scope)).fetchone()
         store.audit(db, admin.username, 'CREATE', 'user', row['id'], None, _public(row))
     return _public(row)
 
@@ -417,14 +476,21 @@ def update_user(user_id: UUID, payload: UserUpdate, response: Response, admin: P
             raise HTTPException(404, 'User not found.')
         if before['version'] != payload.version:
             raise HTTPException(409, 'This user was changed by someone else. Reload before saving.')
-        if user_id == admin.user_id and (roles != sorted(before['roles']) or payload.status != before['status']):
+        previous_scope = before['account_scope']
+        scope = (_validated_scope(db, roles, payload.account_scope) if 'account_scope' in payload.model_fields_set
+                 else previous_scope)
+        if scope is not None and roles != ['OBSERVER']:
+            raise HTTPException(422, 'Assigned accounts require the Observer role only.')
+        scope_changed = scope != previous_scope
+        if user_id == admin.user_id and (roles != sorted(before['roles']) or payload.status != before['status'] or scope_changed):
             raise HTTPException(422, 'You cannot change your own roles or status. Ask another administrator.')
         losing_admin = 'ADMIN' in before['roles'] and before['status'] == 'ACTIVE' and ('ADMIN' not in roles or payload.status != 'ACTIVE')
         if losing_admin and _admins_remaining(db, user_id) == 0:
             raise HTTPException(422, 'At least one active administrator must remain.')
-        after = db.execute('UPDATE cfg_users SET display_name=%s, roles=%s, status=%s, version=version+1, updated_at=now() '
-                           'WHERE id=%s RETURNING *', (payload.display_name, roles, payload.status, user_id)).fetchone()
-        if payload.status != 'ACTIVE' or roles != sorted(before['roles']):
+        after = db.execute('UPDATE cfg_users SET display_name=%s, roles=%s, status=%s, account_scope=%s, '
+                           'version=version+1, updated_at=now() WHERE id=%s RETURNING *',
+                           (payload.display_name, roles, payload.status, scope, user_id)).fetchone()
+        if payload.status != 'ACTIVE' or roles != sorted(before['roles']) or scope_changed:
             db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (user_id,))
         store.audit(db, admin.username, 'UPDATE', 'user', user_id, _public(before), _public(after))
     return _public(after)

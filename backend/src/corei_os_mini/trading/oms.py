@@ -23,16 +23,16 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .. import config_store as store
 from ..md import markets
 from . import portfolio, risk
-from .common import D, instrument, quantize, quote, settings, trading_symbol
+from .common import D, ZERO, deployments, instrument, pinned_quote, quantize, quote, settings, trading_symbol
 
 OPEN = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'UNKNOWN')
 TRANSITIONS = {
@@ -100,6 +100,7 @@ def _fill(db, order: dict, qty: Decimal, price: Decimal, q: dict | None, actor: 
     avg = price if not D(order['filled_qty']) else (D(order['avg_fill_price']) * D(order['filled_qty']) + price * qty) / filled
     to = 'FILLED' if filled >= D(order['quantity']) else 'PARTIALLY_FILLED'
     out = _move(db, order, to, actor, {'fill_qty': str(qty), 'price': str(price), 'slippage': str(slip) if slip is not None else None,
+                                       'fill_quote': q,
                                        'realised_pnl': str(realised), 'deal': deal_id, **(detail or {})}, filled_qty=filled,
                 avg_fill_price=quantize(avg, D(ins.get('tick_size')) / 1000), **({'completed_at': at} if to == 'FILLED' else {}))
     if not copy_to_followers:
@@ -137,7 +138,7 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
           time_in_force: str = 'GTC', mode: str = 'PAPER', deployment: dict | None = None, intent_id=None, seed: str, actor: str,
           source: str = 'MANUAL', flatten: bool = False, at: datetime | None = None, data_source: tuple | None = None,
           stop_price: Decimal | None = None, stop_loss: Decimal | None = None, take_profit: Decimal | None = None,
-          routing: dict | None = None, copy_of=None) -> dict:
+          routing: dict | None = None, copy_of=None, ticket_origin: dict | None = None, paper_quote: dict | None = None) -> dict:
     """Create the order, run the risk check, and (paper) execute — all in the caller's transaction. A BROKER order stops
     at APPROVED: the dispatcher sends it after this transaction commits."""
     at = at or datetime.now(timezone.utc)
@@ -148,24 +149,30 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
     ins = instrument(db, instrument_id)
     if not ins:
         raise HTTPException(404, 'Instrument not found.')
-    q = quote(db, account_id, instrument_id, data_source)
+    q = paper_quote if paper_quote is not None else quote(db, account_id, instrument_id, data_source)
     tick = D(ins.get('tick_size')) or Decimal('0.00001')
+    terms = {'account_id': str(account_id), 'instrument_id': str(instrument_id), 'side': side, 'quantity': quantity,
+             'order_type': order_type, 'time_in_force': time_in_force, 'mode': mode, 'reduce_only': flatten,
+             **{k: quantize(v, tick) if v else None for k, v in
+                {'limit_price': limit_price, 'stop_price': stop_price, 'stop_loss': stop_loss, 'take_profit': take_profit}.items()}}
     order = dict(db.execute("""INSERT INTO oms_orders(id, client_order_id, intent_id, deployment_id, account_id, instrument_id, broker_symbol, side, order_type,
                                time_in_force, quantity, limit_price, mode, reduce_only, state, decision_bid, decision_ask, expires_at, source, created_by,
-                               stop_price, stop_loss, take_profit, routing, copy_of, adapter, broker_tag)
-                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'NEW',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                               stop_price, stop_loss, take_profit, routing, copy_of, adapter, broker_tag, ticket_origin, decision_quote, submitted_terms)
+                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'NEW',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                             (uuid4(), cid, str(intent_id) if intent_id else None, str(deployment['id']) if deployment else None, str(account_id),
                              str(instrument_id), trading_symbol(db, account_id, instrument_id), side, order_type, time_in_force, quantity,
-                             quantize(limit_price, tick) if limit_price else None, mode, flatten, q and q['bid'], q and q['ask'],
-                             _expiry(db, ins, time_in_force, at, q), source, actor, quantize(stop_price, tick) if stop_price else None,
-                             quantize(stop_loss, tick) if stop_loss else None, quantize(take_profit, tick) if take_profit else None,
+                             terms['limit_price'], mode, flatten, q and q['bid'], q and q['ask'],
+                             _expiry(db, ins, time_in_force, at, q), source, actor, terms['stop_price'],
+                             terms['stop_loss'], terms['take_profit'],
                              json.dumps(routing, default=str) if routing else None, str(copy_of) if copy_of else None,
-                             'PAPER' if mode == 'PAPER' else None, None if mode == 'PAPER' else cid[:20])).fetchone())
+                             'PAPER' if mode == 'PAPER' else None, None if mode == 'PAPER' else cid[:20],
+                             json.dumps(ticket_origin) if ticket_origin else None, json.dumps(q, default=str) if q else None,
+                             json.dumps(terms, default=str))).fetchone())
     db.execute("INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,NULL,'NEW',%s,%s)",
                (str(order['id']), json.dumps({'quote': {'bid': str(q['bid']), 'ask': str(q['ask']), 'source': q['source']} if q else None}), actor))
-    verdict = risk.check(db, order, deployment, at, q, flatten=flatten)
+    verdict = risk.check(db, order, deployment, at, q, flatten=flatten, phase='PROTECT' if source == 'PROTECT' and mode == 'PAPER' else 'ADMIT')
     if not verdict['approved']:
-        order = _move(db, order, 'REJECTED', 'risk', {'reasons': verdict['reasons']}, reasons=json.dumps(verdict['reasons']))
+        order = _move(db, order, 'REJECTED', 'risk', {'reasons': verdict['reasons'], 'inputs': verdict['inputs']}, reasons=json.dumps(verdict['reasons']))
         _alert(db, 'WARNING', f"Order refused: {ins.get('symbol')} {side} {quantity.normalize()}", '; '.join(verdict['reasons'])[:1500],
                {'order_id': order['id'], 'account_id': order['account_id'], 'symbol': ins.get('symbol')})
         return store.clean(order)
@@ -257,10 +264,28 @@ def _alert(db, severity: str, title: str, body: str, refs: dict | None = None) -
         pass
 
 
+def _decision_quote(db, order: dict) -> dict | None:
+    if order.get('decision_quote'):
+        return order['decision_quote']
+    old = db.execute("SELECT inputs->'quote' AS quote FROM risk_decisions WHERE order_id=%s AND approved ORDER BY at LIMIT 1",
+                     (order['id'],)).fetchone()
+    return old['quote'] if old else None
+
+
+def _match_blocked(db, order: dict, reasons: list[str], inputs: dict | None = None) -> None:
+    prior = db.execute('SELECT detail FROM oms_order_events WHERE order_id=%s ORDER BY id DESC LIMIT 1',
+                       (order['id'],)).fetchone()
+    if prior and prior['detail'].get('match_blocked') == reasons:
+        return
+    db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
+               (order['id'], order['state'], order['state'], json.dumps({'match_blocked': reasons, 'inputs': inputs}, default=str), 'paper'))
+
+
 def match(db, now: datetime) -> dict:
     """Working paper limit and stop orders: fill when the live price reaches them; expire DAY orders at the market close."""
     filled = expired = 0
-    for o in db.execute("SELECT * FROM oms_orders WHERE mode='PAPER' AND state IN ('ACKNOWLEDGED','PARTIALLY_FILLED') FOR UPDATE SKIP LOCKED").fetchall():
+    for o in db.execute("SELECT * FROM oms_orders WHERE mode='PAPER' AND state IN ('ACKNOWLEDGED','PARTIALLY_FILLED') "
+                        "ORDER BY account_id, created_at, id FOR UPDATE SKIP LOCKED").fetchall():
         o = dict(o)
         if o['expires_at'] and o['expires_at'] <= now:
             _move(db, o, 'EXPIRED', 'paper', {'reason': 'time in force ended'})
@@ -268,12 +293,22 @@ def match(db, now: datetime) -> dict:
             continue
         if o['order_type'] not in ('LIMIT', 'STOP'):
             continue
-        q = quote(db, o['account_id'], o['instrument_id'], None)
+        dep = next(iter(deployments(db, None, o['deployment_id'])), None) if o['deployment_id'] else None
+        if dep and dep['status'] != 'ACTIVE' and not o['reduce_only']:
+            _match_blocked(db, o, ['DEPLOYMENT_NOT_ACTIVE: the deployment is paused or inactive'])
+            continue
+        q = pinned_quote(db, o['account_id'], o['instrument_id'], _decision_quote(db, o), dep)
         if not q:
+            _match_blocked(db, o, ['QUOTE_SOURCE_UNAVAILABLE: the original account and symbol must have a valid market quote'])
             continue
         if _triggered(o, q):
+            remaining = D(o['quantity']) - D(o['filled_qty'])
+            verdict = risk.check(db, {**o, 'quantity': remaining}, dep, now, q, flatten=o['reduce_only'], phase='MATCH')
+            if not verdict['approved']:
+                _match_blocked(db, o, verdict['reasons'], verdict['inputs'])
+                continue
             price = _paper_price(db, o, q) if o['order_type'] == 'STOP' else (q['ask'] if o['side'] == 'BUY' else q['bid'])
-            _fill(db, o, D(o['quantity']) - D(o['filled_qty']), price, q, 'paper', now)
+            _fill(db, o, remaining, price, q, 'paper', now, detail={'match_risk': verdict['inputs']})
             filled += 1
     return {'filled': filled, 'expired': expired}
 
@@ -285,13 +320,36 @@ def protect(db, now: datetime) -> dict:
     from . import brokers
     closed = 0
     rows = db.execute('SELECT p.*, d.strategy_id FROM pf_positions p LEFT JOIN cfg_deployments d ON d.id=p.deployment_id '
-                      'WHERE p.quantity <> 0 AND (p.stop_loss IS NOT NULL OR p.take_profit IS NOT NULL)').fetchall()
+                      'WHERE p.quantity <> 0 AND (p.stop_loss IS NOT NULL OR p.take_profit IS NOT NULL) '
+                      'ORDER BY p.account_id, p.mode, p.id').fetchall()
     for r in rows:
-        if r['mode'] == 'BROKER' and brokers.capability(db, r['account_id']).get('wanted') == 'MT5_BRIDGE':
+        paper = r['mode'] == 'PAPER'
+        if not paper and brokers.capability(db, r['account_id']).get('wanted') == 'MT5_BRIDGE':
             continue
-        q = quote(db, r['account_id'], r['instrument_id'], None)
+        dep = next(iter(deployments(db, None, r['deployment_id'])), None) if r['deployment_id'] else None
+        if paper:
+            risk.lock_book(db, r['account_id'], 'PAPER')
+            r = db.execute('SELECT * FROM pf_positions WHERE id=%s AND quantity <> 0 '
+                           'AND (stop_loss IS NOT NULL OR take_profit IS NOT NULL)', (r['id'],)).fetchone()
+            if not r:
+                continue
+            opening = db.execute("""SELECT o.* FROM oms_fills f JOIN oms_orders o ON o.id=f.order_id
+                                   WHERE f.account_id=%s AND f.instrument_id=%s AND f.mode='PAPER'
+                                     AND f.deployment_id IS NOT DISTINCT FROM %s AND f.at=%s AND f.side=%s
+                                   ORDER BY o.created_at, o.id LIMIT 1""",
+                                 (r['account_id'], r['instrument_id'], r['deployment_id'], r['opened_at'],
+                                  'BUY' if D(r['quantity']) > 0 else 'SELL')).fetchone()
+            q = pinned_quote(db, r['account_id'], r['instrument_id'], _decision_quote(db, opening), dep) if opening else None
+        else:
+            q = quote(db, r['account_id'], r['instrument_id'])
         if not q:
             continue
+        if paper:
+            ins = instrument(db, r['instrument_id'])
+            market = markets.market_for(ins.get('market'), q['broker_symbol'], '', ins.get('asset_class') or '')
+            max_age = int(settings(db).get('max_quote_age_seconds') or 60)
+            if not markets.is_open(market, now) or risk.paper_quote_problem(db, q, now, max_age):
+                continue
         long = D(r['quantity']) > 0
         px = q['bid'] if long else q['ask']
         hit = None
@@ -301,16 +359,17 @@ def protect(db, now: datetime) -> dict:
             hit = f"take-profit {D(r['take_profit']).normalize()} touched at {px}"
         if not hit:
             continue
-        if db.execute('SELECT 1 FROM oms_orders WHERE account_id=%s AND instrument_id=%s AND deployment_id IS NOT DISTINCT FROM %s AND state = ANY(%s)',
-                      (str(r['account_id']), str(r['instrument_id']), r['deployment_id'], list(OPEN))).fetchone():
+        if db.execute('SELECT 1 FROM oms_orders WHERE account_id=%s AND instrument_id=%s AND deployment_id IS NOT DISTINCT FROM %s '
+                      'AND mode=%s AND state = ANY(%s)' + (' AND reduce_only' if paper else ''),
+                      (r['account_id'], r['instrument_id'], r['deployment_id'], r['mode'], list(OPEN))).fetchone():
             continue  # a close is already on its way
-        dep = {'id': r['deployment_id'], 'strategy_id': r['strategy_id']} if r['deployment_id'] else None
         o = place(db, account_id=r['account_id'], instrument_id=r['instrument_id'], side='SELL' if long else 'BUY', quantity=abs(D(r['quantity'])),
                   mode=r['mode'], deployment=dep, seed=f"protect:{r['id']}:{r['opened_at'].isoformat() if r['opened_at'] else ''}:{now:%Y%m%d%H%M}",
-                  actor='protect', source='PROTECT', flatten=True, at=now)
-        db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
-                   (str(o['id']), o['state'], o['state'], json.dumps({'reason': hit}), 'protect'))
-        closed += 1
+                  actor='protect', source='PROTECT', flatten=True, at=now, paper_quote=q if paper else None)
+        if not o.get('duplicate'):
+            db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
+                       (str(o['id']), o['state'], o['state'], json.dumps({'reason': hit}), 'protect'))
+            closed += int(o['state'] != 'REJECTED')
     return {'protective_exits': closed}
 
 
@@ -497,6 +556,21 @@ def resolve(actor: str, order_id: UUID, data: ResolveIn) -> dict:
 Money = Field(default=None, gt=0, max_digits=38, decimal_places=12)
 
 
+class EvaluationOrigin(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['EI_EVALUATION']
+    evaluation_id: UUID
+
+
+class ScanOrigin(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['RESEARCH_SCAN']
+    run_id: UUID
+    instrument: str = Field(min_length=1, max_length=64)
+    strategy: str = Field(min_length=1, max_length=64)
+    result_fingerprint: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
 class TicketIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     account_id: UUID | None = None                     # one account, or a routing choice among route_accounts
@@ -514,38 +588,170 @@ class TicketIn(BaseModel):
     mode: Literal['PAPER', 'BROKER'] = 'PAPER'
     ticket_key: str = Field(min_length=8, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')  # the screen's own key: a double click is one order
     reason: str = Field(default='', max_length=500)
+    origin: Annotated[EvaluationOrigin | ScanOrigin, Field(discriminator='kind')] | None = None
 
 
-def ticket(actor: str, data: TicketIn) -> dict:
-    """An operator's order. With routing, COREI picks the account (or splits across them) and records why."""
+def _origin(db, actor: str, source: EvaluationOrigin | ScanOrigin | None) -> dict | None:
+    if source is None:
+        return None
+    if isinstance(source, EvaluationOrigin):
+        row = db.execute('SELECT evaluated_at, evidence FROM ei_evaluations WHERE id=%s AND operator=%s',
+                         (source.evaluation_id, actor)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Execution Intelligence evaluation not found.')
+        evidence = {k: row['evidence'].get(k) for k in ('instrument_id', 'symbol', 'account_id', 'timeframe', 'bar_time',
+                                                       'input_fingerprint', 'decision', 'score', 'holds', 'plan')}
+        return {**source.model_dump(mode='json'), 'evaluated_at': row['evaluated_at'].isoformat(), **evidence}
+    from ..strategy_scan_runs import result_fingerprint
+    row = db.execute('SELECT r.detail FROM studio_scan_results r JOIN studio_scan_runs s ON s.id=r.run_id '
+                     'WHERE r.run_id=%s AND r.instrument=%s AND r.strategy=%s AND s.operator=%s',
+                     (source.run_id, source.instrument, source.strategy, actor)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Research scan result not found.')
+    evidence = row['detail']
+    if result_fingerprint(evidence) != source.result_fingerprint:
+        raise HTTPException(409, 'This research result changed. Refresh the scan and review the current result before placing an order.')
+    return {**source.model_dump(mode='json'), 'result': evidence}
+
+
+PRICE_FIELDS = ('limit_price', 'stop_price', 'stop_loss', 'take_profit')
+
+
+def _ticket_request(data: TicketIn) -> dict:
+    request = data.model_dump(mode='json', exclude={'ticket_key'})
+    for field in ('quantity', *PRICE_FIELDS):
+        value = getattr(data, field)
+        if value is not None:
+            fixed = format(value, 'f')
+            request[field] = fixed.rstrip('0').rstrip('.') if '.' in fixed else fixed
+    if data.route == 'NONE':
+        request['route_accounts'] = []
+    else:
+        accounts = (data.route_accounts or ([data.account_id] if data.account_id else []))
+        request['route_accounts'] = list(dict.fromkeys(map(str, accounts)))
+        request['account_id'] = None
+    return request
+
+
+TICKET_CONFLICT = 'This ticket key was already used for different terms. Retry the original request or use a new ticket key.'
+
+
+def _legacy_ticket(db, actor: str, data: TicketIn, existing: dict) -> list[dict]:
+    """The original audit row records the admitted terms of orders predating the immutable ticket request."""
+    if existing['created_by'] != actor or existing['source'] != 'MANUAL' or data.origin is not None:
+        raise HTTPException(409, TICKET_CONFLICT)
+    batch = [existing]
+    if (existing.get('routing') or {}).get('rule') == 'SPLIT_EQUAL':
+        ids = [client_order_id(f'ticket:{data.ticket_key}:{n}') for n in range(1, 20)]
+        rest = db.execute('SELECT * FROM oms_orders WHERE client_order_id = ANY(%s)', (ids,)).fetchall()
+        by_key = {row['client_order_id']: row for row in rest}
+        batch.extend(by_key[cid] for cid in ids if cid in by_key)
+    if any(row['created_by'] != actor or row['source'] != 'MANUAL' for row in batch):
+        raise HTTPException(409, TICKET_CONFLICT)
+    audit = db.execute("SELECT entity_id, after_state, reason FROM cfg_audit_log WHERE action='PLACE_ORDER' AND entity='order' "
+                       "AND entity_id = ANY(%s)", ([str(row['id']) for row in batch],)).fetchall()
+    by_order = {row['entity_id']: row for row in audit}
+    if len(by_order) != len(batch) or any(not row['after_state'] for row in audit):
+        raise HTTPException(409, 'The original terms of this older ticket cannot be verified. Inspect the existing order before opening a new ticket.')
+    first = by_order[str(existing['id'])]
+    before = first['after_state']
+    routed = before.get('routing') or {}
+    original = {k: before.get(k) for k in ('account_id', 'instrument_id', 'side', 'order_type', 'mode', 'time_in_force', *PRICE_FIELDS)}
+    original.update(route=routed.get('rule', 'NONE'), route_accounts=[c['account_id'] for c in routed.get('candidates', [])],
+                    quantity=sum(D(row['after_state']['quantity']) for row in audit), reason=first['reason'], ticket_key=data.ticket_key)
+    try:
+        original_request = _ticket_request(TicketIn.model_validate(original))
+    except ValidationError:
+        raise HTTPException(409, 'The original terms of this older ticket cannot be verified.') from None
+    ins = instrument(db, data.instrument_id)
+    if not ins:
+        raise HTTPException(409, TICKET_CONFLICT)
+    tick = D(ins.get('tick_size')) or Decimal('0.00001')
+    rounded = data.model_copy(update={k: quantize(getattr(data, k), tick) for k in PRICE_FIELDS if getattr(data, k) is not None})
+    if original_request not in (_ticket_request(data), _ticket_request(rounded)):
+        raise HTTPException(409, TICKET_CONFLICT)
+    return _duplicate_orders(batch)
+
+
+def _duplicate_orders(rows) -> list[dict]:
+    return [{**store.clean(row), 'duplicate': True} for row in rows]
+
+
+def _receive_ticket(db, actor: str, data: TicketIn) -> list[dict]:
+    cid = client_order_id(f'ticket:{data.ticket_key}')
+    # Hold the key through routing, risk and all leg writes. A waiter sees the committed request and never reroutes.
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (f'oms-ticket:{cid}',))
+    request = _ticket_request(data)
+    prior = db.execute('SELECT * FROM oms_ticket_requests WHERE first_client_order_id=%s', (cid,)).fetchone()
+    if prior:
+        if prior['actor'] != actor or prior['request'] != request:
+            raise HTTPException(409, TICKET_CONFLICT)
+        rows = db.execute('SELECT * FROM oms_orders WHERE id = ANY(%s) ORDER BY array_position(%s, id)',
+                          (prior['order_ids'], prior['order_ids'])).fetchall()
+        return _duplicate_orders(rows)
+    existing = db.execute('SELECT * FROM oms_orders WHERE client_order_id=%s', (cid,)).fetchone()
+    if existing:
+        return _legacy_ticket(db, actor, data, existing)
     if data.order_type == 'LIMIT' and not data.limit_price:
         raise HTTPException(422, 'A limit order needs a limit price.')
     if data.order_type == 'STOP' and not data.stop_price:
         raise HTTPException(422, 'A stop order needs a stop price.')
+    origin = _origin(db, actor, data.origin)
+    if data.route == 'NONE':
+        if not data.account_id:
+            raise HTTPException(422, 'Choose an account, or a routing rule and the accounts it may use.')
+        legs = [(data.account_id, data.quantity, None)]
+    else:
+        from . import routing
+        legs = routing.choose(db, data.route, request['route_accounts'], data.instrument_id, data.side, data.quantity, data.mode)
+    # Split requests can overlap other split requests. Lock books in a consistent order before admitting the legs.
+    for account_id in sorted({str(leg[0]) for leg in legs}):
+        risk.lock_book(db, account_id, data.mode)
+    out = []
+    for n, (account_id, qty, decision) in enumerate(legs):
+        o = place(db, account_id=account_id, instrument_id=data.instrument_id, side=data.side, quantity=qty, order_type=data.order_type,
+                  limit_price=data.limit_price, stop_price=data.stop_price, stop_loss=data.stop_loss, take_profit=data.take_profit,
+                  time_in_force=data.time_in_force, mode=data.mode, seed=f'ticket:{data.ticket_key}' + (f':{n}' if n else ''), actor=actor,
+                  routing=decision, ticket_origin=origin)
+        store.audit(db, actor, 'PLACE_ORDER', 'order', o['id'], None, o, data.reason)
+        if actor.startswith('api:'):
+            _api_order_event(db, actor, o)
+        out.append(o)
+    db.execute('INSERT INTO oms_ticket_requests(first_client_order_id, actor, request, order_ids) VALUES (%s,%s,%s,%s)',
+               (cid, actor, json.dumps(request), [UUID(row['id']) for row in out]))
+    return out
+
+
+def ticket(actor: str, data: TicketIn) -> dict:
+    """An operator's order. With routing, COREI picks the account (or splits across them) and records why."""
     with store.transaction('write') as db:
-        if data.route == 'NONE':
-            if not data.account_id:
-                raise HTTPException(422, 'Choose an account, or a routing rule and the accounts it may use.')
-            legs = [(data.account_id, data.quantity, None)]
-        else:
-            from . import routing
-            legs = routing.choose(db, data.route, data.route_accounts or ([data.account_id] if data.account_id else []), data.instrument_id,
-                                  data.side, data.quantity, data.mode)
-        out = []
-        for n, (account_id, qty, decision) in enumerate(legs):
-            o = place(db, account_id=account_id, instrument_id=data.instrument_id, side=data.side, quantity=qty, order_type=data.order_type,
-                      limit_price=data.limit_price, stop_price=data.stop_price, stop_loss=data.stop_loss, take_profit=data.take_profit,
-                      time_in_force=data.time_in_force, mode=data.mode, seed=f'ticket:{data.ticket_key}' + (f':{n}' if n else ''), actor=actor,
-                      routing=decision)
-            if not o.get('duplicate'):
-                store.audit(db, actor, 'PLACE_ORDER', 'order', o['id'], None, o, data.reason)
-                if actor.startswith('api:'):
-                    _api_order_event(db, actor, o)
-            out.append(o)
+        out = _receive_ticket(db, actor, data)
     if data.mode == 'BROKER':
         from . import execution
         execution.dispatch_soon()
-    return out[0] if len(out) == 1 else {**out[0], 'legs': out}
+    if data.route != 'SPLIT_EQUAL':
+        return out[0] if len(out) == 1 else {**out[0], 'legs': out}
+    routed = sum((D(row['quantity']) for row in out), ZERO)
+    filled = ZERO
+    overfilled = ZERO
+    working = ZERO
+    uncertain = ZERO
+    for row in out:
+        quantity = D(row['quantity'])
+        actual = D(row['filled_qty'])
+        filled += min(actual, quantity)
+        overfilled += max(actual - quantity, ZERO)
+        remaining = max(quantity - actual, ZERO)
+        if row['state'] in ('UNKNOWN', 'CANCEL_PENDING'):
+            uncertain += remaining
+        elif row['state'] in OPEN:
+            working += remaining
+    return {**out[0], 'legs': out, 'route_progress': {
+        'requested_quantity': str(data.quantity), 'routed_quantity': str(routed), 'filled_quantity': str(filled),
+        'working_quantity': str(working), 'uncertain_quantity': str(uncertain), 'unrouted_quantity': str(data.quantity - routed),
+        'overfilled_quantity': str(overfilled),
+        'closed_unfilled_quantity': str(routed - filled - working - uncertain),
+    }}
 
 
 def flatten(actor: str, account_id: UUID, instrument_id: UUID, reason: str, key: str,

@@ -29,6 +29,7 @@ Architectural position: between the strategy's decision (Stage 4) and risk (Stag
 from __future__ import annotations
 
 from bisect import bisect_right
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -42,7 +43,7 @@ MTF_TFS = ('M15', 'H1', 'H4', 'D1')
 ORDER = {'M1': 0, 'M5': 1, 'M15': 2, 'M30': 3, 'H1': 4, 'H4': 5, 'D1': 6}
 HISTORY = 3000           # bars per timeframe read for the scorecard and the multi-timeframe statistics
 MIN_TF_BARS = 60
-_MEMO: dict = {}         # shortcut: per-process memo keyed by the last bar time (recomputed after a restart); a table if it ever needs sharing
+_MEMO: dict = {}
 
 Dec = Annotated[str, StringConstraints(pattern=r'^\d+(\.\d{1,6})?$')]
 
@@ -82,14 +83,20 @@ def selection(dep_or_cfg: dict | None) -> Selection:
 
 # ---------- history ----------
 
-def history(db, account_id, symbol: str, tf: str, market: str | None) -> tuple[list[dict], list[dict]]:
+def _bar_key(bars: list[dict]) -> int:
+    return hash(tuple(tuple(bar.items()) for bar in bars))
+
+
+def history(db, account_id, symbol: str, tf: str, market: str | None, *, as_of: datetime | None = None) -> tuple[list[dict], list[dict]]:
     """Closed bars of a timeframe by the bar-source policy, longer than the runtime window, with their features."""
-    native = engine._load(db, str(account_id), symbol, tf, HISTORY) if tf != 'M1' else []
-    m1 = engine._load(db, str(account_id), symbol, 'M1')
+    native = engine._load(db, str(account_id), symbol, tf, HISTORY, cutoff=as_of) if tf != 'M1' else []
+    m1 = engine._load(db, str(account_id), symbol, 'M1', cutoff=as_of)
     bars, _used = engine.choose(m1, native, tf, market, window=HISTORY)
+    if as_of is not None:
+        bars = [bar for bar in bars if engine.bar_end(bar['bar_time'], tf, market) <= as_of]
     if not bars:
         return [], []
-    key = ('h', str(account_id), symbol, tf, bars[-1]['bar_time'], len(bars))
+    key = ('h', str(account_id), symbol, tf, market, _bar_key(bars))
     if key not in _MEMO:
         _MEMO[key] = (bars, engine.features(bars, tf, None, market))
         _trim()
@@ -107,13 +114,14 @@ def _pct(a: int, n: int) -> float | None:
     return round(100 * a / n, 1) if n else None
 
 
-def mtf(db, account_id, symbol: str, base_tf: str, horizon: int = 10, market: str | None = None, extra=()) -> dict:
+def mtf(db, account_id, symbol: str, base_tf: str, horizon: int = 10, market: str | None = None, extra=(),
+        *, as_of: datetime | None = None) -> dict:
     """Trend strength per timeframe now, the combination of trend states, and what that combination was followed by.
     extra: confirmation timeframes of the strategy, read as well."""
     tfs = sorted(set(MTF_TFS) | {base_tf} | {t for t in extra if t in ORDER}, key=ORDER.get)
     data = {}
     for tf in tfs:
-        bars, rows = history(db, account_id, symbol, tf, market)
+        bars, rows = history(db, account_id, symbol, tf, market, as_of=as_of)
         if len(bars) >= MIN_TF_BARS:
             data[tf] = (bars, rows)
     if base_tf not in data:
@@ -121,7 +129,7 @@ def mtf(db, account_id, symbol: str, base_tf: str, horizon: int = 10, market: st
                 'p_up': None, 'p_down': None, 'avg_move_atr': None, 'combos': [],
                 'note': f'Fewer than {MIN_TF_BARS} {base_tf} bars: collect or backfill history.'}
     tfs = list(data)
-    key = ('m', str(account_id), symbol, base_tf, horizon, tuple((tf, data[tf][0][-1]['bar_time']) for tf in tfs))
+    key = ('m', str(account_id), symbol, base_tf, market, horizon, tuple((tf, _bar_key(data[tf][0])) for tf in tfs))
     if key in _MEMO:
         return _MEMO[key]
     strength = {tf: [regime.trend_strength(r) for r in data[tf][1]] for tf in tfs}
@@ -158,6 +166,7 @@ def mtf(db, account_id, symbol: str, base_tf: str, horizon: int = 10, market: st
            'now': [{'timeframe': tf, 'strength': strength[tf][-1], 'state': regime.trend_state(strength[tf][-1]),
                     'bar_time': data[tf][0][-1]['bar_time'].isoformat()} for tf in tfs],
            'combo': label(now_key) if now_key else None, 'samples': cur[0], 'p_up': _pct(cur[1], cur[0]), 'p_down': _pct(cur[2], cur[0]),
+           'up': cur[1], 'down': cur[2],
            'avg_move_atr': round(cur[3] / cur[0], 2) if cur[0] else None,
            'combos': [{'combo': label(k), 'samples': v[0], 'p_up': _pct(v[1], v[0]), 'p_down': _pct(v[2], v[0]),
                        'avg_move_atr': round(v[3] / v[0], 2) if v[0] else None}
@@ -229,27 +238,31 @@ def levels(side: str, entry: Decimal, atr, sel: Selection, bars: list[dict], lin
 
 # ---------- scorecard ----------
 
-def _stat(rs: list[float]) -> dict:
+def _stat(rs: list[Decimal]) -> dict:
     n = len(rs)
-    return {'n': n, 'win_pct': _pct(sum(1 for r in rs if r > 0), n), 'avg_r': round(sum(rs) / n, 2) if n else None}
+    wins = sum(1 for r in rs if r > 0)
+    total = sum(rs, Decimal(0))
+    return {'n': n, 'wins': wins, 'total_r': str(total), 'win_pct': _pct(wins, n),
+            'avg_r': float(round(total / n, 2)) if n else None}
 
 
-def scorecard(db, algorithm: str, parameters: dict, account_id, symbol: str, sel: Selection, market: str | None, tick: Decimal) -> dict:
+def scorecard(db, algorithm: str, parameters: dict, account_id, symbol: str, sel: Selection, market: str | None, tick: Decimal,
+              *, as_of: datetime | None = None) -> dict:
     """The strategy replayed on stored history with the idea's own entry, stop, target and costs (0.74.0): hit rate and
     average net R, overall and per regime. A pullback entry fills only if price reaches its limit before the day ends
     and before the strategy turns; one that never fills is counted as unfilled, never as a trade."""
     tf = parameters.get('timeframe', 'H1')
-    bars, rows = history(db, account_id, symbol, tf, market)
+    bars, rows = history(db, account_id, symbol, tf, market, as_of=as_of)
     model = _model(sel)
     if not bars:
         return {'timeframe': tf, 'bars': 0, 'all': _stat([]), 'by_regime': {}, 'unfilled': 0, 'model': model}
-    key = ('s', algorithm, repr(sorted(parameters.items())), str(account_id), symbol, bars[-1]['bar_time'], len(bars),
+    key = ('s', algorithm, repr(sorted(parameters.items())), str(account_id), symbol, market, tick, _bar_key(bars),
            sel.stop, sel.stop_atr, sel.structure_bars, sel.target_r, sel.max_hold_bars, sel.entry, sel.pullback_atr, sel.cost_ticks)
     if key in _MEMO:
         return _MEMO[key]
     walk = algorithms.run(algorithm, parameters, bars, rows)
     lines = strategy_lines(algorithm, parameters, bars) if sel.stop == 'STRATEGY_LINE' else [{} for _ in bars]
-    trades: list[tuple[float, str]] = []
+    trades: list[tuple[Decimal, str]] = []
     unfilled = 0
     n = len(bars)
     for i, w in enumerate(walk):
@@ -271,7 +284,7 @@ def scorecard(db, algorithm: str, parameters: dict, account_id, symbol: str, sel
         r = _outcome(bars, walk, filled, i, side, entry, stop, target, w['target'], sel, tick)
         if r is not None:
             trades.append((r, regime.classify(rows[i], i + 1)['regime']))
-    by: dict[str, list[float]] = {}
+    by: dict[str, list[Decimal]] = {}
     for r, g in trades:
         by.setdefault(g, []).append(r)
     out = {'timeframe': tf, 'bars': n, 'from': bars[0]['bar_time'].isoformat(), 'to': bars[-1]['bar_time'].isoformat(),
@@ -298,28 +311,28 @@ def _fill(bars: list[dict], walk: list[dict], i: int, side: str, limit: Decimal,
 
 
 def _outcome(bars, walk, filled: int, i: int, side: str, entry: Decimal, stop: Decimal, target: Decimal, held: str,
-             sel: Selection, tick: Decimal) -> float | None:
+             sel: Selection, tick: Decimal) -> Decimal | None:
     """Net R of one trade from its fill: stop first when both are inside one bar (and on the fill bar only the stop
     counts); else the strategy's exit or the holding limit at the close. None while still open at the end of the data."""
     risk = abs(entry - stop)
     if not risk:
         return None
-    cost = float(Decimal(sel.cost_ticks) * tick / risk)
-    target_r = float(abs(target - entry) / risk)
+    cost = Decimal(sel.cost_ticks) * tick / risk
+    target_r = abs(target - entry) / risk
     buy = side == 'BUY'
     if filled > i:   # a limit fill: the rest of that bar may already have hit the stop
         if (D(str(bars[filled]['low'])) <= stop) if buy else (D(str(bars[filled]['high'])) >= stop):
-            return -1.0 - cost
+            return -1 - cost
     n = len(bars)
     for j in range(filled + 1, min(n, i + 1 + sel.max_hold_bars)):
         hi, lo = D(str(bars[j]['high'])), D(str(bars[j]['low']))
         if (lo <= stop) if buy else (hi >= stop):
-            return -1.0 - cost
+            return -1 - cost
         if (hi >= target) if buy else (lo <= target):
             return target_r - cost
         if walk[j]['target'] != held or j == i + sel.max_hold_bars:
             move = D(str(bars[j]['close'])) - entry
-            return float((move if buy else -move) / risk) - cost
+            return (move if buy else -move) / risk - cost
     return None
 
 
@@ -349,23 +362,25 @@ def build(db, dep: dict, src: tuple, side: str, strength: int, bars: list[dict] 
     lines = strategy_lines(dep['algorithm'], params, bars)[-1] if sel.stop == 'STRATEGY_LINE' else {}
     stop, target, source = levels(side, entry, f['atr14'], sel, bars, lines, tick)
     risk = abs(entry - stop)
-    rr = (abs(target - entry) / risk).quantize(Decimal('0.01')) if risk else Decimal(0)
+    rr = abs(target - entry) / risk if risk else Decimal(0)
+    as_of = engine.bar_end(bars[-1]['bar_time'], tf, market)
     now_regime = regime.classify(f, len(bars))['regime']
-    sc = scorecard(db, dep['algorithm'], params, account_id, symbol, sel, market, tick)
+    sc = scorecard(db, dep['algorithm'], params, account_id, symbol, sel, market, tick, as_of=as_of)
     here = sc['by_regime'].get(now_regime)
     basis, st = ('regime', here) if here and here['n'] >= sel.min_samples else ('all', sc['all'])
-    m = mtf(db, account_id, symbol, tf, sel.horizon_bars, market, sel.confirm)
+    m = mtf(db, account_id, symbol, tf, sel.horizon_bars, market, sel.confirm, as_of=as_of)
     p_dir = m['p_up'] if side == 'BUY' else m['p_down']
     prob = st['win_pct']
     confidence = int(round(0.5 * strength + 0.5 * (prob if prob is not None else strength)))
     return {'side': side, 'timeframe': tf, 'symbol': symbol, 'bar_time': bars[-1]['bar_time'].isoformat(), 'strength': strength,
             'trend_strength': regime.trend_strength(f), 'regime': now_regime,
             'entry_type': sel.entry, 'entry': str(entry), 'stop': str(stop), 'stop_source': source, 'target': str(target),
-            'risk': str(risk), 'rr': str(rr), 'atr': str(quantize(atr, tick)),
+            'risk': str(risk), 'rr': str(rr.quantize(Decimal('0.01'))), 'atr': str(quantize(atr, tick)),
+            'reward': str(abs(target - entry)), 'wins': st['wins'], 'total_r': st['total_r'],
             'probability': prob, 'expected_r': st['avg_r'], 'samples': st['n'], 'basis': basis, 'scorecard': sc,
             'score_model': sc['model'], 'unfilled': sc['unfilled'],
             'mtf': {k: m[k] for k in ('base', 'horizon', 'now', 'combo', 'samples', 'p_up', 'p_down', 'avg_move_atr')},
-            'mtf_probability': p_dir, 'confidence': confidence}
+            'mtf_probability': p_dir, 'mtf_hits': m.get('up' if side == 'BUY' else 'down'), 'confidence': confidence}
 
 
 def confirmed(idea: dict | None, sel: Selection) -> list[str]:
@@ -391,11 +406,15 @@ def verdict(idea: dict | None, sel: Selection) -> list[str]:
     if sel.min_probability:
         if idea['samples'] < sel.min_samples:
             why.append(f"SELECT_FEW_TRADES: hit rate rests on {idea['samples']} trade(s), {sel.min_samples} needed")
-        elif (idea['probability'] or 0) < sel.min_probability:
+        elif (100 * idea['wins'] < sel.min_probability * idea['samples'] if 'wins' in idea
+              else (idea['probability'] or 0) < sel.min_probability):
             why.append(f"SELECT_PROBABILITY: hit rate {idea['probability']}% below {sel.min_probability}% ({idea['basis']}, {idea['samples']} trades)")
-    if D(idea['rr']) < D(sel.min_rr):
+    if (D(idea['reward']) < D(idea['risk']) * D(sel.min_rr) if D(idea.get('risk')) and 'reward' in idea
+            else D(idea['rr']) < D(sel.min_rr)):
         why.append(f"SELECT_RR: reward-to-risk {idea['rr']} below {sel.min_rr}")
-    if sel.min_expected_r is not None and (idea['expected_r'] is None or D(str(idea['expected_r'])) < D(sel.min_expected_r)):
+    if sel.min_expected_r is not None and (idea['expected_r'] is None or
+            (D(idea['total_r']) < D(sel.min_expected_r) * idea['samples'] if 'total_r' in idea
+             else D(idea['expected_r']) < D(sel.min_expected_r))):
         why.append(f"SELECT_EXPECTED_R: expected {idea['expected_r']} R below {sel.min_expected_r} R")
     if sel.mtf != 'OFF':
         ok, bad = agrees(idea['mtf'], idea['side'], sel.mtf)
@@ -403,7 +422,8 @@ def verdict(idea: dict | None, sel: Selection) -> list[str]:
             why.append(f"SELECT_TIMEFRAMES: {bad}")
     if sel.mtf_min_probability:
         p = idea.get('mtf_probability')
-        if p is None or p < sel.mtf_min_probability:
+        if p is None or (100 * idea['mtf_hits'] < sel.mtf_min_probability * idea['mtf']['samples']
+                         if idea.get('mtf_hits') is not None else p < sel.mtf_min_probability):
             why.append(f"SELECT_MTF_PROBABILITY: {idea['mtf'].get('combo') or 'this combination'} moved the trade way {p if p is not None else '—'}% "
                        f"of {idea['mtf'].get('samples', 0)} times, below {sel.mtf_min_probability}%")
     return why + confirmed(idea, sel)

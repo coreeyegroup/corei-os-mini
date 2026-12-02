@@ -249,6 +249,83 @@ class WorkspaceControl(te.Execution):
         self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': upd['version']}))
         self.assertEqual(self.deps()[0]['selection']['confirm'], ['H1', 'D1'])
 
+    def test_mixed_resume_reports_and_retries_only_the_held_live_run(self):
+        conn, demo, live, ins = self.real_account('DEMO')
+        live_conn = self.ok(self.alice.post('/api/config/connections', json={
+            'provider_id': conn['provider_id'], 'code': 'VTM_LIVE', 'name': 'Live execution', 'platform': 'MT5',
+            'environment': 'LIVE', 'purpose': 'BOTH',
+            'settings': {'server_name': 'VTMarkets-Live', 'access_points': [{'name': 'Live', 'host': '198.51.100.11', 'port': 443}]}}), 201)
+        self.ok(self.alice.post('/api/config/mappings', json={'connection_id': live_conn['id'], 'instrument_id': ins['id'],
+                                                              'broker_symbol': 'EURUSD', 'usage': 'BOTH'}), 201)
+        with self.connect() as db:
+            db.execute('UPDATE cfg_accounts SET connection_id=%s WHERE id=%s', (live_conn['id'], live['id']))
+        paper = self.ok(self.alice.post('/api/trading/paper-accounts', json={
+            'code': 'PAPER_MIXED', 'name': 'Paper mixed', 'currency': 'USD', 'amount': '50000', 'reason': 'Mixed desk fixture'}), 201)
+        strategy, _ = self.strategy()
+        cfg = {'input': {'sources': [conn['id']], 'instruments': [ins['id']]},
+               'processing': {'strategies': [{'strategy_id': strategy['id']}]},
+               'output': {'environments': ['PAPER', 'DEMO', 'LIVE'], 'accounts': [paper['id'], demo['id'], live['id']]}}
+        desk = self.ok(self.alice.post('/api/trading/desks', json={'name': 'Mixed desk', 'config': cfg}), 201)
+        path = f"/api/trading/desks/{desk['id']}"
+        self.live_ready(live)
+        self.sending('DEMO')
+        self.sending('LIVE')
+        started = self.ok(self.bob.post(path + '/start', json={'version': desk['version']}))
+        paused = self.ok(self.alice.post(path + '/pause', json={'version': started['version'], 'reason': 'Exercise mixed scope'}))
+        partial = self.ok(self.alice.post(path + '/resume', json={'version': paused['version'], 'reason': 'Resume non-LIVE runs'}))
+        self.assertEqual((partial['run_state'], partial['summary']['active']), ('PARTIAL', 2))
+        self.assertEqual([h['environment'] for h in partial['result']['held']], ['LIVE'])
+        self.assertIn('different Risk approver', partial['result']['held'][0]['fix'])
+        runs = {r['environment']: r for r in self.desk(desk['id'])['runs']}
+        self.assertEqual({env: (r['mode'], r['status']) for env, r in runs.items()},
+                         {'LIVE': ('BROKER', 'PAUSED'), 'DEMO': ('BROKER', 'ACTIVE'), 'PAPER': ('PAPER', 'ACTIVE')})
+        self.assertEqual(runs['LIVE']['activation_hold']['why'], partial['result']['held'][0]['why'])
+        self.sending('LIVE', False)
+        held = self.ok(self.bob.post(path + '/resume', json={'version': partial['version'], 'reason': 'Retry with switch off'}))
+        self.assertIn('order sending is off', held['result']['held'][0]['why'])
+        self.sending('LIVE')
+        resumed = self.ok(self.bob.post(path + '/resume', json={'version': held['version'], 'reason': 'Approve LIVE retry'}))
+        self.assertEqual((resumed['run_state'], resumed['summary']['active']), ('RUNNING', 3))
+        self.assertEqual(resumed['result']['activated'], [runs['LIVE']['deployment_id']])
+
+    def test_timeframe_copy_runs_independently_under_the_same_account_cap(self):
+        desk, cfg, (_c, account, _b, instrument, strategy, version) = self.setup_desk()
+        with self.connect() as db:
+            db.execute("UPDATE cfg_strategies SET applies_to=ARRAY['EURUSD'] WHERE id=%s", (strategy['id'],))
+        copied = self.ok(self.alice.post('/api/trading/strategies/clone-timeframe', json={
+            'version_id': version['id'], 'timeframe': 'H1'}), 201)
+        new = copied['version']
+        self.assertEqual(copied['strategy']['applies_to'], ['EURUSD'])
+        self.assertEqual((new['state'], new['parameters']['timeframe']), ('DRAFT', 'H1'))
+        self.assertNotEqual(new['id'], version['id'])
+        self.ok(self.bob.post(f"/api/config/strategy-versions/{new['id']}/approve", json={'version': new['version']}))
+        cfg['input']['timeframes'].append('H1')
+        cfg['processing']['strategies'].append({'strategy_id': copied['strategy']['id']})
+        path = f"/api/trading/desks/{desk['id']}"
+        updated = self.ok(self.alice.put(path, json={'name': desk['name'], 'config': cfg, 'version': desk['version']}))
+        self.ok(self.alice.post(path + '/start', json={'version': updated['version']}))
+        runs = self.desk(desk['id'])['runs']
+        self.assertEqual({(r['timeframe'], r['status']) for r in runs}, {('M5', 'ACTIVE'), ('H1', 'ACTIVE')})
+        self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'ACCOUNT', 'target_id': account['id'],
+            'kind': 'MAX_POSITION_QTY', 'value': '0.10', 'reason': 'Combined timeframe exposure'}), 201)
+        first, second = self.deps()
+        one = self.place(account, instrument, 'parallel-tf-1', qty='0.06', mode='PAPER', deployment=first)
+        two = self.place(account, instrument, 'parallel-tf-2', qty='0.06', mode='PAPER', deployment=second)
+        self.assertEqual((one['state'], two['state']), ('FILLED', 'REJECTED'))
+        self.assertTrue(any(r.startswith('MAX_POSITION_QTY:') for r in two['reasons']))
+
+    def test_legacy_observe_link_resumes_in_observe_with_live_selected(self):
+        desk, _cfg, _ = self.setup_desk('OBSERVE', environments=['OBSERVE', 'LIVE'])
+        path = f"/api/trading/desks/{desk['id']}"
+        started = self.ok(self.alice.post(path + '/start', json={'version': desk['version']}))
+        with self.connect() as db:
+            db.execute('UPDATE ws_runs SET run_environment=NULL WHERE workspace_id=%s', (desk['id'],))
+        paused = self.ok(self.alice.post(path + '/pause', json={'version': started['version'], 'reason': 'Legacy mixed desk'}))
+        resumed = self.ok(self.alice.post(path + '/resume', json={'version': paused['version'], 'reason': 'Restore observe run'}))
+        self.assertEqual((resumed['run_state'], resumed['summary']['active']), ('RUNNING', 1))
+        run, = self.desk(desk['id'])['runs']
+        self.assertEqual((run['environment'], run['mode'], run['handoff']), ('OBSERVE', 'PAPER', 'SIGNAL_ONLY'))
+
     def test_decision_engine_route_ai_and_append_only_log(self):
         """0.82.0: the engine route and AI role reach each run; an AI role that would hold everything without a configured
         analyst fails the plan; the gate holds an engine-routed entry the engine disagrees with, and records it append-only."""

@@ -187,20 +187,24 @@ def _track_of(mode: str, env: str) -> str:
 
 def _in_use(db, track: str) -> dict:
     """The accounts, instruments and strategy versions each track actually uses: its deployments and its workspaces."""
+    from .workspace_control import env_for
     pairs: set[tuple] = set()     # (account_id, instrument_id, strategy_id, version_id|None)
     for d in db.execute("""SELECT d.account_id, d.instrument_id, d.strategy_id, d.strategy_version_id, d.mode, c.environment
                            FROM cfg_deployments d JOIN cfg_accounts a ON a.id=d.account_id JOIN cfg_connections c ON c.id=a.connection_id
                            WHERE d.status IN ('PROPOSED','ACTIVE','PAUSED')""").fetchall():
         if _track_of(d['mode'], d['environment']) == track:
             pairs.add((str(d['account_id']), str(d['instrument_id']), str(d['strategy_id']), str(d['strategy_version_id'])))
+    account_envs = {str(a['id']): a['environment'] for a in db.execute(
+        'SELECT a.id, c.environment FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id').fetchall()}
     for w in db.execute('SELECT config FROM ws_workspaces').fetchall():
         out = (w['config'] or {}).get('output') or {}
-        env = out.get('environment', 'OBSERVE')
-        if ('PAPER' if env in ('OBSERVE', 'PAPER') else env) != track:
-            continue
+        envs = out.get('environments') or [out.get('environment', 'OBSERVE')]
         ins = ((w['config'] or {}).get('input') or {}).get('instruments') or []
         strats = ((w['config'] or {}).get('processing') or {}).get('strategies') or []
         for a in out.get('accounts') or []:
+            env = env_for(envs, account_envs[str(a)]) if str(a) in account_envs else None
+            if env is None or ('PAPER' if env in ('OBSERVE', 'PAPER') else env) != track:
+                continue
             for i in ins:
                 for s in strats:
                     pairs.add((str(a), str(i), str(s.get('strategy_id')), str(s['version_id']) if s.get('version_id') else None))
