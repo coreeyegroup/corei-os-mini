@@ -856,3 +856,28 @@ decision layer is versioned code under model governance, testable on history and
 **Still open (proposals, not built):** an MT5-style bottom Toolbox (Trade / History / Journal) docked in the desk;
 program versioning with diff / approval (today the program is versioned with the desk settings); a per-strategy
 "Strategy Tester" panel on the chart (metrics of the simulated strategy); alerting when a flow stage turns red.
+
+## DEC-127 · The desk becomes a one-screen terminal (release 0.84.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: "this is so messy … check what I am asking and why the wrong build". Root cause (admitted): each
+request was built as added sections on one page; nothing was moved, so the desk grew into a ~3,100 px form (header,
+status, flow strip, chart, 1,580 px of settings, pipeline, ideas, today, results) and, on narrow windows, Output was
+shown before Processing. The requirement was an MT5-style terminal: one fixed screen, settings in a window.
+
+- **One screen, no page scroll** (≥ 640 px tall, ≥ 1100 px wide; smaller screens stack and scroll): desk bar (state,
+  Save, Validate, Test run, Pause / Resume / Stop, Settings, Board, Execute by hand, More) · one-line readiness · the
+  eight-stage flow strip · **Market Watch | chart | Decision panel** · **Toolbox**.
+- **Market Watch** (left): the desk's instruments — feed state, bid / ask, market regime, mean signal score, open
+  position; a click selects the instrument for the chart (its own price source) and the Decision panel.
+- **Decision panel** (right): for the selected instrument — market intelligence (regime, by-timeframe trend), every
+  live signal score as a bar, strategies' last signal, the engine's decision (score, groups, gates, program steps),
+  plan and measured odds, the AI analyst (ask once, recorded), whether a BUY / SELL entry passes now, and Sell… /
+  Buy… that open the confirming ticket (risk-checked; nothing sent from the panel).
+- **Toolbox** (bottom, MT5): Positions · Orders · Signals · Decisions · Decision log · Flow (instrument × stage) ·
+  Runs · Pipeline · Ideas · Log, with today's counts at the right.
+- **Desk settings window** (MT5 Options style): left list Input · Strategies · Intelligence · Engine · AI analyst ·
+  Route · Sizing & selection · Output with each one's current value, one section at a time, Save / Validate in the
+  window; readiness "Next step" opens the right section. Start / Stop / Review float at the right; Execute by hand
+  opens in a window.
+- Nothing from 0.80–0.83 was removed: every setting, the engine / program / AI / route, pinned sources, flow, board,
+  chart features remain — moved into this layout.
