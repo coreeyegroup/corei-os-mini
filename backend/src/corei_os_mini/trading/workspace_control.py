@@ -478,7 +478,7 @@ def decision_board(db, user, desk_id: UUID, data: DecideIn) -> dict:
             dec.record(db, actor=user.username, symbol=f['symbol'], cfg=cfg.processing.decision, outcome='INFO', reasons=[], ev=ev, ai=r['ai'],
                        desk_id=desk_id, instrument_id=iid)
         rows.append({**row, 'engine': {k: ev[k] for k in ('decision', 'score', 'agreement', 'holds', 'groups', 'components', 'market', 'plan',
-                                                          'bar_time', 'timeframe', 'close', 'method', 'input_fingerprint')},
+                                                          'bar_time', 'timeframe', 'close', 'method', 'input_fingerprint', 'program', 'notes')},
                      'odds': ev['calibration'].get('now'), 'levels': ev['levels'], 'ai': r['ai'],
                      'verdict': {s: dec.verdict(cfg.processing.decision, s, ev, r['ai'] if ask else None) for s in ('BUY', 'SELL')}})
     return {'route': cfg.processing.decision.route, 'ai_role': cfg.processing.decision.ai.role, 'ai_status': dec.ai_status(),

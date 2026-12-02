@@ -122,6 +122,20 @@ class Desk(tt.Trading):
         self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'strategies': ['NOT_THERE']}}), 422)
         self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'timeframe': 'D1'}}), 409)
         self.assertTrue(self.ok(self.alice.post('/api/trading/ei/check', json={**prof, 'method': 'FORMULA', 'formula': 'mi_score'}))['ok'])
+        # 0.83.0: a decision program — named steps, look-back, its own gates; each step's value on the last bar is returned.
+        prog = '# market first\ntrend = 0.6*mi_trend + 0.4*coalesce(mi_htf, mi_trend)\nmom = coalesce(si_score - si_score[t-3], 0)\nscore = -1 * clamp(trend + 0.2*mom, -100, 100)\nallow_sell = false\n'
+        g = self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'profile': {**prof, 'method': 'PROGRAM', 'program': prog}}))
+        self.assertLess(g['score'], 0)
+        self.assertEqual([x['name'] for x in g['program']], ['trend', 'mom', 'score', 'allow_sell'])
+        self.assertEqual(g['program'][-1]['value'], False)
+        if g['side_considered'] == 'SELL' and abs(g['score']) >= 20:
+            self.assertEqual(g['decision'], 'WAIT', 'allow_sell = false holds every sell')
+            self.assertTrue(any('allow_sell' in h for h in g['holds']), g['holds'])
+        chk = self.ok(self.alice.post('/api/trading/ei/check', json={**prof, 'method': 'PROGRAM', 'program': prog}))
+        self.assertEqual([x['name'] for x in chk['steps']], ['trend', 'mom', 'score', 'allow_sell'])
+        self.assertEqual(self.ok(self.alice.post('/api/trading/desks/check-program', json={**prof, 'method': 'PROGRAM', 'program': prog}))['steps'], chk['steps'])
+        bad = self.alice.post('/api/trading/ei/check', json={**prof, 'method': 'PROGRAM', 'program': 'trend = mi_trend\nscore = trend[t+1]'})
+        self.assertEqual(bad.status_code, 422); self.assertIn('line 2', bad.json()['detail'])
         # 0.78.1: library formulas straight from the strategy library, as signals and as strategies.
         lib = self.ok(self.alice.get('/api/trading/signal-library/catalogue'))['items']
         ready = [x['kind'] for x in lib if x['role'] == 'SIGNAL' and x['status'] == 'READY']

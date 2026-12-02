@@ -76,8 +76,11 @@ class Profile(BaseModel):
     # 0.78.1: any strategy-library formula, straight from the library (research needs no adding or approval)
     library_signals: list[Code] = Field(default_factory=list, max_length=100)
     library_strategies: list[Code] = Field(default_factory=list, max_length=100)
-    method: Literal['WEIGHTED', 'MAJORITY', 'UNANIMOUS', 'FORMULA'] = 'WEIGHTED'
+    method: Literal['WEIGHTED', 'MAJORITY', 'UNANIMOUS', 'FORMULA', 'PROGRAM'] = 'WEIGHTED'
     formula: str | None = Field(None, max_length=2000)
+    # 0.83.0: a decision program — one `name = expression` per line, comments with #, each step usable by the later ones
+    # (also with [t-k]); it must set `score` (−100…+100) and may set `allow_buy` / `allow_sell` (true/false) as gates.
+    program: str | None = Field(None, max_length=8000)
     weight_mi: Dec = '1'
     weight_si: Dec = '1'
     weight_st: Dec = '1'
@@ -100,6 +103,8 @@ class Profile(BaseModel):
     def _check(self):
         if self.method == 'FORMULA' and not (self.formula or '').strip():
             raise ValueError('The FORMULA method needs a formula.')
+        if self.method == 'PROGRAM' and not (self.program or '').strip():
+            raise ValueError('The PROGRAM method needs a program.')
         if any(len(set(x)) != len(x) for x in (self.signals, self.strategies, self.library_signals, self.library_strategies)):
             raise ValueError('Each signal and strategy may be chosen once.')
         return self
@@ -115,7 +120,73 @@ def names(p: Profile) -> dict[str, str]:
     return out
 
 
-def check_formula(p: Profile) -> E.Expression | None:
+class Program:
+    """A checked decision program: steps in order; prepare() computes every step's series on the bars (closed bars only;
+    [t-k] reads back, never forward); at() gives the score like a formula does."""
+    RESERVED_PREFIX = ('mi_', 'si_', 'st_')
+    MAX_LINES = 80
+
+    def __init__(self, steps: list[tuple[int, str, E.Expression]]):
+        self.steps, self.values = steps, {}
+        self.lookback = max((x.lookback for _l, _n, x in steps), default=0)
+        self.used = set().union(*(x.used for _l, _n, x in steps)) if steps else set()
+
+    def prepare(self, s: dict[str, list], n: int) -> dict[str, list]:
+        env = dict(s)
+        for _line, name, x in self.steps:
+            env[name] = x.series(env, n)
+        self.values = {name: env[name] for _l, name, _x in self.steps}
+        return self.values
+
+    def at(self, _s, i: int):
+        v = self.values.get('score', [None])[i] if self.values else None
+        return None if v is None else float(v)
+
+    def last(self) -> list[dict]:
+        out = []
+        for line, name, x in self.steps:
+            v = self.values.get(name, [None])[-1] if self.values else None
+            out.append({'line': line, 'name': name, 'kind': x.kind, 'value': v if isinstance(v, bool) or v is None else round(float(v), 4)})
+        return out
+
+
+def compile_program(p: Profile) -> Program:
+    """Check a decision program line by line; errors name the line."""
+    known = dict(names(p))
+    steps: list[tuple[int, str, E.Expression]] = []
+    lines = (p.program or '').splitlines()
+    if len(lines) > Program.MAX_LINES:
+        raise HTTPException(422, f'Program: at most {Program.MAX_LINES} lines.')
+    for no, raw in enumerate(lines, 1):
+        text = raw.split('#', 1)[0].strip()
+        if not text:
+            continue
+        name, eq, expr = text.partition('=')
+        name = name.strip()
+        if not eq or not expr.strip() or expr.lstrip().startswith('='):
+            raise HTTPException(422, f'Program line {no}: write  name = expression  (e.g.  trend = 0.5*mi_trend + 0.5*mi_htf).')
+        if not name.isidentifier() or not name.islower() or name in E.KEYWORDS or name in E.FUNCTIONS:
+            raise HTTPException(422, f'Program line {no}: "{name}" is not a usable name (lower-case letters, digits and _; not a keyword or function).')
+        if name.startswith(Program.RESERVED_PREFIX) or name in known and name not in {n for _l, n, _x in steps}:
+            raise HTTPException(422, f'Program line {no}: "{name}" is an input name; choose another (inputs start with mi_, si_ or st_).')
+        try:
+            x = E.parse(expr, known)
+        except E.ExprError as e:
+            raise HTTPException(422, f'Program line {no}: {e}') from e
+        if name in ('allow_buy', 'allow_sell') and x.kind != 'bool':
+            raise HTTPException(422, f'Program line {no}: {name} must be true/false (e.g. allow_buy = mi_regime > 0).')
+        if name == 'score' and x.kind != 'num':
+            raise HTTPException(422, f'Program line {no}: score must be a number (−100…+100).')
+        steps = [st for st in steps if st[1] != name] + [(no, name, x)]   # a later line may refine a step
+        known[name] = x.kind
+    if not any(n == 'score' for _l, n, _x in steps):
+        raise HTTPException(422, 'Program: set  score = …  (the fused score −100…+100); allow_buy / allow_sell are optional gates.')
+    return Program(steps)
+
+
+def check_formula(p: Profile) -> 'E.Expression | Program | None':
+    if p.method == 'PROGRAM':
+        return compile_program(p)
     if p.method != 'FORMULA':
         return None
     try:
@@ -425,6 +496,8 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
     ins = instrument(db, instrument_id) if instrument_id else {}
     tick = D(ins.get('tick_size')) if ins.get('tick_size') else Decimal('0.00001')
     n = len(bars)
+    if isinstance(x, Program):
+        x.prepare(s, n)
     fused = [fuse(p, s, i, x) for i in range(n)]
     scores = [f[0] for f in fused]
     score, agree = fused[-1]
@@ -450,6 +523,10 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         holds.append(f"Reward-to-risk {pl['rr']} is below {p.min_rr}.")
     if side and not pl:
         holds.append('No ATR yet: entry, stop and targets cannot be placed.')
+    if side and isinstance(x, Program):   # the program's own gates
+        gate = x.values.get('allow_buy' if side == 'BUY' else 'allow_sell')
+        if gate is not None and gate[-1] is not True:
+            holds.append(f"The program's {'allow_buy' if side == 'BUY' else 'allow_sell'} is {gate[-1]} on this bar.")
     decision = side if side and not holds else 'WAIT'
     weights = {'mi': p.weight_mi, 'si': p.weight_si, 'st': p.weight_st}
     comps = [{'name': k, 'group': k[:2], 'value': None if s[k][-1] is None else round(s[k][-1], 1),
@@ -469,6 +546,7 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         'calibration': {**{k: v for k, v in cal.items() if k != '_stats'}, 'now': od},
         'score_history': [{'bar_time': bars[i]['bar_time'], 'score': None if scores[i] is None else round(scores[i], 1)} for i in range(max(0, n - 200), n)],
         'notes': notes,
+        'program': x.last() if isinstance(x, Program) else None,
     }
 
 

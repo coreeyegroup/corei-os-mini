@@ -818,3 +818,41 @@ Shortcuts (recorded): the run-time AI call happens inside the signal's transacti
 Resume / second-person rules unchanged; the engine runs on its own decision timeframe, not each strategy's.
 **Not done (proposals):** AI answers cached per bar across desks; an AI "shadow scorecard" (hit rate of its calls vs
 the engine's) before it may confirm; Market Watch-style instrument browser per broker in Input.
+
+## DEC-126 · End-to-end desk: every stage's output joined, stage outputs in Processing, decision program, simulated strategies (release 0.83.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: the end-to-end flow is missing — each stage has its own screen, but My Workspaces must gather every
+stage's output for processing and execution; the Signal intelligence output is missing from Processing; combining
+market, signal and strategy intelligence needs real programming (write / edit); the chart's Signals & trades shows
+only a few strategies and does not change when others are chosen; zoom out and fix the broken flow.
+
+**Architecture review (zoomed out).** Findings, each with what this release does:
+1. *No joined view of the stages per desk* (a desk could not show where a trade stopped). → `trading/desk_flow.py`, one
+   read model across all eight stages for the desk's own instruments (on the source each uses), accounts and runs:
+   feed state and quote; market regime per timeframe (intel_snapshot); each Signal-intelligence score (sig_live);
+   strategy runs and their last signal; decision log; risk approvals / rejections and kill switches in scope; orders by
+   state (UNKNOWN highlighted); positions, realised P&L, open reconciliation breaks. The desk shows it as a flow strip
+   (status per stage, click opens the stage) and an instrument × stage window.
+2. *Processing read the stages' inputs, not their outputs.* The engine could already read Signal-intelligence
+   definitions (`signals`), but the desk only offered library formulas. → The Intelligence step now offers both
+   (live signals from the Signal intelligence stage and library formulas) and shows, per instrument, what each stage
+   says now: feed, market regime and by-timeframe trend, every signal's live score, strategies' last signal.
+3. *Combination was fixed recipes or one expression.* → A **decision program** (method PROGRAM): named steps one per
+   line, comments, look-back on any step, functions and conditions of the safe expression language, required `score`
+   and optional `allow_buy` / `allow_sell` gates. Editor with line numbers, templates, the inputs to insert, a Check
+   (`POST /api/trading/desks/check-program`) that names the wrong line, and the steps' values shown on the Decision
+   board. Sandboxed: no code execution, no look-ahead, deterministic on closed bars.
+4. *The chart showed only the runs that exist on the instrument* (a handful), so choosing another strategy changed
+   nothing when it had no events in view. → Each run now shows its signals / fills in the loaded bars; and **any
+   strategy** (up to 20) can be simulated on the chart's bars (approved version, else the newest, on its own
+   timeframe, marks placed on the bar that holds them) — Strategy Tester visual mode. Nothing is stored or sent.
+5. *Desk layout*: Processing (the heaviest part) now spans the full width under Input and Output (three columns only
+   on very wide screens); Output in titled sections; checkbox rows aligned.
+
+How institutions run this (and what we follow): a desk "blotter / cockpit" joins market data, analytics, signals,
+the decision layer, pre-trade risk, OMS and post-trade for its own book, with drill-down to each system of record; the
+decision layer is versioned code under model governance, testable on history and explainable per decision.
+
+**Still open (proposals, not built):** an MT5-style bottom Toolbox (Trade / History / Journal) docked in the desk;
+program versioning with diff / approval (today the program is versioned with the desk settings); a per-strategy
+"Strategy Tester" panel on the chart (metrics of the simulated strategy); alerting when a flow stage turns red.

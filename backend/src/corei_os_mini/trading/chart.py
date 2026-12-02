@@ -20,6 +20,7 @@ Architectural position: read model across Stage 1 (market data), Stage 3 (signal
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from datetime import timedelta
 from uuid import UUID
 
@@ -33,6 +34,7 @@ PRICE_LINES = {'ema_fast', 'ema_slow', 'sma_fast', 'sma_slow', 'middle', 'upper'
 SKIP_LINES = {'close', 'close_n_ago'}   # the price itself, already on the chart
 MAX_STUDIES = 12
 MAX_EVENTS = 2000
+MAX_OVERLAYS = 20
 
 
 def _s(v) -> str | None:
@@ -118,8 +120,48 @@ def _events(db, instrument_id: str, account_id: UUID, since, all_accounts: bool,
     return {'signals': clean(signals), 'decisions': clean(decisions), 'orders': clean(orders), 'fills': clean(fills), 'positions': clean(positions)}
 
 
+def overlays(db, account_id: UUID, symbol: str, bars: list[dict], strategy_ids: list[UUID]) -> list[dict]:
+    """0.83.0: any strategy's signals simulated on this chart's source (as the Strategy Tester's visual mode): its approved
+    version (else the newest) run on its own timeframe over closed bars; each BUY / SELL / FLAT change placed on the chart
+    bar that contains it. Read-only; nothing is stored or sent."""
+    from . import algorithms, runtime
+    if len(strategy_ids) > MAX_OVERLAYS:
+        raise HTTPException(422, f'At most {MAX_OVERLAYS} simulated strategies per chart.')
+    if not bars or not strategy_ids:
+        return []
+    times = [b['bar_time'] for b in bars]
+    out, cache = [], {}
+    for sid in strategy_ids:
+        v = db.execute("""SELECT s.code, v.id, v.number, v.state, v.algorithm, v.parameters FROM cfg_strategies s JOIN cfg_strategy_versions v ON v.strategy_id=s.id
+                          WHERE s.id=%s AND v.state <> 'RETIRED' ORDER BY (v.state='APPROVED') DESC, v.number DESC LIMIT 1""", (str(sid),)).fetchone()
+        if not v:
+            out.append({'strategy_id': str(sid), 'error': 'no version'})
+            continue
+        params = dict(v['parameters'] or {})
+        try:
+            if v['algorithm'] == 'GRAPH':
+                params = algorithms.resolve_graph(db, params)
+            tf = params.get('timeframe') or 'H1'
+            if tf not in cache:
+                cache[tf] = runtime.series(db, (str(account_id), symbol), tf)
+            sb, rows = cache[tf]
+            walk = algorithms.run(v['algorithm'], params, sb, rows) if sb else []
+        except Exception as e:  # noqa: BLE001 - a strategy that cannot run on these bars says why, the chart goes on
+            out.append({'strategy_id': str(sid), 'code': v['code'], 'error': str(getattr(e, 'detail', e))[:200]})
+            continue
+        marks = []
+        for b, w in zip(sb, walk):
+            if not w['change'] or b['bar_time'] < times[0]:
+                continue
+            j = bisect_right(times, b['bar_time']) - 1
+            marks.append({'at': times[j].isoformat(), 'side': {'LONG': 'BUY', 'SHORT': 'SELL'}.get(w['target'], 'FLAT'), 'strength': w['strength'],
+                          'reason': w['reason'][:120]})
+        out.append({'strategy_id': str(sid), 'code': v['code'], 'version': v['number'], 'state': v['state'], 'timeframe': tf, 'marks': marks[-MAX_EVENTS:]})
+    return out
+
+
 def data(db, account_id: UUID, symbol: str, timeframe: str, count: int, studies: list[dict], all_accounts: bool = True,
-         deployments: list[UUID] | None = None) -> dict:
+         deployments: list[UUID] | None = None, simulate: list[UUID] | None = None) -> dict:
     if timeframe not in TF_MIN:
         raise HTTPException(422, f'Timeframe {timeframe} is not charted; use one of {", ".join(TF_MIN)}.')
     if len(studies) > MAX_STUDIES:
@@ -139,4 +181,5 @@ def data(db, account_id: UUID, symbol: str, timeframe: str, count: int, studies:
             'studies': [_study(s, bars, {'second': _linked(db, account_id, s.get('second'), timeframe, bars),
                                          'third': _linked(db, account_id, s.get('third'), timeframe, bars)}) for s in studies], 'events': events,
             'deployments': [{**dict(d), 'id': str(d['id'])} for d in deps],
+            'simulated': overlays(db, account_id, symbol, bars, simulate or []),
             'quote': {'bid': _s(q['bid']), 'ask': _s(q['ask']), 'at': q['source_time'].isoformat() if q['source_time'] else None} if q else None}

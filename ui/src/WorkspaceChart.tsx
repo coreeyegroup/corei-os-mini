@@ -35,7 +35,7 @@ export type Study = { id: string; kind: string; params: Record<string, number>; 
 export type Drawing = { id: string; type: 'trend' | 'ray' | 'hline' | 'vline' | 'rect' | 'text'; points: { t: number; p: string }[]; colour: string; text: string };
 export type Pane = { account: string | null; symbol: string; timeframe: string; style: 'candles' | 'bars' | 'line' | 'area'; bars: number; studies: Study[];
   markers: { signals: boolean; decisions: boolean; orders: boolean; fills: boolean; positions: boolean; all_accounts: boolean; labels?: boolean; refused?: boolean };
-  deployments: string[]; drawings: Drawing[]; volume: boolean; grid: boolean; data_window: boolean };
+  deployments: string[]; simulate?: string[]; drawings: Drawing[]; volume: boolean; grid: boolean; data_window: boolean };
 export type ChartSettings = { visible: boolean; layout: '1' | '2' | '2v' | '3' | '4'; height: number; utc: boolean;
   link: { symbol: boolean; timeframe: boolean; crosshair: boolean; time: boolean }; charts: Pane[] };
 
@@ -44,6 +44,7 @@ const LAYOUTS: [ChartSettings['layout'], string, number, string][] = [['1', 'One
 const TOOLS: [Drawing['type'] | '', string, string][] = [['', 'Cursor', 'cursor'], ['vline', 'Vertical line', 'vline'], ['hline', 'Horizontal line', 'hline'], ['trend', 'Trend line', 'trend'], ['ray', 'Ray', 'ray'], ['rect', 'Rectangle', 'rect'], ['text', 'Text', 'text']];
 const STYLES: [Pane['style'], string, string][] = [['bars', 'Bar chart', 'bars'], ['candles', 'Candlesticks', 'candles'], ['line', 'Line chart', 'line'], ['area', 'Area', 'area']];
 // Quick add (MT5 "Indicators" favourites): the first catalogue formula whose kind matches, in this order.
+const SIM = ['#b388ff', '#80deea', '#ffcc80', '#f48fb1', '#c5e1a5', '#90caf9'];
 const QUICK: [string, string][] = [['SMA', 'MA'], ['EMA', 'EMA'], ['BOLLINGER', 'BB'], ['RSI', 'RSI'], ['MACD', 'MACD'], ['ATR', 'ATR'], ['STOCH', 'Stoch'], ['SUPERTREND', 'ST']];
 /** A decimal text shown without trailing zeros (2.000000000000 → 2); a price to the symbol's digits. */
 const qty = (v: unknown) => { const t = String(v ?? ''); return t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t; };
@@ -117,6 +118,12 @@ export default function WorkspaceChart({ value, onChange, disabled }: { value: C
   </section>;
 }
 
+function SimPick({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+  const [list] = useData<Row>('config/strategies', 0);
+  const items = (list?.items ?? []).filter((s: Row) => s.status !== 'ARCHIVED').map((s: Row) => ({ id: s.id, label: s.code, note: s.name, group: s.status === 'ACTIVE' ? 'Active' : String(s.status).toLowerCase() }));
+  return disabled ? <small className="cfg-note">Read-only.</small> : <ChooseList title="Strategies" items={items} max={20} value={value} onChange={onChange} />;
+}
+
 function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, onMax }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean;
   link: ChartSettings['link']; sync: Sync; disabled?: boolean; maximized?: boolean; onMax?: () => void }) {
   const [oneClick, setOneClick] = useState(false), [lots, setLots] = useState('0.01'), [ticket, setTicket] = useState<'BUY' | 'SELL' | null>(null);
@@ -127,7 +134,8 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
   const every = pane.timeframe === 'M1' ? 5000 : pane.timeframe === 'M5' ? 10_000 : 30_000;
   const studies = JSON.stringify(pane.studies.map(s => ({ id: s.id, kind: s.kind, params: s.params, ...(s.second ? { second: s.second } : {}), ...(s.third ? { third: s.third } : {}) })));
   const path = pane.account && pane.symbol ? `trading/chart/data?${new URLSearchParams({ account_id: pane.account, symbol: pane.symbol, timeframe: pane.timeframe,
-    count: String(count), studies, all_accounts: String(pane.markers.all_accounts), deployments: pane.deployments.join(',') })}` : null;
+    count: String(count), studies, all_accounts: String(pane.markers.all_accounts), deployments: pane.deployments.join(','),
+    ...(pane.simulate?.length ? { simulate: pane.simulate.join(',') } : {}) })}` : null;
   const [raw, error] = useData<Row>(path, every);
   const data = Array.isArray(raw?.bars) ? raw : null;   // anything else is not chart data: show nothing rather than fail
   const [panel, setPanel] = useState<'' | 'studies' | 'trades'>('');
@@ -243,6 +251,10 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
       color: d.outcome === 'ORDERED' ? '#2962ff' : d.outcome === 'REFUSED' ? '#ff9800' : '#9e9e9e', text: lab(d.outcome === 'ORDERED' ? '' : d.outcome.toLowerCase().replace('_', ' ')) }));
     if (m.orders) (ev.orders ?? []).forEach((o: Row) => push(o.at, { position: o.side === 'BUY' ? 'belowBar' : 'aboveBar', shape: 'square', size: 0.4, color: '#90a4ae',
       text: lab(`${o.side.toLowerCase()} ${qty(o.quantity)} ${o.state.toLowerCase()}`) }));
+    // 0.83.0: any strategy simulated on these bars (Strategy Tester style): hollow-looking violet marks, labelled "sim".
+    (data.simulated ?? []).forEach((o: Row, k: number) => (o.marks ?? []).forEach((mk: Row) => push(mk.at, { position: mk.side === 'SELL' ? 'aboveBar' : 'belowBar',
+      shape: mk.side === 'BUY' ? 'arrowUp' : mk.side === 'SELL' ? 'arrowDown' : 'circle', size: 0.6, color: SIM[k % SIM.length],
+      text: lab(`${o.code} sim ${mk.side.toLowerCase()}`) })));
     if (m.fills) (ev.fills ?? []).forEach((f: Row) => push(f.at, { position: 'atPriceMiddle', price: num(f.price), shape: f.side === 'BUY' ? 'arrowUp' : 'arrowDown', size: 0.8,
       color: f.side === 'BUY' ? '#00e676' : '#ff5252', text: lab(`${f.side === 'BUY' ? 'B' : 'S'} ${qty(f.quantity)} @ ${px(f.price, digits)}`) } as any));
     marks.sort((x, y) => Number(x.time) - Number(y.time));
@@ -346,10 +358,16 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
           <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={!!pane.markers.labels} onChange={e => onPane({ ...pane, markers: { ...pane.markers, labels: e.target.checked } })} /> labels on the markers</label>
           <label className="dk-radio"><input type="checkbox" disabled={disabled} checked={pane.markers.all_accounts} onChange={e => onPane({ ...pane, markers: { ...pane.markers, all_accounts: e.target.checked } })} /> trades on every account (off: this chart's account only)</label>
         </section>
-        <section className="wc-ind-on"><div className="drop-cap">Strategies shown <small>(none ticked = all)</small></div>
-          {data && !(data.deployments ?? []).length ? <small className="cfg-note">No strategy runs on this instrument.</small>
-            : <ChooseList title="Strategies" value={pane.deployments} onChange={ids => onPane({ ...pane, deployments: ids })}
-              items={(data?.deployments ?? []).map((d: Row) => ({ id: d.id, label: d.strategy, group: `${d.account} · ${String(d.mode).toLowerCase()}`, note: String(d.status).toLowerCase() }))} />}
+        <section className="wc-ind-on"><div className="drop-cap">Strategy runs on this instrument <small>(trades they really made · none ticked = all)</small></div>
+          {data && !(data.deployments ?? []).length ? <small className="cfg-note">No strategy runs on this instrument yet. Simulate any strategy below.</small>
+            : <ChooseList title="Runs" value={pane.deployments} onChange={ids => onPane({ ...pane, deployments: ids })}
+              items={(data?.deployments ?? []).map((d: Row) => { const n = (k: string) => (data?.events?.[k] ?? []).filter((e: Row) => e.deployment_id === d.id).length;
+                return { id: d.id, label: d.strategy, group: `${d.account} · ${String(d.mode).toLowerCase()}`,
+                  note: `${String(d.status).toLowerCase()} · ${n('signals')} signals · ${n('fills')} fills in these bars` }; })} />}
+          <div className="drop-cap">Any strategy · simulated on these bars <small>({(pane.simulate ?? []).length}/20 · nothing is stored or sent)</small></div>
+          <SimPick value={pane.simulate ?? []} disabled={disabled} onChange={ids => onPane({ ...pane, simulate: ids })} />
+          {(data?.simulated ?? []).map((o: Row, k: number) => <div key={o.strategy_id} className="drop-row"><span style={{ color: SIM[k % SIM.length] }}>▲</span>
+            <b>{o.code}</b> <small>{o.error ? <span className="dk-warn">{o.error}</span> : `v${o.version} ${String(o.state).toLowerCase()} · ${o.timeframe} · ${(o.marks ?? []).length} changes`}</small></div>)}
         </section></div></FloatWin>}
     {panel === 'studies' && <FloatWin title={`Indicators · ${pane.symbol || 'chart'} ${pane.timeframe}`} width={720} onClose={() => setPanel('')}
       footer={<><small>{pane.studies.length} of 12 on this chart · calculated on the server with the strategies' own formulas, closed bars only</small><span className="push" /><button type="button" className="primary" onClick={() => setPanel('')}>Done</button></>}>

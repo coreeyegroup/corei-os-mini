@@ -374,6 +374,18 @@ class Execution(tt.Trading):
         self.assertEqual((len(ev['orders']), len(ev['fills']), len(ev['positions'])), (1, 1, 1), ev)
         self.assertEqual(Decimal(ev['positions'][0]['quantity']), Decimal('0.10'))
         self.assertEqual(self.ok(self.alice.get(q + f'&deployments={uuid4()}'))['events']['fills'], [], 'filter by deployment')
+        # 0.83.0: any strategy simulated on the chart's bars (not only the deployed runs), each change on the bar that holds it.
+        with self.connect() as db:
+            sid, vid = uuid4(), uuid4()
+            db.execute("INSERT INTO cfg_strategies(id, code, name, status) VALUES (%s,'SIM_EMA','Sim EMA','ACTIVE')", (sid,))
+            db.execute("INSERT INTO cfg_strategy_versions(id, strategy_id, number, algorithm, parameters, created_by) VALUES (%s,%s,1,'EMA_CROSSOVER',%s,'alice')",
+                       (vid, sid, json.dumps({'timeframe': 'D1', 'fast': 3, 'slow': 5})))
+            db.commit()
+        sim = self.ok(self.alice.get(q + f'&simulate={sid}'))['simulated']
+        self.assertEqual((len(sim), sim[0]['code'], sim[0].get('timeframe')), (1, 'SIM_EMA', 'D1'), sim)
+        bar_times = {b['t'] for b in got['bars']}
+        self.assertTrue(sim[0]['marks'] and all(m['at'] in bar_times and m['side'] in ('BUY', 'SELL', 'FLAT') for m in sim[0]['marks']), sim)
+        self.assertEqual(self.alice.get(q + '&simulate=' + ','.join(str(uuid4()) for _ in range(21))).status_code, 422)
         self.assertEqual(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=EURUSD&timeframe=D1&studies=" + json.dumps([{'id': 'x', 'kind': 'NOPE'}])).status_code, 422)
         self.assertEqual(self.alice.get(f"/api/trading/chart/data?account_id={a['id']}&symbol=NOPE&timeframe=D1").status_code, 409)
         # 0.71.0 strategy library: 100 formulas; any one on the chart, a pair formula against a second symbol of the account.

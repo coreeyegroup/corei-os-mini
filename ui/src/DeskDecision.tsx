@@ -16,7 +16,8 @@
  * Dependencies: Configuration.api, StageShell, Pickers, icons. Consumers: DeskControl.
  * Architectural position: UI, My Workspaces › desk › Processing.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { goto } from './nav';
 import { api } from './Configuration';
 import { ChooseList, FloatWin } from './Pickers';
 import { Icon } from './icons';
@@ -24,7 +25,7 @@ import { Msg, useData, when, type Row } from './StageShell';
 
 export type Engine = {
   timeframe: string; use_regime: boolean; use_htf: boolean; signals: string[]; strategies: string[]; library_signals: string[]; library_strategies: string[];
-  method: 'WEIGHTED' | 'MAJORITY' | 'UNANIMOUS' | 'FORMULA'; formula: string | null; weight_mi: string; weight_si: string; weight_st: string;
+  method: 'WEIGHTED' | 'MAJORITY' | 'UNANIMOUS' | 'FORMULA' | 'PROGRAM'; formula: string | null; program?: string | null; weight_mi: string; weight_si: string; weight_st: string;
   vote_threshold: number; min_score: number; min_agreement: number; min_probability: number; min_rr: string;
   entry: 'MARKET' | 'LEVEL'; stop: 'STRUCTURE' | 'ATR'; stop_atr: string; target: 'LEVELS' | 'R'; target_r: string;
   pivot_bars: number; level_lookback: number; horizon_bars: number; min_samples: number;
@@ -63,51 +64,146 @@ function DecTxt({ label, v, set, hint }: { label: string; v: string; set: (s: st
   return <label title={hint}>{label} <input inputMode="decimal" value={v} aria-invalid={bad} onChange={e => set(e.target.value.trim())} />{bad && <small className="dk-warn">e.g. 1.5</small>}</label>;
 }
 
-/** ① What the engine reads: market intelligence, signal intelligence, strategy intelligence. */
-export function IntelStep({ d, set, strategyCodes }: { d: Decision; set: (f: (d: Decision) => Decision) => void; strategyCodes: string[] }) {
+const REG: Record<string, string> = { TREND_UP: '▲ up', TREND_DOWN: '▼ down', RANGE: '↔ range', TRANSITION: '~ transition', WARMING_UP: '… warming' };
+const scoreTone = (v?: number | null) => v == null ? 'muted' : v >= 20 ? 'ok' : v <= -20 ? 'bad' : 'muted';
+
+/** ① What the decision reads — and what each stage says now, per instrument (the stages' own outputs). */
+export function IntelStep({ d, set, strategyCodes, flow, onRefresh }: { d: Decision; set: (f: (d: Decision) => Decision) => void; strategyCodes: string[]; flow?: Row | null; onRefresh?: () => void }) {
   const [lib] = useData<Row>('trading/signal-library/catalogue', 0);
-  const [win, setWin] = useState<'' | 'signals' | 'strategies'>('');
+  const [defs] = useData<Row>('trading/signal-library/definitions', 0);
+  const [win, setWin] = useState<'' | 'defs' | 'lib'>('');
   const e = d.engine, E = (p: Partial<Engine>) => set(x => ({ ...x, engine: { ...x.engine, ...p } }));
-  const items = (lib?.items ?? []).map((x: Row) => ({ id: x.kind, label: `${x.no}. ${x.label}`, group: x.family,
+  const libItems = (lib?.items ?? []).map((x: Row) => ({ id: x.kind, label: `${x.no}. ${x.label}`, group: x.family,
     note: x.status !== 'READY' ? `needs ${(x.needs ?? []).join(', ')}` : x.role !== 'SIGNAL' ? String(x.role).toLowerCase() : undefined }));
-  const label = (k: string) => items.find((i: Row) => i.id === k)?.label ?? k;
+  const defItems = (defs?.items ?? []).filter((x: Row) => x.status === 'ACTIVE' || e.signals.includes(x.code)).map((x: Row) => ({ id: x.code, label: x.code,
+    note: x.name, group: x.builtin ? 'Built-in signals' : 'Your signals' }));
+  const libLabel = (k: string) => libItems.find((i: Row) => i.id === k)?.label ?? k;
   const useDesk = strategyCodes.length > 0 && strategyCodes.every(c => e.strategies.includes(c));
+  const chips = (list: string[], key: 'signals' | 'library_signals' | 'strategies', label: (k: string) => string = k => k) => <div className="ms-chips">
+    {list.map(k => <span key={k} className="ms-chip"><span className="ms-chip-t">{label(k)}</span>
+      <button type="button" className="ms-x" aria-label={`Remove ${k}`} onClick={() => E({ [key]: list.filter(x => x !== k) } as Partial<Engine>)}><Icon name="close" size={10} /></button></span>)}
+    {!list.length && <small className="ms-none">None chosen.</small>}</div>;
+  const rows: Row[] = flow?.rows ?? [];
   return <div className="dd-step" aria-label="Intelligence collected">
-    <p className="dd-lead">What the decision reads for each instrument, on its own price source, closed bars only (a higher timeframe counts once its bar has closed).</p>
-    <section className="dd-box"><header><Icon name="indicators" /> <b>Market intelligence</b><small>regime, trend, volatility</small></header>
-      <div className="dd-row">
+    <p className="dd-lead">What the decision reads for each instrument, from its own price source and the other stages’ own results, closed bars only.</p>
+    <div className="dd-grid2">
+      <section className="dd-box"><header><span className="dd-tag mi">MI</span><b>Market intelligence</b><small>regime · trend · volatility</small></header>
         <label className="dk-radio"><input type="checkbox" checked={e.use_regime} onChange={x => E({ use_regime: x.target.checked })} /> Market state (regime, trend strength, volatility rank)</label>
-        <label className="dk-radio"><input type="checkbox" checked={e.use_htf} onChange={x => E({ use_htf: x.target.checked })} /> Higher timeframes (H4, D1 … trend, closed bars only)</label>
-        <label>Decision timeframe <select aria-label="Decision timeframe" value={e.timeframe} onChange={x => E({ timeframe: x.target.value })}>{TFS.map(t => <option key={t}>{t}</option>)}</select></label>
-      </div></section>
-    <section className="dd-box"><header><Icon name="trades" /> <b>Signal intelligence</b><small>{e.library_signals.length} of 100 · each −100…+100</small>
-      <span className="push" /><button type="button" className="ms-open" aria-expanded={win === 'signals'} aria-label="Choose signals" onClick={() => setWin('signals')}><Icon name="plus" size={12} /> Choose signals…</button></header>
-      <div className="ms-chips">{e.library_signals.map(k => <span key={k} className="ms-chip"><span className="ms-chip-t">{label(k)}</span>
-        <button type="button" className="ms-x" aria-label={`Remove ${k}`} onClick={() => E({ library_signals: e.library_signals.filter(x => x !== k) })}><Icon name="close" size={10} /></button></span>)}
-        {!e.library_signals.length && <small className="ms-none">None: the engine reads market state and strategies only.</small>}</div></section>
-    <section className="dd-box"><header><Icon name="link" /> <b>Strategy intelligence</b><small>{e.strategies.length} as inputs · +100 long, −100 short, 0 flat</small><span className="push" />
-      <label className="dk-radio"><input type="checkbox" aria-label="Use this desk's strategies as engine inputs" checked={useDesk} disabled={!strategyCodes.length}
-        onChange={x => E({ strategies: x.target.checked ? [...new Set([...e.strategies, ...strategyCodes])].slice(0, 30) : e.strategies.filter(c => !strategyCodes.includes(c)) })} /> this desk’s strategies</label></header>
-      <div className="ms-chips">{e.strategies.map(c => <span key={c} className="ms-chip"><span className="ms-chip-t">{c}</span>
-        <button type="button" className="ms-x" aria-label={`Remove ${c}`} onClick={() => E({ strategies: e.strategies.filter(x => x !== c) })}><Icon name="close" size={10} /></button></span>)}
-        {!e.strategies.length && <small className="ms-none">None.</small>}</div></section>
-    {win === 'signals' && <FloatWin title="Choose signals for the engine" width={760} onClose={() => setWin('')}
+        <label className="dk-radio"><input type="checkbox" checked={e.use_htf} onChange={x => E({ use_htf: x.target.checked })} /> Higher timeframes (closed bars only)</label>
+        <label className="dd-inline">Decision timeframe <select aria-label="Decision timeframe" value={e.timeframe} onChange={x => E({ timeframe: x.target.value })}>{TFS.map(t => <option key={t}>{t}</option>)}</select></label>
+        <small className="dd-help">Inputs: mi_trend, mi_regime, mi_htf, mi_vol, mi_score</small></section>
+      <section className="dd-box"><header><span className="dd-tag si">SI</span><b>Signal intelligence</b><small>{e.signals.length} live signals · {e.library_signals.length} formulas</small><span className="push" />
+        <button type="button" className="ms-open" aria-expanded={win === 'defs'} aria-label="Choose signal intelligence signals" onClick={() => setWin('defs')}><Icon name="plus" size={12} /> Signals…</button>
+        <button type="button" className="ms-open" aria-expanded={win === 'lib'} aria-label="Choose signals" onClick={() => setWin('lib')}><Icon name="plus" size={12} /> Formulas…</button></header>
+        <small className="dd-sub">From the Signal intelligence stage (its live scores):</small>{chips(e.signals, 'signals')}
+        <small className="dd-sub">Strategy-library formulas (computed here):</small>{chips(e.library_signals, 'library_signals', libLabel)}</section>
+      <section className="dd-box"><header><span className="dd-tag st">ST</span><b>Strategy intelligence</b><small>+100 long · −100 short · 0 flat</small><span className="push" />
+        <label className="dk-radio"><input type="checkbox" aria-label="Use this desk's strategies as engine inputs" checked={useDesk} disabled={!strategyCodes.length}
+          onChange={x => E({ strategies: x.target.checked ? [...new Set([...e.strategies, ...strategyCodes])].slice(0, 30) : e.strategies.filter(c => !strategyCodes.includes(c)) })} /> this desk’s strategies</label></header>
+        {chips(e.strategies, 'strategies')}</section>
+    </div>
+    <section className="dd-box" aria-label="Intelligence outputs"><header><Icon name="data" /> <b>What each stage says now</b><small>{flow ? `${rows.length} instrument(s) · ${flow.timeframe} · ${when(flow.at)}` : 'loading…'}</small>
+      <span className="push" />{onRefresh && <button type="button" className="tb-btn" onClick={onRefresh}><Icon name="now" /> Refresh</button>}</header>
+      {!rows.length ? <small className="cfg-note">{flow ? 'Choose instruments under Input.' : 'Loading the stages’ results…'}</small> :
+        <div className="dd-scroll"><table className="cfg-table dd-out"><thead><tr><th>Instrument</th><th>Feed</th><th>Market ({flow?.timeframe})</th><th>By timeframe</th>
+          <th>Signals ({(flow?.signals ?? []).length})</th><th>Signal scores</th><th>Strategies</th></tr></thead>
+          <tbody>{rows.map((r: Row) => <tr key={r.instrument_id}>
+            <td><b>{r.symbol}</b><br /><small>{r.source ?? '—'}{r.pinned ? ' · pinned' : ''}</small></td>
+            <td><span className={`pill ${r.md.state === 'LIVE' ? 'ok' : r.md.state === 'CLOSED' ? 'muted' : 'bad'}`}>{String(r.md.state).toLowerCase().replace('_', ' ')}</span>
+              {r.md.age_s != null && <><br /><small>{r.md.age_s < 120 ? `${r.md.age_s}s ago` : `${Math.round(r.md.age_s / 60)} min ago`}</small></>}</td>
+            <td>{r.mi.now ? <><span className={`pill ${r.mi.now.regime === 'TREND_UP' ? 'ok' : r.mi.now.regime === 'TREND_DOWN' ? 'bad' : 'muted'}`}>{REG[r.mi.now.regime] ?? r.mi.now.regime}</span>
+              <br /><small>vol {String(r.mi.now.volatility ?? '—').toLowerCase()} · {Math.round(r.mi.now.confidence)}%</small></> : <small className="cfg-note">not computed</small>}</td>
+            <td className="dd-tfs">{Object.entries(r.mi.by_tf ?? {}).map(([t, g]) => <span key={t} className={`dd-tf ${g === 'TREND_UP' ? 'ok' : g === 'TREND_DOWN' ? 'bad' : ''}`} title={`${t}: ${String(g).toLowerCase()}`}>{t}</span>)}</td>
+            <td>{r.si.mean == null ? <small className="cfg-note">no live score</small> : <><span className={`num pill ${scoreTone(r.si.mean)}`}>{r.si.mean}</span><br /><small>▲{r.si.long} ▼{r.si.short}</small></>}</td>
+            <td className="dd-sis">{(r.si.items ?? []).slice(0, 12).map((x: Row) => <span key={x.code} className={`dd-si ${scoreTone(x.score)}`} title={`${x.code}: ${x.score} (was ${x.previous}) · ${String(x.direction).toLowerCase()}`}>
+              {x.code.replace(/_/g, ' ').toLowerCase()} <b className="num">{x.score == null ? '—' : Math.round(x.score)}</b></span>)}{(r.si.items ?? []).length > 12 && <small> +{r.si.items.length - 12}</small>}</td>
+            <td>{r.st.runs} run(s){r.st.last && <><br /><small className={r.st.last.side === 'BUY' ? 'ok' : r.st.last.side === 'SELL' ? 'bad' : ''}>{r.st.last.code}: {r.st.last.side} {when(r.st.last.bar_time)}</small></>}</td>
+          </tr>)}</tbody></table></div>}
+      <small className="dd-help">Market from Market intelligence (intel snapshot), signal scores from Signal intelligence (live), strategies from this desk’s runs. The engine reads the same values.
+        <button type="button" className="link" onClick={() => goto('Intelligence')}>Market intelligence ↗</button> <button type="button" className="link" onClick={() => goto('Signals')}>Signal intelligence ↗</button></small>
+    </section>
+    {win === 'defs' && <FloatWin title="Signal intelligence signals for the engine" width={720} onClose={() => setWin('')}
+      footer={<><small>{e.signals.length} chosen · the Signal intelligence stage computes their live scores</small><span className="push" /><button type="button" className="primary" onClick={() => setWin('')}>Done</button></>}>
+      <ChooseList title="Signals" items={defItems} max={30} value={e.signals} onChange={v => E({ signals: v })} /></FloatWin>}
+    {win === 'lib' && <FloatWin title="Strategy-library formulas for the engine" width={760} onClose={() => setWin('')}
       footer={<><small>{e.library_signals.length} chosen · computed on the server with the library's own formulas</small><span className="push" /><button type="button" className="primary" onClick={() => setWin('')}>Done</button></>}>
-      <ChooseList title="Signals" items={items} max={100} value={e.library_signals} onChange={v => E({ library_signals: v })} /></FloatWin>}
+      <ChooseList title="Formulas" items={libItems} max={100} value={e.library_signals} onChange={v => E({ library_signals: v })} /></FloatWin>}
+  </div>;
+}
+
+const TEMPLATES: [string, string][] = [
+  ['Trend with confirmation', `# 1. Market: trend on this timeframe and the higher ones
+trend = 0.6*mi_trend + 0.4*coalesce(mi_htf, mi_trend)
+# 2. Signals: the mean live signal score, and its change over 3 bars
+signals = coalesce(si_score, 0)
+momentum = coalesce(si_score - si_score[t-3], 0)
+# 3. Strategies: the desk's strategies as a vote
+strategies = coalesce(st_score, 0)
+# 4. Combine: market leads, signals confirm, strategies add
+score = clamp(0.45*trend + 0.35*signals + 0.10*momentum + 0.10*strategies, -100, 100)
+# 5. Gates: only with the market state
+allow_buy = mi_regime >= 0 and mi_vol < 90
+allow_sell = mi_regime <= 0 and mi_vol < 90`],
+  ['Regime switch', `# Trend-follow in trends, fade in ranges
+trending = abs(mi_regime) > 30
+follow = 0.5*mi_trend + 0.5*coalesce(si_score, 0)
+fade = -0.7*coalesce(si_score, 0)
+score = clamp(if(trending, follow, fade), -100, 100)
+allow_buy = mi_vol < 85
+allow_sell = mi_vol < 85`],
+  ['Signals vote, market filter', `# Signals decide; the market only filters
+votes = coalesce(si_score, 0)
+score = clamp(votes, -100, 100)
+allow_buy = mi_trend > -20 and coalesce(mi_htf, 0) > -30
+allow_sell = mi_trend < 20 and coalesce(mi_htf, 0) < 30`],
+];
+
+/** The decision program editor: line numbers, the inputs to insert, templates, check (server) with the steps it found. */
+function ProgramEditor({ engine, names, onChange }: { engine: Engine; names: string[]; onChange: (p: string) => void }) {
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const [chk, setChk] = useState<{ ok: boolean; text: string; steps?: Row[] } | null>(null), [busy, setBusy] = useState(false);
+  const text = engine.program ?? '';
+  const lines = text.split('\n').length;
+  const insert = (w: string) => { const el = ta.current; if (!el) { onChange(text + w); return; }
+    const a = el.selectionStart ?? text.length, b = el.selectionEnd ?? text.length; onChange(text.slice(0, a) + w + text.slice(b));
+    requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = a + w.length; }); };
+  const check = async () => { setBusy(true); try { const r: Row = await api('trading/desks/check-program', 'POST', { ...engine, method: 'PROGRAM', program: text });
+    setChk({ ok: true, text: `OK: ${r.steps.length} steps · looks back ${r.lookback} bar(s) · reads ${r.uses.join(', ') || 'nothing'}`, steps: r.steps }); }
+    catch (e) { setChk({ ok: false, text: String((e as Error).message) }); } finally { setBusy(false); } };
+  return <div className="dd-prog" aria-label="Decision program">
+    <div className="dd-prog-bar"><label className="dd-inline">Start from <select aria-label="Program template" value="" onChange={x => { const t = TEMPLATES.find(y => y[0] === x.target.value); if (t) onChange(t[1]); }}>
+      <option value="">a template…</option>{TEMPLATES.map(([l]) => <option key={l}>{l}</option>)}</select></label>
+      <span className="push" /><small>{lines} line(s) · {text.length}/8000</small>
+      <button type="button" className="primary" disabled={busy || !text.trim()} onClick={check}><Icon name="search" size={12} /> Check</button></div>
+    <div className="dd-code"><pre className="dd-gutter" aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
+      <textarea ref={ta} aria-label="Program" spellCheck={false} rows={Math.min(22, Math.max(8, lines + 1))} value={text}
+        onChange={x => { onChange(x.target.value); setChk(null); }}
+        onKeyDown={x => { if (x.key === 'Tab') { x.preventDefault(); insert('  '); } }} /></div>
+    {chk && <p className={chk.ok ? 'dd-ok' : 'cfg-error'} role="status">{chk.text}</p>}
+    {chk?.steps && <div className="dd-steplist">{chk.steps.map((x: Row) => <span key={x.name} className="dd-node">L{x.line} {x.name} <small>{x.kind === 'bool' ? 'true/false' : 'number'}</small></span>)}</div>}
+    <details className="dd-ref"><summary>Inputs and language</summary>
+      <div className="dd-names">{names.map(n => <button key={n} type="button" className="dd-name" title={`Insert ${n}`} onClick={() => insert(n)}>{n}</button>)}</div>
+      <small className="dd-help">One step per line: <code>name = expression</code>; <code># comment</code>. Numbers, + − * / ^, comparisons, <code>and or not</code>,
+        <code>x[t-1]</code> (earlier bars only), functions abs min max clamp sqrt log exp round sign if(cond, a, b) coalesce(x, y) floor ceil.
+        Inputs are −100…+100 (mi_vol 0…100). Must set <code>score</code>; <code>allow_buy</code> / <code>allow_sell</code> are optional true/false gates.
+        Same closed bars → same result; runs in a sandbox (no code execution, no data outside the inputs).</small></details>
   </div>;
 }
 
 /** ② The rule-based engine: how inputs combine and what must hold before it says BUY or SELL. */
 export function EngineStep({ d, set }: { d: Decision; set: (f: (d: Decision) => Decision) => void }) {
   const e = d.engine, E = (p: Partial<Engine>) => set(x => ({ ...x, engine: { ...x.engine, ...p } }));
-  const names = ['mi_trend', 'mi_regime', 'mi_htf', 'mi_vol', 'mi_score', 'si_score', 'st_score', ...e.library_signals.map(k => `si_lib_${k.toLowerCase()}`), ...e.strategies.map(c => `st_${c.toLowerCase()}`)];
+  const names = ['mi_trend', 'mi_regime', 'mi_htf', 'mi_vol', 'mi_score', 'si_score', 'st_score', ...e.signals.map(k => `si_${k.toLowerCase()}`),
+    ...e.library_signals.map(k => `si_lib_${k.toLowerCase()}`), ...e.strategies.map(c => `st_${c.toLowerCase()}`)];
   return <div className="dd-step" aria-label="Decision engine">
     <p className="dd-lead">Deterministic: the same closed bars give the same decision. Market (mi), signal (si) and strategy (st) groups are each −100…+100.</p>
     <section className="dd-box"><header><b>Combine</b></header>
-      <span className="seg" role="radiogroup" aria-label="Engine method">{(['WEIGHTED', 'MAJORITY', 'UNANIMOUS', 'FORMULA'] as const).map(m =>
-        <button key={m} type="button" role="radio" aria-checked={e.method === m} aria-pressed={e.method === m} onClick={() => E({ method: m, formula: m === 'FORMULA' ? (e.formula || '0.4*mi_score + 0.4*si_score + 0.2*st_score') : e.formula })}>
-          {m[0] + m.slice(1).toLowerCase()}</button>)}</span>
-      <small className="dd-help">{{ WEIGHTED: 'score = Σ weight × group ÷ Σ weight', MAJORITY: 'each input votes when |value| ≥ the vote level; score = net votes', UNANIMOUS: 'every voting input must agree', FORMULA: 'your own expression over the named inputs (no code, no look-ahead)' }[e.method]}</small>
+      <span className="seg" role="radiogroup" aria-label="Engine method">{(['WEIGHTED', 'MAJORITY', 'UNANIMOUS', 'FORMULA', 'PROGRAM'] as const).map(m =>
+        <button key={m} type="button" role="radio" aria-checked={e.method === m} aria-pressed={e.method === m} onClick={() => E({ method: m,
+          formula: m === 'FORMULA' ? (e.formula || '0.4*mi_score + 0.4*si_score + 0.2*st_score') : e.formula, program: m === 'PROGRAM' ? (e.program || TEMPLATES[0][1]) : e.program })}>
+          {m === 'PROGRAM' ? 'Program' : m[0] + m.slice(1).toLowerCase()}</button>)}</span>
+      <small className="dd-help">{{ WEIGHTED: 'score = Σ weight × group ÷ Σ weight', MAJORITY: 'each input votes when |value| ≥ the vote level; score = net votes', UNANIMOUS: 'every voting input must agree', FORMULA: 'one expression over the named inputs (no code, no look-ahead)', PROGRAM: 'your own decision program: named steps, one per line; set score (and, if you like, allow_buy / allow_sell)' }[e.method]}</small>
+      {e.method === 'PROGRAM' && <ProgramEditor engine={e} names={names} onChange={program => E({ program })} />}
       {e.method === 'WEIGHTED' && <div className="dk-grid dd-3"><DecTxt label="Weight · market" v={e.weight_mi} set={v => E({ weight_mi: v })} /><DecTxt label="Weight · signals" v={e.weight_si} set={v => E({ weight_si: v })} /><DecTxt label="Weight · strategies" v={e.weight_st} set={v => E({ weight_st: v })} /></div>}
       {e.method === 'FORMULA' && <><textarea aria-label="Engine formula" rows={3} spellCheck={false} value={e.formula ?? ''} onChange={x => E({ formula: x.target.value })} />
         <small className="dd-help">Names: {names.join(', ')}</small></>}

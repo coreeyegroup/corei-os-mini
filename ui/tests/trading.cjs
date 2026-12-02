@@ -229,6 +229,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        if(!deskCat.strategies.some(x=>x.id===st.id))deskCat.strategies.push(st);return ok({...st,created:true});}
      if(url.endsWith('/trading/desks')&&method==='POST'){const d={id:DID,name:body.name,owner:'alice',shared:true,template:body.template,config:body.config,staged:null,state:'STOPPED',state_reason:'',version:1,summary:{},attention:[],last_check:null};desks.push(d);return ok(d,201);}
      if(url.endsWith('/trading/desks'))return ok({items:desks});
+     if(url.endsWith('/trading/desks/check-program')){if(/\[t\+/.test(body.program))return fail(422,'Program line 2: look-ahead');
+       return ok({ok:true,uses:['mi_trend'],lookback:3,steps:body.program.split('\n').filter(l=>l.includes('=')&&!l.trim().startsWith('#')).map((l,i)=>({line:i+1,name:l.split('=')[0].trim(),kind:l.startsWith('allow_')?'bool':'num'}))});}
      const d=find();
      if(!d)return fail(404,'Workspace not found.');
      if(method==='PUT'){Object.assign(d,{name:body.name,config:body.config,version:d.version+1});return ok(d);}
@@ -237,6 +239,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/pause')){Object.assign(d,{state:'PAUSED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{paused:['dep-x']}});}
      if(url.endsWith('/stop')){Object.assign(d,{state:'STOPPED',state_reason:body.reason,version:d.version+1});return ok({...d,result:{cancelled:[],cancel_failed:[],unknown:['o-unknown'],close_orders:[{order_id:'o9',state:'FILLED'}],close_failed:[]}});}
      if(url.endsWith('/pipeline'))return ok(deskPipe);
+     if(url.endsWith('/flow'))return ok({desk_id:DID,at:'2026-12-02T08:00:00Z',timeframe:'H1',n:1,signals:[{code:'EMA_TREND',name:'EMA trend'}],totals:{},
+       stages:[['md','Market data','Market data','1/1 live','ok'],['mi','Market intelligence','Intelligence','1/1 classified · H1','ok'],['si','Signal intelligence','Signals','1 live scores · 1 signals','ok'],
+         ['st','Strategies','Strategies','1/1 runs · 2 signals today','ok'],['dec','Decision',null,'strategy · 0 pass / 0 held today','ok'],['risk','Risk','Risk','1 kill switch(es) engaged','fail'],
+         ['ex','Execution','Execution','3 orders · 1 working · 1 UNKNOWN','fail'],['pt','Post-trade','Post-trade','1 open · 0 breaks','ok']].map(([key,name,view,headline,status])=>({key,name,view,section:null,headline,status,detail:'d',kill_switches:key==='risk'?[{scope:'FIRM',reason:'halt'}]:undefined})),
+       rows:[{instrument_id:'i1',symbol:'EURUSD',source:'VTM_L3',broker_symbol:'EURUSD',pinned:false,md:{state:'LIVE',age_s:4,bid:'1.08500',ask:'1.08510'},
+         mi:{timeframe:'H1',now:{regime:'TREND_UP',volatility:'NORMAL',confidence:72,bar_time:'2026-12-02T07:00:00Z'},by_tf:{H1:'TREND_UP',H4:'RANGE',D1:'TREND_UP'}},
+         si:{items:[{code:'EMA_TREND',score:64,previous:58,direction:'LONG',bar_time:'x'}],mean:64,long:1,short:0},st:{runs:1,active:1,signals_today:2,last:{code:'EMA_FAST',side:'BUY',state:'ACTED',bar_time:'2026-12-02T07:00:00Z'}},
+         decision:{pass:0,hold:0,last:null},risk:{ok:2,no:0,last_rejection:[]},orders:{by_state:{FILLED:2,UNKNOWN:1},working:0,unknown:1,rejected:0,today:3},post:{positions:[{mode:'PAPER',quantity:'0.1',realised:'0',currency:'USD'}],open:1,breaks:0}}]});
      if(url.endsWith('/decide'))return ok({route:(body.config?.processing?.decision||{}).route||'STRATEGY',ai_role:'OFF',ai_status:{configured:false,why:'COREI_AI_PROVIDER is not set'},timeframe:'H1',asked_ai:0,
        rows:[{instrument_id:'i1',symbol:'EURUSD',source:'VTM_L3',broker_symbol:'EURUSD',pinned:!!(body.config?.input?.pins||{}).i1,
          engine:{decision:'BUY',score:52.5,agreement:75,holds:[],groups:{mi:40,si:60,st:100},components:[{name:'mi_trend',group:'mi',value:40,vote:'BUY'}],market:{regime:'TREND_UP',volatility:'NORMAL',confidence:70},
@@ -273,7 +283,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      methods:{WEIGHTED:'Weighted mean of the three groups',FORMULA:'Your own formula'},defaults:{},example_formula:'0.4 * mi_score'});
    if(url.endsWith('/trading/ei/profiles')&&method==='POST'){eiCalls.push(['profile',body]);return ok({id:'eip1',code:body.code,name:body.name,version:1,profile:body.profile},201);}
    if(url.endsWith('/trading/ei/profiles'))return ok({items:eiCalls.some(c=>c[0]==='profile')?[{id:'eip1',code:'TREND_CONFLUENCE',name:'Trend confluence',version:1,profile:{method:'FORMULA',formula:'mi_score'}}]:[]});
-   if(url.endsWith('/trading/ei/check')){eiCalls.push(['check',body]);return ok({ok:true,uses:['mi_score','si_ema_trend'],lookback:0});}
+   if(url.endsWith('/trading/ei/check')||url.endsWith('/trading/desks/check-program')){eiCalls.push(['check',body]);if(body.method==='PROGRAM'){if(/\[t\+/.test(body.program))return fail(422,'Program line 2: look-ahead');return ok({ok:true,uses:['mi_trend'],lookback:3,steps:body.program.split('\n').filter(l=>l.includes('=')&&!l.trim().startsWith('#')).map((l,i)=>({line:i+1,name:l.split('=')[0].trim(),kind:l.startsWith('allow_')?'bool':'num'}))});}
+     return ok({ok:true,uses:['mi_score','si_ema_trend'],lookback:0});}
    if(url.endsWith('/trading/ei/evaluate')){eiCalls.push(['evaluate',body]);return ok({symbol:'EURUSD',timeframe:'H1',bar_time:'2026-11-18T09:00:00Z',bars:500,input_fingerprint:'abc123',close:'1.08500',
      decision:'BUY',side_considered:'BUY',score:58.2,agreement:80,holds:[],method:'FORMULA',groups:{mi:70,si:44,st:100},
      components:[{name:'mi_trend',group:'mi',value:70,vote:'BUY',weight:'1'},{name:'si_ema_trend',group:'si',value:44,vote:'BUY',weight:'1'},{name:'st_ema_fast',group:'st',value:100,vote:'BUY',weight:'1'}],
@@ -772,6 +783,30 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.deepEqual([dec.route,dec.engine.method,dec.ai.role,dec.engine.strategies.length>0],['ENGINE_CONFIRM','MAJORITY','VETO',true],'the board evaluates the settings on screen');
   $('[role="dialog"][aria-label="Decision board"] .pw-close').click();await settle(2);
   $('[data-step="strategies"]').click();await settle(2);}
+ // 0.83.0: end-to-end flow on the desk; stage outputs in Intelligence; the decision program editor.
+ {await settle(6);const strip=$('[aria-label="End-to-end flow"]');assert.ok(strip,'flow strip');
+  assert.deepEqual([...strip.querySelectorAll('.df-node b')].map(b=>b.textContent),['Market data','Market intelligence','Signal intelligence','Strategies','Decision','Risk','Execution','Post-trade']);
+  assert.match(strip.textContent,/1 UNKNOWN/);
+  $('[aria-label="Open the end-to-end flow"]').click();await settle(2);
+  assert.match($('[aria-label="Flow by instrument"]').textContent,/EURUSD.*live.*▲ up.*64.*EMA_FAST BUY.*1 UNKNOWN/);
+  $('[role="dialog"][aria-label="End-to-end flow"] .pw-close').click();await settle(2);
+  $('[data-step="intel"]').click();await settle(2);
+  assert.match($('[aria-label="Intelligence outputs"]').textContent,/EURUSD.*live.*▲ up.*vol normal.*64.*ema trend 64/,'each stage\'s own output, per instrument');
+  $('[aria-label="Choose signal intelligence signals"]').click();await settle(2);
+  [...$$('[role="dialog"] .cl-item')].find(l=>l.textContent.includes('EMA_TREND')).querySelector('input').click();await settle(1);
+  $('[role="dialog"] .pw-close').click();await settle(2);
+  $('[data-step="engine"]').click();await settle(2);
+  [...$$('[aria-label="Engine method"] button')].find(b=>b.textContent==='Program').click();await settle(2);
+  assert.ok($('[aria-label="Program"]').value.includes('score ='),'starts from a template');
+  assert.ok([...$$('.dd-name')].some(b=>b.textContent==='si_ema_trend'),'the chosen signal is an input name');
+  [...$$('[aria-label="Decision program"] button')].find(b=>b.textContent.includes('Check')).click();await settle(3);
+  assert.match($('[aria-label="Decision program"]').textContent,/OK: \d+ steps/);
+  fill($('[aria-label="Program"]'),'trend = mi_trend\nscore = trend[t+1]');await settle(1);
+  [...$$('[aria-label="Decision program"] button')].find(b=>b.textContent.includes('Check')).click();await settle(3);
+  assert.match($('[aria-label="Decision program"]').textContent,/line 2/,'errors name the line');
+  fill($('[aria-label="Program"]'),'trend = mi_trend\nscore = trend');await settle(1);
+  $('[data-step="strategies"]').click();await settle(2);}
+ console.log('PASS: desk 0.83: end-to-end flow strip + window, stage outputs in Intelligence, Signal intelligence signals, decision program editor (check, line errors).');
  // 0.82.0: price source per instrument: any chosen source, or pinned to one broker.
  {const ps=$('[aria-label="EURUSD price source"]');assert.ok(ps,'price source per instrument');fill(ps,'c1');await settle(2);}
  console.log('PASS: desk 0.82: processing pipeline (strategies, intelligence, engine, AI analyst, route, sizing), Decision board, price source per instrument.');
@@ -932,6 +967,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
 
  $$('[aria-label="Signals and trades"] input').find(i=>i.parentElement.textContent.includes('EMA_FAST')).click();await settle(6);
  assert.equal(new URL(chartData().url,'https://x').searchParams.get('deployments'),'dep-1','filter by strategy run');
+ {const sim=$('[role="dialog"] [aria-label="Search strategies"]').closest('.cl');assert.ok(sim,'any strategy can be simulated on the chart');
+  sim.querySelector('.cl-item input').click();await settle(6);
+  assert.ok(new URL(chartData().url,'https://x').searchParams.get('simulate'),'simulated strategies are asked for');}
  $('[role="dialog"][aria-label^="Signals & trades"] .pw-close').click();await settle(2);
  $('[aria-label="Two side by side"]').click();await settle(4);
  assert.ok($('[aria-label="Chart 2 source"]'),'a second chart');
