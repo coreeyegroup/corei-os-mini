@@ -12,6 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
+import OptionsDesk, { OPTIONS_DEFAULT } from './OptionsDesk';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
@@ -42,7 +43,8 @@ const STOPS: [string, string][] = [
   ['CLOSE_POSITIONS', "Stop, cancel orders and close this workspace's positions (asks again)"],
 ];
 const TEMPLATES: [string, string][] = [['CUSTOM', 'Custom'], ['INSTRUMENT', 'Instrument desk'], ['SCANNER', 'Strategy scanner'],
-  ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk']];
+  ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk'],
+  ['OPTIONS', 'Options desk (India)']];
 const TABS = ['runs', 'signals', 'decisions', 'orders', 'positions', 'log', 'flow'] as const;
 const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PARTIAL: 'warn', HELD: 'warn', PAUSED: 'warn', STOPPED: 'off' };
 const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
@@ -71,6 +73,7 @@ const templateCfg = (t: string): Cfg => {
   if (t === 'RESEARCH') c.output.handoff = 'SIGNAL_ONLY';
   if (t === 'EXECUTION') { c.output.environment = 'PAPER'; c.output.environments = ['PAPER']; c.output.handoff = 'AUTO'; }
   if (t === 'ACCOUNT' || t === 'MULTI_STRATEGY' || t === 'INSTRUMENT') { c.output.environment = 'PAPER'; c.output.environments = ['PAPER']; }
+  if (t === 'OPTIONS') (c.processing as any).options = OPTIONS_DEFAULT;   // 0.91.0: underlyings, expiry rule, volatility view, structures, strikes, sizing
   return c;
 };
 /** 0.80.0: the chosen environments (older settings: the one environment), lowest first; the server's rule for an account. */
@@ -183,6 +186,7 @@ export default function DeskControl({ onLayouts, lead }: { onLayouts: () => void
     <Msg error={error || listError} notice={notice} />
     {!list ? <p role="status">Loading workspaces…</p>
       : overview || !current ? <AllDesks items={items} open={id => { setSelected(id); setOverview(false); }} onCreate={() => void create('CUSTOM')} />
+        : current.template === 'OPTIONS' ? <OptionsDesk key={current.id} desk={current} changed={() => { reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} />
         : <Desk key={current.id} desk={current} cat={cat} reloadCat={reloadCat} changed={() => { reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} removed={() => { setOverview(true); setSelected(null); reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} />}
   </div>;
 }

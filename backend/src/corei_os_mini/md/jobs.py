@@ -359,9 +359,16 @@ def catalogues() -> dict:
     return {'refreshed': catalog.refresh_due()}
 
 
+def _oc_prune() -> dict:
+    """0.91.0: per-strike rows of option-chain reads older than 30 days are emptied (metrics and intelligence stay)."""
+    from ..fno import scheduler
+    return scheduler.prune(30)
+
+
 def nightly() -> dict:
     out = {}
-    for name, job in (('archive', archive), ('journals', journals), ('verify', verify), ('backup', backup), ('catalogues', catalogues)):
+    for name, job in (('archive', archive), ('journals', journals), ('verify', verify), ('backup', backup), ('catalogues', catalogues),
+                      ('option_chain_rows', _oc_prune)):
         try:
             out[name] = job()
         except Exception as exc:  # noqa: BLE001 - later jobs still run

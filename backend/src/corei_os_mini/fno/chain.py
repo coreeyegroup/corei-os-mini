@@ -53,13 +53,22 @@ def _side(x: dict | None) -> dict | None:
                        'vega': _f(g.get('vega')), 'pop': _f(g.get('pop'))}}
 
 
+def _strike_text(v) -> str:
+    """25050.0 → 25050, 25062.5 stays: the strike as an exchange writes it (exact Decimal, never a float repr)."""
+    try:
+        d = Decimal(str(v)).normalize()
+        return format(d + 0, 'f')
+    except Exception:  # noqa: BLE001
+        return str(v)
+
+
 def normalize_upstox(payload: list[dict]) -> tuple[list[dict], float | None]:
     rows, spot = [], None
     for x in payload or []:
         if x.get('strike_price') is None:
             continue
         spot = spot or _f(x.get('underlying_spot_price'))
-        rows.append({'strike': float(x['strike_price']), 'strike_text': str(x['strike_price']), 'ce': _side(x.get('call_options')),
+        rows.append({'strike': float(x['strike_price']), 'strike_text': _strike_text(x['strike_price']), 'ce': _side(x.get('call_options')),
                      'pe': _side(x.get('put_options')), 'pcr': _f(x.get('pcr'))})
     rows.sort(key=lambda r: r['strike'])
     return rows, spot
@@ -104,10 +113,10 @@ def _latest(db, underlying: str, expiry: date) -> dict | None:
     return dict(r) if r else None
 
 
-def history(db, underlying: str, expiry: date | None = None, limit: int = 2000) -> list[dict]:
-    """Metrics of stored snapshots, oldest first (rows left out)."""
-    rs = db.execute("""SELECT taken_at, expiry, spot, forward, metrics, intel FROM oc_snapshots WHERE underlying=%s AND (%s::date IS NULL OR expiry=%s)
-                       ORDER BY taken_at DESC LIMIT %s""", (underlying, expiry, expiry, limit)).fetchall()
+def history(db, underlying: str, expiry: date | None = None, limit: int = 2000, with_intel: bool = True) -> list[dict]:
+    """Metrics of stored snapshots, oldest first (rows left out; intel too when not needed — 0.91.0, report cards read metrics only)."""
+    rs = db.execute(f"""SELECT taken_at, expiry, spot, forward, metrics{', intel' if with_intel else ''} FROM oc_snapshots
+                       WHERE underlying=%s AND (%s::date IS NULL OR expiry=%s) ORDER BY taken_at DESC LIMIT %s""", (underlying, expiry, expiry, limit)).fetchall()
     return [dict(r) for r in reversed(rs)]
 
 
@@ -115,7 +124,7 @@ def store_snapshot(db, actor: str, underlying: str, expiry: date, taken_at: date
     prev = _latest(db, underlying, expiry)
     spec = rules.contract_spec(db, underlying, expiry, taken_at.date())
     parts = participants_latest(db)
-    hist = history(db, underlying, None, 2000)
+    hist = history(db, underlying, None, 2000, with_intel=False)
     intel = oc_intel.analyse(rows, spot, meta, expiry, taken_at, prev_rows=prev['rows'] if prev else None, spec=spec, participants=parts, history=hist)
     sid = uuid4()
     db.execute("""INSERT INTO oc_snapshots(id, underlying, expiry, taken_at, source, account_id, spot, forward, rows, metrics, intel, actor)
@@ -147,48 +156,30 @@ def read(actor: str, underlying: str, expiry: date, account_id=None, *, min_age:
             raise HTTPException(409, f'No {underlying} {expiry} chain has been read yet. Choose a broker account (Upstox) to read it.')
         return {'id': str(last['id']), 'underlying': underlying, 'expiry': expiry, 'taken_at': last['taken_at'], 'source': last['source'], 'spot': _f(last['spot']),
                 'rows': last['rows'], 'meta': {'forward': _f(last['forward'])}, 'intel': last['intel'], 'spec': spec, 'cached': True}
-    key = rules.INDEX_KEYS.get(underlying)
-    if not key:
-        with store.transaction('read') as db:
-            r = db.execute('SELECT underlying_key FROM fno_contracts WHERE underlying=%s LIMIT 1', (underlying,)).fetchone()
-        key = r['underlying_key'] if r else None
-    if not key:
-        raise HTTPException(422, f'No instrument key is known for {underlying}; sync its contracts first.')
-    if fetch is None:
-        try:
-            client = brokers.Upstox(account_id, actor, 'option chain')
-        except brokers.NotSent as e:
-            raise HTTPException(409, str(e)) from None
-        fetch = lambda path, params: client.call('GET', path, params)   # noqa: E731
-    try:
-        payload = fetch('/v2/option/chain', {'instrument_key': key, 'expiry_date': expiry.isoformat()})
-    except Exception as e:  # noqa: BLE001 - the broker said no: say why, keep the last snapshot visible
-        raise HTTPException(502, f'The broker did not return the chain: {e}') from None
-    rows, spot = normalize_upstox(payload if isinstance(payload, list) else [])
+    from . import providers
+    prov = providers.Upstox(fetch) if fetch is not None else providers.for_account(account_id, actor, 'option chain')
+    rows, spot = prov.chain(underlying, expiry)
     if not rows:
         raise HTTPException(502, f'The broker returned an empty {underlying} chain for {expiry} (a known Upstox behaviour for some expiries). '
                                  'Check the expiry, or read again; the last stored snapshot stays available.')
     meta = enrich(rows, spot, expiry, now)
-    meta['vix'] = _vix(fetch) if underlying in VIX_FOR else None
+    with store.transaction('read') as db:
+        fut = db.execute("""SELECT instrument_key, expiry FROM fno_contracts WHERE underlying=%s AND instrument_type='FUT' AND expiry >= %s
+                            ORDER BY expiry LIMIT 1""", (underlying, now.date())).fetchone()
+    want = [k for k in (prov.vix_key if underlying in VIX_FOR else None, fut['instrument_key'] if fut else None) if k]
+    px = prov.ltp(want)
+    meta['vix'] = px.get(prov.vix_key) if underlying in VIX_FOR else None
+    if fut and px.get(fut['instrument_key']) is not None:
+        meta['future'] = px[fut['instrument_key']]
+        meta['future_expiry'] = fut['expiry'].isoformat()
+        meta['basis'] = round(meta['future'] - spot, 2) if spot else None
+    meta['provider'] = prov.code
     with store.transaction() as db:
-        snap = store_snapshot(db, actor, underlying, expiry, now, 'UPSTOX', account_id, spot, rows, meta)
+        snap = store_snapshot(db, actor, underlying, expiry, now, prov.code, account_id, spot, rows, meta)
     return {**snap, 'cached': False}
 
 
 VIX_FOR = {'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50'}
-VIX_KEY = 'NSE_INDEX|India VIX'
-
-
-def _vix(fetch) -> float | None:
-    """India VIX now (Upstox LTP quote), or None — a missing VIX never stops a chain read."""
-    try:
-        d = fetch('/v2/market-quote/ltp', {'instrument_key': VIX_KEY})
-    except Exception:  # noqa: BLE001
-        return None
-    for v in (d.values() if isinstance(d, dict) else []):
-        if isinstance(v, dict) and v.get('last_price') is not None:
-            return _f(v['last_price'])
-    return None
 
 
 def term(db, underlying: str, today: date) -> list[dict]:
@@ -215,3 +206,34 @@ def levels_for(db, symbol: str, instrument: dict | None = None, max_age_min: int
         return {'underlying': ul, 'stale': True, 'taken_at': r['taken_at'] if r else None}
     return {'underlying': ul, 'expiry': r['expiry'], 'taken_at': r['taken_at'], 'levels': (r['intel'] or {}).get('levels'), 'metrics': (r['intel'] or {}).get('metrics'),
             'regime': (r['intel'] or {}).get('regime'), 'score': (r['intel'] or {}).get('score'), 'stale': False}
+
+
+def prune(db, keep_days: int = 30, now: datetime | None = None) -> int:
+    """Empty the per-strike rows of reads older than keep_days (metrics, intelligence and levels stay). The table trigger allows
+    exactly this change, once per read; the count is audited by the caller."""
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=keep_days)
+    r = db.execute("""UPDATE oc_snapshots SET rows='[]'::jsonb, rows_pruned=true
+                      WHERE taken_at < %s AND NOT rows_pruned AND id NOT IN (SELECT snapshot_id FROM oc_plans)""", (cutoff,))
+    return r.rowcount or 0
+
+
+def intraday(db, underlying: str, expiry: date, strikes: list[float], since: datetime, limit: int = 800) -> list[dict]:
+    """Per stored read of one expiry: spot, future, ATM, ATM straddle, PCR, max pain, walls, and the OI of chosen strikes — the
+    straddle chart, PCR / max-pain drift and multi-strike OI over time, all from reads already stored."""
+    rs = db.execute("""SELECT taken_at, spot, metrics, rows, rows_pruned FROM oc_snapshots WHERE underlying=%s AND expiry=%s AND taken_at >= %s
+                       ORDER BY taken_at LIMIT %s""", (underlying, expiry, since, limit)).fetchall()
+    out = []
+    for r in rs:
+        m = r['metrics'] or {}
+        by_k = {x['strike']: x for x in (r['rows'] or [])}
+        pick = {}
+        for k in strikes:
+            x = by_k.get(k)
+            if x:
+                pick[str(k)] = {'ce_oi': (x.get('ce') or {}).get('oi'), 'pe_oi': (x.get('pe') or {}).get('oi'),
+                                'ce_ltp': (x.get('ce') or {}).get('ltp'), 'pe_ltp': (x.get('pe') or {}).get('ltp')}
+        out.append({'taken_at': r['taken_at'], 'spot': _f(r['spot']), **{k: m.get(k) for k in
+                    ('future', 'basis', 'atm', 'straddle', 'pcr_oi', 'pcr_near', 'max_pain', 'call_wall', 'put_wall', 'gamma_flip', 'atm_iv', 'vix', 'score')},
+                    'strikes': pick, 'pruned': r['rows_pruned']})
+    return out
+

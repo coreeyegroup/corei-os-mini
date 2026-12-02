@@ -29,15 +29,15 @@ from .. import config_store as store
 # Chart / instrument symbols that name an index underlying (the contract master's underlying_symbol on the right).
 ALIASES = {'NIFTY 50': 'NIFTY', 'NIFTY50': 'NIFTY', 'NIFTY': 'NIFTY', 'NIFTY BANK': 'BANKNIFTY', 'BANKNIFTY': 'BANKNIFTY', 'NIFTYBANK': 'BANKNIFTY',
            'FINNIFTY': 'FINNIFTY', 'NIFTY FIN SERVICE': 'FINNIFTY', 'MIDCPNIFTY': 'MIDCPNIFTY', 'NIFTY MID SELECT': 'MIDCPNIFTY',
-           'NIFTYNXT50': 'NIFTYNXT50', 'NIFTY NEXT 50': 'NIFTYNXT50', 'SENSEX': 'SENSEX', 'BSE SENSEX': 'SENSEX', 'BANKEX': 'BANKEX'}
+           'NIFTYNXT50': 'NIFTYNXT50', 'NIFTY NEXT 50': 'NIFTYNXT50', 'SENSEX': 'SENSEX', 'BSE SENSEX': 'SENSEX', 'BANKEX': 'BANKEX', 'SENSEX 50': 'SENSEX50', 'SENSEX50': 'SENSEX50'}
 # The Upstox instrument key of each index underlying (for the chain and the contract master).
 INDEX_KEYS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank', 'FINNIFTY': 'NSE_INDEX|Nifty Fin Service',
-              'MIDCPNIFTY': 'NSE_INDEX|NIFTY MID SELECT', 'NIFTYNXT50': 'NSE_INDEX|Nifty Next 50', 'SENSEX': 'BSE_INDEX|SENSEX', 'BANKEX': 'BSE_INDEX|BANKEX'}
-FIELDS = ('LOT_SIZE', 'FREEZE_QTY', 'WEEKLY_EXPIRY_DOW', 'MONTHLY_EXPIRY_DOW', 'STRIKE_STEP', 'TICK_SIZE')
+              'MIDCPNIFTY': 'NSE_INDEX|NIFTY MID SELECT', 'NIFTYNXT50': 'NSE_INDEX|Nifty Next 50', 'SENSEX': 'BSE_INDEX|SENSEX', 'BANKEX': 'BSE_INDEX|BANKEX', 'SENSEX50': 'BSE_INDEX|SNSX50'}
+FIELDS = ('LOT_SIZE', 'FREEZE_QTY', 'WEEKLY_EXPIRY_DOW', 'MONTHLY_EXPIRY_DOW', 'STRIKE_STEP', 'TICK_SIZE', 'WEEKLY_SERIES')
 
 
 def exchange_of(underlying: str) -> str:
-    return 'BSE' if underlying in ('SENSEX', 'BANKEX') else 'NSE'
+    return 'BSE' if underlying in ('SENSEX', 'BANKEX', 'SENSEX50') else 'NSE'
 
 
 def rule(db, exchange: str, underlying: str, field: str, on: date) -> dict | None:
@@ -59,7 +59,10 @@ def add_rule(actor: str, data: dict) -> dict:
         d = Decimal(val)
     except Exception:  # noqa: BLE001
         raise HTTPException(422, 'value must be a number') from None
-    if d <= 0 or (data['field'].endswith('_DOW') and not (1 <= d <= 7 and d == int(d))):
+    if data['field'] == 'WEEKLY_SERIES':
+        if val not in ('0', '1'):
+            raise HTTPException(422, 'WEEKLY_SERIES is 1 (weekly contracts listed) or 0 (monthly only)')
+    elif d <= 0 or (data['field'].endswith('_DOW') and not (1 <= d <= 7 and d == int(d))):
         raise HTTPException(422, 'value must be positive; a weekday is 1 (Monday) … 7 (Sunday)')
     row = {'id': uuid4(), 'exchange': data['exchange'], 'underlying': data['underlying'].upper(), 'field': data['field'], 'value': val,
            'effective_from': data['effective_from'], 'source': data['source'].strip(), 'note': (data.get('note') or '').strip(), 'created_by': actor}
@@ -159,27 +162,12 @@ def store_contracts(db, rows: list[dict]) -> int:
 
 
 def sync_contracts(actor: str, account_id, underlying: str, fetch=None) -> dict:
-    """The broker's contracts of one underlying (Upstox GET /v2/option/contract and futures from the same list), upserted."""
-    from ..trading import brokers
-    key = INDEX_KEYS.get(underlying)
-    with store.transaction('read') as db:
-        if not key:
-            r = db.execute('SELECT underlying_key FROM fno_contracts WHERE underlying=%s LIMIT 1', (underlying,)).fetchone()
-            key = r['underlying_key'] if r else None
-    if not key:
-        raise HTTPException(422, f'No instrument key is known for {underlying}; it is synced once an index key or a listed contract exists.')
-    if fetch is None:
-        try:
-            client = brokers.Upstox(account_id, actor, 'option contracts')
-        except brokers.NotSent as e:
-            raise HTTPException(409, str(e)) from None
-        fetch = lambda path, params: client.call('GET', path, params)   # noqa: E731
-    try:
-        items = fetch('/v2/option/contract', {'instrument_key': key})
-    except Exception as e:  # noqa: BLE001 - the broker said no: say why
-        raise HTTPException(502, f'The broker did not list contracts: {e}') from None
+    """The broker's contracts of one underlying (futures and options), upserted. 0.91.0: through the account's provider."""
+    from . import providers
+    prov = providers.Upstox(fetch) if fetch is not None else providers.for_account(account_id, actor, 'option contracts')
     today = datetime.now(timezone.utc).date()
-    rows = parse_contracts(items if isinstance(items, list) else [], 'UPSTOX', today)
+    rows = prov.contracts(underlying, today)
+    key = prov.index_key(underlying)
     with store.transaction() as db:
         n = store_contracts(db, rows)
         store.audit(db, actor, 'FNO_CONTRACTS_SYNCED', 'fno_contracts', underlying, None, {'underlying': underlying, 'contracts': n, 'key': key}, 'contract master')

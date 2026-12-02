@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];
+ const desks=[];const ocWatches=[];const ocPlanCalls=[];
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -232,7 +232,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/trading/desks/plan'))return ok(deskPlan(body));
      if(url.endsWith('/trading/desks/library-strategy')){const st={id:'lib-'+body.kind,code:`LIB_${body.kind}_${body.timeframe}`,name:'Supertrend',status:'ACTIVE',versions:[{id:'lv1',number:1,state:'DRAFT',timeframe:body.timeframe}]};
        if(!deskCat.strategies.some(x=>x.id===st.id))deskCat.strategies.push(st);return ok({...st,created:true});}
-     if(url.endsWith('/trading/desks')&&method==='POST'){const d={id:DID,name:body.name,owner:'alice',shared:true,template:body.template,config:body.config,staged:null,state:'STOPPED',state_reason:'',version:1,summary:{},attention:[],last_check:null};desks.push(d);return ok(d,201);}
+     if(url.endsWith('/trading/desks')&&method==='POST'){const d={id:body.template==='OPTIONS'?'99999999-2222-3333-4444-555555555555':DID,name:body.name,owner:'alice',shared:true,template:body.template,config:body.config,staged:null,state:'STOPPED',state_reason:'',version:1,summary:{},attention:[],last_check:null};desks.push(d);return ok(d,201);}
      if(url.endsWith('/trading/desks'))return ok({items:desks});
      if(url.endsWith('/trading/desks/check-program')){if(/\[t\+/.test(body.program))return fail(422,'Program line 2: look-ahead');
        return ok({ok:true,uses:['mi_trend'],lookback:3,steps:body.program.split('\n').filter(l=>l.includes('=')&&!l.trim().startsWith('#')).map((l,i)=>({line:i+1,name:l.split('=')[0].trim(),kind:l.startsWith('allow_')?'bool':'num'}))});}
@@ -286,6 +286,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
            levels:{call_wall:26100,put_wall:25900,gamma_flip:25950,max_pain:26000,pin:null,range_low:25770,range_high:26250},components:[{key:'positioning',label:'Put vs call writing near the money (PCR near)',value:30},{key:'room',label:'Room to the call wall vs the put wall',value:35}],
            gamma:{convention:'NAIVE',note:'Estimated: who holds each option is not public.',total:1e9,regime:'DAMPENING',by_strike:[{strike:26000,ce:5e8,pe:-2e8}]},quality:{score:96,notes:['1 broker IV differs from COREI by more than 2 points.']},
            buildups:[{strike:26100,side:'CE',tag:'SHORT_BUILDUP',oi_change:89000}],unusual:[],report:{horizon_hours:24,walls_held:{rate:80,n:10},score_direction:{rate:60,n:10}}}});}
+     if(url.includes('/oc/calendar'))return ok({underlying:q.get('underlying'),status:'NOT_SYNCED',calendar:[{expiry:'2026-12-08',kind:'WEEKLY',shifted:false},{expiry:'2026-12-29',kind:'MONTHLY',shifted:false}],
+       listed:[],only_calendar:[],only_broker:[],rules:{NEAREST:{expiry:'2026-12-08',kind:'WEEKLY',days:6,source:'exchange calendar (no contracts synced)'}}});
+     if(url.includes('/oc/providers'))return ok({items:[{code:'UPSTOX',label:'Upstox API',status:'BUILT',capabilities:{chain:true,orders:true}},{code:'ZERODHA',label:'Zerodha Kite Connect',status:'PLANNED',capabilities:{contracts:true}}]});
+     if(url.includes('/oc/watches')){if(method==='POST'){ocWatches.push({id:'w'+ocWatches.length,...body,version:1,runs:0,market_open:true,account_code:'UP1',last_ok_at:'2026-12-02T06:00:00Z'});return ok(ocWatches.at(-1),201);}
+       return ok({items:ocWatches});}
+     if(url.includes('/oc/intraday'))return ok({items:[0,1,2].map(i=>({taken_at:`2026-12-02T0${5+i}:00:00Z`,spot:26000+i*10,straddle:240-i*5,pcr_oi:1.1+i/100,max_pain:26000,strikes:{}}))});
+     if(url.endsWith('/oc/plan')){ocPlanCalls.push(body);const legs=[{kind:'PE',side:'BUY',strike:'25700',lots:2,price:'40.00'},{kind:'PE',side:'SELL',strike:'25900',lots:2,price:'80.00'},{kind:'CE',side:'SELL',strike:'26100',lots:2,price:'85.00'},{kind:'CE',side:'BUY',strike:'26300',lots:2,price:'42.00'}];
+       return ok({underlying:body.underlying,expiry:'2026-12-08',expiry_source:'exchange calendar (no contracts synced)',snapshot_id:'oc1',taken_at:new Date().toISOString(),spot:26010,future:26040,basis:30,atm:26000,
+         direction:'NEUTRAL',direction_score:5,vol_view:'SELL',structure:'IRON_CONDOR',reasons:['direction score +5.0 (oc) vs ±20','IV rank 72 ≥ 60 (rich)','gamma dampening (moves held)','neutral + sell premium → iron condor'],
+         held:[],oc_score:5,regime:'RANGE',levels:{put_wall:25700,call_wall:26300,max_pain:26000},decision:'PLAN',lots:2,lot_size:'65',legs,net_premium:'10530.00',premium_side:'CREDIT',
+         max_profit:'10530.00',max_loss:'-15470.00',breakevens:['25819.00','26181.00'],pop:61.2,exits:{rule:'exit at a loss of 50% of the premium received…',stop_loss_rupees:'5265.00',target_rupees:'6318.00',time_exit_ist:'15:10'},
+         ...(body.record?{plan_id:'p-123456789'}:{})});}
+     if(url.includes('/oc/plans'))return ok({items:ocPlanCalls.filter(b=>b.record).map((b,i)=>({id:'p'+i,underlying:b.underlying,expiry:'2026-12-08',decision:'PLAN',structure:'IRON_CONDOR',plan:{max_loss:'-15470.00'},created_at:'2026-12-02T06:00:00Z'}))});
      if(url.includes('/oc/term'))return ok({items:[{expiry:'2026-12-08',days:6,taken_at:'2026-12-02T06:00:00Z',atm_iv:14,straddle:240,move_1sd:225,pcr_oi:1.12,max_pain:26000,call_wall:26100,put_wall:25900,score:32.5},{expiry:'2026-12-29',days:27,taken_at:'2026-12-02T06:01:00Z',atm_iv:15.2,straddle:520,move_1sd:480,pcr_oi:0.95,max_pain:26000,call_wall:26500,put_wall:25500,score:10}]});
      if(url.endsWith('/oc/payoff'))return ok({legs:body.legs.map((l,i)=>({...l,n:i+1,qty:String(65*l.lots),price:'120.00'})),lot_size:'65',lot_from:'contract master',spot:26010,forward:26030,
        curve:[25600,25800,26000,26200,26400].map(s=>({s:String(s),expiry:String(-15600+Math.abs(s-26000)*130),model:-15000+Math.abs(s-26000)*100})),breakevens:['25880.00','26120.00'],max_profit:'UNLIMITED',max_loss:'-15600.00',
@@ -1669,6 +1682,32 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok($('svg[aria-label="Payoff chart"]'),'the payoff chart');
   fill($('[aria-label="Days ahead"]'),'3');await settle(14);
   assert.equal(calls.filter(c=>c.url.endsWith('/oc/payoff')).at(-1).body.days_forward,3,'a dated curve');}
+ // 0.91.0 Options desk (India): a My Workspaces template, plan per underlying, scheduled reads, record a plan (nothing sent)
+ await go('My Workspaces');await settle(6);
+ promptAnswer='Nifty options';
+ {if(!$('[aria-label="New workspace template"]')){button('Deployment desks').click();await settle(6);}const sel=$('[aria-label="New workspace template"]');sel.value='OPTIONS';sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
+ await settle(14);
+ {const post=calls.findLast(c=>c.url.endsWith('/trading/desks')&&c.method==='POST');assert.equal(post.body.template,'OPTIONS');
+  assert.equal(post.body.config.processing.options.defined_risk_only,true,'safe defaults');
+  assert.ok($('[aria-label="Options desk"]'),'the options desk opens');
+  assert.equal(ocPlanCalls.at(-1).underlying,'NIFTY','a plan per underlying');
+  const proc=$('[aria-label="Processing"]').textContent;
+  assert.match(proc,/Volatility view.*sell.*IV rank 72.*Structure.*iron condor.*Strikes and expiry.*BUY 25700 PE.*Plan and size.*PLAN · 2 lot/i,'every step with its reason');
+  const out=$('[aria-label="Output"]').textContent;
+  assert.match(out,/Net credit10,530.*Max loss-15,470.*Breakevens25,819 · 26,181/,'exact figures');
+  assert.match($('[aria-label="Input"]').textContent,/NIFTY.*calendar only.*2026-12-08.*No scheduled read/,'calendar and the missing scheduled read are said');
+  {const a=$('[aria-label="Read account"]');a.value=a.options[1].value;a.dispatchEvent(new w.Event('change',{bubbles:true}));}await settle(2);
+  button('+ NIFTY').click();await settle(8);
+  assert.deepEqual((({underlying,expiry_rule,every_s})=>({underlying,expiry_rule,every_s}))(calls.findLast(c=>c.url.endsWith('/oc/watches')&&c.method==='POST').body),{underlying:'NIFTY',expiry_rule:'NEAREST',every_s:60});
+  const sent=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
+  button('Record plan').click();await settle(8);
+  assert.equal(ocPlanCalls.at(-1).record,true);assert.match($('[aria-label="Output"]').textContent,/Recorded plan p-123456/);
+  assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,sent,'a plan never sends an order');
+  {const sel=$('[aria-label="Expiry rule"]');sel.value='NEXT_WEEK';sel.dispatchEvent(new w.Event('change',{bubbles:true}));}await settle(8);
+  assert.equal(ocPlanCalls.at(-1).settings.expiry_rule,'NEXT_WEEK','settings re-plan live');
+  button('Save').click();await settle(6);
+  assert.equal(calls.findLast(c=>/\/trading\/desks\/9999/.test(c.url)&&c.method==='PUT').body.config.processing.options.expiry_rule,'NEXT_WEEK');}
+ console.log('PASS: options desk: template, steps with reasons, exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
  console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);

@@ -1080,6 +1080,9 @@ class Collector:
             raise SystemExit(f'Market-data folder {self.root} is not writable by this user ({exc}). '
                              'Run bash scripts/deploy-workstation.sh, or: sudo chmod 755 ' + str(self.root.parent)) from None
         self.writer.start()
+        # 0.91.0: watched option chains are read here during market hours (one process, no new service).
+        from ..fno import scheduler as oc_scheduler
+        oc_scheduler.Reader(self.stop_event).start()
         while not self.stop_event.is_set():
             try:
                 self.sync()

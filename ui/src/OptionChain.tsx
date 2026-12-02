@@ -27,7 +27,7 @@ const DEFAULT: Sel = { underlying: 'NIFTY', expiry: '', account: '', width: 12, 
 function load(): Sel { try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULT; } }
 
 export type Leg = { kind: 'CE' | 'PE' | 'FUT'; side: 'BUY' | 'SELL'; strike?: string; lots: number; price?: string };
-type Ctx = { sel: Sel; set: (p: Partial<Sel>) => void; chain: Row | null; error: string; busy: boolean; at: number; read: () => void; legs: Leg[]; setLegs: (l: Leg[]) => void };
+type Ctx = { sel: Sel; set: (p: Partial<Sel>) => void; chain: Row | null; error: string; busy: boolean; at: number; read: (broker?: boolean) => void; legs: Leg[]; setLegs: (l: Leg[]) => void };
 const C = createContext<Ctx | null>(null);
 const useOC = () => useContext(C)!;
 
@@ -42,14 +42,18 @@ function Provider({ children }: { children: ReactNode }) {
   const [legs, setLegsRaw] = useState<Leg[]>(() => { try { return JSON.parse(localStorage.getItem('corei.oc.legs') ?? '[]'); } catch { return []; } });
   const setLegs = (l: Leg[]) => { setLegsRaw(l); try { localStorage.setItem('corei.oc.legs', JSON.stringify(l)); } catch { /* private window */ } };
   const set = (p: Partial<Sel>) => setSel(s => { const x = { ...s, ...p }; try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* private window */ } return x; });
-  const read = () => {
+  // 0.91.0: the timer shows the newest STORED read (scheduled reads on the server keep it fresh); the broker is asked only on
+  // "Read now", or once when nothing is stored yet — ten open screens no longer mean ten broker reads every 30 s.
+  const read = (broker = false) => {
     if (!sel.underlying || !sel.expiry) return;
     setBusy(true);
-    const q = new URLSearchParams({ underlying: sel.underlying, expiry: sel.expiry, max_age: String(Math.max(5, Math.min(sel.every || 30, 3600))) });
-    if (sel.account) q.set('account_id', sel.account);
-    api(`oc/chain?${q}`).then(d => { setChain(d); setError(''); setAt(Date.now()); }).catch(e => setError(String(e.message ?? e))).finally(() => setBusy(false));
+    const q = new URLSearchParams({ underlying: sel.underlying, expiry: sel.expiry, max_age: broker ? '5' : '3600' });
+    if (broker && sel.account) q.set('account_id', sel.account);
+    api(`oc/chain?${q}`).then(d => { setChain(d); setError(''); setAt(Date.now()); })
+      .catch(e => { if (!broker && sel.account && /has been read yet|No .* chain/i.test(String(e.message ?? e))) read(true); else setError(String(e.message ?? e)); })
+      .finally(() => setBusy(false));
   };
-  useEffect(() => { setChain(null); read(); if (!sel.every) return; const t = setInterval(read, sel.every * 1000); return () => clearInterval(t); },
+  useEffect(() => { setChain(null); read(); if (!sel.every) return; const t = setInterval(() => read(), sel.every * 1000); return () => clearInterval(t); },
     [sel.underlying, sel.expiry, sel.account, sel.every]);   // eslint-disable-line react-hooks/exhaustive-deps
   return <C.Provider value={{ sel, set, chain, error, busy, at, read, legs, setLegs }}>{children}</C.Provider>;
 }
@@ -78,7 +82,7 @@ function Picker() {
     <label>Strikes ± <input aria-label="Strikes each side" type="number" min={2} max={60} value={sel.width} onChange={e => set({ width: Math.max(2, Math.min(60, Number(e.target.value) || 12)) })} /></label>
     <label>Update <select aria-label="Update every" value={sel.every} onChange={e => set({ every: Number(e.target.value) })}>
       {[[0, 'paused'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [180, '3 min']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-    <button onClick={read} disabled={busy || !sel.expiry}>{busy ? 'Reading…' : 'Read now'}</button>
+    <button onClick={() => read(true)} disabled={busy || !sel.expiry} title="Ask the broker now (with the account chosen in Read with)">{busy ? 'Reading…' : 'Read now'}</button>
     <span className="oc-age">{chain ? <>{chain.cached ? 'stored read' : 'new read'} · taken {new Date(chain.taken_at).toLocaleTimeString()}{age !== null && <> · checked {age}s ago</>}{sel.every ? '' : ' · paused'}</> : '—'}</span>
     {exps && !ex.length && <span className="oc-setup" role="note">No {sel.underlying} contracts synced yet — {sel.account
       ? <button onClick={doSync}>Sync contracts now</button>
