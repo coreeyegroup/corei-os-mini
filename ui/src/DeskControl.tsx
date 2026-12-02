@@ -12,7 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import OptionsDesk, { OPTIONS_DEFAULT } from './OptionsDesk';
+import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoStructure, OPTIONS_DEFAULT, fnoChips, fnoNote, useFnoPlans } from './OptionsDesk';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
@@ -186,7 +186,6 @@ export default function DeskControl({ onLayouts, lead }: { onLayouts: () => void
     <Msg error={error || listError} notice={notice} />
     {!list ? <p role="status">Loading workspaces…</p>
       : overview || !current ? <AllDesks items={items} open={id => { setSelected(id); setOverview(false); }} onCreate={() => void create('CUSTOM')} />
-        : current.template === 'OPTIONS' ? <OptionsDesk key={current.id} desk={current} changed={() => { reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} />
         : <Desk key={current.id} desk={current} cat={cat} reloadCat={reloadCat} changed={() => { reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} removed={() => { setOverview(true); setSelected(null); reloadList(); window.dispatchEvent(new Event('corei-workspaces-changed')); }} />}
   </div>;
 }
@@ -281,7 +280,19 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const chosenCodes: string[] = cfg.processing.strategies.map(p => (cat?.strategies ?? []).find((s: Row) => s.id === p.strategy_id)?.code).filter(Boolean);
   const liveSignals = new Set((df.flow?.rows ?? []).flatMap((r: Row) => (r.si?.items ?? []).map((x: Row) => x.code))).size || (df.flow?.signals ?? []).length;
   const chosenStrats = cfg.processing.strategies.map(p => (cat?.strategies ?? []).find((x: Row) => x.id === p.strategy_id)).filter(Boolean) as Row[];
-  const stepNote = (k: string) => ({
+  // 0.92.0: an Options desk is this desk plus an F&O layer in each column (OptionsDesk.tsx); every step above stays
+  const isOpt = desk.template === 'OPTIONS';
+  const opt = { ...OPTIONS_DEFAULT, ...((cfg.processing as any).options ?? {}) };
+  const setOpt = (p: Record<string, any>) => edit(c => { (c.processing as any).options = { ...OPTIONS_DEFAULT, ...((c.processing as any).options ?? {}), ...p }; return c; });
+  const steps: [string, string][] = isOpt ? [...STEPS, ['oc', 'Option chain intelligence'], ['opt', 'Options structure & size']] : STEPS;
+  const [fnoEvery, setFnoEvery] = useState(30), [fnoTick, setFnoTick] = useState(0);
+  useEffect(() => { if (!isOpt || !fnoEvery) return; const t = setInterval(() => setFnoTick(x => x + 1), fnoEvery * 1000); return () => clearInterval(t); }, [isOpt, fnoEvery]);
+  const fnoEngine: Record<string, number | null> = {};   // the desk engine's confirmed score per underlying (its index instrument's row)
+  for (const r of (df.flow?.rows ?? []) as Row[]) if (r.oc?.underlying && r.engine_now?.confirmed?.score != null) fnoEngine[r.oc.underlying] = Number(r.engine_now.confirmed.score);
+  const fno = useFnoPlans(isOpt ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);
+  const [fnoFocus, setFnoFocus] = useState<string>(opt.underlyings[0] ?? 'NIFTY');
+  const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
+  const stepNote = (k: string) => k === 'oc' || k === 'opt' ? fnoNote(k, opt) : ({
     mi: inp.mi ? `${[dcs.engine.use_regime && 'market state', dcs.engine.use_htf && 'higher timeframes'].filter(Boolean).join(' + ')} · decides on ${dcs.engine.timeframe}` : 'not used by the engine',
     si: `engine reads ${dcs.engine.signals.length} of ${liveSignals} live signals · ${dcs.engine.library_signals.length} formula(s)`,
     strategies: `${chosenStrats.length} chosen · ${chosenStrats.filter(x => x.approved_version).length} approved · ${dcs.engine.strategies.length ? `${dcs.engine.strategies.length} vote in the engine` : 'not votes in the engine'}`,
@@ -295,6 +306,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const reg = (g?: string) => g === 'TREND_UP' ? '▲' : g === 'TREND_DOWN' ? '▼' : g === 'RANGE' ? '↔' : g ? '~' : '·';
   const warn = (t: string) => <span className="pp-chip bad" role="alert">⚠ {t}</span>;
   const stepOut = (k: string): ReactNode => {
+    if (k === 'oc' || k === 'opt') return opt.underlyings.length ? fnoChips(k, opt, fno.plans, fno.errs) : warn('no underlying chosen (Input)');
     if (k === 'mi') return !inp.mi ? warn('not used: the engine ignores the market')
       : rowsNow.length ? rowsNow.slice(0, 6).map(r => <span key={r.instrument_id} className={`pp-chip ${r.mi.now?.regime === 'TREND_UP' ? 'ok' : r.mi.now?.regime === 'TREND_DOWN' ? 'bad' : ''}`}
         title={r.mi.now ? `${r.symbol}: ${String(r.mi.now.regime).toLowerCase()} · volatility ${String(r.mi.now.volatility).toLowerCase()} · ${Math.round(r.mi.now.confidence)}%` : `${r.symbol}: not computed`}>{r.symbol} {reg(r.mi.now?.regime)}</span>)
@@ -421,6 +433,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     {flowWin && <FlowWindow flow={df.flow} onReload={df.reload} onStage={onStage} onClose={() => setFlowWin(false)} />}
     {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
     <DeskChart desk={desk} cfg={cfg} />
+    {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} />}
     <div className="dk-cols">
       <fieldset className="dk-col" disabled={!!busy}><legend>01 · Input</legend>
         <Pick max={10} title="Data sources" hint="First is primary; others cover instruments it does not carry." items={(cat?.sources ?? []).map((r: Row) => [r.id, `${r.name || r.code} · ${plain(r.environment)}`, [r.name && r.name !== r.code ? r.code : '', r.status !== 'ACTIVE' ? 'inactive' : ''].filter(Boolean).join(' · ')])}
@@ -442,6 +455,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           {TIMEFRAMES.map(tf => <label key={tf} className="dk-chip"><input type="checkbox" checked={cfg.input.timeframes.includes(tf)}
             onChange={() => edit(c => { c.input.timeframes = toggle(c.input.timeframes, tf); return c; })} />{tf}</label>)}</div></div>
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
+        {isOpt && <FnoInput opt={opt} set={setOpt} deskId={desk.id} tick={fnoTick} />}
       </fieldset>
       <fieldset className="dk-col dk-proc" disabled={!!busy}><legend>02 · Processing</legend>
         <div className="pp-live" role="group" aria-label="Live updates">
@@ -451,20 +465,20 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           <small className={`pp-age${stale ? ' bad' : ''}`} role="status" title={df.transport === 'stream' ? 'Pushed by the server' : df.transport === 'poll' ? 'Asked again at this rate (a push stream could not open)' : 'Paused'}>
             <span className={`sb-dot ${liveMode === 'paused' ? '' : stale ? 'bad' : 'ok'}`} /> {liveMode === 'paused' ? 'paused' : df.transport === 'stream' ? 'live' : 'polling'}
             {df.received ? ` · as of ${when(new Date(df.received).toISOString()).slice(-8)} · ${age}s ago` : ' · waiting…'}{stale ? ' · late' : ''}</small></div>
-        <ol className="pp-list" aria-label="Processing steps">{STEPS.map(([k, l], i) => <li key={k} className={`pp-card${procWin && step === k ? ' on' : ''}${flash[k] && clock - flash[k] < 1500 ? ' flash' : ''}`}>
+        <ol className="pp-list" aria-label="Processing steps">{steps.map(([k, l], i) => <li key={k} className={`pp-card${procWin && step === k ? ' on' : ''}${flash[k] && clock - flash[k] < 1500 ? ' flash' : ''}`}>
           <button type="button" className="pp-main" data-step={k} aria-label={`${l} settings`} onClick={() => { setStep(k); setProcWin(true); }}>
             <span className="dd-n">{i + 1}</span><span className="pp-t"><span className="dd-sl">{l}</span><small title={stepNote(k)}>{stepNote(k)}</small></span>
             {trail.current[k] && <Spark values={trail.current[k]} label={`${l} trend`} />}<span className="pp-edit">Edit</span></button>
           <div className="pp-out">{stepOut(k)}</div></li>)}</ol>
         <div className="pp-actions"><button type="button" className="primary" aria-label="Decision board" title="Per instrument: every step's result, the engine's decision, odds, plan and the AI check, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button>
           <small>Every step's result per instrument, now. Evaluated on each bar close; risk limits always apply after.</small></div>
-        {procWin && (() => { const i = STEPS.findIndex(x => x[0] === step); const prev = STEPS[i - 1], next = STEPS[i + 1];
-          return <FloatWin title={`Processing · ${i + 1} of ${STEPS.length} · ${STEPS[i]?.[1]}`} width={1040} height={700} onClose={() => { setProcWin(false); df.reload(); }}
+        {procWin && (() => { const i = steps.findIndex(x => x[0] === step); const prev = steps[i - 1], next = steps[i + 1];
+          return <FloatWin title={`Processing · ${i + 1} of ${steps.length} · ${steps[i]?.[1]}`} width={1040} height={700} onClose={() => { setProcWin(false); df.reload(); }}
           footer={<>{prev && <button type="button" onClick={() => setStep(prev[0])}>← {i}. {prev[1]}</button>}
             {next && <button type="button" onClick={() => setStep(next[0])}>{i + 2}. {next[1]} →</button>}
             <span className="push" /><small>{dirty ? 'Unsaved — Save or Validate on the desk' : 'Saved'}</small><button type="button" className="primary" onClick={() => { setProcWin(false); df.reload(); }}>Done</button></>}>
           <div className="pp-win">
-            <nav className="pp-tabs" aria-label="Steps">{STEPS.map(([k, l], j) => <button key={k} type="button" aria-current={k === step ? 'step' : undefined} onClick={() => setStep(k)}><span className="dd-n">{j + 1}</span> {l}</button>)}</nav>
+            <nav className="pp-tabs" aria-label="Steps">{steps.map(([k, l], j) => <button key={k} type="button" aria-current={k === step ? 'step' : undefined} onClick={() => setStep(k)}><span className="dd-n">{j + 1}</span> {l}</button>)}</nav>
             {step === 'mi' && <IntelStep part="mi" d={dcs} set={setDec} strategyCodes={chosenCodes} flow={df.flow} onRefresh={df.reload} />}
             {step === 'si' && <IntelStep part="si" d={dcs} set={setDec} strategyCodes={chosenCodes} flow={df.flow} onRefresh={df.reload} />}
             {step === 'strategies' && <>
@@ -483,6 +497,8 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             </>}
             {step === 'engine' && <EngineStep d={dcs} set={setDec} deskTfs={cfg.input.timeframes} sel={selOf(cfg)} setSel={setSel} planForcesFilter={forcesFilter(plan)} onEngineStrategy={engineStrategy} />}
             {step === 'ai' && <AiStep d={dcs} set={setDec} status={cat?.ai} />}
+            {step === 'oc' && isOpt && <FnoIntel opt={opt} set={setOpt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} />}
+            {step === 'opt' && isOpt && <FnoStructure opt={opt} set={setOpt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} />}
             {step === 'plan' && <PlanStep plan={plan} setPlan={setPlan} filterOn={selOf(cfg).enabled} cfg={cfg} edit={edit} sel={selOf(cfg)} setSel={setSel} />}
           </div></FloatWin>; })()}
       </fieldset>
@@ -514,6 +530,8 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             {STOPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
         </div>
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
+        {isOpt && <><h5 className="dd-sec"><span className="dd-n">4</span> F&O plan</h5>
+          <FnoOutput opt={opt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} /></>}
       </fieldset>
     </div>
     {board && <DecisionBoard deskId={desk.id} config={cfg} aiOn={dcs.ai.role !== 'OFF' || dcs.route === 'ENGINE_AND_AI'} onClose={() => { setBoard(false); df.reload(); }} />}

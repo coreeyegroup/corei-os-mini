@@ -1682,32 +1682,43 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok($('svg[aria-label="Payoff chart"]'),'the payoff chart');
   fill($('[aria-label="Days ahead"]'),'3');await settle(14);
   assert.equal(calls.filter(c=>c.url.endsWith('/oc/payoff')).at(-1).body.days_forward,3,'a dated curve');}
- // 0.91.0 Options desk (India): a My Workspaces template, plan per underlying, scheduled reads, record a plan (nothing sent)
+ // 0.91.0 Options desk (India); 0.92.0: the full Custom desk with an F&O layer added in each column (every old layer kept)
  await go('My Workspaces');await settle(6);
  promptAnswer='Nifty options';
  {if(!$('[aria-label="New workspace template"]')){button('Deployment desks').click();await settle(6);}const sel=$('[aria-label="New workspace template"]');sel.value='OPTIONS';sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
  await settle(14);
  {const post=calls.findLast(c=>c.url.endsWith('/trading/desks')&&c.method==='POST');assert.equal(post.body.template,'OPTIONS');
   assert.equal(post.body.config.processing.options.defined_risk_only,true,'safe defaults');
-  assert.ok($('[aria-label="Options desk"]'),'the options desk opens');
+  assert.equal(post.body.config.processing.options.direction_from,'BOTH','the desk engine and the chain both decide direction');
+  assert.ok($('[aria-label="Workspace Nifty options"]'),'the options desk is the full desk');
+  assert.ok($('[aria-label="Data sources"], .dk-col')&&/Data sources[\s\S]*Instruments[\s\S]*Timeframes/.test($('.dk-col').textContent),'every Custom input stays');
+  const steps=$$('[aria-label="Processing steps"] .dd-sl').map(x=>x.textContent);
+  assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size','Option chain intelligence','Options structure & size'],'old steps kept, F&O steps added');
+  assert.match($('[aria-label="Processing steps"]').textContent,/NIFTY bull|NIFTY neutral|NIFTY bear/i,'the F&O step card says the chain view');
+  assert.ok(/Environment[\s\S]*What happens to a decision[\s\S]*Accounts[\s\S]*F&O plan/.test($$('.dk-col')[2].textContent),'every Custom output stays, the F&O plan added');
   assert.equal(ocPlanCalls.at(-1).underlying,'NIFTY','a plan per underlying');
-  const proc=$('[aria-label="Processing"]').textContent;
-  assert.match(proc,/Volatility view.*sell.*IV rank 72.*Structure.*iron condor.*Strikes and expiry.*BUY 25700 PE.*Plan and size.*PLAN · 2 lot/i,'every step with its reason');
-  const out=$('[aria-label="Output"]').textContent;
+  assert.ok('engine_score' in ocPlanCalls.at(-1),'the desk engine score is passed');
+  $('[aria-label="Option chain intelligence settings"]').click();await settle(6);
+  assert.match($('[aria-label="Option chain intelligence"]').textContent,/Volatility view.*sell.*IV rank 72.*Direction.*desk engine/i,'chain, volatility and direction with reasons');
+  $('[aria-label="Options structure & size settings"]').click();await settle(6);
+  assert.match($('[aria-label="Options structure and size"]').textContent,/Structure.*iron condor.*Strikes and expiry.*BUY 25700 PE.*Plan and size.*PLAN · 2 lot/i,'structure, strikes and size with reasons');
+  button('Done').click();await settle(4);
+  const out=$('[aria-label="F&O plan"]').textContent;
   assert.match(out,/Net credit10,530.*Max loss-15,470.*Breakevens25,819 · 26,181/,'exact figures');
-  assert.match($('[aria-label="Input"]').textContent,/NIFTY.*calendar only.*2026-12-08.*No scheduled read/,'calendar and the missing scheduled read are said');
+  assert.match($('[aria-label="F&O input"]').textContent,/NIFTY.*calendar only.*2026-12-08.*No scheduled read/,'calendar and the missing scheduled read are said');
   {const a=$('[aria-label="Read account"]');a.value=a.options[1].value;a.dispatchEvent(new w.Event('change',{bubbles:true}));}await settle(2);
   button('+ NIFTY').click();await settle(8);
   assert.deepEqual((({underlying,expiry_rule,every_s})=>({underlying,expiry_rule,every_s}))(calls.findLast(c=>c.url.endsWith('/oc/watches')&&c.method==='POST').body),{underlying:'NIFTY',expiry_rule:'NEAREST',every_s:60});
   const sent=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
   button('Record plan').click();await settle(8);
-  assert.equal(ocPlanCalls.at(-1).record,true);assert.match($('[aria-label="Output"]').textContent,/Recorded plan p-123456/);
+  assert.equal(ocPlanCalls.at(-1).record,true);assert.match($('[aria-label="F&O plan"]').textContent,/Recorded plan p-123456/);
   assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,sent,'a plan never sends an order');
   {const sel=$('[aria-label="Expiry rule"]');sel.value='NEXT_WEEK';sel.dispatchEvent(new w.Event('change',{bubbles:true}));}await settle(8);
   assert.equal(ocPlanCalls.at(-1).settings.expiry_rule,'NEXT_WEEK','settings re-plan live');
   button('Save').click();await settle(6);
-  assert.equal(calls.findLast(c=>/\/trading\/desks\/9999/.test(c.url)&&c.method==='PUT').body.config.processing.options.expiry_rule,'NEXT_WEEK');}
- console.log('PASS: options desk: template, steps with reasons, exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
+  const put=calls.findLast(c=>/\/trading\/desks\/9999/.test(c.url)&&c.method==='PUT').body;
+  assert.equal(put.config.processing.options.expiry_rule,'NEXT_WEEK');assert.equal(put.template,'OPTIONS','one save writes the whole desk');}
+ console.log('PASS: options desk: full Custom desk + F&O layer (input, two processing steps, output), exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
  console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
