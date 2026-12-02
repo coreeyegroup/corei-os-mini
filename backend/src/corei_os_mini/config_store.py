@@ -913,6 +913,7 @@ def schema_ready() -> bool:
                           'cfg_latency_checks', 'cfg_change_requests', 'cfg_policies', 'cfg_alert_channels',
                           'cfg_account_groups', 'cfg_credential_use', 'cfg_user_prefs'):
                 db.execute(sql.SQL('SELECT 1 FROM {} LIMIT 0').format(sql.Identifier(table)))
+            db.execute('SELECT account_scope FROM cfg_users LIMIT 0')
         return True
     except HTTPException:
         return False

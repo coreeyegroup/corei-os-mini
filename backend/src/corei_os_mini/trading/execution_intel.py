@@ -32,8 +32,11 @@ decision support.
 from __future__ import annotations
 
 import hashlib
+import json
 from bisect import bisect_right
+from datetime import datetime, timezone
 from decimal import Decimal
+from math import sqrt
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -102,6 +105,8 @@ class Profile(BaseModel):
     level_lookback: int = Field(300, ge=50, le=3000)
     horizon_bars: int = Field(20, ge=1, le=500, description='Bars a replayed trade may stay open')
     min_samples: int = Field(30, ge=1, le=10000)
+    cost_basis: Literal['FIXED_TICKS', 'ENTRY_SPREAD_PLUS_TICKS'] = 'FIXED_TICKS'
+    cost_ticks: int = Field(0, ge=0, le=100000, description='Round-trip cost in ticks, or additional commission and slippage ticks with historical entry-bar spread')
 
     @model_validator(mode='after')
     def _check(self):
@@ -254,14 +259,20 @@ def _library(kinds: list[str]) -> dict[str, dict]:
     return out
 
 
-def _htf(db, account_id, symbol, p: Profile, base_ends: list, market) -> list:
+def _closed_history(db, account_id, symbol, timeframe, market, as_of):
+    bars, _ = engine.bars_for(db, str(account_id), symbol, timeframe, market, cutoff=as_of, window=ideas.HISTORY)
+    return [bar for bar in bars if engine.bar_end(bar['bar_time'], timeframe, market) <= as_of]
+
+
+def _htf(db, account_id, symbol, p: Profile, base_ends: list, market, as_of) -> list:
     """Mean trend strength of the higher timeframes at each base bar's close (point-in-time)."""
     higher = [tf for tf in ideas.MTF_TFS if ideas.ORDER[tf] > ideas.ORDER[p.timeframe]]
     series = []
     for tf in higher:
-        bars, rows = ideas.history(db, account_id, symbol, tf, market)
+        bars = _closed_history(db, account_id, symbol, tf, market, as_of)
         if len(bars) < ideas.MIN_TF_BARS:
             continue
+        rows = engine.features(bars, tf, None, market)
         ends = [engine.bar_end(b['bar_time'], tf, market) for b in bars]
         series.append((ends, [regime.trend_strength(r) for r in rows]))
     out = []
@@ -275,16 +286,18 @@ def _htf(db, account_id, symbol, p: Profile, base_ends: list, market) -> list:
     return out
 
 
-def inputs(db, p: Profile, account_id, symbol: str, market) -> tuple[list[dict], list[dict], dict[str, list], list[str]]:
-    bars, rows = ideas.history(db, account_id, symbol, p.timeframe, market)
+def inputs(db, p: Profile, account_id, symbol: str, market, as_of) -> tuple[list[dict], list[dict], dict[str, list], list[str]]:
+    bars = _closed_history(db, account_id, symbol, p.timeframe, market, as_of)
+    rows = engine.features(bars, p.timeframe, None, market)
     if len(bars) < MIN_BARS:
         raise HTTPException(409, f'{len(bars)} closed {p.timeframe} bars for {symbol}; at least {MIN_BARS} are needed. '
                                  'Next: collect or backfill history in Market data.')
-    s, notes = series(db, p, account_id, symbol, market, bars, rows)
+    s, notes = series(db, p, account_id, symbol, market, bars, rows, as_of)
     return bars, rows, s, notes
 
 
-def series(db, p: Profile, account_id, symbol: str, market, bars: list[dict], rows: list[dict]) -> tuple[dict[str, list], list[str]]:
+def series(db, p: Profile, account_id, symbol: str, market, bars: list[dict], rows: list[dict],
+           as_of: datetime) -> tuple[dict[str, list], list[str]]:
     """Every input as a series over the given bars (0.87.0: split from inputs() so a forming bar can be evaluated provisionally)."""
     defs, strats = _signal_defs(db, p.signals), _strategy_rows(db, p.strategies)
     lib_sig, lib_st = _library(p.library_signals), _library(p.library_strategies)
@@ -300,7 +313,7 @@ def series(db, p: Profile, account_id, symbol: str, market, bars: list[dict], ro
     else:
         s['mi_regime'] = [None] * n
     if p.use_htf:
-        s['mi_htf'] = _htf(db, account_id, symbol, p, [engine.bar_end(b['bar_time'], p.timeframe, market) for b in bars], market)
+        s['mi_htf'] = _htf(db, account_id, symbol, p, [engine.bar_end(b['bar_time'], p.timeframe, market) for b in bars], market, as_of)
         if all(v is None for v in s['mi_htf']):
             notes.append('No higher-timeframe history yet: mi_htf is empty.')
     else:
@@ -329,11 +342,11 @@ def series(db, p: Profile, account_id, symbol: str, market, bars: list[dict], ro
     s['si_score'] = [_mean([s[k][i] for k in si]) for i in range(n)]
     s['st_score'] = [_mean([s[k][i] for k in st_]) for i in range(n)]
     if p.use_oc:
-        s['oc_score'] = _oc_series(db, symbol, market, bars, p.timeframe, notes)
+        s['oc_score'] = _oc_series(db, symbol, market, bars, p.timeframe, notes, as_of=as_of)
     return s, notes
 
 
-def _oc_series(db, symbol: str, market, bars: list[dict], tf: str, notes: list[str]) -> list:
+def _oc_series(db, symbol: str, market, bars: list[dict], tf: str, notes: list[str], *, as_of: datetime | None = None) -> list:
     """The OC score of the newest chain read taken at or before each bar's end (never a later one)."""
     from ..fno import chain, rules
     ul = rules.underlying_of(db, symbol)
@@ -347,7 +360,8 @@ def _oc_series(db, symbol: str, market, bars: list[dict], tf: str, notes: list[s
     times = [h['taken_at'] for h in snaps]
     out = []
     for b in bars:
-        j = bisect_right(times, engine.bar_end(b['bar_time'], tf, market)) - 1
+        end = engine.bar_end(b['bar_time'], tf, market)
+        j = bisect_right(times, min(end, as_of) if as_of is not None else end) - 1
         out.append(float(snaps[j]['intel']['score']) if j >= 0 else None)
     return out
 
@@ -442,7 +456,8 @@ def plan(side: str, close: Decimal, atr: float, lv: dict, p: Profile, tick: Deci
         stop_src = f'{p.stop_atr} × ATR'
     stop = quantize(stop, tick)
     risk = abs(entry - stop)
-    if risk <= 0:
+    direction = 1 if buy else -1
+    if min(entry, stop) <= 0 or (entry - stop) * direction <= 0:
         return {}
     targets: list[tuple[Decimal, str]] = []
     if p.target == 'LEVELS':
@@ -457,6 +472,8 @@ def plan(side: str, close: Decimal, atr: float, lv: dict, p: Profile, tick: Deci
         targets.append((entry + risk * r if buy else entry - risk * r, f'{r.normalize()} R'))
     targets.sort(key=lambda t: abs(t[0] - entry))
     t1, t2 = (quantize(t[0], tick) for t in targets[:2])
+    if min(t1, t2) <= 0 or (t1 - entry) * direction <= 0:
+        return {}
     return {'side': side, 'entry': entry, 'entry_from': entry_src, 'stop': stop, 'stop_from': stop_src,
             'target1': t1, 'target1_from': targets[0][1], 'target2': t2, 'target2_from': targets[1][1],
             'risk': risk, 'risk_atr': round(float(risk / a), 2) if a else None, 'rr': round(float(abs(t1 - entry) / risk), 2)}
@@ -464,68 +481,142 @@ def plan(side: str, close: Decimal, atr: float, lv: dict, p: Profile, tick: Deci
 
 # ---------- calibration ----------
 
-def calibrate(bars, rows, scores: list, p: Profile, rr: float) -> dict:
-    """The recipe replayed over history, one position at a time: stop = stop_atr × ATR, target = rr × stop, at most
-    horizon_bars; a bar that touches both counts as a loss. Per side and score band: trades, hit rate, average R."""
-    stats: dict[tuple, list] = {}
-    n, i = len(bars), MIN_BARS
-    rr = max(0.25, min(rr or float(p.target_r), 20.0))
-    k = float(p.stop_atr)
-    while i < n - 1:
-        sc, atr = scores[i], rows[i].get('atr14')
-        if sc is None or abs(sc) < p.min_score or not atr:
-            i += 1
+def _replay(bars, start, last, proposed, p: Profile, tick: Decimal):
+    """Conservative OHLC fill. A pending limit and its position share the signal's horizon."""
+    reference, stop, target = (proposed[k] for k in ('entry', 'stop', 'target1'))
+    direction = 1 if proposed['side'] == 'BUY' else -1
+    resting = p.entry == 'LEVEL' and proposed['entry_from'].startswith('level ')
+    entry, entry_index = None, None
+    for j in range(start, last + 1):
+        bar = bars[j]
+        op, hi, low = (D(str(bar[k])) for k in ('open', 'high', 'low'))
+        adverse, favorable = (low, hi) if direction == 1 else (hi, low)
+        opened_with_position = entry is not None
+        if entry is None:
+            if resting and (adverse - reference) * direction > 0:
+                continue
+            entry = reference if resting else op
+            if (entry - stop) * direction <= 0 or (target - entry) * direction <= 0:
+                return j, 'NO_FILL', None
+            entry_index = j
+        if (adverse - stop) * direction <= 0:
+            exit_price = op if (op - stop) * direction < 0 else stop
+            outcome = 'STOP'
+        elif ((favorable - target) * direction >= 0
+              and (opened_with_position or not resting or (op - reference) * direction <= 0)):
+            exit_price, outcome = target, 'TARGET1'
+        elif j == last:
+            exit_price, outcome = D(str(bar['close'])), 'TIMEOUT'
+        else:
             continue
-        buy = sc > 0
-        entry = float(bars[i]['close'])
-        sd = k * atr
-        stop, target = (entry - sd, entry + rr * sd) if buy else (entry + sd, entry - rr * sd)
-        r, j = None, i + 1
-        last = min(n - 1, i + p.horizon_bars)
-        while j <= last:
-            h, lw = float(bars[j]['high']), float(bars[j]['low'])
-            if (lw <= stop) if buy else (h >= stop):
-                r = -1.0
-                break
-            if (h >= target) if buy else (lw <= target):
-                r = rr
-                break
-            j += 1
-        if r is None:
-            if i + p.horizon_bars > n - 1:
-                break                      # not finished yet: not counted
-            j = last
-            r = ((float(bars[j]['close']) - entry) / sd) * (1 if buy else -1)
-        band = next(b for b in BUCKETS if b[0] <= abs(sc) < b[1])
-        st = stats.setdefault(('BUY' if buy else 'SELL', band), [0, 0, 0.0])
-        st[0] += 1
-        st[1] += r >= rr
-        st[2] += r
-        i = j + 1
-    rows_out = [{'side': side, 'band': f'{b[0]}–{min(b[1], 100)}', 'trades': v[0], 'hit_rate': round(100 * v[1] / v[0], 1),
-                 'avg_r': round(v[2] / v[0], 2)} for (side, b), v in sorted(stats.items(), key=lambda kv: (kv[0][0], kv[0][1]))]
-    return {'rr': rr, 'stop_atr': k, 'horizon_bars': p.horizon_bars, 'bands': rows_out, '_stats': stats}
+        cost = p.cost_ticks * tick
+        if p.cost_basis == 'ENTRY_SPREAD_PLUS_TICKS':
+            spread = D(bars[entry_index].get('spread_avg'))
+            if spread is None or not spread.is_finite() or spread < 0:
+                return j, 'UNPRICED', None
+            cost += spread
+        return j, outcome, ((exit_price - entry) * direction - cost) / proposed['risk']
+    return last, 'NO_FILL', None
+
+
+def _confidence(hits, trades):
+    if not trades:
+        return None
+    rate, z2 = hits / trades, 1.96 ** 2
+    center = rate + z2 / (2 * trades)
+    radius = sqrt(z2 * (rate * (1 - rate) / trades + z2 / (4 * trades ** 2)))
+    return [round(100 * (center + sign * radius) / (1 + z2 / trades), 1) for sign in (-1, 1)]
+
+
+def _summary(count, hits, total_r, unfilled, unpriced):
+    return {
+        'trades': count, 'target_hits': hits, 'no_fill': unfilled, 'unpriced': unpriced,
+        'attempts': count + unfilled + unpriced,
+        'probability': round(100 * hits / count, 1) if count else None,
+        'expected_r': round(float(total_r / count), 2) if count else None,
+        'interval_95': _confidence(hits, count),
+    }
+
+
+def calibrate(bars, rows, fused, p: Profile, tick: Decimal, daily: list, market, program=None) -> dict:
+    """Rebuild each candidate with the same planner and a daily pivot available at that bar."""
+    daily_ends = [engine.bar_end(bar['bar_time'], 'D1', market) for bar in daily]
+    # Leave the final 30% of eligible history for a chronological validation slice.
+    # Finish older observations before the split and include only fully observable horizons.
+    split = MIN_BARS + (len(bars) - MIN_BARS) * 7 // 10
+    stats = {}
+    for period, start, boundary in (('earlier', MIN_BARS, split), ('validation', split, len(bars))):
+        i, buckets = start, {}
+        while i + p.horizon_bars < boundary:
+            sc, agreement = fused[i]
+            atr = rows[i].get('atr14')
+            if sc is None or abs(sc) < p.min_score or agreement < p.min_agreement or not atr:
+                i += 1
+                continue
+            side = 'BUY' if sc > 0 else 'SELL'
+            gate = program.values.get('allow_buy' if side == 'BUY' else 'allow_sell') if program else None
+            if gate is not None and gate[i] is not True:
+                i += 1
+                continue
+            bar = bars[i]
+            daily_index = (i - 1 if p.timeframe == 'D1'
+                           else bisect_right(daily_ends, engine.bar_end(bar['bar_time'], p.timeframe, market)) - 1)
+            pivot = daily[daily_index:daily_index + 1] if daily_index >= 0 else []
+            history_start = max(0, i + 1 - p.level_lookback - p.pivot_bars)
+            lv = levels(bars[history_start:i + 1], rows[history_start:i + 1], p, pivot, tick)
+            proposed = plan(side, quantize(D(str(bar['close'])), tick), atr, lv, p, tick)
+            if not proposed or abs(proposed['target1'] - proposed['entry']) < proposed['risk'] * D(p.min_rr):
+                i += 1
+                continue
+            end, outcome, r = _replay(bars, i + 1, i + p.horizon_bars, proposed, p, tick)
+            band = next(b for b in BUCKETS if b[0] <= abs(sc) < b[1])
+            st = buckets.setdefault((side, band), [0, 0, Decimal(0), 0, 0])
+            if r is None:
+                st[3 if outcome == 'NO_FILL' else 4] += 1
+            else:
+                st[0] += 1
+                st[1] += outcome == 'TARGET1'
+                st[2] += r
+            i = end + 1
+        stats[period] = buckets
+    def bands(values):
+        results = []
+        for (side, b), counts in sorted(values.items()):
+            summary = _summary(*counts)
+            results.append({'side': side, 'band': f'{b[0]}–{min(b[1], 100)}',
+                            'hit_rate': summary['probability'], 'avg_r': summary['expected_r'], **summary})
+        return results
+
+    return {
+        'horizon_bars': p.horizon_bars, 'bands': bands(stats['validation']), 'earlier_bands': bands(stats['earlier']),
+        'validation_start': bars[split]['bar_time'] if split < len(bars) else None,
+        'validation_end': bars[-1]['bar_time'],
+        'cost_basis': p.cost_basis, 'cost_ticks': p.cost_ticks,
+        'fill_model': 'NEXT_OPEN_OR_LIMIT_OHLC', 'target': 'TARGET1', '_stats': stats['validation'],
+        'paper_evidence': 'UNAVAILABLE',
+    }
 
 
 def odds(cal: dict, side: str, score: float, p: Profile) -> dict:
     stats = cal['_stats']
     band = next(b for b in BUCKETS if b[0] <= abs(score) < b[1])
-    v = stats.get((side, band), [0, 0, 0.0])
+    v = stats.get((side, band), [0, 0, Decimal(0), 0, 0])
     basis = f'{side} with score {band[0]}–{min(band[1], 100)}'
     if v[0] < p.min_samples:
         allv = [x for (s, _b), x in stats.items() if s == side]
-        v = [sum(x[0] for x in allv), sum(x[1] for x in allv), sum(x[2] for x in allv)]
+        v = [sum(x[i] for x in allv) for i in range(5)]
         basis = f'every {side} at |score| ≥ {p.min_score} (the band alone has too few)'
-    return {'trades': v[0], 'probability': round(100 * v[1] / v[0], 1) if v[0] else None, 'expected_r': round(v[2] / v[0], 2) if v[0] else None,
-            'basis': basis, 'thin': v[0] < p.min_samples}
+    return {**_summary(*v), 'basis': basis, 'thin': v[0] < p.min_samples}
 
 
 # ---------- the decision ----------
 
-def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID | None) -> dict:
+def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID | None,
+             *, as_of: datetime | None = None) -> dict:
     x = check_formula(p)
     market = engine.market_of(db, str(account_id), symbol)
-    bars, rows, s, notes = inputs(db, p, account_id, symbol, market)
+    as_of = as_of or datetime.now(timezone.utc)
+    bars, rows, s, notes = inputs(db, p, account_id, symbol, market, as_of)
     ins = instrument(db, instrument_id) if instrument_id else {}
     tick = D(ins.get('tick_size')) if ins.get('tick_size') else Decimal('0.00001')
     n = len(bars)
@@ -536,12 +627,15 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
     score, agree = fused[-1]
     close = quantize(D(str(bars[-1]['close'])), tick)
     atr = rows[-1].get('atr14')
-    daily = ideas.history(db, account_id, symbol, 'D1', market)[0] if p.timeframe != 'D1' else bars[:-1]
-    lv = levels(bars, rows, p, daily, tick)
+    daily = bars if p.timeframe == 'D1' else _closed_history(db, account_id, symbol, 'D1', market, as_of)
+    if p.timeframe != 'D1':
+        last_close = engine.bar_end(bars[-1]['bar_time'], p.timeframe, market)
+        daily = [bar for bar in daily if engine.bar_end(bar['bar_time'], 'D1', market) <= last_close]
+    lv = levels(bars, rows, p, daily[:-1] if p.timeframe == 'D1' else daily, tick)
     side = 'BUY' if score is not None and score >= p.min_score else 'SELL' if score is not None and score <= -p.min_score else None
     look_side = side or ('BUY' if (score or 0) >= 0 else 'SELL')
     pl = plan(look_side, close, atr, lv, p, tick) if atr else {}
-    cal = calibrate(bars, rows, scores, p, pl.get('rr') or float(p.target_r))
+    cal = calibrate(bars, rows, fused, p, tick, daily, market, x if isinstance(x, Program) else None)
     od = odds(cal, look_side, score or 0.0, p)
     holds = []
     if score is None:
@@ -550,12 +644,12 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         holds.append(f'|score| {abs(score):.0f} is below {p.min_score}.')
     if side and agree < p.min_agreement:
         holds.append(f'Only {agree}% of the voting inputs agree (needs {p.min_agreement}%).')
-    if side and p.min_probability and (od['probability'] is None or od['probability'] < p.min_probability or od['thin']):
+    if side and p.min_probability and (od['thin'] or 100 * od['target_hits'] < p.min_probability * od['trades']):
         holds.append(f"Measured hit rate {od['probability']}% on {od['trades']} trades (needs {p.min_probability}% on at least {p.min_samples}).")
-    if side and pl and Decimal(str(pl['rr'])) < D(p.min_rr):
+    if side and pl and abs(pl['target1'] - pl['entry']) < pl['risk'] * D(p.min_rr):
         holds.append(f"Reward-to-risk {pl['rr']} is below {p.min_rr}.")
     if side and not pl:
-        holds.append('No ATR yet: entry, stop and targets cannot be placed.')
+        holds.append('A plan requires ATR and valid entry, stop and targets on the instrument tick grid.')
     if side and isinstance(x, Program):   # the program's own gates
         gate = x.values.get('allow_buy' if side == 'BUY' else 'allow_sell')
         if gate is not None and gate[-1] is not True:
@@ -566,7 +660,7 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
               'vote': None if s[k][-1] is None else ('BUY' if s[k][-1] >= p.vote_threshold else 'SELL' if s[k][-1] <= -p.vote_threshold else '—'),
               'weight': weights.get(k[:2])} for k in components(s)]
     snap = regime.classify(rows[-1], n)
-    fp = hashlib.sha256(''.join(f"{b['bar_time'].isoformat()}{b['open']}{b['high']}{b['low']}{b['close']}" for b in bars).encode()).hexdigest()[:16]
+    fp = hashlib.sha256(repr((bars, daily, s, p.model_dump(mode='json'), tick, market)).encode()).hexdigest()[:16]
     return {
         'symbol': symbol, 'account_id': str(account_id), 'instrument_id': str(instrument_id) if instrument_id else None,
         'timeframe': p.timeframe, 'bar_time': bars[-1]['bar_time'], 'bars': n, 'input_fingerprint': fp, 'close': close, 'atr': atr,
@@ -576,11 +670,29 @@ def evaluate(db, p: Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         'components': comps,
         'market': {'regime': snap['regime'], 'volatility': snap['volatility'], 'confidence': snap['confidence'], 'reasons': snap['reasons']},
         'plan': pl if pl else None, 'levels': lv,
-        'calibration': {**{k: v for k, v in cal.items() if k != '_stats'}, 'now': od},
+        'calibration': {**{k: v for k, v in cal.items() if k != '_stats'}, 'now': od,
+                        'rr': pl.get('rr'), 'stop_atr': float(p.stop_atr)},
         'score_history': [{'bar_time': bars[i]['bar_time'], 'score': None if scores[i] is None else round(scores[i], 1)} for i in range(max(0, n - 200), n)],
         'notes': notes,
         'program': x.last() if isinstance(x, Program) else None,
     }
+
+
+def record_evaluation(db, operator: str, profile: Profile, account_id: UUID, symbol: str, instrument_id: UUID | None) -> dict:
+    source = db.execute(
+        "SELECT instrument_id FROM md_collection_plans WHERE account_id=%s AND broker_symbol=%s AND status<>'ARCHIVED'",
+        (account_id, symbol),
+    ).fetchone()
+    mapped = source['instrument_id'] if source else None
+    if instrument_id is not None and instrument_id != mapped:
+        raise HTTPException(422, 'The broker source does not belong to the selected instrument.')
+    evaluation = evaluate(db, profile, account_id, symbol, mapped)
+    identity = uuid4()
+    # Preserve inputs and the decision shown to the operator, including the unedited plan.
+    db.execute('INSERT INTO ei_evaluations (id, operator, profile, evidence) VALUES (%s,%s,%s,%s)',
+               (identity, operator, Jsonb(profile.model_dump(mode='json')),
+                Jsonb(evaluation, dumps=lambda value: json.dumps(value, default=str))))
+    return {**evaluation, 'evaluation_id': identity}
 
 
 # ---------- stored profiles ----------

@@ -44,7 +44,7 @@ const STOPS: [string, string][] = [
 const TEMPLATES: [string, string][] = [['CUSTOM', 'Custom'], ['INSTRUMENT', 'Instrument desk'], ['SCANNER', 'Strategy scanner'],
   ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk']];
 const TABS = ['runs', 'signals', 'decisions', 'orders', 'positions', 'log', 'flow'] as const;
-const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PAUSED: 'warn', STOPPED: 'off' };
+const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PARTIAL: 'warn', HELD: 'warn', PAUSED: 'warn', STOPPED: 'off' };
 const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
 
 /** 0.73.0 selection policy: what to pass, which one, when and how much (server: trading.ideas.Selection). */
@@ -175,7 +175,7 @@ export default function DeskControl({ onLayouts, lead }: { onLayouts: () => void
       <button aria-current={overview ? 'page' : undefined} onClick={() => setOverview(true)}>All workspaces</button>
       {items.map(d => <button key={d.id} aria-current={!overview && d.id === selected ? 'page' : undefined}
         onClick={() => { setSelected(d.id); setOverview(false); setNotice(''); setError(''); }}>
-        <span className={`dk-dot ${STATE_CLS[d.state] ?? ''}`} aria-hidden="true">●</span> {d.name}</button>)}
+        <span className={`dk-dot ${STATE_CLS[d.run_state ?? d.state] ?? ''}`} aria-hidden="true">●</span> {d.name}</button>)}
       <label className="dk-new"><select aria-label="New workspace template" value="" onChange={e => { if (e.target.value) void create(e.target.value); }}>
         <option value="">+ New workspace…</option>{TEMPLATES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <button onClick={onLayouts}>Research workspaces</button>
@@ -198,7 +198,7 @@ function AllDesks({ items, open, onCreate }: { items: Row[]; open: (id: string) 
     <thead><tr><th>Workspace</th><th>State</th><th>Input</th><th>Processing</th><th>Output</th><th>Today</th><th>Attention</th><th /></tr></thead>
     <tbody>{items.map(d => { const c: Cfg = d.config, s = d.summary ?? {}; return <tr key={d.id}>
       <td><b>{d.name}</b><br /><small>{d.shared ? 'shared' : 'private'} · owner {d.owner}</small></td>
-      <td>{pill(d.state, STATE_CLS[d.state])}{d.state_reason && <><br /><small>{d.state_reason}</small></>}</td>
+      <td>{pill(d.run_state ?? d.state, STATE_CLS[d.run_state ?? d.state])}{d.state_reason && <><br /><small>{d.state_reason}</small></>}</td>
       <td>{c.input.sources.length} source(s) · {c.input.instruments.length} instrument(s){c.input.timeframes.length ? ` · ${c.input.timeframes.join(', ')}` : ''}</td>
       <td>{c.processing.strategies.length} strateg{c.processing.strategies.length === 1 ? 'y' : 'ies'}</td>
       <td>{envsOf(c.output).map(e => ENVS.find(x => x[0] === e)?.[1]).join(' + ')} · {plain(c.output.environment === 'OBSERVE' ? 'SIGNAL_ONLY' : c.output.handoff)} · {c.output.accounts.length} account(s)</td>
@@ -363,7 +363,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const s = desk.summary ?? {};
   return <section className="dk-desk" aria-label={`Workspace ${desk.name}`}>
     <header className="dk-head">
-      <div><h3>{desk.name} {pill(desk.state, STATE_CLS[desk.state])}</h3>
+      <div><h3>{desk.name} {pill(desk.run_state ?? desk.state, STATE_CLS[desk.run_state ?? desk.state])}</h3>
         <small>{desk.shared ? 'Shared' : 'Private'} · owner {desk.owner} · {desk.state_reason ? `${plain(desk.state)} by ${desk.state_by}: ${desk.state_reason} (${ago(desk.state_at)})` : 'never started'}</small></div>
       <span className="mw-actions">
         <button disabled={!dirty || !!busy} onClick={() => void save()}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
@@ -371,7 +371,12 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <button disabled={!!busy} title="A read-only research scan: no runs, no orders"
           onClick={() => void run('test', async () => { await ensureSaved(); return api(`trading/desks/${desk.id}/test`, 'POST'); }, () => 'Test run queued with the desk\'s exact versions and sources: no runs are created and nothing is ordered.')}>Test run</button>
         {desk.state === 'RUNNING' && <button disabled={!!busy} onClick={() => { const r = reason('Why pause this workspace?'); if (r.length >= 5) void run('pause', () => api(`trading/desks/${desk.id}/pause`, 'POST', { version: ver, reason: r }), () => 'Paused: its runs make no new decisions.'); }}>Pause</button>}
-        {desk.state === 'PAUSED' && <button disabled={!!busy} onClick={() => { const r = reason('Why resume?'); if (r.length >= 5) void run('resume', () => api(`trading/desks/${desk.id}/resume`, 'POST', { version: ver, reason: r }), () => 'Resumed.'); }}>Resume</button>}
+        {(desk.state === 'PAUSED' || (desk.state === 'RUNNING' && s.held > 0)) &&
+          <button disabled={!!busy} onClick={() => {
+            const r = reason('Why resume?');
+            if (r.length >= 5) void run('resume', () => api(`trading/desks/${desk.id}/resume`, 'POST', { version: ver, reason: r }),
+              x => `${x.result.activated.length} resumed, ${x.result.held.length} held.`).then(x => { if (x?.result.held.length) setTab('runs'); });
+          }}>{desk.state === 'PAUSED' ? 'Resume' : 'Retry held runs'}</button>}
         {desk.state !== 'STOPPED' && <button disabled={!!busy} onClick={() => { setStopPolicy(desk.config.output.stop_policy); setConfirmClose(false); setPanel('stop'); }}>Stop…</button>}
         {startable && desk.state === 'STOPPED' && <button className="primary" disabled={!!busy || !!desk.staged}
           title={dirty ? 'Saves your changes, checks them, then asks you to confirm' : 'Checks every stage, then asks you to confirm'}
@@ -467,6 +472,8 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
                   const d = decisionOf(c.processing.decision), codes = v.map(p => (cat?.strategies ?? []).find((x: Row) => x.id === p.strategy_id)?.code).filter(Boolean) as string[];
                   const all = before.length > 0 && before.every(x => d.engine.strategies.includes(x as string));
                   d.engine.strategies = all ? codes : d.engine.strategies.filter(x => codes.includes(x)); c.processing.decision = d; return c; })} />
+        {cfg.processing.strategies.length > 0 && <p className="cfg-note">To enter independently on another timeframe, copy the strategy to that timeframe, collect its evidence and approve it, then select both strategies. Confirmation timeframes only validate an entry.
+          {' '}<button type="button" className="link" onClick={() => goto('Configuration', 'strategies')}>Open Strategy setup ↗</button></p>}
               <IntelStep part="st" d={dcs} set={setDec} strategyCodes={chosenCodes} flow={df.flow} onRefresh={df.reload} />
               <Pipeline desk={desk} ver={desk.version} changed={changed} reloadCat={reloadCat} />
             </>}
@@ -837,7 +844,9 @@ function Dec({ label, v, set }: { label: string; v?: string | null; set: (v: str
 const COLS: Record<string, [string, (r: Row) => any][]> = {
   runs: [['Run', r => `${r.strategy_code} v${r.version_number}`], ['Instrument', r => r.symbol], ['TF', r => r.timeframe ?? 'H1'], ['Account', r => `${r.account_code} · ${plain(r.environment)}`],
     ['Role', r => pill(r.role, r.role === 'WATCH' ? 'off' : 'ok')], ['Status', r => statePill(r.status)], ['Hand-off', r => plain(r.handoff)],
-    ['Last bar', r => r.last_bar_time ? when(r.last_bar_time) : '—'], ['Last result', r => r.last_error ? <span className="dk-warn">{r.last_error}</span> : plain(r.last_evaluation?.outcome) || '—']],
+    ['Last bar', r => r.last_bar_time ? when(r.last_bar_time) : '—'], ['Last result', r => r.activation_hold && r.status !== 'ACTIVE'
+      ? <span className="dk-warn">{r.activation_hold.why} {r.activation_hold.fix}</span>
+      : r.last_error ? <span className="dk-warn">{r.last_error}</span> : plain(r.last_evaluation?.outcome) || '—']],
   signals: [['At', r => when(r.at)], ['Instrument', r => r.symbol], ['TF', r => r.timeframe], ['Strategy', r => r.strategy_code], ['Side', r => r.side], ['Strength', r => r.strength],
     ['State', r => statePill(r.state)], ['Why', r => (r.explanation ?? []).concat(r.reasons ?? []).join('; ') || '—'], ['Account', r => r.account_code]],
   decisions: [['At', r => when(r.at)], ['Instrument', r => r.symbol], ['Strategy', r => r.strategy_code], ['Outcome', r => statePill(r.outcome)], ['Hand-off', r => plain(r.handoff)],

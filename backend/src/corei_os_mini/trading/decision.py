@@ -35,6 +35,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
@@ -256,7 +257,9 @@ def gate(db, sig: dict, dep: dict, src: tuple | None, raw: dict | None) -> list[
                desk_id=dep.get('desk_id'), deployment_id=dep['id'], signal_id=sig['id'], instrument_id=dep['instrument_id'], side=sig['side'])
         return held if cfg.route != 'STRATEGY' else []
     try:
-        ev = ei.evaluate(db, cfg.engine, UUID(str(src[0])), src[1], UUID(str(dep['instrument_id'])))   # the engine's own timeframe
+        close = ((sig.get('features') or {}).get('_workspace_bar') or {}).get('closed_at')
+        as_of = datetime.fromisoformat(close) if close else None
+        ev = ei.evaluate(db, cfg.engine, UUID(str(src[0])), src[1], UUID(str(dep['instrument_id'])), as_of=as_of)
     except Exception as e:  # noqa: BLE001 - an engine that cannot run holds an engine-routed entry, with its reason
         log.warning('decision engine failed for %s: %s', dep.get('id'), e)
         held = [f'ENGINE_ERROR: {getattr(e, "detail", None) or e}'] if cfg.route != 'STRATEGY' else []

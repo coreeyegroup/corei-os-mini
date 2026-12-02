@@ -10,7 +10,7 @@ Purpose:
     and cannot be switched on, unless an administrator opened "Allow LIVE in Development" (reason + typed LIVE);
     short passwords (COREI_PASSWORD_MIN_LENGTH, default 2); test data (paper accounts) can be reset.
   - PRODUCTION: today's strict gates; LIVE order sending available through its own controls (Risk approver,
-    re-authentication, readiness policy, four-eyes); passwords at least 6 characters; no reset.
+    re-authentication, readiness policy, four-eyes); passwords at least 15 characters; no reset.
   - set_mode / reset_test_data: administrator only, with a reason; audited in the same transaction.
   - Operating profile (0.68.0): TEAM keeps every "a different person must…" rule. SOLO lets the one person confirm their own
     change requests, LIVE deployments and workspace starts, held LIVE orders, gate loosening and calculation versions —
@@ -38,7 +38,7 @@ from . import config_store as store
 MODES = ('DEVELOPMENT', 'PRODUCTION')
 OPERATING = ('TEAM', 'SOLO')
 KEY = 'platform_mode'
-PRODUCTION_PASSWORD_MIN = 6
+PRODUCTION_PASSWORD_MIN = 15
 
 
 def development_password_min() -> int:

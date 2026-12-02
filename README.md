@@ -4,7 +4,7 @@ COREI-OS-MINI is a production trading platform built to the lifecycle in the pro
 
 **Connect → collect → validate/select data → analyse → evaluate strategy → signal/intent → resolve account children → final child risk → execute → reconcile → monitor.**
 
-**Where the project stands (release in [`VERSION`](VERSION)):** the whole lifecycle is built and tested — configuration, market-data collection, intelligence, the signal and strategy libraries, desks with the strategy pipeline and trade ideas, risk limits and kill switches, the order lifecycle (OMS, paper book, MT5 and broker adapters), reconciliation, TCA and the integration gateway. LIVE order sending stays off until the owner turns it on. Open gaps: [`docs/GAP_REGISTER.md`](docs/GAP_REGISTER.md); owner decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md). Older descriptions further down are dated by the release that wrote them.
+**Where the project stands (release in [`VERSION`](VERSION)):** the workstation covers configuration, market data, intelligence, signals, research, desks, risk, orders, post-trade reports and the integration gateway. The [audit remediation register](docs/GAP_REGISTER.md#release-0900--end-to-end-audit-remediation) records verification and operating limits. LIVE order sending stays off until the owner turns it on. Open gaps: [`docs/GAP_REGISTER.md`](docs/GAP_REGISTER.md); owner decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md). Older descriptions further down are dated by the release that wrote them.
 
 ## Controls
 
@@ -13,7 +13,7 @@ COREI-OS-MINI is a production trading platform built to the lifecycle in the pro
 - **Credentials** (MT5 passwords, API keys, OAuth clients) are encrypted with AES-256-GCM using a server key file, bound to their record, and never returned by the API.
 - **Audit log**: every configuration and control change is recorded with actor, before/after state and reason. The log is append-only in the database. Secrets are never written to it.
 - **Optimistic versioning**: a save made against a stale copy is rejected instead of overwriting someone else's change.
-- **Users and roles** (DEC-23): Administrator, Trading operations, Risk approver, Observer. Sessions are server-side and end when a user is disabled or their roles change. Temporary passwords must be changed at first sign-in; 5 failed sign-ins lock an account for 15 minutes.
+- **Users and roles** (DEC-23): Administrator, Trading operations, Risk approver, Observer. Sessions are server-side and end when a user is disabled or their roles or assigned accounts change. Assigned-account Observers see positions, recent orders and fills in a read-only view of their grants. Production requires at least 15 characters for new passwords and sensitive-action re-authentication. Existing users with shorter passwords can sign in and change their password. Temporary passwords must be changed at first sign-in; 5 failed sign-ins lock an account for 15 minutes.
 - **Strategies and deployments** (DEC-25): approved strategy versions cannot change; a strategy trades only through an ACTIVE deployment row. On LIVE accounts a different person must activate a deployment than the one who proposed it (DEC-24).
 
 ## Project layout
@@ -882,6 +882,8 @@ Setup › Administration › **Database** (Administrator role): every table of C
   empty on delete are listed as such. One audit-log entry records the row and what went with it.
 
 ## MT5 in Docker — release 0.36.0
+
+This is an optional legacy connector path that changes the account route. Use it only with a separately approved [connector topology exception](docs/ARCHITECTURE.md#connector-deployment).
 
 `sudo bash scripts/use-mt5-docker.sh <ACCOUNT_CODE> [broker's MT5 installer link]` — the official MT5 terminal in a
 container (Debian + WineHQ, so the host's packages never conflict) with COREI's TLS bridge; one container per account,

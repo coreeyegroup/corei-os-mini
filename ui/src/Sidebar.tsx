@@ -188,7 +188,7 @@ function WorkspaceExplorer() {
       <button className={`sb-row ${section === 'desks' ? 'selected' : ''}`} onClick={() => goto('My Workspaces', 'desks')}><span className="sb-grow">All deployment desks</span><span className="sb-meta">{desks?.length ?? ''}</span></button>
     </Pane>
     <Pane title="Deployment desks" count={desks ? `${desks.filter(d => d.state === 'RUNNING').length}/${desks.length}` : undefined}>
-      {shownDesks.map(d => { const key = `d-${d.id.replaceAll('-', '')}`, s = d.summary ?? {}; return <button key={d.id} className={`sb-row ${section === key ? 'selected' : ''}`}
+      {shownDesks.map(d => { const key = `d-${d.id.replaceAll('-', '')}`, s = d.summary ?? {}; return <button key={d.id} className={`sb-row sb-workspace ${section === key ? 'selected' : ''}`}
         title={`${d.name} · ${String(d.state).toLowerCase()}${d.template ? ` · ${String(d.template).toLowerCase().replace('_', '-')}` : ''}${d.attention?.length ? ` · ${d.attention.join('; ')}` : ''}`}
         onClick={() => goto('My Workspaces', key)}>
         <span className={`sb-dot ${d.state === 'RUNNING' ? 'ok' : d.state === 'PAUSED' ? 'warn' : ''}`} aria-label={String(d.state).toLowerCase()} />
@@ -198,7 +198,7 @@ function WorkspaceExplorer() {
       {desks && !shownDesks.length && <div className="sb-empty">{f ? 'No match' : 'No desks yet: + New…'}</div>}
     </Pane>
     <Pane title="Research workspaces" count={layouts ? layouts.length : undefined}>
-      {shownLayouts.map(l => { const key = `workspace-${l.number}`; return <button key={l.number} className={`sb-row ${section === key || (layoutsShown.active === l.number && section?.startsWith('workspace-')) ? 'selected' : ''}`}
+      {shownLayouts.map(l => { const key = `workspace-${l.number}`; return <button key={l.number} className={`sb-row sb-workspace ${section === key || (layoutsShown.active === l.number && section?.startsWith('workspace-')) ? 'selected' : ''}`}
         title={`${l.name || `Workspace ${l.number}`}${l.saved ? '' : ' · not saved yet'}`} onClick={() => goto('My Workspaces', key)}>
         <span className="sb-icon" aria-hidden="true">{l.template === 'EXECUTION' ? '⚡' : '▤'}</span>
         <span className="sb-grow">{l.name || `Workspace ${l.number}`}{l.saved ? '' : ' *'}</span>

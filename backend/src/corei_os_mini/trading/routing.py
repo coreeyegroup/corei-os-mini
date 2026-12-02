@@ -87,5 +87,8 @@ def choose(db, rule: str, accounts: list, instrument_id, side: str, quantity: De
             left -= q
     if not legs:
         raise HTTPException(409, 'Split too small: each share is under the smallest tradable size.')
-    legs[0][1] += left  # the remainder goes to the best-priced account
-    return [(a, q, {**record, 'chosen': code, 'because': f'split equally across {len(legs)} accounts'}) for a, q, code in legs]
+    best, _ = risk.lot(db, instrument_id, legs[0][1] + left)
+    left -= best - legs[0][1]
+    legs[0][1] = best
+    split = {**record, 'requested_quantity': str(quantity), 'routed_quantity': str(quantity - left), 'unrouted_quantity': str(left)}
+    return [(a, q, {**split, 'chosen': code, 'because': f'split equally across {len(legs)} accounts'}) for a, q, code in legs]

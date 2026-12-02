@@ -57,7 +57,7 @@ class Pure(unittest.TestCase):
         def fake_strength(r):
             return 80 if r.get('tag') == 'H1' or r['k'] % 2 == 0 else -80
 
-        with patch.object(ideas, 'history', lambda db, a, s, tf, m: data.get(tf, ([], []))), patch.object(ideas, 'MIN_TF_BARS', 10), \
+        with patch.object(ideas, 'history', lambda db, a, s, tf, m, **_: data.get(tf, ([], []))), patch.object(ideas, 'MIN_TF_BARS', 10), \
              patch.object(regime, 'trend_strength', fake_strength):
             ideas._MEMO.clear()
             m = ideas.mtf(None, 'acc', 'EURUSD', 'H1', horizon=4)
@@ -81,6 +81,14 @@ class Pure(unittest.TestCase):
         self.assertEqual(ideas.verdict(None, sel)[0].split(':')[0], 'SELECT_NO_IDEA')
         self.assertEqual(ideas.verdict({**idea, 'strength': 90, 'probability': 70.0, 'rr': '2', 'expected_r': 0.5, 'mtf_probability': 70.0,
                                         'mtf': {**idea['mtf'], 'now': [{'timeframe': 'H1', 'state': 'UP'}, {'timeframe': 'H4', 'state': 'UP'}]}}, sel), [])
+
+    def test_display_rounding_does_not_pass_selection(self):
+        idea = {'side': 'BUY', 'strength': 75, 'probability': 60.0, 'wins': 5999, 'samples': 10000, 'basis': 'all',
+                'rr': '2.00', 'reward': '1.999', 'risk': '1', 'expected_r': 0.5, 'total_r': '4999',
+                'mtf_probability': 60.0, 'mtf_hits': 5999, 'mtf': {'samples': 10000}}
+        policy = ideas.Selection(min_probability=60, min_rr='2', min_expected_r='0.5', mtf_min_probability=60)
+        self.assertEqual([item.split(':')[0] for item in ideas.verdict(idea, policy)],
+                         ['SELECT_PROBABILITY', 'SELECT_RR', 'SELECT_EXPECTED_R', 'SELECT_MTF_PROBABILITY'])
 
     def test_conflict_names_the_other_run(self):
         class Db:

@@ -5,7 +5,7 @@ source (account and broker symbol), timeframe, style, studies (signal-library fo
 trading events to draw, a deployment filter and the operator's drawings. Drawing prices are decimal strings.
 """
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
@@ -206,7 +206,7 @@ def scan_status(db, username, number):
 def start_scan(db, username, number, revision):
     """Enqueue exactly one read-only research job per saved desk, not a deployment."""
     from ..strategy_studio import SignalScanIn, resolve_scan_scope
-    from ..strategy_scan_runs import _json, _public
+    from ..strategy_scan_runs import _public, create_scan_run
     from pydantic import ValidationError
 
     layout, desk = _saved_workspace(db, username, number, True)
@@ -224,11 +224,7 @@ def start_scan(db, username, number, revision):
     instruments, strategies = resolve_scan_scope(db, request)
     if not instruments or not strategies:
         raise HTTPException(422, 'No active instruments or strategies.')
-    row = db.execute("""
-        INSERT INTO studio_scan_runs (id,operator,mode,request,instruments,strategies,name)
-        VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *
-    """, (uuid4(), username, desk.scan.grouping, _json(request.model_dump(mode='json')),
-          _json(instruments), _json(strategies), f'Desk {number}: {desk.name}'[:80])).fetchone()
+    row = create_scan_run(db, username, desk.scan.grouping, request, instruments, strategies, f'Desk {number}: {desk.name}'[:80])
     db.execute("""
         INSERT INTO cfg_user_prefs (username,key,value) VALUES (%s,%s,%s)
         ON CONFLICT(username,key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()
@@ -238,7 +234,7 @@ def start_scan(db, username, number, revision):
 
 def scan_action(db, username, number, run_id, action):
     """Operate on the exact workspace-owned run only."""
-    from ..strategy_scan_runs import _public
+    from ..strategy_scan_runs import _public, retry_scan_run
     _saved_workspace(db, username, number, True)
     row = _scan_row(db, username, number)
     if not row or row['id'] != run_id:
@@ -249,14 +245,7 @@ def scan_action(db, username, number, run_id, action):
             WHERE id=%s AND operator=%s AND status IN ('QUEUED','RUNNING') RETURNING *
         """, (run_id, username)).fetchone()
     else:
-        changed = db.execute("""
-            UPDATE studio_scan_runs r SET status='QUEUED',failure=NULL,updated_at=now(),
-                next_instrument=CASE WHEN r.status='COMPLETED' THEN 0 ELSE r.next_instrument END,
-                retry_errors=CASE WHEN r.status='COMPLETED' THEN true ELSE r.retry_errors END
-            WHERE r.id=%s AND r.operator=%s AND (r.status IN ('FAILED','CANCELLED')
-                OR (r.status='COMPLETED' AND EXISTS (SELECT 1 FROM studio_scan_results WHERE run_id=r.id AND status='ERROR')))
-            RETURNING *
-        """, (run_id, username)).fetchone()   # 0.74.0: a completed scan with errors retries only its failed pairs
+        changed = retry_scan_run(db, run_id, username)
     if not changed:
         raise HTTPException(409, 'This scan cannot perform that action.')
     return _public(changed)

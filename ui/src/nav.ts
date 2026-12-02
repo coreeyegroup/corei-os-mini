@@ -2,9 +2,9 @@
  * rail, the search (Ctrl+K), Home's attention list, status-bar chips or any link.
  * Screens read their section with useSection(); the requested section survives the
  * screen mounting after the request. */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { View } from './layout';
-import { launchContext, usePublishRoute } from './workspaceLinks';
+import { launchContext, readRecordField, recordRouteEvent, usePublishRoute, useRecordField, writeRecordContext } from './workspaceLinks';
 
 const pending: Partial<Record<View, string>> = {};
 const pendingAt: Partial<Record<View, number>> = {};
@@ -25,95 +25,108 @@ export function goto(view: View, section?: string) {
 }
 
 type AccountDestination = 'positions' | 'broker' | 'breaks';
-const accountContext: Partial<Record<AccountDestination, string>> = {};
+const accountView = (destination: AccountDestination): View => destination === 'breaks' ? 'Post-trade' : 'Portfolio';
 
 export function openAccountView(destination: AccountDestination, accountId: string) {
-  accountContext[destination] = accountId;
-  window.dispatchEvent(new CustomEvent('corei-account-context', { detail: destination }));
-  goto(destination === 'breaks' ? 'Post-trade' : 'Portfolio', destination);
+  const view = accountView(destination);
+  writeRecordContext(view, destination, { account: accountId });
+  goto(view, destination);
 }
 
 export function useAccountView(destination: AccountDestination) {
-  const [account, setAccount] = useState(() => accountContext[destination] ?? '');
-  useEffect(() => {
-    const update = (event: Event) => {
-      if ((event as CustomEvent).detail === destination) setAccount(accountContext[destination] ?? '');
-    };
-    window.addEventListener('corei-account-context', update);
-    return () => window.removeEventListener('corei-account-context', update);
-  }, [destination]);
-  return [account, setAccount] as const;
+  const view = accountView(destination);
+  const linked = useRecordField(view, destination, 'account');
+  const change = (account: string) => openAccountView(destination, account);
+  return [linked, change] as const;
 }
 
 type DeploymentDestination = 'runtime' | 'signals' | 'intents' | 'queue';
 type DeploymentFocus = { id: string; label: string; intentId?: string };
-const deploymentFocus: Partial<Record<DeploymentDestination, DeploymentFocus>> = {};
+const deploymentView = (destination: DeploymentDestination): View => destination === 'queue' ? 'Execution' : 'Strategies';
 
 export function openDeployment(destination: DeploymentDestination, focus: DeploymentFocus) {
-  deploymentFocus[destination] = focus;
-  window.dispatchEvent(new Event('corei-deployment-focus'));
-  goto(destination === 'queue' ? 'Execution' : 'Strategies', destination);
+  const view = deploymentView(destination);
+  writeRecordContext(view, destination, { deployment: focus.id, intent: focus.intentId });
+  goto(view, destination);
 }
 
 export function useDeploymentFocus(destination: DeploymentDestination, enabled = true) {
-  const [focus, setFocus] = useState(() => deploymentFocus[destination]);
-  useEffect(() => {
-    const update = () => setFocus(deploymentFocus[destination]);
-    update();
-    window.addEventListener('corei-deployment-focus', update);
-    return () => window.removeEventListener('corei-deployment-focus', update);
-  }, [destination]);
-  const clear = () => {
-    delete deploymentFocus[destination];
-    window.dispatchEvent(new Event('corei-deployment-focus'));
-  };
-  return [enabled ? focus : undefined, clear] as const;
+  const view = deploymentView(destination);
+  const id = useRecordField(view, destination, 'deployment');
+  const intentId = useRecordField(view, destination, 'intent');
+  const clear = () => writeRecordContext(view, destination, {});
+  return [enabled && id ? { id, intentId: intentId || undefined } : undefined, clear] as const;
 }
 
-let pendingRiskOrder: { id: string; label: string } | null = null;
-
-export function openOrderRisk(id: string, label: string) {
-  pendingRiskOrder = { id, label };
+export function openOrderRisk(id: string) {
+  writeRecordContext('Risk', 'decisions', { order: id });
   goto('Risk', 'decisions');
-  window.dispatchEvent(new Event('corei-risk-order'));
 }
 
-export function readRiskOrder() {
-  return pendingRiskOrder;
+export function useRiskOrder() {
+  return useRecordField('Risk', 'decisions', 'order');
 }
 
 export function clearRiskOrder() {
-  pendingRiskOrder = null;
-  window.dispatchEvent(new Event('corei-risk-order'));
+  writeRecordContext('Risk', 'decisions', {});
 }
 
-let pendingOrder: string | null = null;
+type OrderSection = 'orders' | 'today' | 'waiting' | 'unknown';
 
-export function openOrder(id: string) {
-  pendingOrder = id;
-  goto('Execution', 'orders');
-  window.dispatchEvent(new Event('corei-order-focus'));
+export function openOrder(id: string, section: OrderSection = 'orders') {
+  writeRecordContext('Execution', section, { order: id });
+  goto('Execution', section);
 }
 
-export function takeOrder() {
-  const id = pendingOrder;
-  pendingOrder = null;
-  return id;
+export function useOrderFocus(section: OrderSection) {
+  return useRecordField('Execution', section, 'order');
 }
 
-type TicketScope = { account_id: string; instrument_id: string; mode: 'PAPER' | 'BROKER' };
-let pendingTicket: TicketScope | null = null;
+export function clearOrderFocus(section: OrderSection) {
+  writeRecordContext('Execution', section, {});
+}
+
+export type TicketOrigin = { kind: 'EI_EVALUATION'; evaluation_id: string } |
+  { kind: 'RESEARCH_SCAN'; run_id: string; instrument: string; strategy: string; result_fingerprint: string };
+export type TicketScope = {
+  account_id: string; instrument_id: string; mode: 'PAPER' | 'BROKER';
+  side?: 'BUY' | 'SELL'; quantity?: string; order_type?: 'MARKET' | 'LIMIT' | 'STOP';
+  limit_price?: string; stop_price?: string; stop_loss?: string; take_profit?: string;
+  time_in_force?: 'GTC' | 'DAY' | 'IOC'; reason?: string; ticket_key?: string; origin?: TicketOrigin;
+};
+let ticketHandoff: TicketScope | null = null;
+
+function notifyTicket() {
+  ticketHandoff = null;
+  window.dispatchEvent(new Event('corei-ticket-scope'));
+}
+
+export function watchTicketScope(change: () => void) {
+  window.addEventListener('corei-ticket-scope', change);
+  window.addEventListener('popstate', notifyTicket);
+  window.addEventListener(recordRouteEvent, notifyTicket);
+  return () => {
+    window.removeEventListener('corei-ticket-scope', change);
+    window.removeEventListener('popstate', notifyTicket);
+    window.removeEventListener(recordRouteEvent, notifyTicket);
+  };
+}
 
 export function openScopedTicket(scope: TicketScope) {
-  pendingTicket = scope;
+  writeRecordContext('Execution', 'ticket', { account: scope.account_id, instrument: scope.instrument_id, mode: scope.mode });
+  ticketHandoff = scope;
   goto('Execution', 'ticket');
   window.dispatchEvent(new Event('corei-ticket-scope'));
 }
 
-export function takeTicketScope() {
-  const scope = pendingTicket;
-  pendingTicket = null;
-  return scope;
+export function takeTicketScope(): TicketScope | null {
+  const account_id = readRecordField('Execution', 'ticket', 'account');
+  const instrument_id = readRecordField('Execution', 'ticket', 'instrument');
+  const mode = readRecordField('Execution', 'ticket', 'mode');
+  const draft = ticketHandoff;
+  if (!account_id || !instrument_id || (mode !== 'PAPER' && mode !== 'BROKER')) return null;
+  if (draft?.account_id === account_id && draft.instrument_id === instrument_id && draft.mode === mode) return draft;
+  return { account_id, instrument_id, mode };
 }
 
 export type StrategyRule = { code: string; version: number; name: string };
@@ -137,28 +150,36 @@ export type ScanEvidence = {
   account_code?: string; bar_time?: string;
 };
 type EvidenceTarget = 'chart' | 'backtest';
-const pendingEvidence: Partial<Record<EvidenceTarget, ScanEvidence>> = {};
+const evidenceRoute = (target: EvidenceTarget): [View, string] => target === 'chart'
+  ? ['Intelligence', 'instrument'] : ['Strategies', 'backtest'];
 
 export function openScanEvidence(target: EvidenceTarget, evidence: ScanEvidence) {
-  pendingEvidence[target] = evidence;
-  if (target === 'chart') goto('Intelligence', 'instrument');
-  else goto('Strategies', 'backtest');
-  window.dispatchEvent(new CustomEvent('corei-scan-evidence', { detail: target }));
+  const [view, section] = evidenceRoute(target);
+  writeRecordContext(view, section, {
+    account: evidence.account_id,
+    instrument: evidence.instrument_symbol,
+    broker_symbol: evidence.broker_symbol,
+    strategy: evidence.strategy_code,
+    strategy_version: evidence.strategy_version_id,
+    timeframe: evidence.timeframe,
+    bar_at: evidence.bar_time,
+  });
+  goto(view, section);
 }
 
 export function useScanEvidence(target: EvidenceTarget): ScanEvidence | null {
-  const [selection, setSelection] = useState<ScanEvidence | null>(null);
-  useEffect(() => {
-    const take = () => {
-      const value = pendingEvidence[target];
-      if (value) { delete pendingEvidence[target]; setSelection(value); }
-    };
-    take();
-    const onEvidence = (event: Event) => { if ((event as CustomEvent).detail === target) take(); };
-    window.addEventListener('corei-scan-evidence', onEvidence);
-    return () => window.removeEventListener('corei-scan-evidence', onEvidence);
-  }, [target]);
-  return selection;
+  const [view, section] = evidenceRoute(target);
+  const account_id = useRecordField(view, section, 'account');
+  const broker_symbol = useRecordField(view, section, 'broker_symbol');
+  const timeframe = useRecordField(view, section, 'timeframe');
+  const instrument_symbol = useRecordField(view, section, 'instrument');
+  const strategy_code = useRecordField(view, section, 'strategy');
+  const strategyVersion = useRecordField(view, section, 'strategy_version');
+  const barTime = useRecordField(view, section, 'bar_at');
+  return useMemo(() => account_id && broker_symbol && timeframe
+    ? { account_id, broker_symbol, timeframe, instrument_symbol, strategy_code,
+      strategy_version_id: strategyVersion || undefined, bar_time: barTime || undefined }
+    : null, [account_id, broker_symbol, timeframe, instrument_symbol, strategy_code, strategyVersion, barTime]);
 }
 
 export function useSection<T extends string>(view: View, initial: T, valid: readonly T[]): [T, (s: T) => void] {
@@ -308,16 +329,15 @@ export const BROKER_VIEWS = ['brokers', 'providers', 'connections', 'accounts'] 
 export const setupRowOf = (section: string) => section;
 
 /** 0.74.0: open one exact Studio scan run (a desk test, a workspace scan) — not the run history. */
-let pendingScanRun: string | null = null;
 export function openScanRun(id: string) {
-  pendingScanRun = id;
+  writeRecordContext('Strategy Studio', 'results', { run: id });
   goto('Strategy Studio', 'results');
-  window.dispatchEvent(new CustomEvent('corei-scan-run', { detail: id }));
 }
-export function takeScanRun(): string | null {
-  const id = pendingScanRun;
-  pendingScanRun = null;
-  return id;
+export function useScanRun() {
+  return useRecordField('Strategy Studio', 'results', 'run');
+}
+export function clearScanRun() {
+  if (readRecordField('Strategy Studio', 'results', 'run')) writeRecordContext('Strategy Studio', 'results', {});
 }
 
 /** 0.75.0: small pieces of screen state kept in the address (refresh and a copied link restore them). */
@@ -348,13 +368,16 @@ export function takeCatalogueSearch(): string | null {
 
 // 0.76.0: problems and alerts name the record they are about; this opens that record, not only its screen.
 export type Ref = { order_id?: string; deployment_id?: string; run_id?: string; plan_id?: string; account_id?: string; symbol?: string; kill_switch_id?: string };
-let pendingPlan: string | null = null;
 export function openPlan(id: string) {
-  pendingPlan = id;
+  writeRecordContext('Market data', 'plans', { plan: id });
   goto('Market data', 'plans');
-  window.dispatchEvent(new Event('corei-plan-focus'));
 }
-export function takePlan(): string | null { const id = pendingPlan; pendingPlan = null; return id; }
+export function usePlanFocus() {
+  return useRecordField('Market data', 'plans', 'plan');
+}
+export function clearPlanFocus() {
+  writeRecordContext('Market data', 'plans', {});
+}
 export function hasRef(ref?: Ref | null): boolean { return !!ref && !!(ref.order_id || ref.deployment_id || ref.run_id || ref.plan_id); }
 /** Open the exact record; returns false when the ref names nothing openable (the caller then opens the screen). */
 export function openRef(ref?: Ref | null, label = ''): boolean {

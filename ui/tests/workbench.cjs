@@ -16,6 +16,10 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const buttons=()=>[...w.document.querySelectorAll('button')];
  const click=(text)=>{const b=buttons().find(b=>b.textContent.trim()===text||b.querySelector(':scope > span:nth-child(2)')?.textContent===text);assert.ok(b,'button '+text);b.click();};
  assert.match(w.document.body.textContent,/Overview/);
+ const skip = w.document.querySelector('.skip-workspace');
+ skip.focus();
+ skip.click();
+ assert.equal(w.document.activeElement.id, 'workspace-content');
  assert.ok(w.document.querySelector('.explorer.sidebar'),'side bar open by default');assert.ok(w.document.querySelector('.bottom.toolbox'),'toolbox open by default');
  click('Window');await tick();click('Four groups');await tick();
  assert.equal(w.document.querySelectorAll('.group').length,4);
@@ -165,6 +169,13 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  sw.history.forward();for(let i=0;i<5;i++)await tick();
  assert.equal(sq('.cfg-nav [aria-current="page"]').textContent,'Stage map');
  assert.equal(sw.history.length,historySize);
+ const subTab = sq('.group.focused .sw-tab [aria-selected="true"]');
+ subTab.focus();
+ subTab.dispatchEvent(new sw.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
+ await tick();
+ assert.equal(sw.document.activeElement.getAttribute('aria-selected'),'true');
+ assert.equal(sw.document.activeElement.getAttribute('role'),'tab');
+ assert.ok(sw.document.getElementById(sw.document.activeElement.getAttribute('aria-controls')));
  console.log('PASS: address bar records main pages and sections, a pasted page URL restores its section, and Back/Forward restore navigation.');
 
  // Market data: its side bar lists its own items with the same names and order as its sub-tabs.

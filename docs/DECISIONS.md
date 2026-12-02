@@ -993,7 +993,7 @@ Owner, 2 Dec 2026: "proceed to next build". From the 0.89 plan row:
   protobuf dependency (or a hand-written decoder) and a long-running reader process beside the collector. Proposed for 0.90
   once approved.
 
-## DEC-133 · Option chain reachable on the public shell; route guard made real (release 0.89.1, 2 Dec 2026)
+## DEC-134 · Option chain reachable on the public shell; route guard made real (release 0.89.1, 2 Dec 2026)
 
 Owner check of the live Option chain screen: every panel said "Request failed (HTTP 403)". Cause: `/api/oc/*` was not in
 the Caddy `@operational` list, so the public shell answered "Operational API access is not enabled" before COREI saw the
@@ -1003,3 +1003,15 @@ operational limit); the test reads the OpenAPI document, asserts it sees more th
 with `['/api/oc']`. Errors that are not JSON now show their own words. The Option chain screen has one selection bar for
 all its panels (it was repeated in each) and offers "Sync contracts now" when an underlying has no contracts yet.
 
+
+**0.90.1 (2 Dec 2026):** merges the 0.90.0 audit remediation (DEC-133, branch `fix/audit-hardening-090`, built on 0.89.0) with this
+0.89.1 fix. Code merged without conflicts; account-scoped observers are refused on `/api/oc/*` like every other route that
+does not enforce account grants (test added in `test_users.py`).
+
+## DEC-133 · End-to-end audit remediation (release 0.90.0)
+
+Source scope is the recorded 0.80.0 audit, rechecked against the 0.83.0 workstation. The release keeps manual, automated, research, multi-environment, provider and expert workbench routes. It adds account-scoped observer access without migrating existing platform-wide operators into an unknown scope. Account administration, routing and enterprise trading authority remain separate from that observer role.
+
+Evidence for a trade should join the evaluated inputs and plan, actual submitted terms, authority decision, broker state and resulting financial records. The audit changes preserve this evidence where the source is available and show when broker coverage, calibration or replay is incomplete. Live controls still depend on existing operator and risk authorization. Independent broker, regulatory and operational qualifications remain release decisions with their own evidence.
+
+The [audit remediation register](GAP_REGISTER.md#release-0900--end-to-end-audit-remediation) lists all 20 items, the implemented changes and evidence still required in the target environment.

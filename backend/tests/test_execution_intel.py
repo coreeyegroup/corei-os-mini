@@ -14,6 +14,7 @@ import importlib.util
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -75,15 +76,34 @@ class Pure(unittest.TestCase):
 
     def test_calibration_one_position_at_a_time(self):
         n = 120
-        bars = [{'close': 1 + 0.001 * i, 'high': 1 + 0.001 * i + 0.0005, 'low': 1 + 0.001 * i - 0.0005} for i in range(n)]
+        bars = [{'bar_time': NOW + timedelta(minutes=5 * i), 'open': c,
+                 'close': c, 'high': c + 0.0005, 'low': c - 0.0005}
+                for i in range(n) for c in [round(1 + 0.001 * i, 5)]]
         rows = [{'atr14': 0.001}] * n
-        scores = [80.0] * n
-        cal = ei.calibrate(bars, rows, scores, ei.Profile(stop_atr='1', horizon_bars=5, min_score=30), 2.0)
+        fused = [(80.0, 100)] * n
+        p = ei.Profile(stop='ATR', target='R', stop_atr='1', horizon_bars=5, min_score=30, cost_ticks=2)
+        cal = ei.calibrate(bars, rows, fused, p, Decimal('0.0001'), [], None)
         band = cal['bands'][0]
         self.assertEqual((band['side'], band['band'], band['hit_rate']), ('BUY', '70–100', 100.0))
-        self.assertEqual(band['trades'], len(range(ei.MIN_BARS, n - 1, 3)) - 0, 'each trade takes 2 bars to reach +2 R; the next starts after it')
+        self.assertEqual(cal['validation_start'], bars[102]['bar_time'])
+        self.assertEqual((band['trades'], band['avg_r']), (5, 0.8))
+        self.assertTrue(0 < band['interval_95'][0] < 100)
         self.assertEqual(ei.odds(cal, 'BUY', 80.0, ei.Profile(min_samples=1))['probability'], 100.0)
         self.assertTrue(ei.odds(cal, 'SELL', -80.0, ei.Profile())['thin'])
+
+    def test_resting_replay_and_ambiguous_bar_charge_spread(self):
+        p = ei.Profile(entry='LEVEL', cost_basis='ENTRY_SPREAD_PLUS_TICKS', cost_ticks=1)
+        tick = Decimal('0.1')
+        plan = {'side': 'BUY', 'entry': Decimal(98), 'entry_from': 'level 98', 'stop': Decimal(95),
+                'target1': Decimal(104), 'risk': Decimal(3)}
+        bars = [{'open': 100, 'high': 108, 'low': 99, 'close': 102, 'spread_avg': 0.2}]
+        self.assertEqual(ei._replay(bars, 0, 0, plan, p, tick), (0, 'NO_FILL', None))
+        bars.append({'open': 100, 'high': 108, 'low': 97, 'close': 100, 'spread_avg': 0.2})
+        self.assertEqual(ei._replay(bars, 0, 1, plan, p, tick), (1, 'TIMEOUT', Decimal('1.7') / 3))
+        bars[1]['low'] = 94
+        self.assertEqual(ei._replay(bars, 0, 1, plan, p, tick), (1, 'STOP', Decimal('-1.1')))
+        bars[1]['spread_avg'] = None
+        self.assertEqual(ei._replay(bars, 0, 1, plan, p, tick), (1, 'UNPRICED', None))
 
 
 class Desk(tt.Trading):
@@ -103,6 +123,7 @@ class Desk(tt.Trading):
         prof = {'timeframe': 'M5', 'signals': [sig], 'strategies': [strat['code']], 'min_score': 20}
         body = {'account_id': a['id'], 'symbol': 'EURUSD', 'instrument_id': ins['id'], 'profile': prof}
         out = self.ok(self.alice.post('/api/trading/ei/evaluate', json=body))
+        self.ok(self.alice.post('/api/trading/ei/evaluate', json={**body, 'instrument_id': str(uuid4())}), 422)
         self.assertIn(out['decision'], ('BUY', 'SELL', 'WAIT'))
         self.assertEqual(out['bars'], 220)
         names = {c['name'] for c in out['components']}

@@ -384,7 +384,8 @@ def clone_to_timeframe(actor: str, data: CloneIn) -> dict:
     """A new strategy holding a draft copy of the version on another timeframe. Its evidence starts from nothing: a
     result on one timeframe says nothing about another."""
     with store.transaction('create') as db:
-        v = db.execute("""SELECT v.*, s.code, s.name FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id WHERE v.id=%s""",
+        v = db.execute("""SELECT v.*, s.code, s.name, s.applies_to
+                           FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id WHERE v.id=%s""",
                        (str(data.version_id),)).fetchone()
         if not v:
             raise HTTPException(404, 'Strategy version not found.')
@@ -395,12 +396,15 @@ def clone_to_timeframe(actor: str, data: CloneIn) -> dict:
         for tf in ('M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'):
             if base.endswith('_' + tf):
                 base = base[: -len(tf) - 1]
-        code = data.code or f'{base}_{data.timeframe}'[:32]
+        suffix = f'_{data.timeframe}'
+        code = data.code or f'{base[:32 - len(suffix)]}{suffix}'
         if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (code,)).fetchone():
             raise HTTPException(409, f'A strategy {code} already exists. Choose another code.')
         params['timeframe'] = data.timeframe
-        s = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status) VALUES (%s,%s,%s,%s,%s) RETURNING *',
-                       (uuid4(), code, f"{v['name']} · {data.timeframe}"[:120], f"Copy of {v['code']} v{v['number']} on {data.timeframe}.", 'ACTIVE')).fetchone()
+        s = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status, applies_to) '
+                       'VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
+                       (uuid4(), code, f"{v['name']} · {data.timeframe}"[:120],
+                        f"Copy of {v['code']} v{v['number']} on {data.timeframe}.", 'ACTIVE', v['applies_to'])).fetchone()
         store.audit(db, actor, 'CREATE', 'strategy', s['id'], None, dict(s), f"Copied from {v['code']} v{v['number']} to {data.timeframe}")
         nv = db.execute("""INSERT INTO cfg_strategy_versions(id, strategy_id, number, algorithm, parameters, notes, created_by)
                            VALUES (%s,%s,1,%s,%s,%s,%s) RETURNING *""",

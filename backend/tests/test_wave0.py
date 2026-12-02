@@ -67,7 +67,8 @@ class Wave0(te.Execution):
         run = posttrade.reconcile(a['id'], broker=True)
         self.assertIn('FILL_MISSING', {b['kind'] for b in self.breaks()}, run)
         self.assertEqual(self.book_days[-1], posttrade.BOOK_DAYS_FIRST)
-        self.assertEqual(run['coverage']['working_orders'], 'NOT_COMPARED')
+        self.assertEqual(run['coverage']['working_orders'], 'PARTIAL', 'the scripted order row has no remaining quantity')
+        self.assertEqual(run['coverage']['cash'], 'NO_COMPARABLE_LEDGER')
 
         # An external deal raised today, then aged out of what a run reads: the break stays open.
         self.broker.deals.append({'ticket': 99001, 'order': 1, 'symbol': 'GBPUSD', 'side': 'SELL', 'entry': 'IN', 'volume': '0.2', 'price': '1.27',
@@ -118,6 +119,29 @@ class Wave0(te.Execution):
         self.assertEqual(run['status'], 'FAILED')
         self.assertEqual(run['coverage']['positions'], 'UNAVAILABLE')
         self.assertTrue(self.breaks(), 'an unreadable broker is not a match')
+
+    def test_working_order_break_closes_only_on_comparable_broker_evidence(self):
+        _c, account, _b, ins = self.real_account()
+        self.sending()
+        order = self.place(account, ins, 'w0-order-evidence', order_type='LIMIT', limit_price=Decimal('1.07500'))
+        execution.dispatch()
+        self.assertEqual(self.order(order['id'])['state'], 'ACKNOWLEDGED')
+        key = f"working:{order['id']}"
+
+        self.broker.open[0]['volume_current'] = '0.11'
+        run = posttrade.reconcile(account['id'], broker=True)
+        self.assertEqual(run['coverage']['working_orders'], 'COMPARED_CURRENT_SET')
+        self.assertIn(('ORDER_STATE', key), {(b['kind'], b['key']) for b in self.breaks()})
+
+        self.broker.open[0]['volume_current'] = None
+        run = posttrade.reconcile(account['id'], broker=True)
+        self.assertEqual(run['coverage']['working_orders'], 'PARTIAL')
+        self.assertIn(('ORDER_STATE', key), {(b['kind'], b['key']) for b in self.breaks()})
+
+        self.broker.open[0]['volume_current'] = '0.10'
+        run = posttrade.reconcile(account['id'], broker=True)
+        self.assertEqual(run['detail']['working_orders']['checked'], 1)
+        self.assertIn(('ORDER_STATE', key), {(b['kind'], b['key']) for b in self.breaks('RESOLVED')})
 
     # ---------- W0-6 · internal reconciliation both ways ----------
 

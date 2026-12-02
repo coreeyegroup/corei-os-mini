@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import config_store as store
 from .config_api import parse
-from .operator_auth import Principal, current_user, require_operator, require_role
+from .operator_auth import Principal, current_user, require_operator, require_role, scoped_accounts, session_user
 from .trading import (algorithms, algos, backtest, brokers, copytrade, handoff, quickstart, execution, oms, optimise, partitions, portfolio, posttrade, risk, runtime, signals,
                       signal_library, strategy_health, strategy_lib, var, workspace_control as desks, workspaces, governance, setup_gates, paper)
 from . import formulas
@@ -1220,6 +1220,40 @@ def exposure(response: Response, _: str = Depends(require_operator)):
         return _j({'instruments': exp['instruments'], 'accounts': accts})
 
 
+@router.get('/assigned-books')
+def assigned_books(response: Response, account_id: UUID | None = None,
+                   user: Principal = Depends(session_user)):
+    """A read-only view of grants, with no global totals, routing details or other books."""
+    _no_store(response)
+    grants = scoped_accounts(user, account_id)
+    if grants is None:
+        raise HTTPException(422, 'Choose an account, or open the portfolio workbench.')
+    with store.transaction('read') as db:
+        accounts = db.execute("""
+            SELECT id, code, base_currency FROM cfg_accounts WHERE id = ANY(%s) ORDER BY code
+        """, (grants,)).fetchall()
+        positions, orders, fills = [], [], []
+        if account_id is not None and not accounts:
+            raise HTTPException(404, 'Account not found.')
+        if account_id is not None:
+            positions = db.execute("""
+                SELECT p.id, i.symbol, p.mode, p.quantity, p.avg_price
+                FROM pf_positions p JOIN cfg_instruments i ON i.id=p.instrument_id
+                WHERE p.account_id=%s AND p.quantity<>0 ORDER BY i.symbol, p.id
+            """, (account_id,)).fetchall()
+            orders = db.execute("""
+                SELECT o.id, i.symbol, o.mode, o.side, o.quantity, o.state, o.created_at
+                FROM oms_orders o JOIN cfg_instruments i ON i.id=o.instrument_id
+                WHERE o.account_id=%s ORDER BY o.created_at DESC, o.id LIMIT 100
+            """, (account_id,)).fetchall()
+            fills = db.execute("""
+                SELECT f.id, f.order_id, i.symbol, f.mode, f.side, f.quantity, f.price, f.at
+                FROM oms_fills f JOIN cfg_instruments i ON i.id=f.instrument_id
+                WHERE f.account_id=%s ORDER BY f.at DESC, f.id LIMIT 100
+            """, (account_id,)).fetchall()
+        return _j({'accounts': accounts, 'positions': positions, 'orders': orders, 'fills': fills})
+
+
 # ----- Stage 7: orders -----
 
 @router.get('/orders')
@@ -1646,7 +1680,11 @@ def pt_export(kind: str, response: Response, days: int = Query(30, ge=1, le=3650
             from datetime import date
             rows = posttrade.statement(db, account_id, date.fromisoformat(day_from), date.fromisoformat(day_to))['days']
     response.headers['Content-Disposition'] = f'attachment; filename="corei-{kind}.csv"'
-    return Response(content=posttrade.to_csv(rows), media_type='text/csv', headers={'Content-Disposition': f'attachment; filename="corei-{kind}.csv"',
+    evidence_columns = {'orders': {'ticket_origin', 'submitted_terms', 'decision_quote', 'reasons'}, 'events': {'detail'}}
+    columns = None
+    if rows and kind in evidence_columns:
+        columns = [k for k, v in rows[0].items() if k in evidence_columns[kind] or not isinstance(v, (dict, list, set))]
+    return Response(content=posttrade.to_csv(rows, columns), media_type='text/csv', headers={'Content-Disposition': f'attachment; filename="corei-{kind}.csv"',
                                                                                      'Cache-Control': 'no-store'})
 
 
@@ -1701,11 +1739,11 @@ def ei_check(payload: ei.Profile, _: str = Depends(require_operator)):
 
 
 @router.post('/ei/evaluate')
-def ei_evaluate(payload: EiEvaluateIn, response: Response, _: str = Depends(require_operator)):
-    """The execution decision for one instrument and source now: read-only, sends nothing."""
+def ei_evaluate(payload: EiEvaluateIn, response: Response, operator: str = Depends(require_operator)):
+    """Record the evaluation so a later order can cite the exact plan it used."""
     _no_store(response)
-    with store.transaction('read') as db:
-        return _j(ei.evaluate(db, payload.profile, payload.account_id, payload.symbol, payload.instrument_id))
+    with store.transaction('write') as db:
+        return _j(ei.record_evaluation(db, operator, payload.profile, payload.account_id, payload.symbol, payload.instrument_id))
 
 
 @router.get('/ei/profiles')

@@ -16,18 +16,19 @@ CATALOGUE: list[dict] = [
             'Keep the SDK on its update subscription: brokers move to new MT5 builds within weeks.',
      'credential': 'MT5 password per account', 'examples': 'Any MT5 broker: VT Markets, IC Markets, Exness, MetaQuotes-Demo'},
     {'id': 'MT5_TERMINAL', 'platform': 'MT5', 'adapter': 'TERMINAL_BRIDGE', 'label': 'MetaTrader 5 — terminal bridge',
-     'family': 'Broker platform', 'data': 'BUILT', 'orders': 'PLANNED',
-     'how': 'Fallback when the SDK is behind a broker: the official terminal on a Windows host, read through MetaQuotes\' '
-            'Python package. One login per terminal; for tests and single accounts.',
+     'family': 'Broker platform', 'data': 'BUILT', 'orders': 'PLANNED', 'order_adapter': 'MT5_BRIDGE',
+     'how': 'The official terminal on a Windows host, accessed through the MetaQuotes Python package. '
+            'Orders require bridge 0.43 or later and a master password.',
      'credential': 'Bridge token on the connection; MT5 password per account', 'examples': 'Any MT5 broker'},
     {'id': 'FIX44', 'platform': 'FIX', 'adapter': 'NATIVE', 'label': 'FIX 4.4 / 4.2',
      'family': 'Industry protocol', 'data': 'BUILT', 'orders': 'PLANNED',
-     'how': 'One FIX session per venue: CompIDs, host and port, optional username and password. Market data now; '
-            'orders and drop-copy on the same session later.',
+     'how': 'Market data through a FIX session using venue CompIDs, host and port, and optional credentials. '
+            'Order dispatch and drop copy would need implementation and venue qualification.',
      'credential': 'Session login on the connection (optional)', 'examples': 'Broker FIX APIs, LMAX, prime brokers, ECNs, FIX fast feeds'},
     {'id': 'UPSTOX', 'platform': 'REST_API', 'adapter': 'NATIVE', 'label': 'Upstox API',
-     'family': 'Broker API (India)', 'data': 'BUILT', 'orders': 'PLANNED',
-     'how': 'OAuth app key and secret on the connection, a login each trading day (until 03:30 IST).',
+     'family': 'Broker API (India)', 'data': 'BUILT', 'orders': 'PLANNED', 'order_adapter': 'UPSTOX',
+     'how': 'OAuth app credentials and a daily login (until 03:30 IST). The production route requires account-specific broker eligibility. '
+            'The vendor sandbox is available separately.',
      'credential': 'App key and secret on the connection', 'examples': 'Upstox (NSE, BSE, MCX)'},
     {'id': 'MT4_DIRECT', 'platform': None, 'adapter': None, 'label': 'MetaTrader 4 — direct',
      'family': 'Broker platform', 'data': 'PLANNED', 'orders': 'PLANNED',
@@ -107,13 +108,25 @@ PROVIDER_KINDS = {'BROKER': 'Broker', 'EXCHANGE': 'Exchange', 'ECN': 'ECN', 'PRI
 ROLES = {'MARKET_DATA': 'Data source', 'TRADING': 'Execution', 'BOTH': 'Data source and execution'}
 
 
+def adapter_details() -> list[dict]:
+    from .trading.brokers import ORDER_ENVIRONMENTS
+    rows = []
+    for entry in CATALOGUE:
+        row = dict(entry)
+        environments = ORDER_ENVIRONMENTS.get(row.pop('order_adapter', None), ())
+        if environments:
+            row.update(orders='BUILT', order_environments=list(environments), order_qualification='ACCOUNT_SPECIFIC')
+        rows.append(row)
+    return rows
+
+
 def technologies() -> list[dict]:
-    by_id = {a['id']: a for a in CATALOGUE}
+    by_id = {a['id']: a for a in adapter_details()}
     return [{**t, 'adapter_details': [by_id[a] for a in t['adapters']]} for t in TECHNOLOGIES]
 
 
 def catalogue() -> dict:
-    return {'adapters': CATALOGUE, 'roles': ROLES, 'technologies': technologies(), 'provider_kinds': PROVIDER_KINDS, 'api_presets': API_PRESETS}
+    return {'adapters': adapter_details(), 'roles': ROLES, 'technologies': technologies(), 'provider_kinds': PROVIDER_KINDS, 'api_presets': API_PRESETS}
 
 
 def tree(providers: list[dict], connections: list[dict], accounts: list[dict]) -> dict:

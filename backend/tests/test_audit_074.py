@@ -59,7 +59,7 @@ class Pure(unittest.TestCase):
                  'close': 1.1003 + i / 1000} for i in range(30)]          # rises 10 pips a bar, never dips back
         rows = [{'atr14': 0.001} for _ in bars]
         walk = [{'change': i == 5, 'target': 'LONG' if i >= 5 else 'FLAT', 'strength': 70, 'reason': ''} for i in range(30)]
-        with patch.object(ideas, 'history', lambda *a: (bars, rows)), patch.object(ideas.algorithms, 'run', lambda *a: walk), \
+        with patch.object(ideas, 'history', lambda *a, **kw: (bars, rows)), patch.object(ideas.algorithms, 'run', lambda *a: walk), \
              patch.object(ideas.regime, 'classify', lambda *a: {'regime': 'TREND_UP'}):
             ideas._MEMO.clear()
             pull = ideas.scorecard(None, 'X', {'timeframe': 'M5'}, 'acc', 'EURUSD', ideas.Selection(entry='PULLBACK', pullback_atr='0.5'),
@@ -175,6 +175,33 @@ class Desk(twc.WorkspaceControl if hasattr(twc, 'WorkspaceControl') else next(v 
         self.assertEqual(t['checked'], run['total'])
         self.assertEqual(t['checked'], t['signals'] + t['no_trigger'] + t['blocked'] + t['errors'], 'every pair has one fate')
 
+    def test_a01_queued_scan_keeps_the_selected_bars_after_a_correction(self):
+        from corei_os_mini import strategy_scan_runs
+        tt = _mod('test_trading')
+        desk, _cfg, (_c, a, _b, ins, _s, v1) = self.setup_desk('PAPER')
+        self.start(self.plan(a, ins, 'EU_FROZEN'))
+        start = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=5 * 80)
+        prices = tt.series(79, True)
+        self.bars(a['id'], prices, start)
+        before = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/test"), 202)
+
+        with self.connect() as db:
+            db.execute("""UPDATE md_bars SET close = close + 0.0001
+                          WHERE account_id=%s AND broker_symbol='EURUSD' AND timeframe='M5' AND bar_time=%s""",
+                       (a['id'], start + timedelta(minutes=5 * (len(prices) - 1))))
+        while strategy_scan_runs.step():
+            pass
+        after, _request, _results = self.run_test_scan(desk['id'])
+        self.assertNotEqual(before['manifest']['digest'], after['manifest']['digest'])
+
+        path = '/api/trading/studio/scan-runs/'
+        original = self.ok(self.alice.get(path + before['id'] + '/results'))['items'][0]
+        corrected = self.ok(self.alice.get(path + after['id'] + '/results'))['items'][0]
+        self.assertEqual(original['strategy_version_id'], v1['id'])
+        self.assertEqual(Decimal(original['reference_close']), Decimal(str(prices[-1])))
+        self.assertNotEqual(original['source_revision'], corrected['source_revision'])
+        self.assertEqual(original['bar_time'], corrected['bar_time'])
+
     def test_a01_observe_test_run_includes_the_shadow_draft(self):
         connection, a, _b, ins = self.real_account('DEMO')
         self.start(self.plan(a, ins, 'EU_DRAFT'))
@@ -190,8 +217,7 @@ class Desk(twc.WorkspaceControl if hasattr(twc, 'WorkspaceControl') else next(v 
 
     def test_a12_live_start_rule_follows_the_operating_mode(self):
         from corei_os_mini import platform_mode
-        _desk, cfg, _ = self.setup_desk('PAPER')
-        cfg = {**cfg, 'output': {**cfg['output'], 'environment': 'LIVE'}}
+        _desk, cfg, _ = self.setup_desk('LIVE', 'LIVE')
         real = platform_mode.get
         for mode, live_start, title in (('TEAM', 'SECOND_PERSON', 'LIVE needs a second person'), ('SOLO', 'SELF', 'LIVE start · SOLO operating mode')):
             with patch.object(platform_mode, 'get', lambda db, m=mode: {**real(db), 'operating': m}):

@@ -179,3 +179,20 @@ footer .push { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: el
   .cfg-signin .cfg-form { max-width: 100%; }
   .cfg-signin input { width: 100%; box-sizing: border-box; }
 }
+
+.skip-workspace {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  transform: translateY(-110%);
+  padding: .75rem 1rem;
+  background: var(--surface);
+  color: var(--text);
+}
+.skip-workspace:focus { transform: none; }
+.sb-row.sb-workspace:focus-visible { height: auto; min-height: var(--row); }
+.sb-row.sb-workspace:focus-visible .sb-grow {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

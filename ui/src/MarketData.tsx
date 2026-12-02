@@ -6,7 +6,7 @@ import { api, Field } from './Configuration';
 import FloatingWindow from './FloatingWindow';
 import SourceBoard, { HEALTH } from './SourceBoard';
 import { SignIn } from './Infrastructure';
-import { digitsOf, goto, takePlan, useSection } from './nav';
+import { clearPlanFocus, digitsOf, goto, openPlan, usePlanFocus, useSection } from './nav';
 import { NextStep } from './NextStep';
 import { StageBar, Workspace } from './StageShell';
 import { Formulas } from './SignalLibrary';
@@ -137,47 +137,58 @@ function Plans({ canEdit }: { canEdit: boolean }) {
   const [plans, error, reload] = useLoad<Row>('md/plans', 10000);
   const [accounts] = useLoad<Row>('config/accounts');
   const [instruments] = useLoad<Row>('config/instruments');
-  const [open, setOpen] = useState<Row | null>(null), [view, setView] = useState<'matrix' | 'list'>('list');
+  const [draft, setDraft] = useState<Row | null>(null);
+  const [savedPlan, setSavedPlan] = useState<{ plan: Row; notice: string } | null>(null);
+  const [view, setView] = useState<'matrix' | 'list'>('list');
   const items: Row[] = plans?.items ?? [];
-  const [focusPlan, setFocusPlan] = useState<string | null>(() => takePlan());   // 0.76.0: a problem or alert opened this plan
-  useEffect(() => { const on = () => setFocusPlan(takePlan()); window.addEventListener('corei-plan-focus', on); return () => window.removeEventListener('corei-plan-focus', on); }, []);
-  useEffect(() => { const p = focusPlan && items.find(x => x.id === focusPlan); if (p) { setOpen(p); setFocusPlan(null); } }, [focusPlan, items]);
+  const focusPlan = usePlanFocus();
+  const linkedPlan = items.find(p => p.id === focusPlan);
+  const savedMatch = savedPlan?.plan.id === focusPlan ? savedPlan : null;
+  const open = focusPlan
+    ? !error && (savedMatch && (!linkedPlan || linkedPlan.version < savedMatch.plan.version) ? savedMatch.plan : linkedPlan)
+    : draft;
+  const newPlan = () => { if (focusPlan) clearPlanFocus(); setSavedPlan(null); setDraft({ ...BLANK }); };
+  const close = () => { if (focusPlan) clearPlanFocus(); setSavedPlan(null); setDraft(null); };
   const usedAccounts = [...new Map(items.map(p => [p.account_id, p.account_name || p.account_code])).entries()];
   const usedInstruments = [...new Map(items.map(p => [p.instrument_id ?? `sym:${p.broker_symbol}`, p.instrument_symbol ?? p.broker_symbol])).entries()];
   return <>
     <div className="infra-toolbar">
       <div className="md-seg" role="group" aria-label="View"><button aria-pressed={view === 'list'} onClick={() => setView('list')}>List</button><button aria-pressed={view === 'matrix'} onClick={() => setView('matrix')}>Matrix</button></div>
       <span className="infra-spacer" />
-      {canEdit && <button className="primary" onClick={() => setOpen({ ...BLANK })}>New collection plan</button>}
+      {canEdit && <button className="primary" onClick={newPlan}>New collection plan</button>}
     </div>
     {error && <p role="alert" className="cfg-error">{error}</p>}
     {plans && (() => { const todo = items.find(p => p.next_step);   // 0.77.0: the first plan that needs something, with the way in
-      return !items.length ? <NextStep text="Add a collection plan: choose an account and a symbol to collect." action={canEdit ? 'New plan' : undefined} onAction={() => setOpen({ ...BLANK })} />
-        : todo ? <NextStep text={`${todo.code} (${todo.broker_symbol}): ${todo.next_step}`} action="Open" onAction={() => setOpen(todo)} />
+      return !items.length ? <NextStep text="Add a collection plan: choose an account and a symbol to collect." action={canEdit ? 'New plan' : undefined} onAction={newPlan} />
+        : todo ? <NextStep text={`${todo.code} (${todo.broker_symbol}): ${todo.next_step}`} action="Open" onAction={() => openPlan(todo.id)} />
         : <NextStep tone="done" label="All set" text="Every plan is collecting or waiting for its market to open." />; })()}
     {view === 'matrix' ? <div className="infra-grid md-matrix"><table><thead><tr><th>Instrument / symbol</th>{usedAccounts.map(([id, code]) => <th key={id}>{code}</th>)}</tr></thead>
       <tbody>{usedInstruments.map(([key, label]) => <tr key={key}><td><strong>{label}</strong></td>{usedAccounts.map(([aid]) => {
         const p = items.find(x => x.account_id === aid && (x.instrument_id ?? `sym:${x.broker_symbol}`) === key);
-        return <td key={aid} className={p ? 'md-cell' : 'infra-placeholder'} onClick={() => p && setOpen(p)} title={p ? `${p.name || p.code} · ${p.data_types.join(', ').toLowerCase()} · ${p.bar_timeframes.join(',')}${p.collector_error ? ' · ' + p.collector_error : ''}` : ''}>{p ? <span className="md-cell-line">
+        return <td key={aid} className={p ? 'md-cell' : 'infra-placeholder'} title={p ? `${p.name || p.code} · ${p.data_types.join(', ').toLowerCase()} · ${p.bar_timeframes.join(',')}${p.collector_error ? ' · ' + p.collector_error : ''}` : ''}>{p ? <button className="md-cell-line link" onClick={() => openPlan(p.id)} aria-label={`Open ${p.name || p.code} for ${p.account_name || p.account_code}`}>
           <span className={`sb-dot ${p.status === 'ACTIVE' ? (['LIVE', 'CLOSED'].includes(p.health) ? 'ok' : p.bid == null || ['ERROR', 'INVALID_SYMBOL', 'STALE'].includes(p.health) ? 'bad' : 'ok') : ''}`} />{p.status === 'ACTIVE' && p.health ? HEALTH[p.health] ?? p.health : p.status.toLowerCase()} · {p.feed_role.toLowerCase()}{p.active_feed ? '*' : ''}
-          {p.bid == null ? <span className="md-nodata">{p.status === 'ACTIVE' ? 'no data' : ''}</span> : p.score != null && <span className={`md-score ${scoreClass(p.score)}`}>{p.score}</span>}</span> : '—'}</td>; })}</tr>)}
+          {p.bid == null ? <span className="md-nodata">{p.status === 'ACTIVE' ? 'no data' : ''}</span> : p.score != null && <span className={`md-score ${scoreClass(p.score)}`}>{p.score}</span>}</button> : '—'}</td>; })}</tr>)}
         {!items.length && <tr><td className="infra-placeholder">No plans yet.</td></tr>}</tbody></table></div>
-      : <table className="cfg-table"><thead><tr><th>Plan</th><th>Account</th><th>Symbol</th><th>Instrument</th><th>Purpose</th><th>Role</th><th>Data</th><th>When</th><th>Keep</th><th>Status</th><th>Health</th><th>Next step</th></tr></thead>
-        <tbody>{items.map(p => <tr key={p.id} onClick={() => setOpen(p)}><td><b>{p.code}</b>{p.name ? <><br /><small>{p.name}</small></> : null}</td><td title={p.account_code}>{p.account_name || p.account_code}</td><td>{p.broker_symbol}</td><td>{p.instrument_symbol ?? '—'}</td>
+      : <div className="cfg-scroll" tabIndex={0} role="region" aria-label="Collection plans table"><table className="cfg-table"><thead><tr><th>Plan</th><th>Account</th><th>Symbol</th><th>Instrument</th><th>Purpose</th><th>Role</th><th>Data</th><th>When</th><th>Keep</th><th>Status</th><th>Health</th><th>Next step</th></tr></thead>
+        <tbody>{items.map(p => <tr key={p.id}><td><button className="link" onClick={() => openPlan(p.id)}>{p.code}</button>{p.name ? <><br /><small>{p.name}</small></> : null}</td><td title={p.account_code}>{p.account_name || p.account_code}</td><td>{p.broker_symbol}</td><td>{p.instrument_symbol ?? '—'}</td>
           <td>{p.purpose.replace('_', ' ').toLowerCase()}</td><td>{p.feed_role.toLowerCase()}</td><td>{p.data_types.join(', ').toLowerCase()}</td><td>{p.schedule.replace('_', ' ').toLowerCase()}</td>
           <td>{p.hot_days} d{p.archive ? ' → archive' : ''}</td><td><span className={`md-status ${p.status}`}>{p.status.toLowerCase()}</span>{p.pending_changes > 0 && <small> · awaiting approval</small>}</td>
           <td>{p.status === 'ACTIVE' && p.health ? <span className={`sb-plan H-${p.health}`} title={p.health_detail || undefined}>{HEALTH[p.health] ?? p.health}</span> : '—'}</td>
-          <td className={p.next_step ? 'next-cell' : undefined}>{p.next_step || '—'}</td></tr>)}</tbody></table>}
-    {open && <PlanWindow plan={open} canEdit={canEdit} accounts={accounts?.items ?? []} instruments={instruments?.items ?? []}
-      close={() => setOpen(null)} saved={p => { setOpen(p); void reload(); }} />}
+          <td className={p.next_step ? 'next-cell' : undefined}>{p.next_step || '—'}</td></tr>)}</tbody></table></div>}
+    {focusPlan && !plans && !error && <p role="status">Loading the linked collection plan…</p>}
+    {focusPlan && (error || plans && !open) && <div className="intel-bar"><p role="alert" className="cfg-error">The linked collection plan is unavailable.</p><button onClick={close}>Clear plan selection</button></div>}
+    {open && <PlanWindow key={open.id ?? 'new'} plan={open} canEdit={canEdit} accounts={accounts?.items ?? []} instruments={instruments?.items ?? []}
+      initialNotice={savedMatch?.notice} close={close} saved={(plan, notice) => {
+        setSavedPlan({ plan, notice }); setDraft(null); openPlan(plan.id); void reload();
+      }} />}
   </>;
 }
 
-export function PlanWindow({ plan, canEdit, accounts, instruments, close, saved }: { plan: Row; canEdit: boolean; accounts: Row[]; instruments: Row[];
-  close: () => void; saved: (p: Row) => void }) {
+export function PlanWindow({ plan, canEdit, accounts, instruments, close, saved, initialNotice = '' }: { plan: Row; canEdit: boolean; accounts: Row[]; instruments: Row[];
+  close: () => void; saved: (p: Row, notice: string) => void; initialNotice?: string }) {
   const [f, setF] = useState<Row>(() => ({ ...BLANK, ...plan, instrument_id: plan.instrument_id ?? '', max_spread_points: plan.max_spread_points ?? '',
     backfill_from: plan.backfill_from ?? '', window_start: plan.window_start ?? '', window_end: plan.window_end ?? '' }));
-  const [est, setEst] = useState<Row | null>(null), [estError, setEstError] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [est, setEst] = useState<Row | null>(null), [estError, setEstError] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState(initialNotice);
   const [statusTo, setStatusTo] = useState<string | null>(null), [reason, setReason] = useState('');
   const isNew = !plan.id, locked = !canEdit || plan.status === 'ARCHIVED';
   // A trading feed needs an instrument; without one the plan just collects (Research). Picking an
@@ -207,7 +218,8 @@ export function PlanWindow({ plan, canEdit, accounts, instruments, close, saved 
         reason = r.trim();
       }
       const p = isNew ? await api('md/plans', 'POST', body(draft)) : await api(`md/plans/${plan.id}`, 'PUT', { ...body(draft), version: plan.version, ...(reason ? { reason } : {}) });
-      saved(p); setNotice(isNew && draft.instrument_id !== f.instrument_id ? 'Saved, with its instrument and symbol mapping.' : 'Saved.');
+      const message = isNew && draft.instrument_id !== f.instrument_id ? 'Saved, with its instrument and symbol mapping.' : 'Saved.';
+      saved(p, message); setNotice(message);
     }
     catch (err) { setError((err as Error).message); }
   }
@@ -215,7 +227,7 @@ export function PlanWindow({ plan, canEdit, accounts, instruments, close, saved 
     e.preventDefault(); setError('');
     try { const r = await api(`md/plans/${plan.id}/status`, 'POST', { status: statusTo, version: plan.version, reason });
       if (r?.change_request) { setNotice(`Sent for approval: ${r.change_request.summary}. A second person approves it under Config › Approvals.`); }
-      else { saved(r); setNotice(`Plan ${String(statusTo).toLowerCase()}.`); }
+      else { const message = `Plan ${String(statusTo).toLowerCase()}.`; saved(r, message); setNotice(message); }
       setStatusTo(null); setReason(''); }
     catch (err) { setError((err as Error).message); }
   }

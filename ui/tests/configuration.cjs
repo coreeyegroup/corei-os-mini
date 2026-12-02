@@ -151,7 +151,13 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
      if(!goLive.limits)unmet.push({code:'LIVE_LIMITS_MISSING',step:'LIMITS',account:'UPSTOX_AL3696',account_id:'acc-live',missing:[['MAX_ORDER_NOTIONAL'],['MAX_DAILY_LOSS'],['MAX_POSITION_QTY','MAX_GROSS_EXPOSURE']],
        title:'Set risk limits for UPSTOX_AL3696',detail:'UPSTOX_AL3696 needs a largest order value, a daily loss stop and a largest position or total exposure cap before LIVE trading.',fix:'Enter the amounts here.',goto:{view:'Configuration',section:'controls'}});
      if(!goLive.hold)unmet.push({code:'LIVE_FOUR_EYES_NOT_ALL',step:'SECOND_PERSON',rule:'MANUAL',title:'Choose the second-person check',detail:'Strategy orders on LIVE would go to the broker without anyone confirming them.',goto:{view:'Configuration',section:'controls'}});
-     return ok({ok:!unmet.length,unmet,waived:[],accounts:['UPSTOX_AL3696'],exceptions:[]});}
+     return ok({ok:!unmet.length,unmet,waived:[],accounts:['UPSTOX_AL3696'],exceptions:[],coverage:{
+       setup:[{id:'ACCOUNTS',name:'Brokers and accounts',level:'HARD',state:'DONE',goto:{view:'Configuration',section:'accounts'}}],
+       order_sending:{enabled:false,platform_blocked:false},
+       broker_comparisons:[{code:'UPSTOX_AL3696',status:'MATCHED',at:'2026-12-02T01:00:00Z',open_breaks:0,unknown_orders:1,
+         coverage:{positions:'FULL',deals:'PARTIAL',working_orders:'UNAVAILABLE',cash:'UNAVAILABLE'}}],
+       external_signoffs:[{id:'SANDBOX',name:'Provider qualification',state:'UNVERIFIED',required:'Independent sign-off required.'}]
+     }});}
    if(url.endsWith('/trading/settings')){if(method==='PUT'){const b=JSON.parse(options.body);goLiveCalls.push(['settings',b]);goLive.hold=b.live_four_eyes==='ALL';}return ok({version:3,live_four_eyes:goLive.hold?'ALL':'MANUAL'});}
    if(url.endsWith('/trading/risk/limits')){if(method==='POST'){const b=JSON.parse(options.body);goLiveCalls.push(['limit',b]);if(goLiveCalls.filter(c=>c[0]==='limit').length>=3)goLive.limits=true;return ok(b,201);}
      return ok({items:[],kinds:{MAX_ORDER_NOTIONAL:'Largest single order value',MAX_DAILY_LOSS:'Largest loss today',MAX_POSITION_QTY:'Largest net position',MAX_GROSS_EXPOSURE:'Total exposure'},units:{}});}
@@ -779,7 +785,7 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
   [...live0.querySelectorAll('button')].find(b=>b.textContent==='Cancel')?.click();await tick();}
  goLive.refuse=false;
  // The Go LIVE checklist fixes each step in place.
- const gl=$('[aria-label="Go LIVE checklist"]');assert.match(gl.textContent,/2 steps left/);
+ const gl=$('[aria-label="Go LIVE checklist"]');assert.match(gl.textContent,/2 requirements open/);
  fill(gl.querySelector('[aria-label="Largest single order value for UPSTOX_AL3696"]'),'500000');
  fill(gl.querySelector('[aria-label="Largest loss today for UPSTOX_AL3696"]'),'25000');
  fill(gl.querySelector('[aria-label="Limit type 3 for UPSTOX_AL3696"]'),'MAX_GROSS_EXPOSURE');await tick();
@@ -789,7 +795,10 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    [['ACCOUNT','acc-live','MAX_ORDER_NOTIONAL','500000'],['ACCOUNT','acc-live','MAX_DAILY_LOSS','25000'],['ACCOUNT','acc-live','MAX_GROSS_EXPOSURE','2000000']]);
  [...$('[aria-label="Go LIVE checklist"]').querySelectorAll('button')].find(b=>b.textContent==='Hold every LIVE order until released').click();await tick();await tick();await tick();
  assert.equal(goLiveCalls.find(c=>c[0]==='settings')[1].live_four_eyes,'ALL');
- assert.match($('[aria-label="Go LIVE checklist"]').textContent,/Go LIVE · ready.*All checks pass/);
+ const localLive=$('[aria-label="Go LIVE checklist"]');
+ assert.match(localLive.textContent,/Local LIVE order policy · met/);
+ assert.match(localLive.textContent,/working orders · unavailable/);
+ assert.match(localLive.textContent,/Provider qualification · unverified/);
  console.log('PASS: Go LIVE: refusals list each fix; limits and the second-person check are set in place; LIVE stays a person\'s switch.');
 
  // Order sending: confirmation required

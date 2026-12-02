@@ -21,30 +21,27 @@ Architectural position: read model over Stage 5 (decision), drawn on the Stage 1
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
 from ..intel import engine
-from . import execution_intel as ei, ideas
+from . import execution_intel as ei
 from .common import D, instrument, quantize
 
 MAX_TRADES = 400
 
 
-def _forming(db, account_id, symbol: str, tf: str, last_closed: dict, market) -> dict | None:
+def _forming(db, account_id, symbol: str, tf: str, last_closed: dict, market, as_of: datetime) -> dict | None:
     """The bar now forming on tf: the M1 bars after the last closed bar's end, aggregated (open first, high/low extremes, close last)."""
     end = engine.bar_end(last_closed['bar_time'], tf, market)
     m1 = db.execute("""SELECT bar_time, open, high, low, close, volume FROM md_bars WHERE account_id=%s AND broker_symbol=%s AND timeframe='M1'
-                       AND bar_time >= %s ORDER BY bar_time LIMIT 1500""", (str(account_id), symbol, end)).fetchall()
+                       AND bar_time >= %s AND bar_time < %s ORDER BY bar_time LIMIT 1500""",
+                    (str(account_id), symbol, end, min(as_of, engine.bar_end(end, tf, market)))).fetchall()
     if not m1:
         return None
     return {'bar_time': end, 'open': m1[0]['open'], 'high': max(r['high'] for r in m1), 'low': min(r['low'] for r in m1),
             'close': m1[-1]['close'], 'volume': sum((r['volume'] or 0) for r in m1), 'm1_bars': len(m1)}
-
-
-def _day(t: datetime):
-    return t.date()
 
 
 def _gate(p: ei.Profile, x, side: str, i: int) -> bool:
@@ -54,11 +51,12 @@ def _gate(p: ei.Profile, x, side: str, i: int) -> bool:
     return True
 
 
-def _plan_at(bars, rows, i: int, side: str, p: ei.Profile, daily: list[dict], tick: Decimal) -> dict:
+def _plan_at(bars, rows, i: int, side: str, p: ei.Profile, daily: list[dict], tick: Decimal, market, as_of: datetime) -> dict:
     atr = rows[i].get('atr14')
     if not atr:
         return {}
-    prev = [d for d in daily if _day(d['bar_time']) < _day(bars[i]['bar_time'])]
+    end = min(as_of, engine.bar_end(bars[i]['bar_time'], p.timeframe, market))
+    prev = bars[:i] if p.timeframe == 'D1' else [d for d in daily if engine.bar_end(d['bar_time'], 'D1', market) <= end]
     lv = ei.levels(bars[:i + 1], rows[:i + 1], p, prev, tick)
     return ei.plan(side, quantize(D(str(bars[i]['close'])), tick), atr, lv, p, tick)
 
@@ -72,14 +70,15 @@ def trace(db, p: ei.Profile, account_id: UUID, symbol: str, instrument_id: UUID 
     """replay=False: only the decision on the last closed bar (and the provisional one) — what live Processing needs."""
     x = ei.check_formula(p)
     market = engine.market_of(db, str(account_id), symbol)
-    bars, rows, s, notes = ei.inputs(db, p, account_id, symbol, market)
+    as_of = datetime.now(timezone.utc)
+    bars, rows, s, notes = ei.inputs(db, p, account_id, symbol, market, as_of)
     ins = instrument(db, instrument_id) if instrument_id else {}
     tick = D(ins.get('tick_size')) if ins.get('tick_size') else Decimal('0.00001')
     n = len(bars)
     if isinstance(x, ei.Program):
         x.prepare(s, n)
     fused = [ei.fuse(p, s, i, x) for i in range(n)]
-    daily = ideas.history(db, account_id, symbol, 'D1', market)[0] if p.timeframe != 'D1' else bars
+    daily = ei._closed_history(db, account_id, symbol, 'D1', market, as_of) if p.timeframe != 'D1' else bars
     trades: list[dict] = []
     t: dict | None = None
 
@@ -122,7 +121,7 @@ def trace(db, p: ei.Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         side = 'BUY' if sc is not None and sc >= p.min_score else 'SELL' if sc is not None and sc <= -p.min_score else None
         if not side or agree < p.min_agreement or not _gate(p, x, side, i):
             continue
-        pl = _plan_at(bars, rows, i, side, p, daily, tick)
+        pl = _plan_at(bars, rows, i, side, p, daily, tick, market, as_of)
         if not pl or Decimal(str(pl['rr'])) < D(p.min_rr):
             continue
         t = {'i': i, 'at': b['bar_time'], 'side': side, 'score': round(sc, 1), 'agreement': agree, 'entry': pl['entry'], 'entry_from': pl['entry_from'],
@@ -153,16 +152,16 @@ def trace(db, p: ei.Profile, account_id: UUID, symbol: str, instrument_id: UUID 
         'scores': [{'t': bars[i]['bar_time'].isoformat(), 'score': None if fused[i][0] is None else round(fused[i][0], 1)}
                    for i in range(n) if since is None or bars[i]['bar_time'] >= since],
         'confirmed': {'bar_time': bars[-1]['bar_time'].isoformat(), 'score': None if sc is None else round(sc, 1), 'agreement': agree,
-                      'decision': now_side or 'WAIT', 'plan': _plan(_plan_at(bars, rows, n - 1, look, p, daily, tick)), 'side_considered': look},
+                      'decision': now_side or 'WAIT', 'plan': _plan(_plan_at(bars, rows, n - 1, look, p, daily, tick, market, as_of)), 'side_considered': look},
         'provisional': None,
         'gates': 'score, agreement, reward-to-risk and program gates are replayed; the measured-odds gate and the AI apply live only',
     }
     if provisional:
-        f = _forming(db, account_id, symbol, p.timeframe, bars[-1], market)
+        f = _forming(db, account_id, symbol, p.timeframe, bars[-1], market, as_of)
         if f:
             b2 = bars + [f]
             r2 = engine.features(b2, p.timeframe, None, market)
-            s2, _ = ei.series(db, p, account_id, symbol, market, b2, r2)
+            s2, _ = ei.series(db, p, account_id, symbol, market, b2, r2, as_of)
             if isinstance(x, ei.Program):
                 x.prepare(s2, len(b2))
             sc2, ag2 = ei.fuse(p, s2, len(b2) - 1, x)
@@ -170,7 +169,7 @@ def trace(db, p: ei.Profile, account_id: UUID, symbol: str, instrument_id: UUID 
             look2 = side2 or ('BUY' if (sc2 or 0) >= 0 else 'SELL')
             out['provisional'] = {'bar_time': f['bar_time'].isoformat(), 'm1_bars': f['m1_bars'], 'close': _s(f['close']),
                                   'score': None if sc2 is None else round(sc2, 1), 'agreement': ag2, 'decision': side2 or 'WAIT',
-                                  'plan': _plan(_plan_at(b2, r2, len(b2) - 1, look2, p, daily, tick)), 'side_considered': look2}
+                                  'plan': _plan(_plan_at(b2, r2, len(b2) - 1, look2, p, daily, tick, market, as_of)), 'side_considered': look2}
     return out
 
 

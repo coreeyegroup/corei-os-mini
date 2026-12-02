@@ -164,6 +164,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
     return () => { live = false; window.clearInterval(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [traceKey, every]);
+  const [barTable, setBarTable] = useState(false);
   const [iq, setIq] = useState('');
   const [tool, setTool] = useState<Drawing['type'] | ''>(''), [colour, setColour] = useState('#f5a623'), [label, setLabel] = useState('');
   const [pending, setPending] = useState<{ t: number; p: string } | null>(null);
@@ -550,6 +551,18 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
       {!path && <p className="wc-empty">Choose a symbol to chart.</p>}
       {failed && <p className="wc-empty">Chart drawing is not available in this browser ({failed}). Settings still apply.</p>}
     </div>
+    {!!data?.bars.length && <details className="wc-prices" onToggle={event => setBarTable(event.currentTarget.open)}>
+      <summary>{pane.symbol} {pane.timeframe} recent closed bars</summary>
+      {barTable && <div className="cfg-scroll" role="region" aria-label={`${pane.symbol} ${pane.timeframe} bar data`} tabIndex={0}>
+        <table className="cfg-table compact">
+          <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th><th scope="col">Volume</th></tr></thead>
+          <tbody>{data.bars.slice(-20).reverse().map((bar: Row) => <tr key={bar.t}>
+            <th scope="row"><time dateTime={bar.t}>{String(bar.t).replace('T', ' ').replace(/Z$/, '')}</time></th>
+            <td>{px(bar.o, digits)}</td><td>{px(bar.h, digits)}</td><td>{px(bar.l, digits)}</td><td>{px(bar.c, digits)}</td><td>{bar.v == null ? '—' : qty(bar.v)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    </details>}
     {ticket && <FloatWin title={`New order · ${pane.symbol} · ${ticket}`} width={620} onClose={() => setTicket(null)}>
       <ExecutePanel preset={{ symbol: pane.symbol, account_id: pane.account, side: ticket, quantity: lots || null, reason: `One-click from the ${pane.symbol} ${pane.timeframe} chart` }}
         title={`Execute · ${pane.symbol}`} onClose={() => setTicket(null)} /></FloatWin>}

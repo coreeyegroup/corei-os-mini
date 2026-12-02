@@ -16,10 +16,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from './Configuration';
 import { useData, type Row } from './StageShell';
-import { openOrder, openScopedTicket } from './nav';
+import { openOrder, openScopedTicket, type TicketOrigin } from './nav';
 
 export type Preset = { instrument_id?: string | null; symbol?: string | null; account_id?: string | null; side?: 'BUY' | 'SELL' | null; quantity?: string | null;
-  order_type?: 'MARKET' | 'LIMIT'; limit_price?: string | null; stop_loss?: string | null; take_profit?: string | null; reason?: string };
+  order_type?: 'MARKET' | 'LIMIT'; limit_price?: string | null; stop_loss?: string | null; take_profit?: string | null; reason?: string;
+  origin?: TicketOrigin };
 
 const key = () => `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -32,24 +33,26 @@ export default function ExecutePanel({ preset, accountIds, instrumentIds, title 
   const presetInstrument = preset.instrument_id ?? instruments.find(i => i.symbol === preset.symbol)?.id ?? '';
   const start = useMemo(() => ({ mode: 'PAPER', account_id: preset.account_id && accounts.some(a => a.id === preset.account_id) ? preset.account_id : '',
     instrument_id: presetInstrument, side: preset.side ?? 'BUY', quantity: preset.quantity ?? '', order_type: preset.order_type ?? 'MARKET', limit_price: preset.limit_price ?? '',
-    stop_loss: preset.stop_loss ?? '', take_profit: preset.take_profit ?? '', reason: preset.reason ?? '' }),
+    stop_loss: preset.stop_loss ?? '', take_profit: preset.take_profit ?? '', reason: preset.reason ?? '', origin: preset.origin }),
     // a new preset (another plan or row) starts a new ticket
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [JSON.stringify(preset), presetInstrument, accounts.length]);
   const [f, setF] = useState<Row>(start), [k, setK] = useState(key()), [confirm, setConfirm] = useState(false), [out, setOut] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { setF(start); setK(key()); setConfirm(false); setOut(null); setErr(''); }, [start]);
-  const set = (patch: Row) => { setF({ ...f, ...patch }); setConfirm(false); };
+  const newTicket = () => { setK(key()); setOut(null); setErr(''); setConfirm(false); };
+  const set = (patch: Row) => { setF({ ...f, ...patch }); setConfirm(false); if (out) newTicket(); };
   const acct = accounts.find(a => a.id === f.account_id), ins = instruments.find(i => i.id === f.instrument_id);
   const real = f.mode === 'BROKER', live = real && acct?.environment === 'LIVE';
   const send = async (e: FormEvent) => {
     e.preventDefault(); setErr('');
+    if (busy) return;
     if (real && !confirm) { setConfirm(true); return; }
     setConfirm(false); setBusy(true);
     try {
       const o = await api('trading/orders', 'POST', { mode: f.mode, account_id: f.account_id, instrument_id: f.instrument_id, side: f.side, quantity: f.quantity,
         order_type: f.order_type, limit_price: f.order_type === 'LIMIT' ? f.limit_price : null, stop_price: null,
-        stop_loss: real && f.stop_loss ? f.stop_loss : null, take_profit: real && f.take_profit ? f.take_profit : null, time_in_force: 'GTC', ticket_key: k, reason: f.reason });
-      setOut(o); setK(key());
+        stop_loss: f.stop_loss || null, take_profit: f.take_profit || null, time_in_force: 'GTC', ticket_key: k, reason: f.reason, origin: f.origin });
+      setOut(o);
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   return <section className="exec-panel" aria-label={title}>
@@ -72,13 +75,17 @@ export default function ExecutePanel({ preset, accountIds, instrumentIds, title 
         <label>Take-profit <input aria-label="Execute take profit" inputMode="decimal" value={f.take_profit} onChange={e => set({ take_profit: e.target.value })} /></label>
         <label className="exec-reason">Reason <input aria-label="Execute reason" maxLength={500} value={f.reason} onChange={e => set({ reason: e.target.value })} /></label>
       </div>
-      {!real && (f.stop_loss || f.take_profit) && <small className="cfg-note">Paper orders do not attach stop-loss / take-profit; set them on a real order, or manage the paper position in Portfolio.</small>}
       {real && <p className={live ? 'cfg-error' : 'cfg-note'}>{live ? 'LIVE account: real money. ' : 'Real order on a demo account. '}It goes through the risk check and only when order sending is on
         for this environment{live ? '; a manual LIVE order waits for a second person unless your Go LIVE choice says otherwise' : ''}.</p>}
       {confirm && <p role="alert" className="cfg-error">Send {f.side} {f.quantity} {ins?.symbol ?? ''} {f.order_type.toLowerCase()}{f.order_type === 'LIMIT' ? ` at ${f.limit_price}` : ''} to the broker on {acct?.code ?? ''}? Press again to confirm.</p>}
       <div className="exec-row">
         <button className={real ? 'danger' : 'primary'} disabled={busy}>{busy ? 'Sending…' : real ? (confirm ? 'Confirm: send the real order' : 'Place real order') : 'Place paper order'}</button>
-        <button type="button" disabled={!f.account_id || !f.instrument_id} onClick={() => openScopedTicket({ account_id: f.account_id, instrument_id: f.instrument_id, mode: f.mode })}>Open the full ticket ↗</button>
+        <button type="button" disabled={busy || !f.account_id || !f.instrument_id} onClick={() => openScopedTicket({
+          account_id: f.account_id, instrument_id: f.instrument_id, mode: f.mode, side: f.side, quantity: f.quantity,
+          order_type: f.order_type, limit_price: f.limit_price, stop_loss: f.stop_loss, take_profit: f.take_profit,
+          time_in_force: 'GTC', reason: f.reason, origin: f.origin, ticket_key: k,
+        })}>Open the full ticket ↗</button>
+        {(out || err) && <button type="button" disabled={busy} onClick={newTicket}>Start a new ticket</button>}
       </div>
     </form>
     {err && <p role="alert" className="cfg-error">{err}</p>}
