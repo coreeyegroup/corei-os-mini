@@ -169,9 +169,39 @@ def read(actor: str, underlying: str, expiry: date, account_id=None, *, min_age:
         raise HTTPException(502, f'The broker returned an empty {underlying} chain for {expiry} (a known Upstox behaviour for some expiries). '
                                  'Check the expiry, or read again; the last stored snapshot stays available.')
     meta = enrich(rows, spot, expiry, now)
+    meta['vix'] = _vix(fetch) if underlying in VIX_FOR else None
     with store.transaction() as db:
         snap = store_snapshot(db, actor, underlying, expiry, now, 'UPSTOX', account_id, spot, rows, meta)
     return {**snap, 'cached': False}
+
+
+VIX_FOR = {'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50'}
+VIX_KEY = 'NSE_INDEX|India VIX'
+
+
+def _vix(fetch) -> float | None:
+    """India VIX now (Upstox LTP quote), or None — a missing VIX never stops a chain read."""
+    try:
+        d = fetch('/v2/market-quote/ltp', {'instrument_key': VIX_KEY})
+    except Exception:  # noqa: BLE001
+        return None
+    for v in (d.values() if isinstance(d, dict) else []):
+        if isinstance(v, dict) and v.get('last_price') is not None:
+            return _f(v['last_price'])
+    return None
+
+
+def term(db, underlying: str, today: date) -> list[dict]:
+    """The newest read of each live expiry: the volatility term structure and how positioning differs across expiries."""
+    rs = db.execute("""SELECT DISTINCT ON (expiry) expiry, taken_at, spot, metrics FROM oc_snapshots WHERE underlying=%s AND expiry >= %s
+                       ORDER BY expiry, taken_at DESC""", (underlying, today)).fetchall()
+    keys = ('atm_iv', 'straddle', 'move_1sd', 'pcr_oi', 'max_pain', 'call_wall', 'put_wall', 'gamma_flip', 'vix', 'score')
+    return [{'expiry': r['expiry'], 'days': (r['expiry'] - today).days, 'taken_at': r['taken_at'], 'spot': r['spot'],
+             **{k: (r['metrics'] or {}).get(k) for k in keys}} for r in rs]
+
+
+def latest(db, underlying: str, expiry: date) -> dict | None:
+    return _latest(db, underlying, expiry)
 
 
 def levels_for(db, symbol: str, instrument: dict | None = None, max_age_min: int = 30) -> dict | None:

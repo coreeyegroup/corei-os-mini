@@ -270,7 +270,7 @@ def analyse(rows: list[dict], spot: float | None, meta: dict, expiry: date, now:
                'move_1sd': round(move_1sd, 2) if move_1sd else None, 'skew_rr25': rr, 'gex_total': round(total, 0), 'gamma_regime': regime_g,
                'gamma_flip': round(flip, 2) if flip else None, 'days_to_expiry': days, 'hours_to_expiry': round(t * 365 * 24, 1),
                'lot_size': spec.get('lot_size'), 'freeze_qty': spec.get('freeze_qty'), 'score': score, 'quality': q,
-               'ce_oi': ce_oi, 'pe_oi': pe_oi}
+               'ce_oi': ce_oi, 'pe_oi': pe_oi, 'vix': meta.get('vix')}
     levels = {'call_wall': call_wall, 'put_wall': put_wall, 'gamma_flip': metrics['gamma_flip'], 'max_pain': metrics['max_pain'], 'pin': pin,
               'gamma_call_wall': gwall_c, 'gamma_put_wall': gwall_p,
               'range_low': round(s0 - straddle, 2) if straddle else None, 'range_high': round(s0 + straddle, 2) if straddle else None}
@@ -291,6 +291,7 @@ def report_card(history: list[dict], now: datetime, horizon_h: int = 24) -> dict
     hs = [h for h in history if h.get('spot') is not None and h['taken_at'] < now]
     times = [h['taken_at'] for h in hs]
     wall_n = wall_ok = dir_n = dir_ok = mp_n = 0
+    pcr_n = pcr_ok = pull_n = pull_ok = mv_n = mv_ok = gr_n = gr_ok = 0
     mp_err = 0.0
     for i, h in enumerate(hs):
         target = h['taken_at'] + timedelta(hours=horizon_h)
@@ -309,10 +310,26 @@ def report_card(history: list[dict], now: datetime, horizon_h: int = 24) -> dict
         if sc is not None and abs(float(sc)) >= 20 and s1 != s0:
             dir_n += 1
             dir_ok += (float(sc) > 0) == (s1 > s0)
+        pcr = m.get('pcr_near')   # 0.89.0: more put writing near the money (PCR > 1.2) read as support → up; < 0.8 → down
+        if pcr is not None and (float(pcr) > 1.2 or float(pcr) < 0.8) and s1 != s0:
+            pcr_n += 1
+            pcr_ok += (float(pcr) > 1.2) == (s1 > s0)
+        mp = m.get('max_pain')
+        if mp is not None and float(mp) != s0:
+            pull_n += 1   # did the spot move toward max pain?
+            pull_ok += abs(s1 - float(mp)) < abs(s0 - float(mp))
+        if m.get('straddle'):
+            mv_n += 1     # did the move stay inside the ATM straddle (the market's own expected move)?
+            mv_ok += abs(s1 - s0) <= float(m['straddle'])
+        if m.get('gamma_regime') in ('DAMPENING', 'AMPLIFYING') and m.get('move_1sd'):
+            gr_n += 1     # dampening: the move under the 1 SD move; amplifying: over it
+            gr_ok += (abs(s1 - s0) <= float(m['move_1sd'])) == (m['gamma_regime'] == 'DAMPENING')
         if m.get('max_pain') is not None and m.get('days_to_expiry') == 1:
             mp_n += 1
             mp_err += abs(s1 - float(m['max_pain'])) / s0 * 100
     rate = lambda ok, n: round(100 * ok / n, 1) if n else None   # noqa: E731
     return {'horizon_hours': horizon_h, 'walls_held': {'rate': rate(wall_ok, wall_n), 'n': wall_n}, 'score_direction': {'rate': rate(dir_ok, dir_n), 'n': dir_n},
             'max_pain_miss_pct': {'mean': round(mp_err / mp_n, 2) if mp_n else None, 'n': mp_n},
+            'pcr_direction': {'rate': rate(pcr_ok, pcr_n), 'n': pcr_n}, 'max_pain_pull': {'rate': rate(pull_ok, pull_n), 'n': pull_n},
+            'move_within_straddle': {'rate': rate(mv_ok, mv_n), 'n': mv_n}, 'gamma_regime': {'rate': rate(gr_ok, gr_n), 'n': gr_n},
             'note': 'Measured on this underlying\'s stored snapshots only' + (' — building history (fewer than 10 checks).' if min(wall_n, 10) < 10 else '.')}

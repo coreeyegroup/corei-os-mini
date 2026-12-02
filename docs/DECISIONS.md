@@ -975,3 +975,21 @@ Owner, 2 Dec 2026: "for Indian market option chain is very important … buildin
 - Not built (stated): Upstox V3 WebSocket stream, VIX feed, order slicing, FutEq (delta) limits, 10 OPS throttle,
   static-IP/Algo-ID readiness, F&O ban list, options paper simulator, point-in-time options backtests.
 
+## DEC-132 · Strategy builder, term structure, India VIX, per-indicator report cards (release 0.89.0, 2 Dec 2026)
+
+Owner, 2 Dec 2026: "proceed to next build". From the 0.89 plan row:
+
+- **Strategy builder** (Option chain › Strategy builder; `POST /api/oc/payoff`, `fno.payoff`). Legs from templates
+  (straddles, strangle, vertical spreads, iron condor around ATM), added by hand, or from any strike in the chain. Exact
+  (Decimal): expiry P&L, breakevens (exact interpolation between strikes), max profit / loss or "unlimited", net premium.
+  Model (labelled): the curve at a chosen date and IV shift (Black-76 per leg), probability of profit (lognormal around the
+  forward with the ATM IV), position greeks, 1σ/2σ cone. Nothing is stored or sent; margin is not computed (stated).
+- **Term structure** (`GET /api/oc/term`): newest read of each live expiry side by side (ATM IV, straddle, 1 SD, PCR, max
+  pain, walls, score); "Read the next 6 expiries" with a broker account.
+- **India VIX** read with each NIFTY-family chain (Upstox LTP); a missing VIX never stops a read.
+- **Report cards per indicator**: PCR direction, pull toward max pain, move inside the straddle, gamma regime held — added to
+  walls held and score direction, all replayed from stored reads.
+- **Deferred, needs owner decision:** Upstox V3 WebSocket for live chain strikes. Its feed is protobuf-encoded, so it needs a
+  protobuf dependency (or a hand-written decoder) and a long-running reader process beside the collector. Proposed for 0.90
+  once approved.
+
