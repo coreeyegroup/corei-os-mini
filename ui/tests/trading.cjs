@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocPrepRuns=0,ocBasketPlaced=false;
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -276,6 +276,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      return ok({symbol:q.get('symbol'),timeframe:q.get('timeframe'),source:'BROKER',bars,forming:null,studies,
        events:{signals:[{id:'g1',at:bars[59].t,side:'BUY',strength:70,state:'ACTED',strategy:'EMA_FAST'}],decisions:[],orders:[],fills:[{id:'f1',at:bars[59].t,side:'BUY',quantity:'0.10',price:'1.08059',account:'VTM_A'}],positions:[]},
        deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
+   if(ocMdPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl-ix',account_id:'acc-up1',broker_symbol:'NSE_INDEX|Nifty 50',instrument_id:'i-n50',status:'ACTIVE',schedule:'ALWAYS'}]});   // 0.97.0 data check
    if(url.endsWith('/trading/paper-accounts'))return ok({items:[{id:'pap-1',code:'PAPER_INR',currency:'INR',status:'ACTIVE',scope:'INDIA'}]});   // 0.95.0 basket accounts
    if(url.includes('/api/oc/')){const q=new URL(url,'https://x').searchParams;
      if(url.includes('/oc/underlyings'))return ok({items:[{underlying:'NIFTY',exchange:'NSE',contracts:120},{underlying:'BANKNIFTY',exchange:'NSE',contracts:80}]});
@@ -1723,7 +1724,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.equal(calls.filter(c=>c.url.endsWith('/oc/payoff')).at(-1).body.days_forward,3,'a dated curve');}
  // 0.91.0 Options desk (India); 0.92.0: the full Custom desk with an F&O layer added in each column (every old layer kept)
  await go('My Workspaces');await settle(6);
- promptAnswer='Nifty options';
+ promptAnswer='Nifty options';ocMdPlans=true;
  {if(!$('[aria-label="New workspace template"]')){button('Deployment desks').click();await settle(6);}const sel=$('[aria-label="New workspace template"]');sel.value='OPTIONS';sel.dispatchEvent(new w.Event('change',{bubbles:true}));}
  await settle(14);
  {const post=calls.findLast(c=>c.url.endsWith('/trading/desks')&&c.method==='POST');assert.equal(post.body.template,'OPTIONS');
@@ -1750,6 +1751,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    assert.match(bp,/UP1.*login.*reads NIFTY.*Contracts: failed.*NIFTY: UPSTOX_401.*Holidays: not run today/,'a failed step says why');
    assert.match(bp,/UP2.*login expired.*Log in/i,'an expired login offers the daily login');
    assert.match(bp,/NIFTY812.*today.*SENSEX640.*stale/,'contract master age per underlying');assert.match(bp,/NSE: 2026-12-25/);
+   assert.match(bp,/NSE_INDEX\|Nifty 50 is collected ALWAYS.*SESSIONS/,'0.97.0: the always-on index plan is flagged');
    const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
    [...$$('[aria-label="Broker and daily preparation"] button')].find(b=>b.textContent==='Run preparation now'&&!b.disabled).click();await settle(8);
    assert.equal(calls.findLast(c=>c.url.endsWith('/oc/prep/run')).body.account_id,'acc-up1');
@@ -1801,6 +1803,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    assert.match(t,/26300 CE.*delta 0\.18 outside/,'a left-out contract says why');
    fill($('[aria-label="Horizon"]'),'30');await settle(8);
    assert.equal(ocSelCalls.at(-1).settings.selector.hold_minutes,30,'selector settings re-select live');
+   // 0.97.0: selling single legs — mode Sell / Auto with its own delta band and stop
+   {const m=$('[aria-label="Selector mode"]');m.value='SELL';m.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
+    assert.equal(ocSelCalls.at(-1).settings.selector.mode,'SELL');assert.ok($('[aria-label="Sell delta min"]'),'the sold-leg delta band');
+    assert.match($('[aria-label="Contract selector"]').textContent,/no defined loss.*defined risk only/,'the naked-sell warning');
+    m.value='BUY';m.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);}
    // 0.96.0: backtest of these exact settings on stored reads, and the recorded selections' report card
    $('[aria-label="Selector backtest"] summary').click();await settle(2);fill($('[aria-label="Backtest days"]'),'10');await settle(2);
    [...$('[aria-label="Selector backtest"]').querySelectorAll('button')].find(b=>b.textContent==='Run backtest').click();await settle(8);
@@ -1828,6 +1835,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   button('Save').click();await settle(6);
   const put=calls.findLast(c=>/\/trading\/desks\/9999/.test(c.url)&&c.method==='PUT').body;
   assert.equal(put.config.processing.options.expiry_rule,'NEXT_WEEK');assert.equal(put.template,'OPTIONS','one save writes the whole desk');}
+ ocMdPlans=false;
  console.log('PASS: options desk: full Custom desk + F&O layer (input, three processing steps incl. contract selector, output), exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
  console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');
  await go('Overview');await settle(6);

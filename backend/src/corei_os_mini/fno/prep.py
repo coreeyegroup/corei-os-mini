@@ -61,6 +61,7 @@ def status(now: datetime | None = None) -> dict:
         synced = {r['underlying']: r for r in db.execute("""SELECT underlying, max(synced_at) AS synced_at, max(seen_on) AS seen_on, count(*) AS contracts
                                                               FROM fno_contracts GROUP BY underlying""").fetchall()}
         hol = {ex: sorted(fcal.holidays(db, ex, day, day + timedelta(days=366))) for ex in ('NSE', 'BSE')}
+        imported = {ex: len(fcal.holidays(db, ex, day, day + timedelta(days=366), fixed=False)) for ex in ('NSE', 'BSE')}
     out = []
     for a in accts:
         k = str(a['id'])
@@ -69,7 +70,7 @@ def status(now: datetime | None = None) -> dict:
     return {'day': day, 'now_ist': _ist(now).strftime('%H:%M'), 'prep_after': PREP_AFTER.strftime('%H:%M'), 'accounts': out,
             'contracts': {u: {'synced_at': r['synced_at'], 'seen_on': r['seen_on'], 'contracts': r['contracts'], 'today': r['seen_on'] == day}
                           for u, r in synced.items()},
-            'holidays': {ex: {'next': [d.isoformat() for d in ds[:3]], 'known_ahead': len(ds)} for ex, ds in hol.items()}}
+            'holidays': {ex: {'next': [d.isoformat() for d in ds[:3]], 'known_ahead': len(ds), 'imported_ahead': imported[ex]} for ex, ds in hol.items()}}
 
 
 def _run(r: dict | None) -> dict | None:
@@ -128,7 +129,7 @@ def due_today(now: datetime) -> list[tuple[str, tuple]]:
     with store.transaction('read') as db:
         accts = _accounts(db)
         runs = {(str(r['account_id']), r['step']): r for r in db.execute('SELECT * FROM fno_prep_runs WHERE day=%s', (day,)).fetchall()}
-        none_ahead = not fcal.holidays(db, 'NSE', day, day + timedelta(days=366))
+        none_ahead = not fcal.holidays(db, 'NSE', day, day + timedelta(days=366), fixed=False)
     out = []
     for a in accts:
         if not a['underlyings'] or login_state(a['expires_at'], now)['status'] in ('NONE', 'EXPIRED'):

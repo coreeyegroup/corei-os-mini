@@ -203,11 +203,15 @@ def _build(db, data: BasketIn, now: datetime) -> dict:
                     'limit_price': None if limit is None else str(limit), 'instrument_key': c['instrument_key'], 'contract': c})
     if age > limit_s:
         problems.append(f'STALE_READ: the chain read is {int(age)} s old (limit {limit_s} s): read it again')
-    single = len(data.legs) == 1 and data.legs[0].side == 'BUY'
+    single = len(data.legs) == 1
     if (data.stop_loss or data.take_profit) and not single:
-        problems.append('Stop and target on the premium apply to a single bought call or put only.')
-    if single and data.stop_loss and out[0]['limit_price'] and data.stop_loss >= Decimal(out[0]['limit_price']):
-        problems.append('The stop must be below the entry.')
+        problems.append('Stop and target on the premium apply to a single call or put only.')
+    if single and out[0]['limit_price']:
+        px, short = Decimal(out[0]['limit_price']), data.legs[0].side == 'SELL'   # 0.97.0: a sold leg's stop is above, its target below
+        if data.stop_loss and (data.stop_loss <= px if short else data.stop_loss >= px):
+            problems.append(f'The stop must be {"above" if short else "below"} the entry.')
+        if data.take_profit and (data.take_profit >= px if short else data.take_profit <= px):
+            problems.append(f'The target must be {"below" if short else "above"} the entry.')
     return {'snapshot_id': str(snap['id']), 'taken_at': snap['taken_at'], 'read_age_s': int(age), 'quote_age_limit_s': limit_s, 'legs': out,
             'net_premium': str(premium), 'premium_side': 'DEBIT' if premium >= 0 else 'CREDIT', 'problems': problems, 'snap': snap,
             'orders': sum(len(x['slices']) for x in out)}

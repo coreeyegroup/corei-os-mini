@@ -39,7 +39,7 @@ export const OPTIONS_DEFAULT: S = {
   wing_steps: 4, max_loss: '10000', max_lots: 10, stop_pct: 50, target_pct: 60, time_exit: '15:10', no_entry_after: '14:30', no_entry_first_min: 15,
   min_quality: 80, max_read_age_s: 180, min_days: 0, min_report_rate: 0,
   // 0.93.0: which call or put to buy (fno.selector.SelectorSettings)
-  selector: { enabled: true, mode: 'BUY', strikes_around: 6, min_premium: '10', max_premium: '1000', max_spread_pct: 3, min_volume: 1000, min_oi: 10000,
+  selector: { enabled: true, mode: 'BUY', sell_delta_min: 0.15, sell_delta_max: 0.35, sell_stop_pct: 60, strikes_around: 6, min_premium: '10', max_premium: '1000', max_spread_pct: 3, min_volume: 1000, min_oi: 10000,
     delta_min: 0.3, delta_max: 0.65, hold_minutes: 60, target_sigma: 1.5, stop_sigma: 0.75, use_walls: true, max_sl_pct: 35, min_rr: 1.5, lookback_reads: 10,
     avoid_rich_iv: true, size_on: 'PREMIUM', weights: { edge: 30, flow: 20, trend: 20, iv: 10, liquidity: 15, theta: 5 } },
 };
@@ -217,7 +217,7 @@ export function FnoReadout({ opt, plans, sels, errs, focus, setFocus, engine, op
         {(p.held ?? []).map((h: string) => <div key={h} className="cfg-error-text"><small>{h}</small></div>)}
         <div><button type="button" className="link" onClick={() => open('opt')}>Settings and reasons</button></div></Step>
       {opt.selector?.enabled !== false && <Step n={9} title="Contract selector" status={r?.decision === 'PLAN' ? 'ok' : 'warn'}>
-        {r?.chosen ? <>BUY <b>{r.chosen.strike} {r.chosen.kind}</b> @ {r.chosen.entry} · stop {r.chosen.stop} · target {r.chosen.target} · R:R {r.chosen.rr}</> : (r?.decision ?? '…')}
+        {r?.chosen ? <>{r.chosen.side ?? 'BUY'} <b>{r.chosen.strike} {r.chosen.kind}</b> @ {r.chosen.entry} · stop {r.chosen.stop} · target {r.chosen.target} · R:R {r.chosen.rr}</> : (r?.decision ?? '…')}
         {' '}{r && pill(r.decision, r.decision === 'PLAN' ? 'ok' : r.decision === 'HOLD' ? 'warn' : '')}
         {(r?.held ?? []).slice(0, 2).map((h: string) => <div key={h} className="cfg-error-text"><small>{h}</small></div>)}
         <div><button type="button" className="link" onClick={() => open('sel')}>Candidates, settings and reasons</button></div></Step>}
@@ -338,12 +338,12 @@ const COMP: [string, string, string][] = [['edge', 'Gain', 'expected premium gai
 const tag = (b?: string) => b ? b.replace(/_/g, ' ').toLowerCase() : '—';
 
 export const selNote = (opt: S) => { const x = opt.selector ?? {}; return x.enabled === false ? 'off' :
-  `buy · ATM ± ${x.strikes_around} · Δ ${x.delta_min}–${x.delta_max} · ${x.hold_minutes} min · R:R ≥ ${x.min_rr}`; };
+  `${String(x.mode ?? 'BUY').toLowerCase()} · ATM ± ${x.strikes_around} · Δ ${x.mode === 'SELL' ? `${x.sell_delta_min}–${x.sell_delta_max}` : `${x.delta_min}–${x.delta_max}`} · ${x.hold_minutes} min · R:R ≥ ${x.min_rr}`; };
 export function selChips(opt: S, sels: Record<string, Row>, errs: Record<string, string>) {
   return <>{opt.underlyings.slice(0, 4).map((u: string) => { const r = sels[u];
     if (!r) return <span key={u} className="pp-chip bad" title={errs[u] || 'no read'}>{u} {errs[u] ? '⚠' : '…'}</span>;
     const c = r.chosen; return <span key={u} className={`pp-chip ${r.decision === 'PLAN' ? 'ok' : 'warn'}`} title={(r.held ?? []).join(' · ') || r.decision}>
-      {u} {c ? `${c.strike} ${c.kind} @ ${c.entry}` : r.decision}</span>; })}</>;
+      {u} {c ? `${c.side === 'SELL' ? 'sell ' : ''}${c.strike} ${c.kind} @ ${c.entry}` : r.decision}</span>; })}</>;
 }
 
 /** The selector's window: settings, and every candidate with its data, six scores and the reasons (or why it was left out). */
@@ -375,12 +375,18 @@ export function FnoSelector({ opt, set, sels, errs, focus, setFocus }: { opt: S;
             <td><b>{c.excluded?.length ? <small className="cfg-error-text">{c.excluded[0]}</small> : fmt(c.score, 1)}</b></td></tr>)}</tbody></table></div>
     </>}
     <details className="od-set" open><summary>Candidates and filters</summary>
-      <label className="od-row"><input type="checkbox" checked={x.enabled} onChange={e => put({ enabled: e.target.checked })} /> Selector on (buy one call or put)</label>
+      <label className="od-row"><input type="checkbox" checked={x.enabled} onChange={e => put({ enabled: e.target.checked })} /> Selector on (one call or put)</label>
+      <label className="od-row">Mode <select aria-label="Selector mode" value={x.mode ?? 'BUY'} onChange={e => put({ mode: e.target.value })}>
+        <option value="BUY">Buy (call in a bull view, put in a bear view)</option><option value="SELL">Sell (put in a bull view, call in a bear view)</option>
+        <option value="AUTO">Auto (sell when the volatility view says sell premium, else buy)</option></select></label>
+      {x.mode !== 'BUY' && <p className="cfg-note">A sold option has no defined loss: it is held while "defined risk only" is on (step 8), sized on its stop, and the broker blocks margin for it (checked in Broker mode baskets).</p>}
       {num('strikes_around', 'Strikes around ATM ±', 1, 1, 30)}
       <label className="od-row">Premium ₹<input aria-label="Min premium" inputMode="decimal" value={x.min_premium} onChange={e => put({ min_premium: e.target.value })} />
         to ₹<input aria-label="Max premium" inputMode="decimal" value={x.max_premium} onChange={e => put({ max_premium: e.target.value })} /></label>
       {num('max_spread_pct', 'Bid/ask spread ≤', 0.5, 0.5, 50, '%')}
       {num('min_volume', 'Volume ≥', 100, 0)}{num('min_oi', 'OI ≥', 1000, 0)}
+      {x.mode !== 'BUY' && <label className="od-row">Sold leg delta from <input aria-label="Sell delta min" type="number" step={0.05} min={0.01} max={0.99} value={x.sell_delta_min} onChange={e => put({ sell_delta_min: Number(e.target.value) })} />
+        to <input aria-label="Sell delta max" type="number" step={0.05} min={0.01} max={0.99} value={x.sell_delta_max} onChange={e => put({ sell_delta_max: Number(e.target.value) })} /></label>}
       <label className="od-row">Delta from <input aria-label="Delta min" type="number" step={0.05} min={0.01} max={0.99} value={x.delta_min} onChange={e => put({ delta_min: Number(e.target.value) })} />
         to <input aria-label="Delta max" type="number" step={0.05} min={0.01} max={0.99} value={x.delta_max} onChange={e => put({ delta_max: Number(e.target.value) })} /></label>
       {num('lookback_reads', 'Trend and flow over the last', 1, 2, 200, ' reads')}
@@ -391,6 +397,7 @@ export function FnoSelector({ opt, set, sels, errs, focus, setFocus }: { opt: S;
       <label className="od-row"><input type="checkbox" checked={x.use_walls} onChange={e => put({ use_walls: e.target.checked })} /> Cap the target at the opposite OI wall</label>
       {num('stop_sigma', 'Stop: index moves', 0.25, 0.25, 6, ' σ against the view')}
       {num('max_sl_pct', 'Stop never risks more than', 5, 5, 90, '% of the premium')}
+      {x.mode !== 'BUY' && num('sell_stop_pct', 'A sold leg stops when the premium rises', 5, 5, 300, '%')}
       {num('min_rr', 'Reward / risk ≥', 0.25, 0, 20)}
       <label className="od-row">Size on <select aria-label="Size on" value={x.size_on} onChange={e => put({ size_on: e.target.value })}>
         <option value="PREMIUM">the whole premium (a gap can jump the stop)</option><option value="STOP">entry − stop</option></select> within max loss ₹{opt.max_loss}, ≤ {opt.max_lots} lots</label>
@@ -417,7 +424,7 @@ export function FnoPick({ opt, sels, focus, setFocus, deskId, engine, tick }: { 
     <UlTabs opt={opt} focus={focus} setFocus={setFocus} plans={sels} />
     <Msg error={err} notice={msg} />
     {!r ? <p className="cfg-note">No selection yet.</p> : !c ? <p className="cfg-note">No contract: {r.decision}. {[...(r.reasons ?? []), ...(r.held ?? [])].join(' · ')}</p> : <>
-      <p className="od-contract"><b>BUY {c.contract}</b> {pill(r.decision, r.decision === 'PLAN' ? 'ok' : 'warn')} <small>score {fmt(c.score, 1)} · {c.index_levels}</small></p>
+      <p className="od-contract"><b>{c.side ?? 'BUY'} {c.contract}</b> {pill(r.decision, r.decision === 'PLAN' ? 'ok' : 'warn')} <small>score {fmt(c.score, 1)} · {c.index_levels}</small></p>
       <div className="intel-kpis">
         <div className="intel-kpi"><small>Entry</small><b>{c.entry}</b></div>
         <div className="intel-kpi"><small>Stop</small><b className="down">{c.stop}</b></div>
@@ -426,13 +433,14 @@ export function FnoPick({ opt, sels, focus, setFocus, deskId, engine, tick }: { 
         <div className="intel-kpi"><small>Lots × lot</small><b>{c.lots ?? '—'} × {r.lot_size}</b></div>
         <div className="intel-kpi"><small>Risk to stop</small><b className="down">{fmt(c.risk_rupees)}</b></div>
         <div className="intel-kpi"><small>Reward at target</small><b className="up">{fmt(c.reward_rupees)}</b></div>
-        <div className="intel-kpi" title="a long option can lose its whole premium (a gap jumps the stop)"><small>Worst case (premium)</small><b>{fmt(c.worst_case_rupees)}</b></div>
+        <div className="intel-kpi" title={c.side === 'SELL' ? c.worst_case : 'a long option can lose its whole premium (a gap jumps the stop)'}><small>Worst case{c.side === 'SELL' ? '' : ' (premium)'}</small>
+          <b className={c.side === 'SELL' ? 'down' : ''}>{c.side === 'SELL' ? 'Unlimited' : fmt(c.worst_case_rupees)}</b></div>
       </div>
       {(r.held ?? []).map((h: string) => <p key={h} className="cfg-error-text"><small>{h}</small></p>)}
       <p className="cfg-note">Trail: {c.trail}.</p>
       <PremiumChart rows={data?.items ?? []} strike={c.strike} kind={c.kind} levels={{ entry: c.entry, stop: c.stop, target: c.target }} />
       <div className="od-row"><button type="button" onClick={() => void record()}>Record selection</button></div>
-      {c.lots && <FnoBasket underlying={focus} expiry={r.expiry} legs={[{ strike: c.strike, kind: c.kind, side: 'BUY', lots: c.lots }]} stop={c.stop} target={c.target} label={`BUY ${c.strike} ${c.kind}`} held={r.decision === 'PLAN' ? [] : r.held} />}
+      {c.lots && <FnoBasket underlying={focus} expiry={r.expiry} legs={[{ strike: c.strike, kind: c.kind, side: c.side ?? 'BUY', lots: c.lots }]} stop={c.stop} target={c.target} label={`${c.side ?? 'BUY'} ${c.strike} ${c.kind}`} held={r.decision === 'PLAN' ? [] : r.held} />}
     </>}
   </section>;
 }
@@ -470,6 +478,9 @@ const stepText = (r?: Row | null) => !r ? 'not run today' : r.ok ? `done ${fmtTi
 /** Input: each Upstox account's daily login, today's preparation (contracts and holidays), the contract master's age and the next holidays. */
 export function FnoBroker() {
   const [b, err, reload] = useData<Row>('oc/broker', 60_000);
+  const [plans] = useData<Row>('md/plans', 120_000);
+  // 0.97.0 data check: an index collected ALWAYS keeps stale after-hours quotes as candles (seen live: NIFTY 50 bars at 20:10–23:55 IST)
+  const always: Row[] = (plans?.items ?? []).filter((p: Row) => p.status !== 'ARCHIVED' && /^(NSE|BSE)_INDEX\|/.test(String(p.broker_symbol)) && p.schedule === 'ALWAYS');
   const [busy, setBusy] = useState(''), [msg, setMsg] = useState(''), [e2, setE2] = useState('');
   const run = (id: string) => { setBusy(id); setE2(''); api('oc/prep/run', 'POST', { account_id: id })
     .then(r => { setMsg(`Preparation: contracts ${r.contracts?.ok ? 'synced' : 'failed'}, holidays ${r.holidays?.ok ? 'imported' : 'failed'}.`); reload(); })
@@ -488,7 +499,10 @@ export function FnoBroker() {
     {b && <table className="cfg-table compact od-watch"><caption>Contract master (lot size, freeze quantity, expiries)</caption><thead><tr><th>Underlying</th><th>Contracts</th><th>Listed</th><th>Synced (IST)</th></tr></thead><tbody>
       {Object.entries(b.contracts ?? {}).map(([u, c]: [string, any]) => <tr key={u}><td>{u}</td><td>{c.contracts}</td><td>{c.today ? pill('today', 'ok') : <>{c.seen_on} {pill('stale', 'warn')}</>}</td><td>{fmtTime(c.synced_at, !c.today, IST)}</td></tr>)}
       {!Object.keys(b.contracts ?? {}).length && <tr><td colSpan={4} className="cfg-note">Never synced.</td></tr>}</tbody></table>}
-    {b && <p className="cfg-note">Next holidays · NSE: {b.holidays?.NSE?.next?.join(', ') || 'none known'} · BSE: {b.holidays?.BSE?.next?.join(', ') || 'none known'}</p>}
+    {b && <p className="cfg-note">Next holidays · NSE: {b.holidays?.NSE?.next?.join(', ') || 'none known'} · BSE: {b.holidays?.BSE?.next?.join(', ') || 'none known'}
+      {b.holidays?.NSE && !b.holidays.NSE.imported_ahead ? ' · only the fixed national holidays are known: import the exchange list (Monitor › Calendar) when NSE publishes it' : ''}</p>}
+    {always.map(p => <p key={p.id} className="cfg-error-text" role="note">{p.broker_symbol} is collected ALWAYS: after-hours quotes become flat candles on the chart. Set its schedule to market hours (SESSIONS) in Market data.
+      <button type="button" className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>)}
   </details>;
 }
 
@@ -533,7 +547,7 @@ export function FnoBasket({ underlying, expiry, legs, stop, target, planId, labe
   const brokers: Row[] = (b?.accounts ?? []);
   const list = mode === 'PAPER' ? papers.map(x => ({ id: x.id, label: `${x.code} (paper, ${x.currency})` })) : brokers.map(x => ({ id: x.account_id, label: `${x.code} (broker)` }));
   const id = list.some(x => x.id === acct) ? acct : list[0]?.id ?? '';
-  const single = legs.length === 1 && legs[0].side === 'BUY';
+  const single = legs.length === 1;   // 0.97.0: a sold leg carries its stop (above) and target (below) too
   const body = () => ({ account_id: id, mode, underlying, expiry, buffer_ticks: buf, ticket_key: key, plan_id: planId || null,
     legs: legs.map(l => ({ strike: String(l.strike), kind: l.kind, side: l.side, lots: l.lots })),
     ...(single && protect && stop ? { stop_loss: stop } : {}), ...(single && protect && target ? { take_profit: target } : {}) });

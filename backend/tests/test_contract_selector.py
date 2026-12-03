@@ -123,5 +123,43 @@ class Selector(unittest.TestCase):
         self.assertEqual(e, sorted(e, reverse=True))
 
 
+    def test_selling_single_legs(self):
+        """0.97.0: sell the put in a bull view (the call in a bear view), receive the bid, stop above, target below, sized on the stop."""
+        naked = self.run_(S({'mode': 'SELL'}), 60)
+        self.assertEqual((naked['kind'], naked['side'], naked['chosen']['side']), ('PE', 'SELL', 'SELL'))
+        self.assertEqual(naked['decision'], 'HOLD')
+        self.assertTrue(any(h.startswith('NAKED_SELL') for h in naked['held']), 'defined risk only is on by default')
+        r = self.run_(S({'mode': 'SELL', 'min_rr': 0}, defined_risk_only=False), 60)
+        c = r['chosen']
+        e, st, tg = Decimal(c['entry']), Decimal(c['stop']), Decimal(c['target'])
+        self.assertTrue(tg < e < st, c)
+        self.assertLessEqual(st, (e * Decimal('1.60')).quantize(Decimal('0.05')) + Decimal('0.05'), 'the stop caps the rise at 60%')
+        self.assertEqual((c['sized_on'], c['worst_case_rupees']), ('STOP', None))
+        self.assertTrue(c['worst_case'].startswith('UNLIMITED'))
+        self.assertEqual(Decimal(c['risk_rupees']), (st - e) * 65 * c['lots'])
+        self.assertTrue(all(0.15 <= abs(x['delta']) <= 0.35 for x in r['candidates'] if not x['excluded']), 'sold legs further out of the money')
+        bear = self.run_(S({'mode': 'SELL'}, defined_risk_only=False), -60)
+        self.assertEqual(bear['kind'], 'CE')
+        self.snap['intel']['metrics'].update(iv_rank=80, vrp=5, gamma_regime='DAMPENING')
+        auto = self.run_(S({'mode': 'AUTO'}, defined_risk_only=False), 60)
+        self.assertEqual((auto['vol_view'], auto['side']), ('SELL', 'SELL'), 'AUTO sells when the volatility view is SELL')
+        self.snap['intel']['metrics'].update(iv_rank=40, vrp=0, gamma_regime=None)
+        self.assertEqual(self.run_(S({'mode': 'AUTO'}), 60)['side'], 'BUY', 'and buys otherwise')
+
+    def test_backtest_walk_for_a_sold_leg(self):
+        from corei_os_mini.fno import selector_backtest as bt
+        from datetime import timedelta as td
+
+        def read(n, prem):
+            return {'id': n, 'expiry': tf.EXPIRY, 'taken_at': tf.NOW + td(minutes=n), 'rows': [{'strike': 25900.0, 'pe': {'bid': prem - 0.05, 'ask': prem + 0.05, 'ltp': prem}}]}
+        c = {'strike': '25900', 'kind': 'PE', 'side': 'SELL', 'entry': '100', 'stop': '130', 'target': '80', 'lots': 1}
+        win = bt._walk([read(0, 100), read(1, 95), read(2, 79)], 0, c, S(), 600)
+        self.assertEqual((win['why'], win['exit']), ('TARGET', '80'))
+        loss = bt._walk([read(0, 100), read(1, 131)], 0, c, S(), 600)
+        self.assertEqual((loss['why'], loss['exit']), ('STOP', '130'))
+        t = bt._trade(c, win, Decimal(65), tf.NOW, 0)
+        self.assertEqual((t['r'], t['pnl'], t['side']), (round(20 / 30, 2), '1300', 'SELL'))
+
+
 if __name__ == '__main__':
     unittest.main()
