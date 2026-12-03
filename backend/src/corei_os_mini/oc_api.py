@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import config_store as store
 from .fno import payoff as fno_payoff
 from .fno import calendar as fcal
-from .fno import chain, guards, options_engine, orders, participants, positions, prep, providers, rules, scheduler, selector
+from .fno import chain, guards, options_engine, orders, participants, positions, prep, providers, rules, scheduler, selector, selector_backtest
 from .operator_auth import require_operator, require_role
 
 router = APIRouter(prefix='/api/oc', tags=['option chain'])
@@ -331,6 +331,28 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
                         Jsonb(json.loads(s.model_dump_json())), user))
             out['plan_id'] = str(pid)
     return _j(out)
+
+
+class BacktestIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    underlying: str = Field(pattern=r'^[A-Z0-9]{2,20}$')
+    settings: options_engine.Settings = Field(default_factory=options_engine.Settings)
+    days: int = Field(5, ge=1, le=60)
+
+
+@router.post('/selector/backtest')
+def oc_selector_backtest(payload: BacktestIn, _=Depends(require_operator)):
+    """0.96.0: the contract selector replayed on the stored reads of the last `days` days, one position at a time (no look-ahead)."""
+    until = datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        return _j(selector_backtest.backtest(db, payload.underlying, payload.settings, until - timedelta(days=payload.days), until))
+
+
+@router.post('/selector/report')
+def oc_selector_report(payload: BacktestIn, _=Depends(require_operator)):
+    """How the recorded selections of the last `days` days turned out on the reads after them."""
+    with store.transaction('read') as db:
+        return _j(selector_backtest.report(db, payload.underlying, datetime.now(timezone.utc) - timedelta(days=payload.days), payload.settings))
 
 
 @router.post('/basket/preview')

@@ -12,7 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import { FnoBar, FnoBaskets, FnoInput, FnoIntel, FnoOutput, FnoPick, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
+import { FnoBar, FnoBaskets, FnoInput, FnoIntel, FnoOutput, FnoPick, MiniChain, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -294,6 +294,10 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const [fnoBroker] = useData<Row>(isOpt ? 'oc/broker' : null, 60_000);   // 0.94.0 login and daily preparation
   const fsel = useFnoSelect(isOpt ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);   // 0.93.0 which call or put
   const [fnoFocus, setFnoFocus] = useState<string>(opt.underlyings[0] ?? 'NIFTY');
+  // 0.96.0: an Options desk opens on its one-screen overview; the full desk (every input, step and output) one click away, remembered per desk
+  const viewKey = `corei.od.view.${desk.id}`;
+  const [fnoView, setFnoView] = useState<'overview' | 'full'>(() => { try { return localStorage.getItem(viewKey) === 'full' ? 'full' : 'overview'; } catch { return 'overview'; } });
+  const setView = (v: 'overview' | 'full') => { setFnoView(v); try { localStorage.setItem(viewKey, v); } catch { /* private window */ } };
   const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
   const stepNote = (k: string) => k === 'sel' ? selNote(opt) : k === 'oc' || k === 'opt' ? fnoNote(k, opt) : ({
     mi: inp.mi ? `${[dcs.engine.use_regime && 'market state', dcs.engine.use_htf && 'higher timeframes'].filter(Boolean).join(' + ')} · decides on ${dcs.engine.timeframe}` : 'not used by the engine',
@@ -436,6 +440,25 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     <FlowStrip flow={df.flow} error={df.error} onStage={onStage} onOpen={() => setFlowWin(true)} />
     {flowWin && <FlowWindow flow={df.flow} onReload={df.reload} onStage={onStage} onClose={() => setFlowWin(false)} />}
     {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
+    {isOpt && <nav className="mw-tabs od-views" aria-label="Options desk view">{([['overview', 'Overview'], ['full', 'Full desk']] as const).map(([v, l]) =>
+      <button key={v} type="button" aria-current={fnoView === v ? 'page' : undefined} onClick={() => setView(v)}>{l}</button>)}</nav>}
+    {isOpt && fnoView === 'overview' ? <>
+      {/* 0.96.0: one screen — ribbon; index chart | option chain around ATM | decision card (steps 7–9, the pick, its basket); baskets and positions */}
+      <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} />
+      <div className="od-overview">
+        <div className="od-ov-chart"><DeskChart desk={desk} cfg={cfg} /></div>
+        <MiniChain underlying={focusU} plan={fno.plans[focusU]} sel={fsel.plans[focusU]} tick={fnoTick} />
+        <section className="od-ov-card" aria-label="Decision card">
+          <FnoReadout opt={opt} plans={fno.plans} sels={fsel.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={k => { setView('full'); setStep(k); setProcWin(true); }} />
+          <h5 className="dd-sec"><span className="dd-n">→</span> Selected contract (CE/PE)</h5>
+          <FnoPick opt={opt} sels={fsel.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} tick={fnoTick} />
+        </section>
+      </div>
+      <div className="od-ov-low">
+        <div><h5 className="dd-sec">Options baskets (orders)</h5><FnoBaskets /></div>
+        <div><h5 className="dd-sec">Positions at the broker</h5><FnoPositions sels={fsel.plans} focus={focusU} /></div>
+      </div>
+    </> : <>
     <DeskChart desk={desk} cfg={cfg} />
     {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} />}
     <div className="dk-cols">
@@ -545,7 +568,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           <h5 className="dd-sec"><span className="dd-n">7</span> F&O plan (structure)</h5>
           <FnoOutput opt={opt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} /></>}
       </fieldset>
-    </div>
+    </div></>}
     {board && <DecisionBoard deskId={desk.id} config={cfg} aiOn={dcs.ai.role !== 'OFF' || dcs.route === 'ENGINE_AND_AI'} onClose={() => { setBoard(false); df.reload(); }} />}
     {panel === 'execute' && <ExecutePanel title={`Execute by hand · ${desk.name}`} onClose={() => setPanel('')}
       accountIds={cfg.output.accounts} instrumentIds={cfg.input.instruments} preset={{ reason: `By hand from desk ${desk.name}` }} />}

@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[];let ocPrepRuns=0,ocBasketPlaced=false;
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocPrepRuns=0,ocBasketPlaced=false;
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -293,6 +293,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.includes('/oc/watches')){if(method==='POST'){ocWatches.push({id:'w'+ocWatches.length,...body,version:1,runs:0,market_open:true,account_code:'UP1',last_ok_at:'2026-12-02T06:00:00Z'});return ok(ocWatches.at(-1),201);}
        return ok({items:ocWatches});}
      if(url.includes('/oc/intraday'))return ok({items:[0,1,2].map(i=>({taken_at:`2026-12-02T0${5+i}:00:00Z`,spot:26000+i*10,straddle:240-i*5,pcr_oi:1.1+i/100,max_pain:26000,strikes:{}}))});
+     if(url.endsWith('/oc/selector/backtest')){ocBtCalls.push(body);return ok({underlying:'NIFTY',reads:640,capped:false,decisions:{PLAN:31,HOLD:402,WAIT:207},
+       summary:{trades:12,open_or_unpriced:0,wins:7,win_rate:58.3,avg_r:0.41,total_r:4.92,max_drawdown_r:1.8,pnl:'6240.50',by_exit:{TARGET:6,STOP:4,HORIZON:1,TIME_EXIT:1,DAY_END:0},by_side:{CE:7,PE:5}},
+       trades:[{at:'2026-12-04T04:10:00Z',contract:'NIFTY 2026-12-08 26050 CE',strike:'26050',kind:'CE',entry:'120.40',stop:'108.35',target:'138.20',exit:'138.20',exit_at:'2026-12-04T04:31:00Z',why:'TARGET',r:1.48,pnl:'1157.00'}],
+       notes:['Direction from the option chain only: the desk engine score is not stored per read.']});}
+     if(url.endsWith('/oc/selector/report'))return ok({underlying:'NIFTY',recorded:3,summary:{trades:3,open_or_unpriced:0,wins:2,win_rate:66.7,avg_r:0.6,total_r:1.8,max_drawdown_r:1,pnl:'910.00',by_exit:{TARGET:2,STOP:1,HORIZON:0,TIME_EXIT:0,DAY_END:0},by_side:{CE:3,PE:0}},trades:[]});
      if(url.endsWith('/oc/basket/preview')){ocBasketCalls.push(['preview',body]);return ok({snapshot_id:'oc1',read_age_s:12,quote_age_limit_s:60,orders:2,net_premium:'8099.00',premium_side:'DEBIT',
        legs:body.legs.map((l,n)=>({n,asked_as:n,strike:l.strike,kind:l.kind,side:l.side,lots:l.lots,lot_size:'65',quantity:String(65*l.lots),freeze_qty:'1800',slices:[String(65*l.lots)],bid:'124.40',ask:'124.60',limit_price:'124.80',instrument_key:'NSE_FO|1'})),
        problems:[],can_place:true,...(body.mode==='BROKER'?{margin:{ok:true,required:'8099',available:'50000',reason:null}}:{})});}
@@ -1725,6 +1730,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.equal(post.body.config.processing.options.defined_risk_only,true,'safe defaults');
   assert.equal(post.body.config.processing.options.direction_from,'BOTH','the desk engine and the chain both decide direction');
   assert.ok($('[aria-label="Workspace Nifty options"]'),'the options desk is the full desk');
+  // 0.96.0: it opens on the one-screen overview — index chart | chain around the money | decision card; the full desk one click away
+  assert.equal($('[aria-label="Options desk view"] [aria-current="page"]').textContent,'Overview');
+  {const ch=$('[aria-label="Option chain around the money"]');assert.ok(ch,'the chain beside the chart');
+   assert.match(ch.textContent,/NIFTY 2026-12-08.*walls 25,900–26,100.*max pain 26,000/,'levels in the chain header');
+   assert.ok(ch.querySelector('tr.od-atm'),'the ATM row marked');assert.match(ch.textContent,/26100CW/,'walls on their strikes');
+   assert.match(ch.textContent,/← pick/,'the selected contract marked in the chain');
+   assert.match($('[aria-label="Decision card"]').textContent,/9Contract selector.*BUY 26050 CE.*Selected contract.*BUY NIFTY 2026-12-08 26050 CE/,'steps 7–9 and the pick with its basket');
+   assert.ok($('.od-overview .wc'),'the index chart in the overview');assert.ok($('[aria-label="Options baskets"]')&&$('[aria-label="Broker positions"]'),'baskets and positions below');
+   assert.ok(!$('.dk-col'),'the full columns are not shown in the overview');}
+  [...$$('[aria-label="Options desk view"] button')].find(b=>b.textContent==='Full desk').click();await settle(8);
   assert.ok($('[aria-label="Data sources"], .dk-col')&&/Data sources[\s\S]*Instruments[\s\S]*Timeframes/.test($('.dk-col').textContent),'every Custom input stays');
   const steps=$$('[aria-label="Processing steps"] .dd-sl').map(x=>x.textContent);
   assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size','Option chain intelligence','Options structure & size','Contract selector (CE/PE)'],'old steps kept, F&O steps added');
@@ -1785,7 +1800,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   {const t=$('[aria-label="Candidate contracts"]').textContent;assert.match(t,/26050 CE.*124\.50.*0\.4%.*0\.45.*long buildup.*\+1\.8%.*38\.2/,'ranked with premium, spread, greeks, build-up, trend, score');
    assert.match(t,/26300 CE.*delta 0\.18 outside/,'a left-out contract says why');
    fill($('[aria-label="Horizon"]'),'30');await settle(8);
-   assert.equal(ocSelCalls.at(-1).settings.selector.hold_minutes,30,'selector settings re-select live');}
+   assert.equal(ocSelCalls.at(-1).settings.selector.hold_minutes,30,'selector settings re-select live');
+   // 0.96.0: backtest of these exact settings on stored reads, and the recorded selections' report card
+   $('[aria-label="Selector backtest"] summary').click();await settle(2);fill($('[aria-label="Backtest days"]'),'10');await settle(2);
+   [...$('[aria-label="Selector backtest"]').querySelectorAll('button')].find(b=>b.textContent==='Run backtest').click();await settle(8);
+   assert.deepEqual((({underlying,days})=>({underlying,days}))(ocBtCalls.at(-1)),{underlying:'NIFTY',days:10});assert.equal(ocBtCalls.at(-1).settings.selector.hold_minutes,30,'the settings on screen');
+   const b=$('[aria-label="Selector backtest"]').textContent;
+   assert.match(b,/640 read.*PLAN 31.*Backtest trades12.*Win rate58\.3%.*Average R0\.41.*4\.92 · 1\.8.*6\/4\/1\/1\/0/,'trades, win rate, R, drawdown, exits');
+   assert.match(b,/26050 CE120\.40108\.35138\.20138\.20target1\.48/,'each trade with its exit and R');
+   assert.match(b,/Recorded selections \(3\)3.*66\.7%/,'the recorded selections report card');}
   button('Done').click();await settle(4);
   {const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;button('Record selection').click();await settle(8);
    assert.equal(ocSelCalls.at(-1).record,true);assert.match($('[aria-label="Selected contract"]').textContent,/Recorded selection s-987654/);
