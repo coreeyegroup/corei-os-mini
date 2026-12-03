@@ -24,11 +24,20 @@ IST = timezone(timedelta(hours=5, minutes=30))
 RULES = ('NEAREST', 'CURRENT_WEEK', 'NEXT_WEEK', 'CURRENT_MONTH', 'NEXT_MONTH')   # and MIN_DAYS:n
 
 
-def holidays(db, exchange: str, start: date, end: date) -> set[date]:
+# 0.97.0: national holidays on a fixed date that NSE and BSE close for every year (Republic Day, Maharashtra Day,
+# Independence Day, Gandhi Jayanti, Christmas). The exchanges publish each year's list in December, so until it is imported
+# a calendar date in the new year would ignore them (live: NIFTYNXT50 January 2027 resolved to Tue 26 Jan, the broker
+# listed Mon 25 Jan). Holidays on moving dates (Holi, Diwali …) still come only from the imported list.
+FIXED_HOLIDAYS = ((1, 26), (5, 1), (8, 15), (10, 2), (12, 25))
+
+
+def holidays(db, exchange: str, start: date, end: date, fixed: bool = True) -> set[date]:
+    """Imported exchange holidays, plus the fixed national ones (fixed=False: imported only, e.g. to know an import is due)."""
     rs = db.execute("""SELECT at FROM intel_events WHERE impact='HOLIDAY' AND currency=%s AND at BETWEEN %s AND %s""",
                     (exchange, datetime.combine(start - timedelta(days=1), datetime.min.time(), timezone.utc),
                      datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc))).fetchall()
-    return {r['at'].astimezone(IST).date() for r in rs}
+    std = {date(y, m, d) for y in range(start.year, end.year + 1) for m, d in FIXED_HOLIDAYS} if fixed and exchange in ('NSE', 'BSE') else set()
+    return {r['at'].astimezone(IST).date() for r in rs} | {d for d in std if start <= d <= end}
 
 
 def _trading_back(d: date, hol: set[date]) -> date:

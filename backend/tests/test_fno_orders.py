@@ -84,7 +84,13 @@ class Baskets(tmd.MarketData):
         badstop = orders.preview('alice', self.basket(acct, one, stop_loss=Decimal('100000')), NOW)
         self.assertIn('The stop must be below the entry.', badstop['problems'])
         multi = orders.preview('alice', self.basket(acct, one + [{'strike': 26100, 'kind': 'CE', 'side': 'SELL', 'lots': 1}], stop_loss=Decimal('1')), NOW)
-        self.assertTrue(any('single bought call or put' in p for p in multi['problems']))
+        self.assertTrue(any('single call or put' in p for p in multi['problems']))
+        sell = [{'strike': 25900, 'kind': 'PE', 'side': 'SELL', 'lots': 1}]   # 0.97.0: a sold leg's stop is above the entry, its target below
+        wrong = orders.preview('alice', self.basket(acct, sell, stop_loss=Decimal('1'), take_profit=Decimal('100000')), NOW)
+        self.assertIn('The stop must be above the entry.', wrong['problems'])
+        self.assertIn('The target must be below the entry.', wrong['problems'])
+        right = orders.preview('alice', self.basket(acct, sell, stop_loss=Decimal('100000'), take_profit=Decimal('1')), NOW)
+        self.assertFalse([p for p in right['problems'] if 'stop' in p or 'target' in p], right['problems'])
         with self.assertRaises(Exception) as e:
             orders.place('alice', self.basket(acct, one), NOW + timedelta(minutes=10))
         self.assertIn('not placed', str(e.exception.detail))

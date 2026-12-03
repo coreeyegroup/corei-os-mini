@@ -52,6 +52,7 @@ def _ist(t: datetime) -> datetime:
 def _walk(reads: list[dict], i0: int, c: dict, s, horizon_min: int) -> dict:
     """Exit of one position entered at reads[i0], walking reads[i0+1:]."""
     entry, stop, target = Decimal(c['entry']), Decimal(c['stop']), Decimal(c['target'])
+    short = c.get('side') == 'SELL'   # 0.97.0: a sold leg stops out when the premium rises to the stop, and wins when it falls to the target
     t0 = reads[i0]['taken_at']
     day = _ist(t0).date()
     hh, mm = (int(x) for x in str(s.time_exit).split(':')[:2])
@@ -64,9 +65,9 @@ def _walk(reads: list[dict], i0: int, c: dict, s, horizon_min: int) -> dict:
         if p is None:
             continue
         last = (r, Decimal(str(round(p, 2))))
-        if last[1] <= stop:
+        if (last[1] >= stop) if short else (last[1] <= stop):
             return {'exit': str(stop), 'exit_at': r['taken_at'], 'why': 'STOP'}
-        if last[1] >= target:
+        if (last[1] <= target) if short else (last[1] >= target):
             return {'exit': str(target), 'exit_at': r['taken_at'], 'why': 'TARGET'}
         if r['taken_at'] - t0 >= timedelta(minutes=horizon_min):
             return {'exit': str(last[1]), 'exit_at': r['taken_at'], 'why': 'HORIZON'}
@@ -95,12 +96,13 @@ def _summary(trades: list[dict]) -> dict:
 
 def _trade(c: dict, ex: dict, lot: Decimal, at: datetime, read_id) -> dict:
     entry, stop = Decimal(c['entry']), Decimal(c['stop'])
-    risk = entry - stop
-    out = {'at': at, 'snapshot_id': str(read_id), 'contract': c.get('contract') or f"{c['strike']} {c['kind']}", 'strike': c['strike'], 'kind': c['kind'],
+    short = c.get('side') == 'SELL'
+    risk = (stop - entry) if short else (entry - stop)
+    out = {'at': at, 'side': c.get('side') or 'BUY', 'snapshot_id': str(read_id), 'contract': c.get('contract') or f"{c['strike']} {c['kind']}", 'strike': c['strike'], 'kind': c['kind'],
            'entry': c['entry'], 'stop': c['stop'], 'target': c['target'], 'lots': c.get('lots') or 1, **ex}
     if ex['exit'] is None or risk <= 0:
         return {**out, 'r': None, 'pnl': None}
-    move = Decimal(ex['exit']) - entry
+    move = (entry - Decimal(ex['exit'])) if short else (Decimal(ex['exit']) - entry)
     return {**out, 'r': round(float(move / risk), 2), 'pnl': str(move * lot * int(c.get('lots') or 1))}
 
 

@@ -1161,3 +1161,17 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
   rate, average and total R, max drawdown in R, P&L at the sized lots, exits by kind, side. Nothing is placed or stored.
 - Limits stated on screen: direction comes from the chain only (the engine score is not stored per read); exits only
   at read times; slippage and charges excluded; a sample, not a forecast.
+
+## DEC-142 · Selling single legs; fixed national holidays; collection data check (release 0.97.0, 4 Dec 2026)
+- Selling (selector mode BUY / SELL / AUTO; default BUY unchanged): a bull view writes the put, a bear view the call; AUTO
+  sells when the volatility view is SELL. The seller receives the bid; scores are mirrored (falling premium, rich IV,
+  decay and writers adding count for a sold leg); a separate delta band (default 0.15–0.35). Levels: stop above the entry
+  (the premium at the index stop, capped at +60% by default), target below; sized on the stop (the loss has no cap) and the
+  worst case is stated as unlimited. A sold leg is HOLD while "defined risk only" (step 8, on by default) is on; Broker
+  baskets still need Upstox's margin. Baskets accept stop (above) and target (below) on a single sold leg; the backtest and
+  report card walk a sold leg the other way.
+- Calendar: the fixed national holidays NSE and BSE close for every year (26 Jan, 1 May, 15 Aug, 2 Oct, 25 Dec) count even
+  before the year's list is imported. Found live: NIFTYNXT50's January 2027 monthly resolved to Tue 26 Jan while the broker
+  lists Mon 25 Jan. The prep job still imports the exchange list (it looks at imported holidays only).
+- Data check in the broker panel: an NSE/BSE index plan collected ALWAYS is flagged (found live: NIFTY 50 bars at 20:10–23:55
+  IST from stale after-hours quotes); the fix is the plan's schedule (SESSIONS), the operator's choice in Market data.

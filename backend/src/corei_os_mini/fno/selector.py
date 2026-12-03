@@ -1,4 +1,4 @@
-"""Contract selector — which option to buy (CE or PE, which strike), with entry, stop and target on its premium (0.93.0).
+"""Contract selector — which option to buy or sell (CE or PE, which strike), with entry, stop and target on its premium (0.93.0; selling 0.97.0).
 
 Why it exists: the desk's intelligence (market and signal intelligence, strategies, engine, option chain score) says where
 the index is going; the trader still has to choose the contract. This module ranks every call or put near the money on
@@ -6,7 +6,9 @@ its own data — premium, bid/ask, volume, OI and its change, IV, the four greek
 stored reads — and turns the best one into a plan: entry at the premium, stop and target repriced (Black-76) at the index
 levels the view implies, a reward/risk gate and a lot count sized on the rupee risk.
 Purpose: `select(snap, recent, spec, s, now, engine_score)` → side, ranked candidates with every component and reason,
-the chosen contract, its levels and decision (PLAN / HOLD / WAIT).
+the chosen contract, its levels and decision (PLAN / HOLD / WAIT). Selling (0.97.0): in a bull view the put is written
+(a bear view: the call), receiving the bid; scores are mirrored (falling premium, rich IV, decay and writers adding count
+for it); the stop is above the entry, sized on the stop (the loss has no cap), and refused while "defined risk only" is on.
 Responsibilities: filters (moneyness band, premium, spread, volume, OI, delta), six scored components with editable
 weights, premium levels tied to index levels, sizing by risk, the desk's gates (data quality, read age, time of day).
 Must never: send or stage an order, use the machine clock for market logic (prices and times come from the read; `now`
@@ -31,6 +33,7 @@ COMPONENTS = ('edge', 'flow', 'trend', 'iv', 'liquidity', 'theta')
 LABELS = {'edge': 'Expected gain on the move', 'flow': 'OI flow (build-up)', 'trend': 'Premium trend', 'iv': 'IV value',
           'liquidity': 'Liquidity', 'theta': 'Time decay'}
 BULLISH_TAGS = {'LONG_BUILDUP': 60, 'SHORT_COVERING': 100, 'SHORT_BUILDUP': -80, 'LONG_UNWINDING': -50}
+WRITER_TAGS = {'SHORT_BUILDUP': 80, 'LONG_UNWINDING': 50, 'LONG_BUILDUP': -60, 'SHORT_COVERING': -100}   # 0.97.0: confirm a sold leg
 
 
 class Weights(BaseModel):
@@ -47,7 +50,10 @@ class SelectorSettings(BaseModel):
     """Contract selection for buying one call or put (stored in the desk config under processing.options.selector)."""
     model_config = ConfigDict(extra='forbid')
     enabled: bool = True
-    mode: Literal['BUY'] = 'BUY'                     # selling single legs is a later release (risk and margin first)
+    mode: Literal['BUY', 'SELL', 'AUTO'] = 'BUY'     # 0.97.0: SELL writes the option the view says expires cheaper; AUTO sells when the volatility view is SELL
+    sell_delta_min: float = Field(0.15, ge=0.01, le=0.99)   # a sold leg sits further out of the money than a bought one
+    sell_delta_max: float = Field(0.35, ge=0.01, le=0.99)
+    sell_stop_pct: float = Field(60, gt=0, le=300)   # a sold leg's stop: the premium rises by at most this % (and at the index stop level)
     strikes_around: int = Field(6, ge=1, le=30)      # candidates: ATM ± this many strikes
     min_premium: Decimal = Field(Decimal('10'), ge=0)
     max_premium: Decimal = Field(Decimal('1000'), gt=0)
@@ -150,11 +156,18 @@ def select(snap: dict, recent: list[dict], spec: dict, s, now: datetime, engine_
         return {**base, 'decision': 'WAIT', 'reasons': base['reasons'] + ['neutral view: no single call or put to buy (see step 8 for structures)']}
     if not spot or not fwd or not rows or not lot:
         return {**base, 'decision': 'WAIT', 'held': held + ['DATA: spot, chain rows or lot size missing']}
-    kind = 'CE' if side == 'BULL' else 'PE'
+    selling = sel.mode == 'SELL' or (sel.mode == 'AUTO' and view == 'SELL')
+    # buying: the call in a bull view, the put in a bear view; selling: the put in a bull view (it decays and the index moves away), the call in a bear view
+    kind = ('CE' if side == 'BULL' else 'PE') if not selling else ('PE' if side == 'BULL' else 'CE')
     key = kind.lower()
     sgn = 1 if side == 'BULL' else -1
-    if sel.avoid_rich_iv and view == 'SELL':
-        held = held + ['RICH_IV: the volatility view says sell premium; buying now pays for rich IV (turn off "avoid rich IV" to allow)']
+    if not selling and sel.avoid_rich_iv and view == 'SELL':
+        held = held + ['RICH_IV: the volatility view says sell premium; buying now pays for rich IV (turn off "avoid rich IV" or choose Sell / Auto)']
+    if selling and s.defined_risk_only:
+        held = held + ['NAKED_SELL: a single sold option has no defined loss; turn off "defined risk only" (step 8) to allow it, or use a spread']
+    if selling and view == 'BUY':
+        held = held + ['CHEAP_IV: the volatility view says buy premium; selling now collects little']
+    dmin, dmax = (sel.sell_delta_min, sel.sell_delta_max) if selling else (sel.delta_min, sel.delta_max)
     # the index move the view implies over the horizon, and the levels it maps to
     vol = (atm_iv or 15.0) / 100.0
     sigma = spot * vol * math.sqrt(sel.hold_minutes / (365 * 24 * 60))
@@ -196,8 +209,8 @@ def select(snap: dict, recent: list[dict], spec: dict, s, now: datetime, engine_
             out.append(f'volume {vol_k:,.0f} < {sel.min_volume:,}')
         if oi < sel.min_oi:
             out.append(f'OI {oi:,.0f} < {sel.min_oi:,}')
-        if dlt is not None and not (sel.delta_min <= abs(dlt) <= sel.delta_max):
-            out.append(f'delta {abs(dlt):.2f} outside {sel.delta_min:g}–{sel.delta_max:g}')
+        if dlt is not None and not (dmin <= abs(dlt) <= dmax):
+            out.append(f'delta {abs(dlt):.2f} outside {dmin:g}–{dmax:g}')
         if iv is None or dlt is None:
             out.append('no IV or greeks')
         row = {'strike': k, 'kind': kind, 'premium': prem, 'bid': b, 'ask': a, 'spread_pct': None if spread is None else round(spread, 2),
@@ -212,10 +225,10 @@ def select(snap: dict, recent: list[dict], spec: dict, s, now: datetime, engine_
         oi_chg_short = None if oi0 is None else oi - oi0
         p0 = ps[0] if len(ps) > 1 else None
         # 1 edge: Black-76 repriced at the target index level after the horizon, against the premium paid (mid + half the spread)
-        pay = a if a and spread is not None else prem
+        pay = (b if b and spread is not None else prem) if selling else (a if a and spread is not None else prem)   # a seller receives the bid
         p_tgt = _reprice(kind, fwd, k, t, iv / 100, fwd + (u_target - spot), dt)
         p_stp = _reprice(kind, fwd, k, t, iv / 100, fwd + (u_stop - spot), dt)
-        edge_pct = (p_tgt - pay) / pay * 100 if pay else 0.0
+        edge_pct = ((pay - p_tgt) if selling else (p_tgt - pay)) / pay * 100 if pay else 0.0
         c_edge = _clamp(edge_pct * 2)
         # 2 flow: this contract's build-up (premium and OI over the short window, else the day), plus the opposite side's writers
         tag = None
@@ -227,22 +240,24 @@ def select(snap: dict, recent: list[dict], spec: dict, s, now: datetime, engine_
         opp = x.get('pe' if key == 'ce' else 'ce') or {}
         opp_oi, opp_poi = _f(opp.get('oi')), _f(opp.get('prev_oi'))
         writers = None if opp_oi is None or not opp_poi else (opp_oi - opp_poi) / opp_poi * 100
-        c_flow = _clamp(BULLISH_TAGS.get(tag or '', 0) * 0.7 + (0 if writers is None else _clamp(writers, -30, 30)))
+        c_flow = _clamp((WRITER_TAGS if selling else BULLISH_TAGS).get(tag or '', 0) * 0.7 + (0 if writers is None else _clamp(writers, -30, 30) * (-1 if selling else 1)))
         # 3 trend: least-squares slope of the premium over the reads, and where it stands against its own average
         sl = _slope_pct(ps)
         avg = sum(ps) / len(ps)
-        c_trend = 0.0 if sl is None else _clamp(sl * 20 + (prem - avg) / avg * 200)
+        c_trend = 0.0 if sl is None else _clamp((sl * 20 + (prem - avg) / avg * 200) * (-1 if selling else 1))   # a seller wants the premium falling
         # 4 IV value: cheaper than the ATM IV is better for a buyer; rich IV rank is a cost
         c_iv = _clamp(((atm_iv - iv) / atm_iv * 300 if atm_iv else 0.0) - max(0.0, (_f(m.get('iv_rank')) or 50.0) - 50.0))
+        c_iv = -c_iv if selling else c_iv   # rich IV is the seller's edge
         # 5 liquidity: tight spread, traded volume against the band's best
         c_liq = _clamp(100 - (spread if spread is not None else 2.0) * 25)
         # 6 time decay over the horizon as % of the premium
         burn = abs(th or 0.0) * (sel.hold_minutes / (24 * 60)) / prem * 100 if prem else 0.0
-        c_theta = _clamp(100 - burn * 20)
+        c_theta = _clamp(burn * 20) if selling else _clamp(100 - burn * 20)   # decay is the seller's income
         comp = {'edge': c_edge, 'flow': c_flow, 'trend': c_trend, 'iv': c_iv, 'liquidity': c_liq, 'theta': c_theta}
         tw = sum(getattr(w, n) for n in COMPONENTS) or 1.0
         score = sum(comp[n] * getattr(w, n) for n in COMPONENTS) / tw
-        why = [f'+{edge_pct:.0f}% at {u_target:,.0f} in {sel.hold_minutes} min' if edge_pct >= 0 else f'{edge_pct:.0f}% at {u_target:,.0f} (time decay wins)',
+        why = [(f'{"sell" if selling else "buy"}: +{edge_pct:.0f}% at {u_target:,.0f} in {sel.hold_minutes} min' if edge_pct >= 0
+                else f'{edge_pct:.0f}% at {u_target:,.0f}' + ('' if selling else ' (time decay wins)')),
                f'{(tag or "no build-up").replace("_", " ").lower()}' + ('' if writers is None else f', {("PE" if kind == "CE" else "CE")} OI {writers:+.0f}% today'),
                'premium trend n/a (needs reads)' if sl is None else f'premium {"rising" if sl > 0 else "falling"} {sl:+.1f}%/read',
                f'IV {iv:.1f} vs ATM {atm_iv:.1f}' if atm_iv else f'IV {iv:.1f}',
@@ -253,23 +268,33 @@ def select(snap: dict, recent: list[dict], spec: dict, s, now: datetime, engine_
     ok = sorted((c for c in cands if not c['excluded']), key=lambda c: (-c['score'], abs(c['strike'] - atm)))
     excluded = [c for c in cands if c['excluded']]
     ranked = ok + sorted(excluded, key=lambda c: abs(c['strike'] - atm))
-    base.update(kind=kind, atm=atm, sigma_points=round(sigma, 1), index_target=round(u_target, 2), index_stop=round(u_stop, 2), target_capped_at_wall=capped,
+    base.update(kind=kind, side='SELL' if selling else 'BUY', atm=atm, sigma_points=round(sigma, 1), index_target=round(u_target, 2), index_stop=round(u_stop, 2), target_capped_at_wall=capped,
                 candidates=[_public(c, tick) for c in ranked])
     if not ok:
         return {**base, 'decision': 'WAIT', 'held': held + [f'NO_CONTRACT: no {kind} within ATM ± {sel.strikes_around} passes the filters']}
     best = ok[0]
-    entry = _tick(best['pay'], tick)
-    stop = max(_tick(best['p_stop'], tick, down=True), _tick(float(entry) * (1 - sel.max_sl_pct / 100), tick))
-    target = _tick(best['p_target'], tick, down=True)
-    risk, reward = entry - stop, target - entry
+    if selling:   # short premium: the stop is above the entry (premium rises against us), the target below it
+        entry = _tick(best['pay'], tick, down=True)
+        stop = min(_tick(best['p_stop'], tick), _tick(float(entry) * (1 + sel.sell_stop_pct / 100), tick))
+        target = _tick(best['p_target'], tick)
+        risk, reward = stop - entry, entry - target
+    else:
+        entry = _tick(best['pay'], tick)
+        stop = max(_tick(best['p_stop'], tick, down=True), _tick(float(entry) * (1 - sel.max_sl_pct / 100), tick))
+        target = _tick(best['p_target'], tick, down=True)
+        risk, reward = entry - stop, target - entry
     rr = (reward / risk).quantize(Decimal('0.01')) if risk > 0 else Decimal(0)
-    chosen = {'strike': _k(best['strike']), 'kind': kind, 'contract': f"{snap['underlying']} {snap['expiry']} {_k(best['strike'])} {kind}",
+    chosen = {'strike': _k(best['strike']), 'kind': kind, 'side': 'SELL' if selling else 'BUY', 'contract': f"{snap['underlying']} {snap['expiry']} {_k(best['strike'])} {kind}",
               'entry': str(entry), 'stop': str(stop), 'target': str(target), 'rr': str(rr), 'score': best['score'],
-              'trail': f'move the stop to {entry} once the premium reaches {entry + risk} (1R); exit by {s.time_exit} IST',
+              'trail': (f'move the stop to {entry} once the premium falls to {entry - risk} (1R); exit by {s.time_exit} IST' if selling
+                        else f'move the stop to {entry} once the premium reaches {entry + risk} (1R); exit by {s.time_exit} IST'),
               'index_levels': f'target index {u_target:,.0f}{" (OI wall)" if capped else ""} · stop index {u_stop:,.0f} · σ({sel.hold_minutes} min) {sigma:.0f} pts'}
     if risk <= 0:
-        return {**base, 'chosen': chosen, 'decision': 'WAIT', 'held': held + ['STOP: the stop premium is not below the entry']}
-    per_lot = (entry if sel.size_on == 'PREMIUM' else risk) * lot
+        return {**base, 'chosen': chosen, 'decision': 'WAIT', 'held': held + [f'STOP: the stop premium is not {"above" if selling else "below"} the entry']}
+    if reward <= 0:
+        return {**base, 'chosen': chosen, 'decision': 'WAIT', 'held': held + ['TARGET: the target premium is not beyond the entry']}
+    # a bought option's whole premium can be lost (size on it by default); a sold option's loss has no cap, so it is sized on the stop
+    per_lot = (entry if sel.size_on == 'PREMIUM' and not selling else risk) * lot
     lots = int(min(Decimal(s.max_lots), (s.max_loss / per_lot).to_integral_value(rounding=ROUND_DOWN)))
     if lots < 1:
         what = 'its premium' if sel.size_on == 'PREMIUM' else 'its stop'
@@ -277,7 +302,9 @@ def select(snap: dict, recent: list[dict], spec: dict, s, now: datetime, engine_
     if rr < Decimal(str(sel.min_rr)):
         held = held + [f'REWARD_RISK: {rr} < {sel.min_rr:g}']
     chosen.update(lots=lots, qty=str(lot * lots), risk_rupees=str(risk * lot * lots), reward_rupees=str(reward * lot * lots),
-                  outlay_rupees=str(entry * lot * lots), worst_case_rupees=str(entry * lot * lots), sized_on=sel.size_on)
+                  outlay_rupees=str(entry * lot * lots), sized_on='STOP' if selling else sel.size_on,
+                  worst_case_rupees=None if selling else str(entry * lot * lots),
+                  worst_case=('UNLIMITED: a gap can take the premium far past the stop; the broker blocks margin for it' if selling else 'the premium paid'))
     return {**base, 'chosen': chosen, 'decision': 'HOLD' if held else 'PLAN', 'held': held}
 
 
