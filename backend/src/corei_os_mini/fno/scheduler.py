@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -40,7 +41,9 @@ def is_open(db, underlying: str, now: datetime) -> bool:
 
 
 def watches(db) -> list[dict]:
-    return [dict(r) for r in db.execute("""SELECT w.*, a.code AS account_code FROM oc_watch w JOIN cfg_accounts a ON a.id=w.account_id
+    return [dict(r) for r in db.execute("""SELECT w.*, a.code AS account_code, t.expires_at AS login_expires_at
+                                           FROM oc_watch w JOIN cfg_accounts a ON a.id=w.account_id
+                                           LEFT JOIN cfg_session_tokens t ON t.account_id=w.account_id
                                            ORDER BY w.underlying, w.expiry_rule""").fetchall()]
 
 
@@ -99,6 +102,10 @@ def run_one(w: dict, now: datetime, fetch=None) -> dict:
         exp = fcal.resolve(db, w['underlying'], w['expiry_rule'], now.astimezone(fcal.IST).date())
     err, expiry = None, exp.get('expiry')
     try:
+        if fetch is None and (not w.get('login_expires_at') or w['login_expires_at'] <= now):   # 0.94.0: no broker call without the day's login (an injected fetch is no broker)
+            raise HTTPException(409, f"LOGIN_NEEDED: the {w.get('account_code') or 'broker'} login "
+                                     + (f"expired at {w['login_expires_at'].astimezone(fcal.IST):%d %b %H:%M} IST" if w.get('login_expires_at') else 'is missing')
+                                     + ': log in (daily 2FA) to resume the reads')
         if not expiry:
             raise HTTPException(409, exp.get('reason') or 'No expiry.')
         chain.read('scheduler', w['underlying'], expiry, w['account_id'], min_age=max(5, w['every_s'] - 5), fetch=fetch, now=now)
@@ -129,11 +136,19 @@ class Reader(threading.Thread):
         self.stop, self.interval = stop, interval
 
     def run(self) -> None:
+        last_prep = 0.0
         while not self.stop.is_set():
             try:
                 run_due()
             except Exception:  # noqa: BLE001 - the reader survives a database restart
                 log.exception('Option-chain reader cycle failed')
+            if time.monotonic() - last_prep >= 60:   # 0.94.0: the F&O daily preparation, checked once a minute
+                last_prep = time.monotonic()
+                try:
+                    from . import prep
+                    prep.run_due()
+                except Exception:  # noqa: BLE001
+                    log.exception('F&O daily preparation cycle failed')
             self.stop.wait(self.interval)
 
 

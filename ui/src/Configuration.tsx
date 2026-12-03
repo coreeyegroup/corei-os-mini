@@ -172,7 +172,7 @@ function ApiCheck({ connectionId }: { connectionId: string }) {
 }
 
 /** Daily OAuth login (Upstox): the broker's page, then back to COREI. */
-async function brokerLogin(accountId: string) {
+export async function brokerLogin(accountId: string) {
   try { const { authorize_url } = await api(`config/accounts/${accountId}/broker-login/start`, 'POST'); window.location.assign(authorize_url); }
   catch (e) { window.alert((e as Error).message); }
 }
