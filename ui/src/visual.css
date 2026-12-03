@@ -474,4 +474,6 @@ td.warn { color: var(--warn, #c90); }
 .od-rank tr.od-out td { opacity: .5; }
 .od-contract { margin: 4px 0 8px; }
 .od-lvl { stroke-width: 1; stroke-dasharray: 4 4; } .od-lvl.entry { stroke: var(--muted); } .od-lvl.stop { stroke: var(--bad, #e5534b); } .od-lvl.target { stroke: var(--ready); }
-.od-rank td.od-pos { color: var(--ready); } .od-rank td.od-neg { color: var(--danger, #e5534b); }   /* not .up/.down: those are flex elsewhere */
+.od-rank td.od-pos, [aria-label="Broker positions"] td.od-pos { color: var(--ready); } [aria-label="Broker positions"] td.od-neg, .od-rank td.od-neg { color: var(--danger, #e5534b); }   /* not .up/.down: those are flex elsewhere */
+.od-login { display: inline-flex; gap: 4px; align-items: center; }
+.od-broker { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; display: grid; gap: 4px; justify-items: start; }

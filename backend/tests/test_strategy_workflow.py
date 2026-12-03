@@ -144,7 +144,10 @@ class CompilerTests(unittest.TestCase):
 
 
 class SignalScanTests(unittest.TestCase):
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    def setUp(self):
+        # per test, not at import: a suite that runs across an hour boundary otherwise sees its own bars as an hour stale
+        self.now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
     strategy = {'code': 'BREAKOUT', 'number': 2, 'algorithm': 'DONCHIAN_BREAKOUT',
                 'parameters': {'timeframe': 'H1', 'direction': 'BOTH', 'entry': 20, 'exit': 10}}
     instrument = {'id': 'fx', 'symbol': 'EURUSD', 'tick_size': Decimal('0.01'),

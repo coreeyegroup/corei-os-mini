@@ -1103,3 +1103,23 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
   the levels drawn, Record selection (oc_plans, structure LONG_CALL / LONG_PUT, append-only). Nothing is sent.
 - Not in this release: selling single legs (needs margin and risk), streaming premiums (reads are polled), backtests of the
   selector (0.96). Model figures (greeks, repriced premiums) are estimates.
+
+## DEC-139 · Broker flow for the Options desk: daily login state, daily preparation, positions (release 0.94.0, 3 Dec 2026)
+- Context: the daily Upstox login (OAuth or TOTP + PIN, ends 03:30 IST), the contract sync and the holiday import existed
+  but were separate manual steps; an expired login showed only as failed reads; the desk could not see open option legs.
+- Decision: `fno.prep` (migration 067 `fno_prep_runs`: one row per IST day, account and step, the newest attempt kept; each
+  sync and import is audited by the function that does it). The option-chain reader checks once a minute: on a weekday after
+  08:45 IST, for each Upstox account that reads chains and has a valid login, it syncs the contract master of every
+  underlying it reads and imports the exchange holidays (Mondays, or when none are known ahead); a failed step is retried
+  after 15 minutes, a done step not repeated. `GET /api/oc/broker` (login VALID / EXPIRING ≤ 1 h / EXPIRED / NONE, minutes left,
+  today's steps with errors, contract-master age per underlying, next NSE / BSE holidays); `POST /api/oc/prep/run`.
+- A scheduled read with no valid login records `LOGIN_NEEDED: … expired at … IST` and does not call the broker. COREI
+  never logs in for the operator: the daily 2FA stays with the account holder (SEBI retail algo framework).
+- `fno.positions` + `GET /api/oc/positions` (read-only): Upstox short-term positions, NFO / BFO only, mapped through the
+  contract master; P&L computed as sell value − buy value + net quantity × multiplier × last price (exact decimals), the
+  broker's own figure beside it and flagged when it differs by more than ₹1 (users report Upstox's pnl field can disagree;
+  the endpoint is cached up to a minute).
+- UI: the ribbon shows each reading account's login and time left, with Log in when it is not valid; Input gains "Broker
+  login and daily preparation" (per account: login, contracts and holidays outcome with errors, Run preparation now;
+  contract-master table with listed-today / stale; next holidays); Output 5 "Positions at the broker" (P&L, the selected
+  contract marked, a differing broker figure flagged). Nothing is ordered or squared off from here.

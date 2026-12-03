@@ -13,7 +13,7 @@
  * Consumers: DeskControl (Desk, template OPTIONS). Architectural position: UI over fno.options_engine and fno.scheduler.
  */
 import { useEffect, useState } from 'react';
-import { api } from './Configuration';
+import { api, brokerLogin } from './Configuration';
 import { Msg, pill, useData, type Row } from './StageShell';
 import { goto } from './nav';
 import { IST, fmtTime } from './userSettings';
@@ -69,8 +69,8 @@ export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record
 }
 
 /** The F&O strip over the desk chart: each underlying (spot, future and basis, expiry, decision), the update rate, and the intraday chart. */
-export function FnoBar({ opt, plans, errs, focus, setFocus, every, setEvery, tick }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>;
-  focus: string; setFocus: (u: string) => void; every: number; setEvery: (n: number) => void; tick: number }) {
+export function FnoBar({ opt, plans, errs, focus, setFocus, every, setEvery, tick, broker }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>;
+  focus: string; setFocus: (u: string) => void; every: number; setEvery: (n: number) => void; tick: number; broker?: Row | null }) {
   const today = istDate(), x0 = plans[focus], mk = x0?.market ?? {};
   const [clock, setClock] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(t); }, []);
@@ -79,6 +79,7 @@ export function FnoBar({ opt, plans, errs, focus, setFocus, every, setEvery, tic
     <div className="od-ribbon" role="group" aria-label="F&O market ribbon">
       <span className="od-clock" title="Exchange time (NSE / BSE)"><b>{fmtTime(clock, false, IST)}</b> IST</span>
       {pill(open == null ? 'session ?' : open ? 'market open' : 'market closed', open ? 'ok' : '')}
+      {(broker?.accounts ?? []).filter((a: Row) => a.underlyings?.length).map((a: Row) => <LoginChip key={a.account_id} a={a} />)}
       {x0 && <>
         <span title="Put/call ratio of open interest">PCR <b>{fmt(mk.pcr)}</b></span>
         <span title="Strike where option buyers lose the most at expiry">Max pain <b>{fmt(mk.max_pain, 0)}</b></span>
@@ -155,6 +156,7 @@ export function FnoInput({ opt, set, deskId, tick }: { opt: S; set: (p: S) => vo
       <select aria-label="Read every" value={ev} onChange={e => setEv(Number(e.target.value))}>{[30, 60, 120, 300].map(v => <option key={v} value={v}>{v}s</option>)}</select>
       {opt.underlyings.filter((u: string) => !mine.some(w => w.underlying === u)).map((u: string) => <button key={u} disabled={!acct} onClick={() => void add(u)}>+ {u}</button>)}</div>
     <p className="cfg-note">Direction from the desk engine (or both) needs the underlying's index among the instruments above, so market intelligence, signals and strategies score it.</p>
+    <FnoBroker />
     <Providers />
   </section>;
 }
@@ -447,4 +449,68 @@ function PremiumChart({ rows, strike, kind, levels }: { rows: Row[]; strike: str
       <polyline className="oc-line s0" fill="none" points={pts.map(p => `${X(p.t)},${Y(p.v)}`).join(' ')} />
       <text x={P} y={H - 2} className="oc-lab">{fmtTime(t0, false, IST)} IST</text><text x={W - P} y={H - 2} textAnchor="end" className="oc-lab">{fmtTime(t1, false, IST)} IST</text>
     </svg></figure>;
+}
+
+/* ---------- 0.94.0 broker: daily login, daily preparation, contract master, holidays, positions ---------- */
+const LOGIN_TONE: Record<string, string> = { VALID: 'ok', EXPIRING: 'warn', EXPIRED: 'bad', NONE: 'bad' };
+const left = (m?: number | null) => m == null ? '' : m >= 120 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+
+/** The ribbon's login state of an account that reads chains, with the daily 2FA one click away when it is needed. */
+function LoginChip({ a }: { a: Row }) {
+  const l = a.login ?? {};
+  return <span className="od-login" title={l.expires_at ? `${a.code}: login valid until ${fmtTime(l.expires_at, true, IST)} IST` : `${a.code}: no login today`}>
+    {pill(`${a.code} ${l.status === 'VALID' || l.status === 'EXPIRING' ? `login ${left(l.minutes_left)}` : l.status === 'EXPIRED' ? 'login expired' : 'not logged in'}`, LOGIN_TONE[l.status] ?? '')}
+    {l.status !== 'VALID' && <button type="button" className="link" onClick={() => void brokerLogin(a.account_id)}>Log in</button>}</span>;
+}
+
+const stepText = (r?: Row | null) => !r ? 'not run today' : r.ok ? `done ${fmtTime(r.at, false, IST)} IST` : `failed ${fmtTime(r.at, false, IST)} IST (attempt ${r.attempts})`;
+
+/** Input: each Upstox account's daily login, today's preparation (contracts and holidays), the contract master's age and the next holidays. */
+export function FnoBroker() {
+  const [b, err, reload] = useData<Row>('oc/broker', 60_000);
+  const [busy, setBusy] = useState(''), [msg, setMsg] = useState(''), [e2, setE2] = useState('');
+  const run = (id: string) => { setBusy(id); setE2(''); api('oc/prep/run', 'POST', { account_id: id })
+    .then(r => { setMsg(`Preparation: contracts ${r.contracts?.ok ? 'synced' : 'failed'}, holidays ${r.holidays?.ok ? 'imported' : 'failed'}.`); reload(); })
+    .catch(x => setE2(String(x.message ?? x))).finally(() => setBusy('')); };
+  return <details className="od-set" open aria-label="Broker and daily preparation"><summary>Broker login and daily preparation</summary>
+    <Msg error={err || e2} notice={msg} />
+    <p className="cfg-note">Every trading day the account holder logs in once (2FA; Upstox logins end at 03:30 IST). After 08:45 IST, once the login is valid, the server syncs the contract master of every underlying the account reads and imports the exchange holidays (Mondays, or when none are known). Reads stop with LOGIN_NEEDED while the login is missing.</p>
+    {b && !b.accounts?.length && <p className="cfg-note">No Upstox account yet: add one in Setup › Accounts.</p>}
+    {(b?.accounts ?? []).map((a: Row) => <div key={a.account_id} className="od-broker">
+      <div className="od-row"><b>{a.code}</b> <LoginChip a={a} /> <small>reads {a.underlyings?.join(', ') || 'nothing yet'}</small></div>
+      <div className="od-row"><small>Contracts: {stepText(a.prep?.contracts)}{a.prep?.contracts && !a.prep.contracts.ok ? ` — ${Object.entries(a.prep.contracts.detail ?? {}).filter(([, v]: any) => v?.error).map(([u, v]: any) => `${u}: ${v.error}`).join(' · ')}` : ''}</small></div>
+      <div className="od-row"><small>Holidays: {stepText(a.prep?.holidays)}{a.prep?.holidays?.ok === false ? ` — ${a.prep.holidays.detail?.error ?? ''}` : ''}</small></div>
+      <button type="button" disabled={busy === a.account_id || a.login?.status === 'EXPIRED' || a.login?.status === 'NONE'} onClick={() => run(a.account_id)}
+        title={a.login?.status === 'EXPIRED' || a.login?.status === 'NONE' ? 'log in first' : 'sync contracts and import holidays now'}>{busy === a.account_id ? 'Running…' : 'Run preparation now'}</button>
+    </div>)}
+    {b && <table className="cfg-table compact od-watch"><caption>Contract master (lot size, freeze quantity, expiries)</caption><thead><tr><th>Underlying</th><th>Contracts</th><th>Listed</th><th>Synced (IST)</th></tr></thead><tbody>
+      {Object.entries(b.contracts ?? {}).map(([u, c]: [string, any]) => <tr key={u}><td>{u}</td><td>{c.contracts}</td><td>{c.today ? pill('today', 'ok') : <>{c.seen_on} {pill('stale', 'warn')}</>}</td><td>{fmtTime(c.synced_at, !c.today, IST)}</td></tr>)}
+      {!Object.keys(b.contracts ?? {}).length && <tr><td colSpan={4} className="cfg-note">Never synced.</td></tr>}</tbody></table>}
+    {b && <p className="cfg-note">Next holidays · NSE: {b.holidays?.NSE?.next?.join(', ') || 'none known'} · BSE: {b.holidays?.BSE?.next?.join(', ') || 'none known'}</p>}
+  </details>;
+}
+
+/** Output 6: the F&O positions at the broker (read-only), P&L computed from the broker's values, the selected contract marked. */
+export function FnoPositions({ sels, focus }: { sels: Record<string, Row>; focus: string }) {
+  const [b] = useData<Row>('oc/broker', 60_000);
+  const accts: Row[] = (b?.accounts ?? []).filter((a: Row) => a.login?.status === 'VALID' || a.login?.status === 'EXPIRING');
+  const [pick, setPick] = useState('');
+  const id = pick || accts[0]?.account_id || '';
+  const [p, err, reload] = useData<Row>(id ? `oc/positions?account_id=${id}` : null, 30_000, [id]);
+  const c = sels[focus]?.chosen, exp = sels[focus]?.expiry;
+  const mine = (x: Row) => c && x.underlying === focus && x.strike === String(c.strike) && x.kind === c.kind && x.expiry === exp;
+  return <section className="od-block" aria-label="Broker positions">
+    {!accts.length ? <p className="cfg-note">Positions need an Upstox account logged in today.</p> : <>
+      <div className="od-row">Account <select aria-label="Positions account" value={id} onChange={e => setPick(e.target.value)}>{accts.map(a => <option key={a.account_id} value={a.account_id}>{a.code}</option>)}</select>
+        <button type="button" onClick={reload}>Refresh</button> {p && <span>Day P&L <b className={Number(p.pnl) >= 0 ? 'up' : 'down'}>{fmt(p.pnl)}</b></span>}</div>
+      <Msg error={err} />
+      {p && <div className="cfg-scroll" role="region" aria-label="Positions table" tabIndex={0}><table className="cfg-table compact"><thead><tr><th>Contract</th><th>P&L</th><th>LTP</th><th>Avg</th><th>Lots</th><th>Qty</th><th>Broker P&L</th></tr></thead><tbody>
+        {(p.items ?? []).map((x: Row) => <tr key={x.instrument_key} className={mine(x) ? 'od-pick' : x.open ? '' : 'od-out'} title={x.mapped ? '' : 'not in the synced contract master'}>
+          <td>{x.mapped ? `${x.underlying} ${x.strike} ${x.kind}` : x.symbol}<br /><small>{x.mapped ? x.expiry : ''}</small>{mine(x) && <> {pill('selected', 'ok')}</>}{!x.open && <small> closed</small>}</td>
+          <td className={Number(x.pnl) >= 0 ? 'od-pos' : 'od-neg'}><b>{fmt(x.pnl)}</b></td><td>{x.last_price ?? '—'}</td><td>{x.average_price}</td>
+          <td>{x.lots ?? '—'}</td><td>{x.quantity}</td><td>{fmt(x.broker_pnl)}{x.pnl_differs && <small className="cfg-error-text" title="the broker's figure differs from its own values"> ≠</small>}</td></tr>)}
+        {!(p.items ?? []).length && <tr><td colSpan={7} className="cfg-note">No F&O positions today.</td></tr>}</tbody></table></div>}
+      {p && <p className="cfg-note">{p.note} Read-only: square off at the broker.</p>}
+    </>}
+  </section>;
 }

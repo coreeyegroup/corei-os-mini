@@ -12,7 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoPick, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
+import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoPick, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -291,6 +291,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const fnoEngine: Record<string, number | null> = {};   // the desk engine's confirmed score per underlying (its index instrument's row)
   for (const r of (df.flow?.rows ?? []) as Row[]) if (r.oc?.underlying && r.engine_now?.confirmed?.score != null) fnoEngine[r.oc.underlying] = Number(r.engine_now.confirmed.score);
   const fno = useFnoPlans(isOpt ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);
+  const [fnoBroker] = useData<Row>(isOpt ? 'oc/broker' : null, 60_000);   // 0.94.0 login and daily preparation
   const fsel = useFnoSelect(isOpt ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);   // 0.93.0 which call or put
   const [fnoFocus, setFnoFocus] = useState<string>(opt.underlyings[0] ?? 'NIFTY');
   const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
@@ -436,7 +437,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     {flowWin && <FlowWindow flow={df.flow} onReload={df.reload} onStage={onStage} onClose={() => setFlowWin(false)} />}
     {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
     <DeskChart desk={desk} cfg={cfg} />
-    {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} />}
+    {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} />}
     <div className="dk-cols">
       <fieldset className="dk-col" disabled={!!busy}><legend>01 · Input</legend>
         {isOpt && <FnoInput opt={opt} set={setOpt} deskId={desk.id} tick={fnoTick} />}   {/* 0.92.1: F&O first on an Options desk */}
@@ -537,7 +538,9 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
         {isOpt && <><h5 className="dd-sec"><span className="dd-n">4</span> Selected contract (CE/PE)</h5>
           <FnoPick opt={opt} sels={fsel.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} tick={fnoTick} />
-          <h5 className="dd-sec"><span className="dd-n">5</span> F&O plan (structure)</h5>
+          <h5 className="dd-sec"><span className="dd-n">5</span> Positions at the broker</h5>
+          <FnoPositions sels={fsel.plans} focus={focusU} />
+          <h5 className="dd-sec"><span className="dd-n">6</span> F&O plan (structure)</h5>
           <FnoOutput opt={opt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} /></>}
       </fieldset>
     </div>

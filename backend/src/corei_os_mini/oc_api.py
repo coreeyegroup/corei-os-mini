@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import config_store as store
 from .fno import payoff as fno_payoff
 from .fno import calendar as fcal
-from .fno import chain, guards, options_engine, participants, providers, rules, scheduler, selector
+from .fno import chain, guards, options_engine, participants, positions, prep, providers, rules, scheduler, selector
 from .operator_auth import require_operator, require_role
 
 router = APIRouter(prefix='/api/oc', tags=['option chain'])
@@ -331,6 +331,33 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
                         Jsonb(json.loads(s.model_dump_json())), user))
             out['plan_id'] = str(pid)
     return _j(out)
+
+
+@router.get('/broker')
+def oc_broker(_=Depends(require_operator)):
+    """0.94.0: each Upstox account's daily login, today's F&O preparation, contract-master age, next exchange holidays."""
+    return _j(prep.status())
+
+
+class PrepIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: UUID
+    steps: list[Literal['CONTRACTS', 'HOLIDAYS']] = Field(default_factory=lambda: ['CONTRACTS', 'HOLIDAYS'], min_length=1)
+
+
+@router.post('/prep/run')
+def oc_prep_run(payload: PrepIn, user=Depends(_ops)):
+    """Run the daily preparation now (contracts of every underlying the account reads; the year's holidays)."""
+    out = prep.run(payload.account_id, user.username, steps=tuple(payload.steps))
+    if out.get('error'):
+        raise HTTPException(409, out['error'])
+    return _j(out)
+
+
+@router.get('/positions')
+def oc_positions(account_id: UUID, user=Depends(require_operator)):
+    """0.94.0: the account's F&O positions at the broker (read-only), P&L computed from the broker's values."""
+    return _j(positions.read(account_id, user.username))
 
 
 @router.post('/select')

@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[];
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[];let ocPrepRuns=0;
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -292,6 +292,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.includes('/oc/watches')){if(method==='POST'){ocWatches.push({id:'w'+ocWatches.length,...body,version:1,runs:0,market_open:true,account_code:'UP1',last_ok_at:'2026-12-02T06:00:00Z'});return ok(ocWatches.at(-1),201);}
        return ok({items:ocWatches});}
      if(url.includes('/oc/intraday'))return ok({items:[0,1,2].map(i=>({taken_at:`2026-12-02T0${5+i}:00:00Z`,spot:26000+i*10,straddle:240-i*5,pcr_oi:1.1+i/100,max_pain:26000,strikes:{}}))});
+     if(url.endsWith('/oc/broker'))return ok({day:'2026-12-07',now_ist:'09:20',prep_after:'08:45',accounts:[{account_id:'acc-up1',code:'UP1',underlyings:['NIFTY'],
+         login:{status:'VALID',expires_at:new Date(Date.now()+18*3600e3).toISOString(),minutes_left:1080},
+         prep:{contracts:ocPrepRuns?{ok:true,at:'2026-12-07T03:46:00Z',attempts:1,detail:{NIFTY:{contracts:812}},actor:'alice'}:{ok:false,at:'2026-12-07T03:15:00Z',attempts:1,detail:{NIFTY:{error:'UPSTOX_401'}},actor:'scheduler'},holidays:null}},
+         {account_id:'acc-up2',code:'UP2',underlyings:['SENSEX'],login:{status:'EXPIRED',expires_at:'2026-12-06T22:00:00Z',minutes_left:0},prep:{contracts:null,holidays:null}}],
+         contracts:{NIFTY:{synced_at:'2026-12-07T03:46:00Z',seen_on:'2026-12-07',contracts:812,today:true},SENSEX:{synced_at:'2026-12-04T03:46:00Z',seen_on:'2026-12-04',contracts:640,today:false}},
+         holidays:{NSE:{next:['2026-12-25'],known_ahead:15},BSE:{next:['2026-12-25'],known_ahead:15}}});
+     if(url.endsWith('/oc/prep/run')){ocPrepRuns++;return ok({contracts:{ok:true,detail:{NIFTY:{contracts:812}}},holidays:{ok:true,detail:{added:15}}});}
+     if(url.includes('/oc/positions?'))return ok({items:[{instrument_key:'NSE_FO|1',symbol:'NIFTY 26050 CE',underlying:'NIFTY',expiry:'2026-12-08',strike:'26050',kind:'CE',lots:'1',quantity:'65',average_price:'124.60',last_price:'131.35',pnl:'438.75',broker_pnl:'438.75',pnl_differs:false,open:true,mapped:true},
+         {instrument_key:'NSE_FO|9',symbol:'NIFTY 25900 PE',underlying:'NIFTY',expiry:'2026-12-08',strike:'25900',kind:'PE',lots:'0',quantity:'0',average_price:'98.00',last_price:'90.00',pnl:'-520.00',broker_pnl:'-400.00',pnl_differs:true,open:false,mapped:true}],
+         by_underlying:{NIFTY:{pnl:'-81.25',open:1,closed:1}},pnl:'-81.25',note:'P&L = sell value − buy value + net quantity × multiplier × last price.'});
      if(url.endsWith('/oc/select')){ocSelCalls.push(body);const bull=(body.engine_score??0)>=0,k=bull?'CE':'PE';
        const cand=(strike,prem,score,ex)=>({strike,kind:k,premium:prem,bid:null,ask:null,spread_pct:0.4,volume:120000,oi:900000,oi_chg_day:150000,oi_chg_short:20000,iv:13.1,delta:bull?0.45:-0.45,gamma:0.0012,theta:-9.8,vega:11.2,
          buildup:'LONG_BUILDUP',premium_slope_pct:1.8,score,components:{edge:40,flow:42,trend:36,iv:5,liquidity:90,theta:80},why:['+22% at 26,080 in 60 min','long buildup'],excluded:ex||[],p_target:'150.00',p_stop:'110.00'});
@@ -1704,6 +1714,20 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok($('[aria-label="Data sources"], .dk-col')&&/Data sources[\s\S]*Instruments[\s\S]*Timeframes/.test($('.dk-col').textContent),'every Custom input stays');
   const steps=$$('[aria-label="Processing steps"] .dd-sl').map(x=>x.textContent);
   assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size','Option chain intelligence','Options structure & size','Contract selector (CE/PE)'],'old steps kept, F&O steps added');
+  // 0.94.0: broker login on the ribbon, daily preparation, contract master, holidays, positions (read-only)
+  assert.match($('[aria-label="F&O market ribbon"]').textContent,/UP1 login 1[78] h/i,'the login time left on the ribbon');
+  assert.match($('[aria-label="F&O market ribbon"]').textContent,/UP2 login expiredLog in/i,'an expired login is on the ribbon with Log in');
+  {const bp=$('[aria-label="Broker and daily preparation"]').textContent;
+   assert.match(bp,/UP1.*login.*reads NIFTY.*Contracts: failed.*NIFTY: UPSTOX_401.*Holidays: not run today/,'a failed step says why');
+   assert.match(bp,/UP2.*login expired.*Log in/i,'an expired login offers the daily login');
+   assert.match(bp,/NIFTY812.*today.*SENSEX640.*stale/,'contract master age per underlying');assert.match(bp,/NSE: 2026-12-25/);
+   const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
+   [...$$('[aria-label="Broker and daily preparation"] button')].find(b=>b.textContent==='Run preparation now'&&!b.disabled).click();await settle(8);
+   assert.equal(calls.findLast(c=>c.url.endsWith('/oc/prep/run')).body.account_id,'acc-up1');
+   assert.match($('[aria-label="Broker and daily preparation"]').textContent,/contracts synced, holidays imported.*Contracts: done/);
+   const pos=$('[aria-label="Broker positions"]').textContent;
+   assert.match(pos,/Day P&L -81\.25.*NIFTY 26050 CE.*selected.*438\.75.*131\.35.*124\.60.*25900 PE.*closed.*-520.*≠/,'positions, P&L, the selected contract, a broker figure that differs');
+   assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,n,'nothing is ordered');}
   // 0.93.0: contract selector — which call or put, entry / stop / target on its premium, every candidate with its data and reasons
   assert.equal(ocSelCalls.at(-1).underlying,'NIFTY');assert.ok('engine_score' in ocSelCalls.at(-1));
   assert.match($('[aria-label="Processing steps"]').textContent,/Contract selector.*NIFTY 26050 CE @ 124\.60/,'step 9 card says the pick');
