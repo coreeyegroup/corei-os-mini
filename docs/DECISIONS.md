@@ -1065,3 +1065,19 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
   confirmed score for the row whose option chain is that underlying); with no engine score it falls back to the chain.
 - One Save writes the whole desk config (template, options included); the separate options save is removed.
 - Unchanged: no order is sent from an F&O plan; backend unchanged (no migration).
+
+## DEC-137 · F&O screens run on exchange time; the Options desk shows its state on the page (release 0.92.1, 3 Dec 2026)
+- Context: on the live desk both chart time buttons read "UTC" (the platform zone, Settings › Time & region, is UTC, and the
+  second button is always UTC); the F&O intraday chart used the computer's zone; the desk chart opened empty on a new Options
+  desk (no desk instrument); steps 7–8 were visible only in pop-up windows; the F&O input sat at the foot of the Input column.
+- Decision: F&O screens always show IST (Asia/Kolkata, exchange time) whatever the platform zone: the desk chart (with UTC
+  on demand), its bar table, the intraday chart, recorded plans and a live IST clock. `zoneOffsetMin` and `fmtTime` take an
+  optional zone; other screens are unchanged. The chart's zone buttons no longer repeat "UTC" when the platform zone is UTC.
+- The Options desk chart opens on the first underlying's index (Upstox key, e.g. NSE_INDEX|Nifty 50) when no desk instrument
+  has a market-data plan, and says so with a link to Market data when the index is not collected. A saved chart with no symbol
+  no longer hides that default.
+- A ribbon above the F&O strip: IST clock, exchange session (NSE_FO / BSE_FO with holidays, from the server), PCR, max pain,
+  ATM IV, IV rank, VIX, walls, days to expiry, read age — all from the same stored read as the plan (`plan.market`).
+- Steps 7–8 are summarised on the page under the processing steps (with links to their settings); the F&O input block is
+  first in the Input column.
+- Unchanged: no order is sent from an F&O plan; no migration.

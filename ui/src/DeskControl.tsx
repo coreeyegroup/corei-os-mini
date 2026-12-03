@@ -12,7 +12,8 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoStructure, OPTIONS_DEFAULT, fnoChips, fnoNote, useFnoPlans } from './OptionsDesk';
+import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoReadout, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, useFnoPlans } from './OptionsDesk';
+import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
@@ -436,6 +437,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} />}
     <div className="dk-cols">
       <fieldset className="dk-col" disabled={!!busy}><legend>01 · Input</legend>
+        {isOpt && <FnoInput opt={opt} set={setOpt} deskId={desk.id} tick={fnoTick} />}   {/* 0.92.1: F&O first on an Options desk */}
         <Pick max={10} title="Data sources" hint="First is primary; others cover instruments it does not carry." items={(cat?.sources ?? []).map((r: Row) => [r.id, `${r.name || r.code} · ${plain(r.environment)}`, [r.name && r.name !== r.code ? r.code : '', r.status !== 'ACTIVE' ? 'inactive' : ''].filter(Boolean).join(' · ')])}
           value={cfg.input.sources} onChange={v => edit(c => { c.input.sources = v; return c; })} ordered />
         <Pick max={200} title="Instruments" grouped items={(cat?.instruments ?? []).filter((r: Row) => r.status === 'ACTIVE' || cfg.input.instruments.includes(r.id)).map((r: Row) => [r.id, r.symbol, r.asset_class ?? '',
@@ -455,7 +457,6 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
           {TIMEFRAMES.map(tf => <label key={tf} className="dk-chip"><input type="checkbox" checked={cfg.input.timeframes.includes(tf)}
             onChange={() => edit(c => { c.input.timeframes = toggle(c.input.timeframes, tf); return c; })} />{tf}</label>)}</div></div>
         <p className="cfg-note">Feeds come from Market data plans; one subscription per symbol is shared by every workspace. <button className="link" onClick={() => goto('Market data')}>Market data ↗</button></p>
-        {isOpt && <FnoInput opt={opt} set={setOpt} deskId={desk.id} tick={fnoTick} />}
       </fieldset>
       <fieldset className="dk-col dk-proc" disabled={!!busy}><legend>02 · Processing</legend>
         <div className="pp-live" role="group" aria-label="Live updates">
@@ -470,6 +471,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             <span className="dd-n">{i + 1}</span><span className="pp-t"><span className="dd-sl">{l}</span><small title={stepNote(k)}>{stepNote(k)}</small></span>
             {trail.current[k] && <Spark values={trail.current[k]} label={`${l} trend`} />}<span className="pp-edit">Edit</span></button>
           <div className="pp-out">{stepOut(k)}</div></li>)}</ol>
+        {isOpt && <FnoReadout opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={k => { setStep(k); setProcWin(true); }} />}
         <div className="pp-actions"><button type="button" className="primary" aria-label="Decision board" title="Per instrument: every step's result, the engine's decision, odds, plan and the AI check, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button>
           <small>Every step's result per instrument, now. Evaluated on each bar close; risk limits always apply after.</small></div>
         {procWin && (() => { const i = steps.findIndex(x => x[0] === step); const prev = steps[i - 1], next = steps[i + 1];
@@ -597,16 +599,24 @@ function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
   const [err, setErr] = useState('');
   const timer = useRef(0);
   useEffect(() => { void api('operator/prefs').then((p: Row) => setValue(p?.[key] ?? null)).catch(() => undefined); }, [key]);
-  const plan = (plans?.items ?? []).find((p: Row) => cfg.input.sources.includes(p.account_id) && cfg.input.instruments.includes(p.instrument_id) && p.status !== 'ARCHIVED');
-  const tf = cfg.input.timeframes?.[0] ?? 'H1';
-  const shown = value ?? defaultChart(plan?.account_id ?? null, plan?.broker_symbol ?? '', tf);
+  const live = (plans?.items ?? []).filter((p: Row) => p.status !== 'ARCHIVED');
+  // 0.92.1: an Options desk opens on its first underlying's index (NIFTY → NSE_INDEX|Nifty 50) when no desk instrument has a plan
+  const isOpt = desk.template === 'OPTIONS', ul = ((cfg.processing as any).options?.underlyings ?? ['NIFTY'])[0] as string;
+  const plan = live.find((p: Row) => cfg.input.sources.includes(p.account_id) && cfg.input.instruments.includes(p.instrument_id))
+    ?? (isOpt ? live.find((p: Row) => p.broker_symbol === INDEX_KEYS[ul]) : undefined);
+  const tf = cfg.input.timeframes?.[0] ?? (isOpt ? 'M5' : 'H1');
+  const saved = value?.charts?.some(c => c.symbol) ? value : null;   // a saved chart with no symbol never hides the default
+  const shown = saved ?? defaultChart(plan?.account_id ?? null, plan?.broker_symbol ?? '', tf);
   const change = (v: ChartSettings) => {
     setValue(v); setErr('');
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void api(`operator/prefs/${encodeURIComponent(key)}`, 'PUT', { value: v }).catch(e => setErr((e as Error).message)), 800);
   };
   // 0.87.0: the chart's Decision indicator replays this desk's decision recipe (the settings on screen)
-  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}<WorkspaceChart value={shown} onChange={change}
+  return <>{err && <p className="cfg-error">Chart settings not saved: {err}</p>}
+    {isOpt && plans && !plan && !saved && <p className="cfg-note" role="status">No market-data plan collects the {ul} index ({INDEX_KEYS[ul]}), so the chart has nothing to draw.
+      <button type="button" className="link" onClick={() => goto('Market data')}>Add it in Market data ↗</button></p>}
+    <WorkspaceChart value={shown} onChange={change} zone={isOpt ? IST : undefined} zoneName={isOpt ? 'IST' : undefined}
     engine={decisionOf(cfg.processing.decision).engine} engineName={`${desk.name} decision engine`} /></>;
 }
 
