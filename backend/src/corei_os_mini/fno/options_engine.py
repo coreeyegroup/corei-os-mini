@@ -24,6 +24,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import payoff as po
+from .selector import SelectorSettings
 
 IST = timezone(timedelta(hours=5, minutes=30))
 Structure = Literal['LONG_CALL', 'LONG_PUT', 'BULL_CALL_SPREAD', 'BEAR_PUT_SPREAD', 'BULL_PUT_SPREAD', 'BEAR_CALL_SPREAD',
@@ -68,6 +69,7 @@ class Settings(BaseModel):
     max_read_age_s: int = Field(180, ge=15, le=3600)
     min_days: int = Field(0, ge=0, le=60)            # 0: expiry-day trading allowed
     min_report_rate: float = Field(0, ge=0, le=100)  # 0: off; else the score-direction hit rate must reach this (≥ 10 checks)
+    selector: SelectorSettings = Field(default_factory=SelectorSettings)   # 0.93.0: which call or put to buy (fno.selector)
 
 
 def _f(v):

@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import config_store as store
 from .fno import payoff as fno_payoff
 from .fno import calendar as fcal
-from .fno import chain, guards, options_engine, participants, providers, rules, scheduler
+from .fno import chain, guards, options_engine, participants, providers, rules, scheduler, selector
 from .operator_auth import require_operator, require_role
 
 router = APIRouter(prefix='/api/oc', tags=['option chain'])
@@ -329,6 +329,38 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
                        (pid, str(payload.desk_id) if payload.desk_id else None, payload.underlying, snap['expiry'], snap['id'], snap['taken_at'],
                         out['decision'], out.get('structure'), Jsonb(json.loads(json.dumps(out, default=str))),
                         Jsonb(json.loads(s.model_dump_json())), user))
+            out['plan_id'] = str(pid)
+    return _j(out)
+
+
+@router.post('/select')
+def oc_select(payload: PlanIn, user=Depends(require_operator)):
+    """0.93.0: which call or put to buy now, ranked on each contract's own data, with entry, stop and target on its premium
+    (fno.selector). record=true keeps it in oc_plans (append-only, with the read it used); nothing is ever sent from here."""
+    now = datetime.now(timezone.utc)
+    s = payload.settings
+    with store.transaction('read') as db:
+        exp = fcal.resolve(db, payload.underlying, s.expiry_rule, now.astimezone(fcal.IST).date())
+        if not exp.get('expiry'):
+            raise HTTPException(409, exp.get('reason') or 'No expiry.')
+        snap = chain.latest(db, payload.underlying, exp['expiry'])
+        spec = rules.contract_spec(db, payload.underlying, exp['expiry'], now.date())
+        past = chain.recent(db, payload.underlying, exp['expiry'], snap['taken_at'], s.selector.lookback_reads + 1) if snap else []
+        market_open = scheduler.is_open(db, payload.underlying, now)
+    if not snap:
+        raise HTTPException(409, f"No {payload.underlying} {exp['expiry']} chain has been read yet — add a scheduled read (watch) or read it now.")
+    if not snap.get('rows'):
+        raise HTTPException(409, 'The newest read has no per-strike rows (pruned or empty): read the chain again.')
+    out = selector.select(snap, past[:-1] if past and past[-1]['taken_at'] == snap['taken_at'] else past, spec, s, now, payload.engine_score)
+    out.update(expiry_source=exp['source'], market_open=market_open, kind_of_plan='SELECT')
+    if payload.record:
+        with store.transaction() as db:
+            pid = uuid4()
+            st = {'CE': 'LONG_CALL', 'PE': 'LONG_PUT'}.get(out.get('kind') or '')
+            db.execute("""INSERT INTO oc_plans(id, desk_id, underlying, expiry, snapshot_id, taken_at, decision, structure, plan, settings, actor)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                       (pid, str(payload.desk_id) if payload.desk_id else None, payload.underlying, snap['expiry'], snap['id'], snap['taken_at'],
+                        out['decision'], st, Jsonb(json.loads(json.dumps(out, default=str))), Jsonb(json.loads(s.model_dump_json())), user))
             out['plan_id'] = str(pid)
     return _j(out)
 

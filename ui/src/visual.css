@@ -466,3 +466,12 @@ td.warn { color: var(--warn, #c90); }
 .od-clock b { font-size: 1.1em; }
 .od-first { margin-top: 0; padding-top: 0; border-top: 0; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .od-readout .od-step + .od-step { margin-top: 6px; }
+
+/* 0.93.0: contract selector — ranking table, chosen row, left-out rows, levels on the premium chart */
+.od-rank { max-height: 420px; margin: 6px 0; }
+.od-rank td, .od-rank th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.od-rank tr.od-pick td { background: color-mix(in srgb, var(--ready) 14%, transparent); }
+.od-rank tr.od-out td { opacity: .5; }
+.od-contract { margin: 4px 0 8px; }
+.od-lvl { stroke-width: 1; stroke-dasharray: 4 4; } .od-lvl.entry { stroke: var(--muted); } .od-lvl.stop { stroke: var(--bad, #e5534b); } .od-lvl.target { stroke: var(--ready); }
+.od-rank td.od-pos { color: var(--ready); } .od-rank td.od-neg { color: var(--danger, #e5534b); }   /* not .up/.down: those are flex elsewhere */

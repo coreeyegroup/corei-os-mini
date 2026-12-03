@@ -1081,3 +1081,25 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
 - Steps 7–8 are summarised on the page under the processing steps (with links to their settings); the F&O input block is
   first in the Input column.
 - Unchanged: no order is sent from an F&O plan; no migration.
+
+## DEC-138 · Contract selector: which call or put to buy, with entry, stop and target on its premium (release 0.93.0, 3 Dec 2026)
+- Context: the desk's layers (market and signal intelligence, strategies, engine, option chain score) gave a direction and
+  step 8 a structure, but nothing chose the single contract to trade from each contract's own data, and nothing put entry,
+  stop and target on the option's premium.
+- Decision: `fno.selector` (processing step 9, `POST /api/oc/select`). Side from the desk's direction (bull → calls, bear →
+  puts, neutral → nothing to buy). Candidates ATM ± N strikes, filtered on premium band, bid/ask spread, volume, OI and delta
+  band; every left-out contract says why. Six scores, weights editable: expected gain (Black-76 repriced at the target index
+  level after the horizon, against the price paid), OI flow (the contract's build-up over the reads; the opposite side's
+  writers today), premium trend (least-squares slope over the reads of the same IST day), IV value (against ATM IV and IV
+  rank), liquidity (spread) and time decay over the horizon. Ranked; the best is planned.
+- Levels: index target = target σ over the horizon in the view's direction, capped at the opposite OI wall; index stop =
+  stop σ against it; entry = price paid (ask when quoted, else mid); stop and target = the premium repriced at those index
+  levels after the horizon, the stop capped at a % of the premium; all rounded to the tick as decimals. Reward/risk gate,
+  1R trailing rule, the desk's time exit.
+- Sizing: by default the whole premium is the max loss (a gap can jump the stop), within the desk's max loss and max lots;
+  sizing on entry − stop is an option. Rich IV (volatility view SELL) holds a buy unless turned off; the desk's gates (data
+  quality, read age, time of day, days to expiry, report card) apply.
+- Output 4 "Selected contract": levels, size, risk, reward, worst case, trail rule, the contract's premium chart (IST) with
+  the levels drawn, Record selection (oc_plans, structure LONG_CALL / LONG_PUT, append-only). Nothing is sent.
+- Not in this release: selling single legs (needs margin and risk), streaming premiums (reads are polled), backtests of the
+  selector (0.96). Model figures (greeks, repriced premiums) are estimates.

@@ -113,6 +113,15 @@ def _latest(db, underlying: str, expiry: date) -> dict | None:
     return dict(r) if r else None
 
 
+def recent(db, underlying: str, expiry: date, before: datetime, limit: int = 20) -> list[dict]:
+    """0.93.0: the stored reads (with per-strike rows) of one expiry up to `before`, oldest first — the selector's premium and OI series.
+    Pruned reads (rows emptied) are skipped; only the read's own day counts (IST), so yesterday's close never makes a trend."""
+    day0 = datetime.combine(before.astimezone(om.IST).date(), datetime.min.time(), om.IST)
+    rs = db.execute("""SELECT taken_at, spot, rows FROM oc_snapshots WHERE underlying=%s AND expiry=%s AND taken_at <= %s AND taken_at >= %s
+                       AND jsonb_array_length(rows) > 0 ORDER BY taken_at DESC LIMIT %s""", (underlying, expiry, before, day0, limit)).fetchall()
+    return [dict(r) for r in reversed(rs)]
+
+
 def history(db, underlying: str, expiry: date | None = None, limit: int = 2000, with_intel: bool = True) -> list[dict]:
     """Metrics of stored snapshots, oldest first (rows left out; intel too when not needed — 0.91.0, report cards read metrics only)."""
     rs = db.execute(f"""SELECT taken_at, expiry, spot, forward, metrics{', intel' if with_intel else ''} FROM oc_snapshots

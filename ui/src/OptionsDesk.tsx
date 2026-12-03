@@ -38,20 +38,28 @@ export const OPTIONS_DEFAULT: S = {
   defined_risk_only: true, entry_strike: { mode: 'ATM_OFFSET', offset: 0, delta: 0.3, premium: '100' }, short_strike: { mode: 'DELTA', offset: 0, delta: 0.25, premium: '100' },
   wing_steps: 4, max_loss: '10000', max_lots: 10, stop_pct: 50, target_pct: 60, time_exit: '15:10', no_entry_after: '14:30', no_entry_first_min: 15,
   min_quality: 80, max_read_age_s: 180, min_days: 0, min_report_rate: 0,
+  // 0.93.0: which call or put to buy (fno.selector.SelectorSettings)
+  selector: { enabled: true, mode: 'BUY', strikes_around: 6, min_premium: '10', max_premium: '1000', max_spread_pct: 3, min_volume: 1000, min_oi: 10000,
+    delta_min: 0.3, delta_max: 0.65, hold_minutes: 60, target_sigma: 1.5, stop_sigma: 0.75, use_walls: true, max_sl_pct: 35, min_rr: 1.5, lookback_reads: 10,
+    avoid_rich_iv: true, size_on: 'PREMIUM', weights: { edge: 30, flow: 20, trend: 20, iv: 10, liquidity: 15, theta: 5 } },
 };
 const fmt = (v: any, d = 2) => { const x = v === null || v === undefined || v === '' ? NaN : Number(v); return isFinite(x) ? x.toLocaleString('en-IN', { maximumFractionDigits: d }) : '—'; };
 const age = (t?: string) => t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000)) : null;
 const ageText = (s: number | null) => s === null ? '—' : s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
 
+/** 0.93.0: the contract selection per underlying (which call or put to buy, entry / stop / target on its premium). */
+export const useFnoSelect = (opt: S, deskId: string, tick: number, engine: Record<string, number | null>) =>
+  useFnoPlans(opt.selector?.enabled === false ? { ...opt, underlyings: [] } : opt, deskId, tick, engine, 'oc/select');
+
 /** The plan per underlying, recomputed when the settings change, on each update and when the desk engine moves. `engine` holds the
  *  desk engine's confirmed score per underlying (from the desk flow), used when direction comes from the engine or both. */
-export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record<string, number | null>) {
+export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record<string, number | null>, path: 'oc/plan' | 'oc/select' = 'oc/plan') {
   const [plans, setPlans] = useState<Record<string, Row>>({}), [errs, setErrs] = useState<Record<string, string>>({});
   const key = JSON.stringify(opt) + JSON.stringify(engine);
   useEffect(() => {
     let live = true;
     for (const u of opt.underlyings) {
-      api('oc/plan', 'POST', { underlying: u, settings: opt, desk_id: deskId, engine_score: engine[u] ?? null })
+      api(path, 'POST', { underlying: u, settings: opt, desk_id: deskId, engine_score: engine[u] ?? null })
         .then(d => { if (live) { setPlans(p => ({ ...p, [u]: d })); setErrs(e => ({ ...e, [u]: '' })); } })
         .catch(e => { if (live) setErrs(x => ({ ...x, [u]: String(e.message ?? e) })); });
     }
@@ -191,10 +199,10 @@ export function fnoChips(k: string, opt: S, plans: Record<string, Row>, errs: Re
 }
 
 /** Steps 7–8 on the page (0.92.1): the focused underlying's chain read, view, direction, structure, strikes and size, without opening a window. */
-export function FnoReadout({ opt, plans, errs, focus, setFocus, engine, open }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>; focus: string;
-  setFocus: (u: string) => void; engine: Record<string, number | null>; open: (k: 'oc' | 'opt') => void }) {
-  const p = plans[focus];
-  return <section className="od-block" aria-label="F&O readout"><h5 className="dd-sec"><span className="dd-n">F&O</span> Steps 7–8 now · {focus}</h5>
+export function FnoReadout({ opt, plans, sels, errs, focus, setFocus, engine, open }: { opt: S; plans: Record<string, Row>; sels: Record<string, Row>; errs: Record<string, string>; focus: string;
+  setFocus: (u: string) => void; engine: Record<string, number | null>; open: (k: 'oc' | 'opt' | 'sel') => void }) {
+  const p = plans[focus], r = sels[focus];
+  return <section className="od-block" aria-label="F&O readout"><h5 className="dd-sec"><span className="dd-n">F&O</span> Steps 7–9 now · {focus}</h5>
     <UlTabs opt={opt} focus={focus} setFocus={setFocus} plans={plans} />
     {!p ? <p className="cfg-note">{errs[focus] || `Waiting for a stored read of ${focus}: add a scheduled read in Input.`}</p> : <div className="od-readout">
       <Step n={7} title="Option chain intelligence" status={p.direction === 'NEUTRAL' ? '' : 'ok'}>
@@ -206,6 +214,11 @@ export function FnoReadout({ opt, plans, errs, focus, setFocus, engine, open }: 
         {' '}· {pill(p.decision, p.decision === 'PLAN' ? 'ok' : p.decision === 'HOLD' ? 'warn' : '')}{p.lots ? ` ${p.lots} lot(s) · max loss ${fmt(p.max_loss)}` : ''}
         {(p.held ?? []).map((h: string) => <div key={h} className="cfg-error-text"><small>{h}</small></div>)}
         <div><button type="button" className="link" onClick={() => open('opt')}>Settings and reasons</button></div></Step>
+      {opt.selector?.enabled !== false && <Step n={9} title="Contract selector" status={r?.decision === 'PLAN' ? 'ok' : 'warn'}>
+        {r?.chosen ? <>BUY <b>{r.chosen.strike} {r.chosen.kind}</b> @ {r.chosen.entry} · stop {r.chosen.stop} · target {r.chosen.target} · R:R {r.chosen.rr}</> : (r?.decision ?? '…')}
+        {' '}{r && pill(r.decision, r.decision === 'PLAN' ? 'ok' : r.decision === 'HOLD' ? 'warn' : '')}
+        {(r?.held ?? []).slice(0, 2).map((h: string) => <div key={h} className="cfg-error-text"><small>{h}</small></div>)}
+        <div><button type="button" className="link" onClick={() => open('sel')}>Candidates, settings and reasons</button></div></Step>}
     </div>}
   </section>;
 }
@@ -313,4 +326,125 @@ export function FnoOutput({ opt, plans, focus, setFocus, deskId, engine }: { opt
         {hist && !hist.items?.length && <tr><td colSpan={5} className="cfg-note">None yet.</td></tr>}
       </tbody></table></details>
   </section>;
+}
+
+/* ---------- 0.93.0 Processing step 9: contract selector (which call or put, entry / stop / target on its premium) ---------- */
+const COMP: [string, string, string][] = [['edge', 'Gain', 'expected premium gain at the target index level after the horizon (Black-76), against the price paid'],
+  ['flow', 'Flow', "this contract's build-up over the reads, plus the opposite side's writers today"], ['trend', 'Trend', "the premium's slope over the reads and where it stands against its average"],
+  ['iv', 'IV', 'cheaper IV than at the money, and a low IV rank, are better for a buyer'], ['liquidity', 'Liq', 'tight bid/ask spread'], ['theta', 'Decay', 'time decay over the horizon, as % of the premium']];
+const tag = (b?: string) => b ? b.replace(/_/g, ' ').toLowerCase() : '—';
+
+export const selNote = (opt: S) => { const x = opt.selector ?? {}; return x.enabled === false ? 'off' :
+  `buy · ATM ± ${x.strikes_around} · Δ ${x.delta_min}–${x.delta_max} · ${x.hold_minutes} min · R:R ≥ ${x.min_rr}`; };
+export function selChips(opt: S, sels: Record<string, Row>, errs: Record<string, string>) {
+  return <>{opt.underlyings.slice(0, 4).map((u: string) => { const r = sels[u];
+    if (!r) return <span key={u} className="pp-chip bad" title={errs[u] || 'no read'}>{u} {errs[u] ? '⚠' : '…'}</span>;
+    const c = r.chosen; return <span key={u} className={`pp-chip ${r.decision === 'PLAN' ? 'ok' : 'warn'}`} title={(r.held ?? []).join(' · ') || r.decision}>
+      {u} {c ? `${c.strike} ${c.kind} @ ${c.entry}` : r.decision}</span>; })}</>;
+}
+
+/** The selector's window: settings, and every candidate with its data, six scores and the reasons (or why it was left out). */
+export function FnoSelector({ opt, set, sels, errs, focus, setFocus }: { opt: S; set: (p: S) => void; sels: Record<string, Row>; errs: Record<string, string>;
+  focus: string; setFocus: (u: string) => void }) {
+  const x = { ...OPTIONS_DEFAULT.selector, ...(opt.selector ?? {}) }, r = sels[focus];
+  const put = (p: Row) => set({ selector: { ...x, ...p } });
+  const num = (k: string, label: string, step = 1, min?: number, max?: number, unit = '') => <label className="od-row">{label}
+    <input aria-label={label} type="number" step={step} min={min} max={max} value={x[k]} onChange={e => put({ [k]: Number(e.target.value) })} />{unit}</label>;
+  return <section className="od-win" aria-label="Contract selector">
+    <p className="cfg-note">Which call (bull view) or put (bear view) to buy, from every contract near the money: its premium, spread, volume, OI and OI change, IV, the four greeks, build-up and the premium's trend over the stored reads. Entry, stop and target are on the option's premium, repriced at the index levels the view implies. Model figures are estimates.</p>
+    <UlTabs opt={opt} focus={focus} setFocus={setFocus} plans={sels} />
+    {!r ? <p className="cfg-note">{errs[focus] || `Waiting for a stored read of ${focus}.`}</p> : <>
+      <Step n={9} title={`Contract · ${r.kind ?? 'none'}`} status={r.decision === 'PLAN' ? 'ok' : 'warn'}>
+        {r.chosen ? <><b>{r.chosen.contract}</b> · entry {r.chosen.entry} · stop {r.chosen.stop} · target {r.chosen.target} · R:R {r.chosen.rr}</> : r.decision}
+        <small> · direction {String(r.direction).toLowerCase()} · {r.index_levels ?? (r.sigma_points != null ? `σ ${r.sigma_points} pts` : '')}</small>
+        {(r.held ?? []).map((h: string) => <div key={h} className="cfg-error-text"><small>{h}</small></div>)}
+        {(r.reasons ?? []).length > 0 && <div><small>{r.reasons.join(' · ')}</small></div>}</Step>
+      <div className="cfg-scroll od-rank" role="region" aria-label="Candidate contracts" tabIndex={0}>
+        <table className="cfg-table compact"><caption>{focus} {r.expiry} · {r.kind} candidates, best first · {r.reads_used} earlier read(s) for trend and flow</caption>
+          <thead><tr><th>#</th><th>Strike</th><th>Premium</th><th>Spread</th><th>Δ</th><th>Γ</th><th>Θ/day</th><th>Vega</th><th>IV</th><th>OI</th><th>ΔOI day</th><th>ΔOI reads</th><th>Volume</th><th>Build-up</th><th title="premium slope per read over the reads">Slope</th>
+            {COMP.map(([k, l, t]) => <th key={k} title={t}>{l}</th>)}<th>Score</th></tr></thead>
+          <tbody>{(r.candidates ?? []).map((c: Row, i: number) => <tr key={c.strike} className={c.excluded?.length ? 'od-out' : r.chosen?.strike === c.strike ? 'od-pick' : ''}
+            title={c.excluded?.length ? `left out: ${c.excluded.join(' · ')}` : (c.why ?? []).join(' · ')}>
+            <td>{c.excluded?.length ? '—' : i + 1}</td><td><b>{c.strike}</b> {c.kind}</td><td>{c.premium}</td><td>{c.spread_pct == null ? '—' : `${c.spread_pct}%`}</td>
+            <td>{fmt(c.delta, 2)}</td><td>{fmt(c.gamma, 4)}</td><td>{fmt(c.theta, 1)}</td><td>{fmt(c.vega, 1)}</td><td>{fmt(c.iv, 1)}</td><td>{fmt(c.oi, 0)}</td>
+            <td>{fmt(c.oi_chg_day, 0)}</td><td>{fmt(c.oi_chg_short, 0)}</td><td>{fmt(c.volume, 0)}</td><td>{tag(c.buildup)}</td><td>{c.premium_slope_pct == null ? '—' : `${c.premium_slope_pct > 0 ? '+' : ''}${c.premium_slope_pct}%`}</td>
+            {COMP.map(([k]) => { const v = c.components?.[k]; return <td key={k} className={v == null ? '' : v > 0 ? 'od-pos' : v < 0 ? 'od-neg' : ''}>{v == null ? '—' : fmt(v, 0)}</td>; })}
+            <td><b>{c.excluded?.length ? <small className="cfg-error-text">{c.excluded[0]}</small> : fmt(c.score, 1)}</b></td></tr>)}</tbody></table></div>
+    </>}
+    <details className="od-set" open><summary>Candidates and filters</summary>
+      <label className="od-row"><input type="checkbox" checked={x.enabled} onChange={e => put({ enabled: e.target.checked })} /> Selector on (buy one call or put)</label>
+      {num('strikes_around', 'Strikes around ATM ±', 1, 1, 30)}
+      <label className="od-row">Premium ₹<input aria-label="Min premium" inputMode="decimal" value={x.min_premium} onChange={e => put({ min_premium: e.target.value })} />
+        to ₹<input aria-label="Max premium" inputMode="decimal" value={x.max_premium} onChange={e => put({ max_premium: e.target.value })} /></label>
+      {num('max_spread_pct', 'Bid/ask spread ≤', 0.5, 0.5, 50, '%')}
+      {num('min_volume', 'Volume ≥', 100, 0)}{num('min_oi', 'OI ≥', 1000, 0)}
+      <label className="od-row">Delta from <input aria-label="Delta min" type="number" step={0.05} min={0.01} max={0.99} value={x.delta_min} onChange={e => put({ delta_min: Number(e.target.value) })} />
+        to <input aria-label="Delta max" type="number" step={0.05} min={0.01} max={0.99} value={x.delta_max} onChange={e => put({ delta_max: Number(e.target.value) })} /></label>
+      {num('lookback_reads', 'Trend and flow over the last', 1, 2, 200, ' reads')}
+    </details>
+    <details className="od-set" open><summary>Entry, stop, target and size</summary>
+      {num('hold_minutes', 'Horizon', 5, 5, 7200, ' min')}
+      {num('target_sigma', 'Target: index moves', 0.25, 0.25, 6, ' σ in the view’s direction')}
+      <label className="od-row"><input type="checkbox" checked={x.use_walls} onChange={e => put({ use_walls: e.target.checked })} /> Cap the target at the opposite OI wall</label>
+      {num('stop_sigma', 'Stop: index moves', 0.25, 0.25, 6, ' σ against the view')}
+      {num('max_sl_pct', 'Stop never risks more than', 5, 5, 90, '% of the premium')}
+      {num('min_rr', 'Reward / risk ≥', 0.25, 0, 20)}
+      <label className="od-row">Size on <select aria-label="Size on" value={x.size_on} onChange={e => put({ size_on: e.target.value })}>
+        <option value="PREMIUM">the whole premium (a gap can jump the stop)</option><option value="STOP">entry − stop</option></select> within max loss ₹{opt.max_loss}, ≤ {opt.max_lots} lots</label>
+      <label className="od-row"><input type="checkbox" checked={x.avoid_rich_iv} onChange={e => put({ avoid_rich_iv: e.target.checked })} /> Hold a buy when the volatility view says sell premium</label>
+    </details>
+    <details className="od-set"><summary>Score weights</summary>
+      {COMP.map(([k, l, t]) => <label key={k} className="od-row" title={t}>{l} <input aria-label={`Weight ${l}`} type="number" min={0} max={100} value={x.weights[k]}
+        onChange={e => put({ weights: { ...x.weights, [k]: Number(e.target.value) } })} /> <small>{t}</small></label>)}
+    </details>
+  </section>;
+}
+
+/** Output: the selected contract, its levels, size, record, and its premium chart with the levels drawn (IST). */
+export function FnoPick({ opt, sels, focus, setFocus, deskId, engine, tick }: { opt: S; sels: Record<string, Row>; focus: string; setFocus: (u: string) => void;
+  deskId: string; engine: Record<string, number | null>; tick: number }) {
+  const r = sels[focus], c = r?.chosen;
+  const [msg, setMsg] = useState(''), [err, setErr] = useState('');
+  const record = () => api('oc/select', 'POST', { underlying: focus, settings: opt, desk_id: deskId, record: true, engine_score: engine[focus] ?? null })
+    .then(d => { setMsg(`Recorded selection ${d.plan_id.slice(0, 8)} (${d.decision}) with the read it used.`); setErr(''); }).catch(e => setErr(String(e.message ?? e)));
+  const q = c ? `oc/intraday?underlying=${encodeURIComponent(focus)}&expiry=${r.expiry}&hours=8&strikes=${c.strike}` : null;
+  const [data] = useData<Row>(q, 0, [q, tick]);
+  return <section className="od-block" aria-label="Selected contract">
+    <UlTabs opt={opt} focus={focus} setFocus={setFocus} plans={sels} />
+    <Msg error={err} notice={msg} />
+    {!r ? <p className="cfg-note">No selection yet.</p> : !c ? <p className="cfg-note">No contract: {r.decision}. {[...(r.reasons ?? []), ...(r.held ?? [])].join(' · ')}</p> : <>
+      <p className="od-contract"><b>BUY {c.contract}</b> {pill(r.decision, r.decision === 'PLAN' ? 'ok' : 'warn')} <small>score {fmt(c.score, 1)} · {c.index_levels}</small></p>
+      <div className="intel-kpis">
+        <div className="intel-kpi"><small>Entry</small><b>{c.entry}</b></div>
+        <div className="intel-kpi"><small>Stop</small><b className="down">{c.stop}</b></div>
+        <div className="intel-kpi"><small>Target</small><b className="up">{c.target}</b></div>
+        <div className="intel-kpi"><small>Reward : risk</small><b>{c.rr}</b></div>
+        <div className="intel-kpi"><small>Lots × lot</small><b>{c.lots ?? '—'} × {r.lot_size}</b></div>
+        <div className="intel-kpi"><small>Risk to stop</small><b className="down">{fmt(c.risk_rupees)}</b></div>
+        <div className="intel-kpi"><small>Reward at target</small><b className="up">{fmt(c.reward_rupees)}</b></div>
+        <div className="intel-kpi" title="a long option can lose its whole premium (a gap jumps the stop)"><small>Worst case (premium)</small><b>{fmt(c.worst_case_rupees)}</b></div>
+      </div>
+      {(r.held ?? []).map((h: string) => <p key={h} className="cfg-error-text"><small>{h}</small></p>)}
+      <p className="cfg-note">Trail: {c.trail}.</p>
+      <PremiumChart rows={data?.items ?? []} strike={c.strike} kind={c.kind} levels={{ entry: c.entry, stop: c.stop, target: c.target }} />
+      <div className="od-row"><button type="button" className="primary" onClick={() => void record()}>Record selection</button></div>
+    </>}
+    <p className="cfg-note">A selection is evidence, not an order: place it at the broker yourself until options orders go through risk and the order engine.</p>
+  </section>;
+}
+
+function PremiumChart({ rows, strike, kind, levels }: { rows: Row[]; strike: string; kind: string; levels: Record<string, string> }) {
+  const key = Object.keys(rows.at(-1)?.strikes ?? {}).find(k => Number(k) === Number(strike));
+  const pts = rows.map(x => ({ t: new Date(x.taken_at).getTime(), v: key ? Number(x.strikes?.[key]?.[`${kind.toLowerCase()}_ltp`]) : NaN })).filter(p => isFinite(p.v));
+  if (pts.length < 2) return <p className="cfg-note">Premium chart of {strike} {kind}: needs at least two stored reads today.</p>;
+  const W = 900, H = 160, P = 34, lv = Object.values(levels).map(Number), all = [...pts.map(p => p.v), ...lv];
+  const lo = Math.min(...all), hi = Math.max(...all), t0 = pts[0].t, t1 = pts.at(-1)!.t;
+  const X = (t: number) => P + ((t - t0) / (t1 - t0 || 1)) * (W - 2 * P), Y = (v: number) => 8 + ((hi - v) / (hi - lo || 1)) * (H - 26);
+  return <figure className="oc-fig od-chart"><figcaption>{strike} {kind} premium today, with entry, stop and target</figcaption>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${strike} ${kind} premium chart`}>
+      {(['target', 'entry', 'stop'] as const).map(k => <g key={k}><line x1={P} x2={W - P} y1={Y(Number(levels[k]))} y2={Y(Number(levels[k]))} className={`od-lvl ${k}`} />
+        <text x={W - P + 2} y={Y(Number(levels[k])) + 4} className="oc-lab">{k} {levels[k]}</text></g>)}
+      <polyline className="oc-line s0" fill="none" points={pts.map(p => `${X(p.t)},${Y(p.v)}`).join(' ')} />
+      <text x={P} y={H - 2} className="oc-lab">{fmtTime(t0, false, IST)} IST</text><text x={W - P} y={H - 2} textAnchor="end" className="oc-lab">{fmtTime(t1, false, IST)} IST</text>
+    </svg></figure>;
 }
