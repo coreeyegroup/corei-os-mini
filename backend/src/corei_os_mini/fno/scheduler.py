@@ -40,6 +40,24 @@ def is_open(db, underlying: str, now: datetime) -> bool:
     return markets.is_open(_segment(underlying), now, fcal.holidays(db, ex, today, today))
 
 
+def session(db, underlying: str, now: datetime) -> dict:
+    """0.98.0: the exchange session of an underlying's F&O segment now — open, and the next open (IST) when closed — from the
+    market hours and the holidays, so the desk can say so before any chain is read."""
+    seg, ex = _segment(underlying), rules.exchange_of(underlying)
+    m = markets.MARKETS[seg]
+    today = now.astimezone(fcal.IST).date()
+    hol = fcal.holidays(db, ex, today, today + timedelta(days=15))
+    if markets.is_open(seg, now, hol):
+        close = datetime.combine(today, m.close, fcal.IST)
+        return {'segment': seg, 'open': True, 'closes_at': close, 'next_open': None}
+    for n in range(0, 15):
+        d = today + timedelta(days=n)
+        at = datetime.combine(d, m.open, fcal.IST)
+        if d.isoweekday() in m.days and d not in hol and at > now:
+            return {'segment': seg, 'open': False, 'closes_at': None, 'next_open': at}
+    return {'segment': seg, 'open': False, 'closes_at': None, 'next_open': None}
+
+
 def watches(db) -> list[dict]:
     return [dict(r) for r in db.execute("""SELECT w.*, a.code AS account_code, t.expires_at AS login_expires_at
                                            FROM oc_watch w JOIN cfg_accounts a ON a.id=w.account_id
