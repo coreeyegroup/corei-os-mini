@@ -1144,3 +1144,20 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
 - Chart: the picker splits on the first '|' only; a desk ignores a saved chart whose symbol no plan collects (falls back
   to the underlying's index); a uniquely cut symbol is repaired.
 - Live trading stays off by default: BROKER mode follows each account's own environment and the existing gates.
+
+## DEC-141 · Options desk overview; selector backtest and report card on stored reads (release 0.96.0, 4 Dec 2026)
+- Context: the Options desk's parts were spread down three long columns; the trader could not see the index, the chain
+  and the decision together. The contract selector (0.93) had no evidence of how its rules would have done.
+- Decision (UI): an Options desk opens on an **Overview** — ribbon; index chart | option chain around the money (stored
+  read: CE OI with bars, ΔOI, IV, LTP | strike with CW / PW / MP tags | the put side; ATM row and the pick marked) | decision
+  card (steps 7–9 now, the selected contract with its levels and basket); baskets and broker positions below. **Full desk**
+  (every input, step and output) is one click away; the choice is remembered per desk. Settings links in the card open the
+  full desk on that step.
+- Decision (backend, `fno.selector_backtest`): `POST /api/oc/selector/backtest` replays the selector with the settings on
+  screen over the stored reads of the last N days (nearest expiry at each moment), one position at a time: a read decides
+  only from itself and the reads before it; exits are checked from the next read at the stop, target, horizon, the desk's
+  time exit or the end of the IST day, filled at the level crossed (the stop when both are crossed between reads).
+  `POST /api/oc/selector/report` walks the recorded selections (oc_plans, kind SELECT) the same way. Summary: trades, win
+  rate, average and total R, max drawdown in R, P&L at the sized lots, exits by kind, side. Nothing is placed or stored.
+- Limits stated on screen: direction comes from the chain only (the engine score is not stored per read); exits only
+  at read times; slippage and charges excluded; a sample, not a forecast.

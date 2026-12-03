@@ -396,6 +396,7 @@ export function FnoSelector({ opt, set, sels, errs, focus, setFocus }: { opt: S;
         <option value="PREMIUM">the whole premium (a gap can jump the stop)</option><option value="STOP">entry − stop</option></select> within max loss ₹{opt.max_loss}, ≤ {opt.max_lots} lots</label>
       <label className="od-row"><input type="checkbox" checked={x.avoid_rich_iv} onChange={e => put({ avoid_rich_iv: e.target.checked })} /> Hold a buy when the volatility view says sell premium</label>
     </details>
+    <SelectorBacktest opt={opt} focus={focus} />
     <details className="od-set"><summary>Score weights</summary>
       {COMP.map(([k, l, t]) => <label key={k} className="od-row" title={t}>{l} <input aria-label={`Weight ${l}`} type="number" min={0} max={100} value={x.weights[k]}
         onChange={e => put({ weights: { ...x.weights, [k]: Number(e.target.value) } })} /> <small>{t}</small></label>)}
@@ -584,4 +585,70 @@ export function FnoBaskets() {
     </tbody></table></div>}
     {items.some(b => b.can_unwind) && <label className="od-row">Reason to unwind <input aria-label="Unwind reason" value={why} onChange={e => setWhy(e.target.value)} placeholder="e.g. sell leg did not fill" /></label>}
   </section>;
+}
+
+/* ---------- 0.96.0 overview: the option chain around the money, beside the index chart and the decision card ---------- */
+const kfmt = (v: unknown) => { const n = Number(v); return v == null || !isFinite(n) ? '—' : Math.abs(n) >= 1e5 ? `${(n / 1e5).toFixed(1)}L` : Math.abs(n) >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)); };
+
+/** The stored chain (no broker call) for the plan's expiry: ATM ± 8 strikes — CE OI, ΔOI, IV, LTP | strike | LTP, IV, ΔOI, OI —
+ *  with the ATM, the OI walls, max pain and the selected contract marked. */
+export function MiniChain({ underlying, plan, sel, tick }: { underlying: string; plan?: Row; sel?: Row; tick: number }) {
+  const exp = plan?.expiry;
+  const [d, err] = useData<Row>(exp ? `oc/chain?underlying=${encodeURIComponent(underlying)}&expiry=${exp}` : null, 0, [exp, tick]);
+  const rows: Row[] = d?.rows ?? [];
+  const spot = Number(d?.spot ?? plan?.spot);
+  const i0 = rows.length ? rows.reduce((b, r, i) => Math.abs(Number(r.strike) - spot) < Math.abs(Number(rows[b].strike) - spot) ? i : b, 0) : 0;
+  const near = rows.slice(Math.max(0, i0 - 8), i0 + 9);
+  const lv = d?.intel?.levels ?? plan?.levels ?? {}, pick = sel?.chosen;
+  const maxOi = Math.max(1, ...near.flatMap(r => [Number(r.ce?.oi) || 0, Number(r.pe?.oi) || 0]));
+  const side = (s: Row | null | undefined, kind: 'CE' | 'PE', k: string) => {
+    const doi = s?.oi != null && s?.prev_oi != null ? Number(s.oi) - Number(s.prev_oi) : null, mine = pick && pick.kind === kind && String(pick.strike) === k;
+    const cells = [<td key="oi" className="od-oi"><span className="od-bar" style={{ width: `${Math.round((Number(s?.oi) || 0) / maxOi * 100)}%` }} />{kfmt(s?.oi)}</td>,
+      <td key="d" className={doi == null ? '' : doi > 0 ? 'od-pos' : 'od-neg'}>{doi == null ? '—' : `${doi > 0 ? '+' : ''}${kfmt(doi)}`}</td>,
+      <td key="iv" className="od-iv">{fmt(s?.corei?.iv ?? s?.broker?.iv, 1)}</td>, <td key="l" className={mine ? 'od-pick-cell' : ''}><b>{s?.ltp ?? '—'}</b>{mine && <small> ← pick</small>}</td>];
+    return kind === 'CE' ? cells : cells.reverse();
+  };
+  return <section className="od-ov-chain" aria-label="Option chain around the money">
+    <header className="od-row"><b>{underlying} {exp ?? ''}</b> <small>{d ? `read ${ageText(age(d.taken_at))} ago · spot ${fmt(spot)} · walls ${fmt(lv.put_wall, 0)}–${fmt(lv.call_wall, 0)} · max pain ${fmt(lv.max_pain, 0)}` : ''}</small>
+      <button type="button" className="link" onClick={() => goto('Option chain', 'workspace')}>Full chain ↗</button></header>
+    <Msg error={err} />
+    {!near.length ? <p className="cfg-note">{exp ? 'No stored read yet.' : 'Waiting for a plan.'}</p> : <div className="cfg-scroll"><table className="cfg-table compact od-chain">
+      <caption>Calls left, puts right · CW call wall · PW put wall · MP max pain</caption>
+      <thead><tr><th>CE OI</th><th>ΔOI</th><th className="od-iv">IV</th><th>LTP</th><th>Strike</th><th>LTP</th><th className="od-iv">IV</th><th>ΔOI</th><th>PE OI</th></tr></thead>
+      <tbody>{near.map((r, n) => { const k = r.strike_text ?? String(r.strike), ks = Number(r.strike), atm = n === Math.min(8, i0);
+        const tags = ([[Number(lv.call_wall), 'CW', 'call wall'], [Number(lv.put_wall), 'PW', 'put wall'], [Number(lv.max_pain), 'MP', 'max pain']] as const).filter(([v]) => v === ks);
+        return <tr key={k} className={`${atm ? 'od-atm' : ''} ${ks < spot ? 'od-itm-ce' : 'od-itm-pe'}`}>{side(r.ce, 'CE', k)}
+          <th scope="row" title={tags.map(t => t[2]).join(' · ') || (atm ? 'at the money' : '')}>{k}{tags.map(t => <span key={t[1]} className="od-tag" aria-label={t[2]}>{t[1]}</span>)}</th>{side(r.pe, 'PE', k)}</tr>; })}</tbody>
+    </table></div>}
+  </section>;
+}
+
+/** Step 9 window: the selector's rules replayed on the stored reads, and how the recorded selections turned out. */
+export function SelectorBacktest({ opt, focus }: { opt: S; focus: string }) {
+  const [days, setDays] = useState(5), [bt, setBt] = useState<Row | null>(null), [rep, setRep] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const run = () => { setBusy(true); setErr('');
+    Promise.all([api('oc/selector/backtest', 'POST', { underlying: focus, settings: opt, days }), api('oc/selector/report', 'POST', { underlying: focus, settings: opt, days })])
+      .then(([a, b]) => { setBt(a); setRep(b); }).catch(e => setErr(String(e.message ?? e))).finally(() => setBusy(false)); };
+  const card = (x: Row, title: string) => { const m = x.summary; return <div className="intel-kpis" aria-label={title}>
+    <div className="intel-kpi"><small>{title}</small><b>{m.trades}</b></div>
+    <div className="intel-kpi"><small>Win rate</small><b>{m.win_rate == null ? '—' : `${m.win_rate}%`}</b></div>
+    <div className="intel-kpi"><small>Average R</small><b className={Number(m.avg_r) >= 0 ? 'up' : 'down'}>{m.avg_r ?? '—'}</b></div>
+    <div className="intel-kpi"><small>Total R · max DD</small><b>{m.total_r} · {m.max_drawdown_r}</b></div>
+    <div className="intel-kpi"><small>P&L ₹ (lots as sized)</small><b>{fmt(m.pnl)}</b></div>
+    <div className="intel-kpi"><small>Exits T/S/H/Time/Day</small><b>{['TARGET', 'STOP', 'HORIZON', 'TIME_EXIT', 'DAY_END'].map(k => m.by_exit[k]).join('/')}</b></div></div>; };
+  return <details className="od-set" aria-label="Selector backtest"><summary>Backtest on stored reads and report card</summary>
+    <p className="cfg-note">Replays these exact settings on {focus}'s stored reads (nearest expiry), one position at a time, no look-ahead: enter at the chosen entry on PLAN, exit at the stop, target, horizon, time exit or day end — whichever comes first, at the level crossed. Slippage and charges are not included; a sample, not a forecast.</p>
+    <div className="od-row">Last <input aria-label="Backtest days" type="number" min={1} max={60} value={days} onChange={e => setDays(Number(e.target.value))} /> day(s)
+      <button type="button" disabled={busy} onClick={run}>{busy ? 'Running…' : 'Run backtest'}</button></div>
+    <Msg error={err} />
+    {bt && <>
+      <p className="cfg-note">{bt.reads} read(s){bt.capped ? ' (capped)' : ''} · decisions: PLAN {bt.decisions.PLAN} · HOLD {bt.decisions.HOLD} · WAIT {bt.decisions.WAIT}. {(bt.notes ?? []).join(' ')}</p>
+      {card(bt, 'Backtest trades')}
+      <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>Entry (IST)</th><th>Contract</th><th>Entry</th><th>Stop</th><th>Target</th><th>Exit</th><th>Why</th><th>R</th></tr></thead><tbody>
+        {(bt.trades ?? []).slice(-30).reverse().map((t: Row) => <tr key={`${t.at}${t.contract}`}><td>{fmtTime(t.at, true, IST)}</td><td>{t.strike} {t.kind}</td><td>{t.entry}</td><td>{t.stop}</td><td>{t.target}</td>
+          <td>{t.exit ?? '—'}</td><td>{String(t.why).replace('_', ' ').toLowerCase()}</td><td className={t.r > 0 ? 'od-pos' : t.r < 0 ? 'od-neg' : ''}>{t.r ?? '—'}</td></tr>)}
+        {!bt.trades?.length && <tr><td colSpan={8} className="cfg-note">No PLAN on these reads with these settings.</td></tr>}</tbody></table></div>
+    </>}
+    {rep && <>{card(rep, `Recorded selections (${rep.recorded})`)}</>}
+  </details>;
 }

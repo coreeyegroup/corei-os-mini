@@ -479,3 +479,22 @@ td.warn { color: var(--warn, #c90); }
 .od-broker { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; display: grid; gap: 4px; justify-items: start; }
 .od-basket { border: 1px dashed var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
 .od-basket .od-row { flex-wrap: wrap; gap: 6px; }
+
+/* 0.96.0 Options desk overview: chart | chain | decision card; baskets and positions below */
+.od-views { margin: 4px 0 6px; }
+.od-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(300px, .85fr); gap: 10px; align-items: start; }
+@media (max-width: 1400px) { .od-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .od-ov-card { grid-column: 1 / -1; } }
+@media (max-width: 900px) { .od-overview { grid-template-columns: 1fr; } }
+.od-ov-chart, .od-ov-chain, .od-ov-card { min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.od-ov-low { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+@media (max-width: 1100px) { .od-ov-low { grid-template-columns: 1fr; } }
+.od-chain { font-size: .92em; } .od-chain td, .od-chain th { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 2px 4px; }
+.od-chain caption { caption-side: bottom; text-align: left; font-size: .85em; color: var(--muted); }
+.od-tag { margin-left: 3px; padding: 0 3px; border: 1px solid var(--line); border-radius: 3px; font-size: .75em; color: var(--muted); }
+.od-chain tbody th { text-align: center; }
+.od-chain tr.od-atm th, .od-chain tr.od-atm td { border-top: 1px solid var(--ready); border-bottom: 1px solid var(--ready); }
+.od-chain td.od-oi { position: relative; } .od-chain .od-bar { position: absolute; right: 0; top: 20%; height: 60%; background: color-mix(in srgb, var(--muted) 22%, transparent); z-index: 0; }
+.od-chain td.od-pick-cell { background: color-mix(in srgb, var(--ready) 20%, transparent); }
+.od-chain td.od-pos { color: var(--ready); } .od-chain td.od-neg { color: var(--danger, #e5534b); }
+.od-ov-chart { overflow: hidden; }
+@media (max-width: 1800px) { .od-chain .od-iv { display: none; } }   /* IV stays in the full chain and the selector's table */
