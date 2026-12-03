@@ -318,9 +318,10 @@ export function FnoOutput({ opt, plans, focus, setFocus, deskId, engine }: { opt
         <div className="intel-kpi" title="model estimate"><small>PoP (model)</small><b>{fmt(plan.pop, 1)}%</b></div>
       </div>
       {plan.exits && <p className="cfg-note">Exits: {plan.exits.rule} — stop at ₹{fmt(plan.exits.stop_loss_rupees)}{plan.exits.target_rupees && `, target at ₹${fmt(plan.exits.target_rupees)}`}.</p>}
-      <div className="od-row"><button type="button" className="primary" onClick={() => void record()}>Record plan</button><button type="button" onClick={toBuilder}>Open in strategy builder</button></div>
+      <div className="od-row"><button type="button" onClick={() => void record()}>Record plan</button><button type="button" onClick={toBuilder}>Open in strategy builder</button></div>
+      <FnoBasket underlying={plan.underlying} expiry={plan.expiry} legs={plan.legs.map((l: Row) => ({ strike: l.strike, kind: l.kind, side: l.side, lots: l.lots }))} label={String(plan.structure ?? 'plan')}
+        held={plan.decision === 'PLAN' ? [] : plan.held} />
     </> : <p className="cfg-note">{plan ? `No legs: ${plan.decision}. ${(plan.held ?? []).join(' · ')}` : 'No plan yet.'}</p>}
-    <p className="cfg-note">F&O plans are evidence, not orders. Sending an options basket (instruments from the contract master, buy legs first, freeze-quantity and margin checks, leg-failure rule) through risk and the order engine is the next release; the desk's own orders above are unchanged.</p>
     <details className="od-set"><summary>Recorded plans ({(hist?.items ?? []).length})</summary>
       <table className="cfg-table compact"><thead><tr><th>When</th><th>Underlying</th><th>Decision</th><th>Structure</th><th>Max loss</th></tr></thead><tbody>
         {(hist?.items ?? []).map((h: Row) => <tr key={h.id}><td><small>{fmtTime(h.created_at, true, IST)}</small></td><td>{h.underlying} {h.expiry}</td><td>{h.decision}</td>
@@ -429,9 +430,9 @@ export function FnoPick({ opt, sels, focus, setFocus, deskId, engine, tick }: { 
       {(r.held ?? []).map((h: string) => <p key={h} className="cfg-error-text"><small>{h}</small></p>)}
       <p className="cfg-note">Trail: {c.trail}.</p>
       <PremiumChart rows={data?.items ?? []} strike={c.strike} kind={c.kind} levels={{ entry: c.entry, stop: c.stop, target: c.target }} />
-      <div className="od-row"><button type="button" className="primary" onClick={() => void record()}>Record selection</button></div>
+      <div className="od-row"><button type="button" onClick={() => void record()}>Record selection</button></div>
+      {c.lots && <FnoBasket underlying={focus} expiry={r.expiry} legs={[{ strike: c.strike, kind: c.kind, side: 'BUY', lots: c.lots }]} stop={c.stop} target={c.target} label={`BUY ${c.strike} ${c.kind}`} held={r.decision === 'PLAN' ? [] : r.held} />}
     </>}
-    <p className="cfg-note">A selection is evidence, not an order: place it at the broker yourself until options orders go through risk and the order engine.</p>
   </section>;
 }
 
@@ -512,5 +513,75 @@ export function FnoPositions({ sels, focus }: { sels: Record<string, Row>; focus
         {!(p.items ?? []).length && <tr><td colSpan={7} className="cfg-note">No F&O positions today.</td></tr>}</tbody></table></div>}
       {p && <p className="cfg-note">{p.note} Read-only: square off at the broker.</p>}
     </>}
+  </section>;
+}
+
+/* ---------- 0.95.0 options baskets: review, then place through risk and the order engine (paper first) ---------- */
+type Leg = { strike: string | number; kind: string; side: string; lots: number };
+const newKey = () => `ob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** Review a basket (legs buy-first, slices under the freeze quantity, limits from the read, margin for broker), then place it. */
+export function FnoBasket({ underlying, expiry, legs, stop, target, planId, label, held }: { underlying: string; expiry: string; legs: Leg[];
+  stop?: string; target?: string; planId?: string; label: string; held?: string[] }) {
+  const [paper] = useData<Row>('trading/paper-accounts', 0);
+  const [b] = useData<Row>('oc/broker', 60_000);
+  const [mode, setMode] = useState<'PAPER' | 'BROKER'>('PAPER'), [acct, setAcct] = useState(''), [buf, setBuf] = useState(4), [protect, setProtect] = useState(true);
+  const [pv, setPv] = useState<Row | null>(null), [done, setDone] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [key, setKey] = useState(newKey());
+  const papers: Row[] = (paper?.items ?? []).filter((x: Row) => x.status !== 'ARCHIVED');
+  const brokers: Row[] = (b?.accounts ?? []);
+  const list = mode === 'PAPER' ? papers.map(x => ({ id: x.id, label: `${x.code} (paper, ${x.currency})` })) : brokers.map(x => ({ id: x.account_id, label: `${x.code} (broker)` }));
+  const id = list.some(x => x.id === acct) ? acct : list[0]?.id ?? '';
+  const single = legs.length === 1 && legs[0].side === 'BUY';
+  const body = () => ({ account_id: id, mode, underlying, expiry, buffer_ticks: buf, ticket_key: key, plan_id: planId || null,
+    legs: legs.map(l => ({ strike: String(l.strike), kind: l.kind, side: l.side, lots: l.lots })),
+    ...(single && protect && stop ? { stop_loss: stop } : {}), ...(single && protect && target ? { take_profit: target } : {}) });
+  const review = () => { setBusy(true); setErr(''); setDone(null); api('oc/basket/preview', 'POST', body()).then(setPv).catch(e => { setPv(null); setErr(String(e.message ?? e)); }).finally(() => setBusy(false)); };
+  const place = () => { setBusy(true); setErr(''); api('oc/basket', 'POST', body()).then(d => { setDone(d); setPv(null); setKey(newKey()); window.dispatchEvent(new Event('corei-baskets-changed')); })
+    .catch(e => setErr(String(e.message ?? e))).finally(() => setBusy(false)); };
+  useEffect(() => { setPv(null); setDone(null); }, [JSON.stringify(legs), mode, id, buf, protect]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return <div className="od-basket" role="group" aria-label={`Basket: ${label}`}>
+    {!!held?.length && <p className="cfg-error-text" role="note">The desk says HOLD: {held.join(' · ')}. Review only if you mean to override it.</p>}
+    <div className="od-row">
+      <select aria-label="Basket mode" value={mode} onChange={e => setMode(e.target.value as 'PAPER' | 'BROKER')}>
+        <option value="PAPER">Paper (simulated fills)</option><option value="BROKER">Broker (the account's own environment)</option></select>
+      <select aria-label="Basket account" value={id} onChange={e => setAcct(e.target.value)}>{list.length ? list.map(x => <option key={x.id} value={x.id}>{x.label}</option>) : <option value="">{mode === 'PAPER' ? 'no paper account: add one in Portfolio › Paper accounts' : 'no Upstox account'}</option>}</select>
+      <label>buffer <input aria-label="Buffer ticks" type="number" min={0} max={100} value={buf} onChange={e => setBuf(Number(e.target.value))} /> ticks</label>
+      {single && (stop || target) && <label><input type="checkbox" checked={protect} onChange={e => setProtect(e.target.checked)} /> stop {stop} · target {target} on the order</label>}
+      <button type="button" disabled={busy || !id} onClick={review}>Review basket</button>
+    </div>
+    <Msg error={err} />
+    {pv && <>
+      <p className="cfg-note">{pv.legs.length} leg(s), {pv.orders} order(s), buy legs first · read {pv.read_age_s} s old (limit {pv.quote_age_limit_s} s)</p>
+      <div className="cfg-scroll" role="region" aria-label="Basket legs" tabIndex={0}><table className="cfg-table compact">
+        <thead><tr><th>#</th><th>Leg</th><th>Limit (IOC)</th><th>Lots × lot</th><th>Slices</th><th>Bid / ask</th></tr></thead>
+        <tbody>{pv.legs.map((l: Row) => <tr key={l.n}><td>{l.n + 1}</td><td className={l.side === 'BUY' ? 'od-pos' : 'od-neg'}>{l.side} {l.strike} {l.kind}</td><td><b>{l.limit_price ?? '—'}</b></td>
+          <td>{l.lots} × {l.lot_size} = {l.quantity}</td><td title={l.freeze_qty ? `freeze quantity ${l.freeze_qty}` : ''}>{l.slices.join(' + ')}</td><td>{l.bid ?? '—'} / {l.ask ?? '—'}</td></tr>)}</tbody></table></div>
+      <p className="cfg-note">Net {pv.premium_side === 'DEBIT' ? 'debit' : 'credit'} at the limits ₹{fmt(Math.abs(Number(pv.net_premium)))}{pv.margin ? ` · broker margin ₹${pv.margin.required ?? '?'} of ₹${pv.margin.available ?? '?'} available` : ''}.</p>
+      {(pv.problems ?? []).map((p: string) => <p key={p} className="cfg-error-text">{p}</p>)}
+      <div className="od-row"><button type="button" className="primary" disabled={busy || !pv.can_place} onClick={place}>
+        Place {pv.orders} order(s) — {mode === 'PAPER' ? 'paper' : 'broker'}</button>
+        <small>{mode === 'BROKER' ? "Sent by the dispatcher after risk; the account's environment (DEMO / LIVE) and four-eyes apply." : 'Fills simulated at the read’s prices.'} Every order passes risk, or none is placed.</small></div>
+    </>}
+    {done && <p className="cfg-note" role="status">Basket {done.id.slice(0, 8)}: <b>{done.state}</b> · {done.orders.map((o: Row) => `${o.side} ${o.broker_symbol} ${o.state.toLowerCase()}`).join(' · ')}{done.duplicate ? ' (already placed)' : ''}</p>}
+  </div>;
+}
+
+/** Output: recent baskets, each order's state, and unwind for a basket that did not complete. */
+export function FnoBaskets() {
+  const [d, err, reload] = useData<Row>('oc/baskets?limit=10', 15_000);
+  const [why, setWhy] = useState(''), [msg, setMsg] = useState(''), [e2, setE2] = useState('');
+  useEffect(() => { const f = () => reload(); window.addEventListener('corei-baskets-changed', f); return () => window.removeEventListener('corei-baskets-changed', f); }, [reload]);
+  const unwind = (id: string) => api(`oc/baskets/${id}/unwind`, 'POST', { reason: why }).then(r => { setMsg(`Unwind requested: ${r.closes.length} close order(s).`); setE2(''); reload(); }).catch(e => setE2(String(e.message ?? e)));
+  const items: Row[] = d?.items ?? [];
+  return <section className="od-block" aria-label="Options baskets">
+    <Msg error={err || e2} notice={msg} />
+    {!items.length ? <p className="cfg-note">No baskets yet.</p> : <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>When (IST)</th><th>Basket</th><th>State</th><th>Orders</th><th /></tr></thead><tbody>
+      {items.map(b => <tr key={b.id}><td>{fmtTime(b.created_at, true, IST)}</td><td>{b.underlying} {b.expiry} · {b.mode.toLowerCase()}</td>
+        <td>{pill(b.state, b.state === 'COMPLETE' ? 'ok' : b.state === 'WORKING' ? '' : 'warn')}</td>
+        <td><small>{b.orders.map((o: Row) => `${o.side} ${o.broker_symbol.split('|').pop()} ${o.filled_qty}/${o.quantity} ${o.state.toLowerCase()}`).join(' · ')}</small></td>
+        <td>{b.can_unwind && <button type="button" disabled={why.trim().length < 3} title={why.trim().length < 3 ? 'write a reason first' : 'close the filled legs'} onClick={() => void unwind(b.id)}>Unwind filled legs</button>}</td></tr>)}
+    </tbody></table></div>}
+    {items.some(b => b.can_unwind) && <label className="od-row">Reason to unwind <input aria-label="Unwind reason" value={why} onChange={e => setWhy(e.target.value)} placeholder="e.g. sell leg did not fill" /></label>}
   </section>;
 }

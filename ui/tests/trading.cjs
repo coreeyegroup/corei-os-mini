@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[];let ocPrepRuns=0;
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[];let ocPrepRuns=0,ocBasketPlaced=false;
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -276,6 +276,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      return ok({symbol:q.get('symbol'),timeframe:q.get('timeframe'),source:'BROKER',bars,forming:null,studies,
        events:{signals:[{id:'g1',at:bars[59].t,side:'BUY',strength:70,state:'ACTED',strategy:'EMA_FAST'}],decisions:[],orders:[],fills:[{id:'f1',at:bars[59].t,side:'BUY',quantity:'0.10',price:'1.08059',account:'VTM_A'}],positions:[]},
        deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
+   if(url.endsWith('/trading/paper-accounts'))return ok({items:[{id:'pap-1',code:'PAPER_INR',currency:'INR',status:'ACTIVE',scope:'INDIA'}]});   // 0.95.0 basket accounts
    if(url.includes('/api/oc/')){const q=new URL(url,'https://x').searchParams;
      if(url.includes('/oc/underlyings'))return ok({items:[{underlying:'NIFTY',exchange:'NSE',contracts:120},{underlying:'BANKNIFTY',exchange:'NSE',contracts:80}]});
      if(url.includes('/oc/expiries'))return ok({items:[{expiry:'2026-12-08',weekly:true},{expiry:'2026-12-29',weekly:false}]});
@@ -292,6 +293,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.includes('/oc/watches')){if(method==='POST'){ocWatches.push({id:'w'+ocWatches.length,...body,version:1,runs:0,market_open:true,account_code:'UP1',last_ok_at:'2026-12-02T06:00:00Z'});return ok(ocWatches.at(-1),201);}
        return ok({items:ocWatches});}
      if(url.includes('/oc/intraday'))return ok({items:[0,1,2].map(i=>({taken_at:`2026-12-02T0${5+i}:00:00Z`,spot:26000+i*10,straddle:240-i*5,pcr_oi:1.1+i/100,max_pain:26000,strikes:{}}))});
+     if(url.endsWith('/oc/basket/preview')){ocBasketCalls.push(['preview',body]);return ok({snapshot_id:'oc1',read_age_s:12,quote_age_limit_s:60,orders:2,net_premium:'8099.00',premium_side:'DEBIT',
+       legs:body.legs.map((l,n)=>({n,asked_as:n,strike:l.strike,kind:l.kind,side:l.side,lots:l.lots,lot_size:'65',quantity:String(65*l.lots),freeze_qty:'1800',slices:[String(65*l.lots)],bid:'124.40',ask:'124.60',limit_price:'124.80',instrument_key:'NSE_FO|1'})),
+       problems:[],can_place:true,...(body.mode==='BROKER'?{margin:{ok:true,required:'8099',available:'50000',reason:null}}:{})});}
+     if(url.endsWith('/oc/basket')){ocBasketCalls.push(['place',body]);ocBasketPlaced=true;return ok({id:'bk-11112222',mode:body.mode,state:'COMPLETE',underlying:'NIFTY',expiry:'2026-12-08',created_at:new Date().toISOString(),
+       orders:[{id:'o1',side:'BUY',broker_symbol:'NSE_FO|26050CE',state:'FILLED',quantity:'65',filled_qty:'65'}],can_unwind:false});}
+     if(url.includes('/oc/baskets?'))return ok({items:ocBasketPlaced?[{id:'bk-incomplete',mode:'PAPER',state:'INCOMPLETE',underlying:'NIFTY',expiry:'2026-12-08',created_at:'2026-12-07T05:00:00Z',
+       orders:[{id:'o2',side:'BUY',broker_symbol:'NSE_FO|26000CE',state:'FILLED',quantity:'65',filled_qty:'65'},{id:'o3',side:'SELL',broker_symbol:'NSE_FO|26100CE',state:'CANCELLED',quantity:'65',filled_qty:'0'}],can_unwind:true}]:[]});
+     if(/\/oc\/baskets\/[^/]+\/unwind$/.test(url)){ocBasketCalls.push(['unwind',body,url]);return ok({basket_id:'bk-incomplete',closes:[{orders:[{id:'c1'}]}]});}
      if(url.endsWith('/oc/broker'))return ok({day:'2026-12-07',now_ist:'09:20',prep_after:'08:45',accounts:[{account_id:'acc-up1',code:'UP1',underlyings:['NIFTY'],
          login:{status:'VALID',expires_at:new Date(Date.now()+18*3600e3).toISOString(),minutes_left:1080},
          prep:{contracts:ocPrepRuns?{ok:true,at:'2026-12-07T03:46:00Z',attempts:1,detail:{NIFTY:{contracts:812}},actor:'alice'}:{ok:false,at:'2026-12-07T03:15:00Z',attempts:1,detail:{NIFTY:{error:'UPSTOX_401'}},actor:'scheduler'},holidays:null}},
@@ -337,7 +346,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      confirmed:{bar_time:'2026-11-22T11:00:00Z',score:-48,agreement:70,decision:'SELL',side_considered:'SELL',plan:{entry:'1.08480',stop:'1.08590',target1:'1.08370',target2:'1.08260',rr:1}},
      provisional:body.provisional?{bar_time:'2026-11-22T12:00:00Z',m1_bars:14,close:'1.08470',score:-36,agreement:60,decision:'SELL',side_considered:'SELL',plan:{entry:'1.08470',stop:'1.08580',target1:'1.08360',target2:'1.08250',rr:1}}:null});
    if(chartPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl1',account_id:'a1',broker_symbol:'EURUSD',account_name:'VTM demo',instrument_id:'i1',status:'ACTIVE'},
-     {id:'pl2',account_id:'a1',broker_symbol:'XAUUSD',account_name:'VTM demo',instrument_id:'i2',status:'ACTIVE'}]});
+     {id:'pl2',account_id:'a1',broker_symbol:'XAUUSD',account_name:'VTM demo',instrument_id:'i2',status:'ACTIVE'},
+     {id:'pl3',account_id:'a1',broker_symbol:'NSE_INDEX|Nifty 50',account_name:'VTM demo',instrument_id:'i9',status:'ACTIVE'}]});
    // 0.78.0 Execution intelligence workspace
    if(eiMode&&url.endsWith('/intel/instruments'))return ok({items:[{id:'i1',symbol:'EURUSD',name:'Euro / US dollar',asset_class:'FX',sources:1}]});
    if(eiMode&&url.includes('/intel/sources/i1'))return ok({instrument:{id:'i1',symbol:'EURUSD'},sources:[{account_id:'a1',broker_symbol:'EURUSD',account_code:'VTM_A',provider_name:'VTMarkets'}]});
@@ -1093,6 +1103,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const chartData=()=>calls.filter(c=>c.url.includes('/trading/chart/data?')).at(-1);
  fill($('[aria-label="Chart 1 source"]'),'a1|EURUSD');await settle(6);
  assert.match(chartData().url,/account_id=a1&symbol=EURUSD&timeframe=H1&count=1000/);
+ // 0.95.0: an Upstox symbol carries '|' (NSE_INDEX|Nifty 50): the picker keeps it whole (it used to keep 'NSE_INDEX')
+ fill($('[aria-label="Chart 1 source"]'),'a1|NSE_INDEX|Nifty 50');await settle(6);
+ assert.match(chartData().url,/account_id=a1&symbol=NSE_INDEX%7CNifty\+50&timeframe=H1/,'the whole Upstox key is charted');
+ fill($('[aria-label="Chart 1 source"]'),'a1|EURUSD');await settle(6);
  assert.match($('[aria-label="Data window"]').textContent,/EURUSD · H1.*C 1\.08059/,'data window shows the latest bar');
  assert.match($('.wc').textContent,/Chart drawing is not available in this browser/,'no canvas in the test browser: settings still work');
  $$('[aria-label="Chart 1 timeframe"] button').find(b=>b.textContent==='M15').click();await settle(6);
@@ -1728,6 +1742,26 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    const pos=$('[aria-label="Broker positions"]').textContent;
    assert.match(pos,/Day P&L -81\.25.*NIFTY 26050 CE.*selected.*438\.75.*131\.35.*124\.60.*25900 PE.*closed.*-520.*≠/,'positions, P&L, the selected contract, a broker figure that differs');
    assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,n,'nothing is ordered');}
+  // 0.95.0: the selected contract as a basket — review (buy-first legs, slices, limits), then place through risk and the order engine
+  {const bx=$('[aria-label="Basket: BUY 26050 CE"]');assert.ok(bx,'a basket under the selected contract');
+   assert.match(bx.querySelector('[aria-label="Basket account"]').textContent,/PAPER_INR \(paper, INR\)/);
+   [...bx.querySelectorAll('button')].find(b=>b.textContent==='Review basket').click();await settle(8);
+   const pv=ocBasketCalls.at(-1);assert.equal(pv[0],'preview');
+   assert.deepEqual((({account_id,mode,underlying,expiry,legs,stop_loss,take_profit,buffer_ticks})=>({account_id,mode,underlying,expiry,legs,stop_loss,take_profit,buffer_ticks}))(pv[1]),
+     {account_id:'pap-1',mode:'PAPER',underlying:'NIFTY',expiry:'2026-12-08',legs:[{strike:'26050',kind:'CE',side:'BUY',lots:1}],stop_loss:'109.80',take_profit:'151.40',buffer_ticks:4},'the pick, its stop and target, on paper');
+   const b2=$('[aria-label="Basket: BUY 26050 CE"]');assert.match(b2.textContent,/BUY 26050 CE124\.801 × 65 = 6565124\.40 \/ 124\.60/,'legs, slices, bid/ask, limit');
+   const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
+   [...b2.querySelectorAll('button')].find(b=>/^Place 2 order/.test(b.textContent)).click();await settle(8);
+   assert.equal(ocBasketCalls.at(-1)[0],'place');assert.equal(ocBasketCalls.at(-1)[1].ticket_key,pv[1].ticket_key,'the reviewed key is the placed key: a double click is one basket');
+   assert.match($('[aria-label="Basket: BUY 26050 CE"]').textContent,/Basket bk-11112.*COMPLETE/);
+   assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,n,'the basket goes through its own endpoint (risk and the order engine on the server)');
+   await settle(4);
+   const bl=$('[aria-label="Options baskets"]');assert.match(bl.textContent,/INCOMPLETE.*BUY 26000CE 65\/65 filled.*SELL 26100CE 0\/65 cancelled/i,'a basket that did not complete');
+   const ub=[...bl.querySelectorAll('button')].find(b=>b.textContent==='Unwind filled legs');assert.ok(ub.disabled,'a reason first');
+   fill($('[aria-label="Unwind reason"]'),'sell leg did not fill');await settle(2);
+   [...$('[aria-label="Options baskets"]').querySelectorAll('button')].find(b=>b.textContent==='Unwind filled legs').click();await settle(6);
+   assert.equal(ocBasketCalls.at(-1)[0],'unwind');assert.equal(ocBasketCalls.at(-1)[1].reason,'sell leg did not fill');
+   assert.match($('[aria-label="Options baskets"]').textContent,/Unwind requested: 1 close order/);}
   // 0.93.0: contract selector — which call or put, entry / stop / target on its premium, every candidate with its data and reasons
   assert.equal(ocSelCalls.at(-1).underlying,'NIFTY');assert.ok('engine_score' in ocSelCalls.at(-1));
   assert.match($('[aria-label="Processing steps"]').textContent,/Contract selector.*NIFTY 26050 CE @ 124\.60/,'step 9 card says the pick');

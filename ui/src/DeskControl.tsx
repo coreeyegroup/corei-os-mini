@@ -12,7 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoPick, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
+import { FnoBar, FnoBaskets, FnoInput, FnoIntel, FnoOutput, FnoPick, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -538,9 +538,11 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
         {isOpt && <><h5 className="dd-sec"><span className="dd-n">4</span> Selected contract (CE/PE)</h5>
           <FnoPick opt={opt} sels={fsel.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} tick={fnoTick} />
-          <h5 className="dd-sec"><span className="dd-n">5</span> Positions at the broker</h5>
+          <h5 className="dd-sec"><span className="dd-n">5</span> Options baskets (orders)</h5>
+          <FnoBaskets />
+          <h5 className="dd-sec"><span className="dd-n">6</span> Positions at the broker</h5>
           <FnoPositions sels={fsel.plans} focus={focusU} />
-          <h5 className="dd-sec"><span className="dd-n">6</span> F&O plan (structure)</h5>
+          <h5 className="dd-sec"><span className="dd-n">7</span> F&O plan (structure)</h5>
           <FnoOutput opt={opt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} /></>}
       </fieldset>
     </div>
@@ -613,7 +615,9 @@ function DeskChart({ desk, cfg }: { desk: Row; cfg: Cfg }) {
   const plan = live.find((p: Row) => cfg.input.sources.includes(p.account_id) && cfg.input.instruments.includes(p.instrument_id))
     ?? (isOpt ? live.find((p: Row) => p.broker_symbol === INDEX_KEYS[ul]) : undefined);
   const tf = cfg.input.timeframes?.[0] ?? (isOpt ? 'M5' : 'H1');
-  const saved = value?.charts?.some(c => c.symbol) ? value : null;   // a saved chart with no symbol never hides the default
+  // a saved chart with no symbol, or one no plan collects (0.95.0: e.g. 'NSE_INDEX' cut from 'NSE_INDEX|Nifty 50' by the old picker), never hides the default
+  const exists = (c: { account?: string | null; symbol?: string }) => !!c.symbol && (!plans || live.some((p: Row) => p.account_id === c.account && p.broker_symbol === c.symbol));
+  const saved = value?.charts?.some(c => c.symbol) && value.charts.every(c => !c.symbol || exists(c)) ? value : null;
   const shown = saved ?? defaultChart(plan?.account_id ?? null, plan?.broker_symbol ?? '', tf);
   const change = (v: ChartSettings) => {
     setValue(v); setErr('');

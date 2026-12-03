@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import config_store as store
 from .fno import payoff as fno_payoff
 from .fno import calendar as fcal
-from .fno import chain, guards, options_engine, participants, positions, prep, providers, rules, scheduler, selector
+from .fno import chain, guards, options_engine, orders, participants, positions, prep, providers, rules, scheduler, selector
 from .operator_auth import require_operator, require_role
 
 router = APIRouter(prefix='/api/oc', tags=['option chain'])
@@ -331,6 +331,36 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
                         Jsonb(json.loads(s.model_dump_json())), user))
             out['plan_id'] = str(pid)
     return _j(out)
+
+
+@router.post('/basket/preview')
+def oc_basket_preview(payload: orders.BasketIn, user=Depends(require_operator)):
+    """0.95.0: what an options basket would send — legs (buy first), slices under the freeze quantity, limit prices from
+    the read, premium, the broker margin (BROKER) and every problem. Nothing is placed."""
+    return _j(orders.preview(user.username, payload))
+
+
+@router.post('/basket', status_code=201)
+def oc_basket(payload: orders.BasketIn, user=Depends(_ops)):
+    """Place an options basket through risk and the order engine: every slice passes risk or nothing is placed. BROKER
+    orders are sent by the dispatcher after this commits (the account's environment and four-eyes apply)."""
+    return _j(orders.place(user.username, payload))
+
+
+@router.get('/baskets')
+def oc_baskets(limit: int = Query(30, ge=1, le=200), _=Depends(require_operator)):
+    return {'items': _j(orders.baskets(limit))}
+
+
+class UnwindIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post('/baskets/{basket_id}/unwind')
+def oc_basket_unwind(basket_id: UUID, payload: UnwindIn, user=Depends(_ops)):
+    """Close the filled legs of an incomplete basket (bought-back first, risk-checked)."""
+    return _j(orders.unwind(user.username, basket_id, payload.reason))
 
 
 @router.get('/broker')
