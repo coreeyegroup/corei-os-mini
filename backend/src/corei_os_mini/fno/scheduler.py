@@ -115,6 +115,11 @@ def run_one(w: dict, now: datetime, fetch=None) -> dict:
         log.exception('Scheduled chain read failed')
         err = f'{type(e).__name__}: {e}'[:300]
     with store.transaction() as db:
+        if err is None and expiry:   # 0.95.0: the read's option prices for registered contracts (paper fills, working orders, stops)
+            from . import orders
+            snap = chain.latest(db, w['underlying'], expiry)
+            if snap and snap.get('rows'):
+                orders.publish_quotes(db, snap, w['account_id'])
         db.execute("""UPDATE oc_watch SET last_run_at=%s, runs=runs+1, last_expiry=%s, last_error=%s,
                       last_ok_at=CASE WHEN %s THEN %s ELSE last_ok_at END WHERE id=%s""",
                    (now, expiry, err, err is None, now, str(w['id'])))

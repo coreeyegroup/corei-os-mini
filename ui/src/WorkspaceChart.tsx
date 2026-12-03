@@ -395,6 +395,10 @@ function ChartView({ index, pane, onPane, utc, zone, link, sync, disabled, maxim
       <rect x={x1} width={wd} y={Math.min(ye, y2)} height={Math.abs(y2 - ye)} fill="none" stroke="#26a69a" strokeDasharray="4 3" />
       <text x={x1} y={Math.min(ye, ys, y2) - 4} fontSize={10} fill="#ffb300">{prov.decision} {prov.score} provisional</text></g>; })();
   const sources: Row[] = (plans?.items ?? []).filter((p: Row) => p.status !== 'ARCHIVED');
+  // 0.95.0 repair: before the fix the picker cut 'NSE_INDEX|Nifty 50' to 'NSE_INDEX'; a saved cut symbol finds its full name again
+  const cut = pane.account && pane.symbol && !pane.symbol.includes('|') && !sources.some(x => x.account_id === pane.account && x.broker_symbol === pane.symbol)
+    ? sources.filter(x => x.account_id === pane.account && String(x.broker_symbol).startsWith(`${pane.symbol}|`)) : [];
+  useEffect(() => { if (cut.length === 1) onPane({ ...pane, symbol: cut[0].broker_symbol }); }, [cut.length === 1 ? cut[0].broker_symbol : '']);   // eslint-disable-line react-hooks/exhaustive-deps
   const hb = hover != null && hover >= 0 ? bars[hover] : bars.at(-1);
   const hi = hover != null && hover >= 0 ? hover : bars.length - 1;
   const evAt = (list: Row[] = []) => hb ? list.filter(e => barAt(sec(e.at)) === hi) : [];
@@ -404,7 +408,8 @@ function ChartView({ index, pane, onPane, utc, zone, link, sync, disabled, maxim
   return <div className="wc-chart">
     <header className="wc-head">
       <select className="wc-sym" aria-label={`Chart ${index + 1} source`} title="Symbol" disabled={disabled} value={pane.account && pane.symbol ? `${pane.account}|${pane.symbol}` : ''}
-        onChange={e => { const [account, symbol] = e.target.value.split('|'); setExtra(0); onPane({ ...pane, account: account || null, symbol: symbol ?? '' }); }}>
+        onChange={e => { const v = e.target.value, i = v.indexOf('|');   // 0.95.0: the account id has no '|'; Upstox symbols do (NSE_INDEX|Nifty 50)
+          setExtra(0); onPane({ ...pane, account: i < 0 ? null : v.slice(0, i) || null, symbol: i < 0 ? '' : v.slice(i + 1) }); }}>
         <option value="">Choose a symbol…</option>
         {pane.account && pane.symbol && !sources.some(s => s.account_id === pane.account && s.broker_symbol === pane.symbol) && <option value={`${pane.account}|${pane.symbol}`}>{pane.symbol}</option>}
         {sources.map(s => <option key={s.id} value={`${s.account_id}|${s.broker_symbol}`}>{s.broker_symbol} · {s.account_name || s.account_code}</option>)}

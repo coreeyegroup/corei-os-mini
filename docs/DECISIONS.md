@@ -1123,3 +1123,24 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
   login and daily preparation" (per account: login, contracts and holidays outcome with errors, Run preparation now;
   contract-master table with listed-today / stale; next holidays); Output 5 "Positions at the broker" (P&L, the selected
   contract marked, a differing broker figure flagged). Nothing is ordered or squared off from here.
+
+## DEC-140 · Options baskets through risk and the order engine, paper first; chart symbols with '|' (release 0.95.0, 3 Dec 2026)
+- Context: selections (0.93) and plans were evidence only; the operator placed legs at the broker by hand. On the live
+  desk the chart stayed empty: the symbol picker stored "account|symbol" and split it on every '|', so Upstox keys such as
+  NSE_INDEX|Nifty 50 were saved as NSE_INDEX, which nothing collects.
+- Decision (`fno.orders`, migration 068 `fno_baskets`): a basket is reviewed (`POST /api/oc/basket/preview`) and then
+  placed (`POST /api/oc/basket`) — every leg slice through `oms.place` and `risk.check` in one transaction: all pass, or
+  nothing is placed (a refusal rolls the basket back). Rules: buy legs first; quantity = lots × lot size; whole-lot slices
+  strictly below the freeze quantity; marketable LIMIT IOC at ask + / bid − a buffer of ticks from the read (never a
+  market order), rounded to the tick away from the trade; the read must be within the trading quote-age limit; a single
+  bought call or put carries the selection's stop and target as the order's protective levels. BROKER mode needs Upstox's
+  margin for the whole basket (final margin after benefit) within the available margin and refuses when either cannot be
+  read; orders are then sent by the existing dispatcher (account environment, four-eyes, UNKNOWN never resent).
+- Each contract becomes a COREI instrument (asset class OPTION, market NSE_FO / BSE_FO, lot, tick, expiry, strike) with
+  the account connection's mapping to its Upstox key (audited). Each chain read publishes the bid/ask of registered
+  contracts into md_latest, so paper fills, working orders, flatten and protective stops have a price.
+- A basket that filled some legs but not others is INCOMPLETE; unwind closes the filled legs through `oms.flatten`
+  (bought-back first, risk-checked, idempotent per basket) and refuses while any order's outcome is UNKNOWN.
+- Chart: the picker splits on the first '|' only; a desk ignores a saved chart whose symbol no plan collects (falls back
+  to the underlying's index); a uniquely cut symbol is repaired.
+- Live trading stays off by default: BROKER mode follows each account's own environment and the existing gates.
