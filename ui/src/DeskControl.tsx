@@ -12,7 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoReadout, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, useFnoPlans } from './OptionsDesk';
+import { FnoBar, FnoInput, FnoIntel, FnoOutput, FnoPick, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -285,15 +285,16 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const isOpt = desk.template === 'OPTIONS';
   const opt = { ...OPTIONS_DEFAULT, ...((cfg.processing as any).options ?? {}) };
   const setOpt = (p: Record<string, any>) => edit(c => { (c.processing as any).options = { ...OPTIONS_DEFAULT, ...((c.processing as any).options ?? {}), ...p }; return c; });
-  const steps: [string, string][] = isOpt ? [...STEPS, ['oc', 'Option chain intelligence'], ['opt', 'Options structure & size']] : STEPS;
+  const steps: [string, string][] = isOpt ? [...STEPS, ['oc', 'Option chain intelligence'], ['opt', 'Options structure & size'], ['sel', 'Contract selector (CE/PE)']] : STEPS;
   const [fnoEvery, setFnoEvery] = useState(30), [fnoTick, setFnoTick] = useState(0);
   useEffect(() => { if (!isOpt || !fnoEvery) return; const t = setInterval(() => setFnoTick(x => x + 1), fnoEvery * 1000); return () => clearInterval(t); }, [isOpt, fnoEvery]);
   const fnoEngine: Record<string, number | null> = {};   // the desk engine's confirmed score per underlying (its index instrument's row)
   for (const r of (df.flow?.rows ?? []) as Row[]) if (r.oc?.underlying && r.engine_now?.confirmed?.score != null) fnoEngine[r.oc.underlying] = Number(r.engine_now.confirmed.score);
   const fno = useFnoPlans(isOpt ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);
+  const fsel = useFnoSelect(isOpt ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);   // 0.93.0 which call or put
   const [fnoFocus, setFnoFocus] = useState<string>(opt.underlyings[0] ?? 'NIFTY');
   const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
-  const stepNote = (k: string) => k === 'oc' || k === 'opt' ? fnoNote(k, opt) : ({
+  const stepNote = (k: string) => k === 'sel' ? selNote(opt) : k === 'oc' || k === 'opt' ? fnoNote(k, opt) : ({
     mi: inp.mi ? `${[dcs.engine.use_regime && 'market state', dcs.engine.use_htf && 'higher timeframes'].filter(Boolean).join(' + ')} · decides on ${dcs.engine.timeframe}` : 'not used by the engine',
     si: `engine reads ${dcs.engine.signals.length} of ${liveSignals} live signals · ${dcs.engine.library_signals.length} formula(s)`,
     strategies: `${chosenStrats.length} chosen · ${chosenStrats.filter(x => x.approved_version).length} approved · ${dcs.engine.strategies.length ? `${dcs.engine.strategies.length} vote in the engine` : 'not votes in the engine'}`,
@@ -308,6 +309,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const warn = (t: string) => <span className="pp-chip bad" role="alert">⚠ {t}</span>;
   const stepOut = (k: string): ReactNode => {
     if (k === 'oc' || k === 'opt') return opt.underlyings.length ? fnoChips(k, opt, fno.plans, fno.errs) : warn('no underlying chosen (Input)');
+    if (k === 'sel') return opt.underlyings.length ? selChips(opt, fsel.plans, fsel.errs) : warn('no underlying chosen (Input)');
     if (k === 'mi') return !inp.mi ? warn('not used: the engine ignores the market')
       : rowsNow.length ? rowsNow.slice(0, 6).map(r => <span key={r.instrument_id} className={`pp-chip ${r.mi.now?.regime === 'TREND_UP' ? 'ok' : r.mi.now?.regime === 'TREND_DOWN' ? 'bad' : ''}`}
         title={r.mi.now ? `${r.symbol}: ${String(r.mi.now.regime).toLowerCase()} · volatility ${String(r.mi.now.volatility).toLowerCase()} · ${Math.round(r.mi.now.confidence)}%` : `${r.symbol}: not computed`}>{r.symbol} {reg(r.mi.now?.regime)}</span>)
@@ -471,7 +473,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             <span className="dd-n">{i + 1}</span><span className="pp-t"><span className="dd-sl">{l}</span><small title={stepNote(k)}>{stepNote(k)}</small></span>
             {trail.current[k] && <Spark values={trail.current[k]} label={`${l} trend`} />}<span className="pp-edit">Edit</span></button>
           <div className="pp-out">{stepOut(k)}</div></li>)}</ol>
-        {isOpt && <FnoReadout opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={k => { setStep(k); setProcWin(true); }} />}
+        {isOpt && <FnoReadout opt={opt} plans={fno.plans} sels={fsel.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={k => { setStep(k); setProcWin(true); }} />}
         <div className="pp-actions"><button type="button" className="primary" aria-label="Decision board" title="Per instrument: every step's result, the engine's decision, odds, plan and the AI check, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button>
           <small>Every step's result per instrument, now. Evaluated on each bar close; risk limits always apply after.</small></div>
         {procWin && (() => { const i = steps.findIndex(x => x[0] === step); const prev = steps[i - 1], next = steps[i + 1];
@@ -501,6 +503,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             {step === 'ai' && <AiStep d={dcs} set={setDec} status={cat?.ai} />}
             {step === 'oc' && isOpt && <FnoIntel opt={opt} set={setOpt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} />}
             {step === 'opt' && isOpt && <FnoStructure opt={opt} set={setOpt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} />}
+            {step === 'sel' && isOpt && <FnoSelector opt={opt} set={setOpt} sels={fsel.plans} errs={fsel.errs} focus={focusU} setFocus={setFnoFocus} />}
             {step === 'plan' && <PlanStep plan={plan} setPlan={setPlan} filterOn={selOf(cfg).enabled} cfg={cfg} edit={edit} sel={selOf(cfg)} setSel={setSel} />}
           </div></FloatWin>; })()}
       </fieldset>
@@ -532,7 +535,9 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             {STOPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
         </div>
         <p className="cfg-note">Execution algorithms, order-type overrides and account groups stay in Execution. <button className="link" onClick={() => goto('Execution')}>Execution ↗</button></p>
-        {isOpt && <><h5 className="dd-sec"><span className="dd-n">4</span> F&O plan</h5>
+        {isOpt && <><h5 className="dd-sec"><span className="dd-n">4</span> Selected contract (CE/PE)</h5>
+          <FnoPick opt={opt} sels={fsel.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} tick={fnoTick} />
+          <h5 className="dd-sec"><span className="dd-n">5</span> F&O plan (structure)</h5>
           <FnoOutput opt={opt} plans={fno.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} /></>}
       </fieldset>
     </div>

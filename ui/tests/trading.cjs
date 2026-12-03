@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[];
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[];
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -292,6 +292,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.includes('/oc/watches')){if(method==='POST'){ocWatches.push({id:'w'+ocWatches.length,...body,version:1,runs:0,market_open:true,account_code:'UP1',last_ok_at:'2026-12-02T06:00:00Z'});return ok(ocWatches.at(-1),201);}
        return ok({items:ocWatches});}
      if(url.includes('/oc/intraday'))return ok({items:[0,1,2].map(i=>({taken_at:`2026-12-02T0${5+i}:00:00Z`,spot:26000+i*10,straddle:240-i*5,pcr_oi:1.1+i/100,max_pain:26000,strikes:{}}))});
+     if(url.endsWith('/oc/select')){ocSelCalls.push(body);const bull=(body.engine_score??0)>=0,k=bull?'CE':'PE';
+       const cand=(strike,prem,score,ex)=>({strike,kind:k,premium:prem,bid:null,ask:null,spread_pct:0.4,volume:120000,oi:900000,oi_chg_day:150000,oi_chg_short:20000,iv:13.1,delta:bull?0.45:-0.45,gamma:0.0012,theta:-9.8,vega:11.2,
+         buildup:'LONG_BUILDUP',premium_slope_pct:1.8,score,components:{edge:40,flow:42,trend:36,iv:5,liquidity:90,theta:80},why:['+22% at 26,080 in 60 min','long buildup'],excluded:ex||[],p_target:'150.00',p_stop:'110.00'});
+       return ok({underlying:body.underlying,expiry:'2026-12-08',snapshot_id:'oc1',taken_at:new Date().toISOString(),spot:26010,direction:bull?'BULL':'BEAR',direction_score:bull?40:-40,vol_view:'NEUTRAL',
+         reasons:['direction score +40.0 (both) vs ±20'],held:[],lot_size:'65',reads_used:9,mode:'BUY',kind:k,atm:26000,sigma_points:38.9,index_target:26080,index_stop:25980,target_capped_at_wall:false,
+         candidates:[cand('26050','124.50',38.2),cand('26000','151.00',35.9),cand('26300','31.00',null,['delta 0.18 outside 0.3–0.65'])],
+         chosen:{strike:'26050',kind:k,contract:`NIFTY 2026-12-08 26050 ${k}`,entry:'124.60',stop:'109.80',target:'151.40',rr:'1.81',score:38.2,lots:1,qty:'65',
+           risk_rupees:'962.00',reward_rupees:'1742.00',outlay_rupees:'8099.00',worst_case_rupees:'8099.00',sized_on:'PREMIUM',
+           trail:'move the stop to 124.60 once the premium reaches 139.40 (1R); exit by 15:10 IST',index_levels:'target index 26,080 · stop index 25,980 · σ(60 min) 39 pts'},
+         decision:'PLAN',expiry_source:'contract master',market_open:true,kind_of_plan:'SELECT',...(body.record?{plan_id:'s-9876543210'}:{})});}
      if(url.endsWith('/oc/plan')){ocPlanCalls.push(body);const legs=[{kind:'PE',side:'BUY',strike:'25700',lots:2,price:'40.00'},{kind:'PE',side:'SELL',strike:'25900',lots:2,price:'80.00'},{kind:'CE',side:'SELL',strike:'26100',lots:2,price:'85.00'},{kind:'CE',side:'BUY',strike:'26300',lots:2,price:'42.00'}];
        return ok({underlying:body.underlying,expiry:'2026-12-08',expiry_source:'exchange calendar (no contracts synced)',snapshot_id:'oc1',taken_at:new Date().toISOString(),spot:26010,future:26040,basis:30,atm:26000,
          direction:'NEUTRAL',direction_score:5,vol_view:'SELL',structure:'IRON_CONDOR',reasons:['direction score +5.0 (oc) vs ±20','IV rank 72 ≥ 60 (rich)','gamma dampening (moves held)','neutral + sell premium → iron condor'],
@@ -1693,7 +1703,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok($('[aria-label="Workspace Nifty options"]'),'the options desk is the full desk');
   assert.ok($('[aria-label="Data sources"], .dk-col')&&/Data sources[\s\S]*Instruments[\s\S]*Timeframes/.test($('.dk-col').textContent),'every Custom input stays');
   const steps=$$('[aria-label="Processing steps"] .dd-sl').map(x=>x.textContent);
-  assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size','Option chain intelligence','Options structure & size'],'old steps kept, F&O steps added');
+  assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size','Option chain intelligence','Options structure & size','Contract selector (CE/PE)'],'old steps kept, F&O steps added');
+  // 0.93.0: contract selector — which call or put, entry / stop / target on its premium, every candidate with its data and reasons
+  assert.equal(ocSelCalls.at(-1).underlying,'NIFTY');assert.ok('engine_score' in ocSelCalls.at(-1));
+  assert.match($('[aria-label="Processing steps"]').textContent,/Contract selector.*NIFTY 26050 CE @ 124\.60/,'step 9 card says the pick');
+  assert.match($('[aria-label="F&O readout"]').textContent,/9Contract selector.*BUY 26050 CE @ 124\.60 · stop 109\.80 · target 151\.40 · R:R 1\.81/,'step 9 on the page');
+  assert.match($('[aria-label="Selected contract"]').textContent,/BUY NIFTY 2026-12-08 26050 CE.*Entry124\.60.*Stop109\.80.*Target151\.40.*Reward : risk1\.81.*Lots × lot1 × 65.*Worst case \(premium\)8,099/,'the pick with its levels and size');
   assert.match($('[aria-label="Processing steps"]').textContent,/NIFTY bull|NIFTY neutral|NIFTY bear/i,'the F&O step card says the chain view');
   assert.ok(/Environment[\s\S]*What happens to a decision[\s\S]*Accounts[\s\S]*F&O plan/.test($$('.dk-col')[2].textContent),'every Custom output stays, the F&O plan added');
   // 0.92.1: exchange time, ribbon, F&O first in Input, steps 7–8 on the page, chart in IST
@@ -1708,7 +1723,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.match($('[aria-label="Option chain intelligence"]').textContent,/Volatility view.*sell.*IV rank 72.*Direction.*desk engine/i,'chain, volatility and direction with reasons');
   $('[aria-label="Options structure & size settings"]').click();await settle(6);
   assert.match($('[aria-label="Options structure and size"]').textContent,/Structure.*iron condor.*Strikes and expiry.*BUY 25700 PE.*Plan and size.*PLAN · 2 lot/i,'structure, strikes and size with reasons');
+  $('[aria-label="Contract selector (CE/PE) settings"]').click();await settle(6);
+  {const t=$('[aria-label="Candidate contracts"]').textContent;assert.match(t,/26050 CE.*124\.50.*0\.4%.*0\.45.*long buildup.*\+1\.8%.*38\.2/,'ranked with premium, spread, greeks, build-up, trend, score');
+   assert.match(t,/26300 CE.*delta 0\.18 outside/,'a left-out contract says why');
+   fill($('[aria-label="Horizon"]'),'30');await settle(8);
+   assert.equal(ocSelCalls.at(-1).settings.selector.hold_minutes,30,'selector settings re-select live');}
   button('Done').click();await settle(4);
+  {const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;button('Record selection').click();await settle(8);
+   assert.equal(ocSelCalls.at(-1).record,true);assert.match($('[aria-label="Selected contract"]').textContent,/Recorded selection s-987654/);
+   assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,n,'a selection never sends an order');}
   const out=$('[aria-label="F&O plan"]').textContent;
   assert.match(out,/Net credit10,530.*Max loss-15,470.*Breakevens25,819 · 26,181/,'exact figures');
   assert.match($('[aria-label="F&O input"]').textContent,/NIFTY.*calendar only.*2026-12-08.*No scheduled read/,'calendar and the missing scheduled read are said');
@@ -1724,7 +1747,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   button('Save').click();await settle(6);
   const put=calls.findLast(c=>/\/trading\/desks\/9999/.test(c.url)&&c.method==='PUT').body;
   assert.equal(put.config.processing.options.expiry_rule,'NEXT_WEEK');assert.equal(put.template,'OPTIONS','one save writes the whole desk');}
- console.log('PASS: options desk: full Custom desk + F&O layer (input, two processing steps, output), exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
+ console.log('PASS: options desk: full Custom desk + F&O layer (input, three processing steps incl. contract selector, output), exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
  console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);

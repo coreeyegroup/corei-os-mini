@@ -195,6 +195,18 @@ class Desk(tmd.MarketData):
             with self.assertRaises(Exception):
                 db.execute('DELETE FROM oc_plans')
         self.ok(self.alice.post('/api/oc/plan', json={'underlying': 'BANKNIFTY', 'settings': {}}), 409)
+        # 0.93.0: the contract selector on the same stored read — a call for a bull engine score, recorded, never an order
+        sel = {**settings, 'direction_from': 'ENGINE', 'selector': {'min_volume': 0, 'min_oi': 0, 'min_premium': '1', 'max_spread_pct': 20, 'avoid_rich_iv': False}}
+        c = self.ok(self.alice.post('/api/oc/select', json={'underlying': 'NIFTY', 'settings': sel, 'engine_score': 60, 'record': True}))
+        self.assertEqual((c['kind'], c['snapshot_id'], c['kind_of_plan']), ('CE', snap['id'], 'SELECT'))
+        self.assertTrue(c['candidates'] and c['chosen'] and c['plan_id'])
+        self.assertLess(float(c['chosen']['stop']), float(c['chosen']['entry']))
+        rec = self.ok(self.alice.get('/api/oc/plans'))['items'][0]
+        self.assertEqual((rec['id'], rec['structure'], rec['plan']['kind_of_plan']), (c['plan_id'], 'LONG_CALL', 'SELECT'))
+        put = self.ok(self.alice.post('/api/oc/select', json={'underlying': 'NIFTY', 'settings': sel, 'engine_score': -60}))
+        self.assertEqual(put['kind'], 'PE')
+        self.assertNotIn('plan_id', put, 'not recorded unless asked')
+        self.ok(self.alice.post('/api/oc/select', json={'underlying': 'NIFTY', 'settings': {**sel, 'selector': {'weights': {'edge': -1}}}}), 422)
         # pruning: only old, unreferenced reads lose their rows; everything else of a read stays
         with self.connect() as db:
             old_id = uuid4()
