@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import { api } from './Configuration';
 import { Msg, pill, useData, type Row } from './StageShell';
 import { goto } from './nav';
+import { IST, fmtTime } from './userSettings';
 
 type S = Record<string, any>;
 const UNDERLYINGS = ['NIFTY', 'SENSEX', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50', 'BANKEX', 'SENSEX50'];
@@ -25,6 +26,12 @@ const STRUCTS: [string, string, boolean][] = [['LONG_CALL', 'Long call', false],
   ['BEAR_PUT_SPREAD', 'Bear put spread', false], ['BULL_PUT_SPREAD', 'Bull put spread (credit)', false], ['BEAR_CALL_SPREAD', 'Bear call spread (credit)', false],
   ['LONG_STRADDLE', 'Long straddle', false], ['LONG_STRANGLE', 'Long strangle', false], ['IRON_CONDOR', 'Iron condor', false],
   ['SHORT_STRANGLE', 'Short strangle', true], ['SHORT_STRADDLE', 'Short straddle', true], ['SHORT_PUT', 'Short put', true], ['SHORT_CALL', 'Short call', true]];
+/** Upstox index keys of each underlying (as fno.providers.Upstox.INDEX_KEYS): the desk chart opens on the index. */
+export const INDEX_KEYS: Record<string, string> = { NIFTY: 'NSE_INDEX|Nifty 50', BANKNIFTY: 'NSE_INDEX|Nifty Bank', FINNIFTY: 'NSE_INDEX|Nifty Fin Service',
+  MIDCPNIFTY: 'NSE_INDEX|NIFTY MID SELECT', NIFTYNXT50: 'NSE_INDEX|Nifty Next 50', SENSEX: 'BSE_INDEX|SENSEX', BANKEX: 'BSE_INDEX|BANKEX', SENSEX50: 'BSE_INDEX|SNSX50' };
+/** Today's date at the exchange (IST), not the computer's or UTC's. */
+const istDate = (ms = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: IST }).format(new Date(ms));
+
 export const OPTIONS_DEFAULT: S = {
   underlyings: ['NIFTY'], expiry_rule: 'NEAREST', direction_from: 'BOTH', direction_threshold: 20, sell_iv_rank: 60, buy_iv_rank: 30, vrp_sell: 2, vrp_buy: -1,
   allowed: ['LONG_CALL', 'LONG_PUT', 'BULL_CALL_SPREAD', 'BEAR_PUT_SPREAD', 'BULL_PUT_SPREAD', 'BEAR_CALL_SPREAD', 'LONG_STRADDLE', 'IRON_CONDOR'],
@@ -56,8 +63,25 @@ export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record
 /** The F&O strip over the desk chart: each underlying (spot, future and basis, expiry, decision), the update rate, and the intraday chart. */
 export function FnoBar({ opt, plans, errs, focus, setFocus, every, setEvery, tick }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>;
   focus: string; setFocus: (u: string) => void; every: number; setEvery: (n: number) => void; tick: number }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istDate(), x0 = plans[focus], mk = x0?.market ?? {};
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const open = x0?.market_open;
   return <section className="od" aria-label="F&O underlyings">
+    <div className="od-ribbon" role="group" aria-label="F&O market ribbon">
+      <span className="od-clock" title="Exchange time (NSE / BSE)"><b>{fmtTime(clock, false, IST)}</b> IST</span>
+      {pill(open == null ? 'session ?' : open ? 'market open' : 'market closed', open ? 'ok' : '')}
+      {x0 && <>
+        <span title="Put/call ratio of open interest">PCR <b>{fmt(mk.pcr)}</b></span>
+        <span title="Strike where option buyers lose the most at expiry">Max pain <b>{fmt(mk.max_pain, 0)}</b></span>
+        <span title="Implied volatility at the money">ATM IV <b>{fmt(mk.atm_iv, 1)}%</b></span>
+        <span title="ATM IV against its stored range (needs stored days)">IV rank <b>{mk.iv_rank == null ? '—' : fmt(mk.iv_rank, 0)}</b></span>
+        <span title="India VIX at the read">VIX <b>{fmt(mk.vix)}</b></span>
+        <span title="Put wall to call wall (highest open interest)">Walls <b>{fmt(x0.levels?.put_wall, 0)}–{fmt(x0.levels?.call_wall, 0)}</b></span>
+        <span title={`Expiry ${x0.expiry} (${x0.expiry_source})`}>Expiry <b>{x0.expiry === today ? 'TODAY' : mk.days_to_expiry != null ? `${mk.days_to_expiry} d` : x0.expiry}</b></span>
+        <span title="Age of the read these figures come from">read <b>{ageText(age(x0.taken_at))}</b> ago</span>
+      </>}
+    </div>
     <header className="od-top">
       {pill('F&O · India', 'ok')}
       {opt.underlyings.map((u: string) => { const x = plans[u]; return <button key={u} type="button" className={`od-ul ${u === focus ? 'on' : ''}`} onClick={() => setFocus(u)}
@@ -89,7 +113,7 @@ function Intraday({ underlying, plan, tick }: { underlying: string; plan?: Row; 
     <span className="oc-key s2">PCR</span><span className="oc-key s3">max pain</span> <small>(each line on its own scale · {xs.length} reads)</small></figcaption>
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Options intraday chart">
       {line(xs.map(x => n(x.spot)), 's0')}{line(xs.map(x => n(x.straddle)), 's1')}{line(xs.map(x => n(x.pcr_oi)), 's2')}{line(xs.map(x => n(x.max_pain)), 's3')}
-      <text x={P} y={H - 2} className="oc-lab">{new Date(t0).toLocaleTimeString()}</text><text x={W - P} y={H - 2} textAnchor="end" className="oc-lab">{new Date(t1).toLocaleTimeString()}</text>
+      <text x={P} y={H - 2} className="oc-lab">{fmtTime(t0, false, IST)} IST</text><text x={W - P} y={H - 2} textAnchor="end" className="oc-lab">{fmtTime(t1, false, IST)} IST</text>
     </svg></figure>;
 }
 
@@ -104,7 +128,7 @@ export function FnoInput({ opt, set, deskId, tick }: { opt: S; set: (p: S) => vo
     .then(() => { setErr(''); reloadW(); }).catch(e => setErr(String(e.message ?? e)));
   const flip = (w: Row) => api(`oc/watches/${w.id}`, 'PUT', { expiry_rule: w.expiry_rule, every_s: w.every_s, enabled: !w.enabled, version: w.version }).then(reloadW).catch(e => setErr(String(e.message ?? e)));
   const run = (w: Row) => api(`oc/watches/${w.id}/run`, 'POST').then(reloadW).catch(e => setErr(String(e.message ?? e)));
-  return <section className="od-block" aria-label="F&O input"><h5 className="dd-sec"><span className="dd-n">F&O</span> Underlyings, expiry and option-chain reads</h5>
+  return <section className="od-block od-first" aria-label="F&O input"><h5 className="dd-sec"><span className="dd-n">F&O</span> Underlyings, expiry and option-chain reads</h5>
     <h4>Underlyings</h4>
     <div className="od-chips">{UNDERLYINGS.map(u => <label key={u} className={`pp-chip ${opt.underlyings.includes(u) ? 'ok' : ''}`}><input type="checkbox" checked={opt.underlyings.includes(u)} onChange={() => toggleUl(u)} /> {u}</label>)}</div>
     <label className="od-row">Expiry <select aria-label="Expiry rule" value={opt.expiry_rule} onChange={e => set({ expiry_rule: e.target.value })}>{RULES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
@@ -164,6 +188,26 @@ export function fnoChips(k: string, opt: S, plans: Record<string, Row>, errs: Re
     return k === 'oc' ? <span key={u} className={`pp-chip ${p.direction === 'BULL' ? 'ok' : p.direction === 'BEAR' ? 'bad' : ''}`}
         title={`${u}: OC ${p.oc_score} · ${p.regime} · volatility ${String(p.vol_view).toLowerCase()} · direction ${String(p.direction).toLowerCase()}${p.direction_score != null ? ` ${p.direction_score}` : ''}`}>{u} {p.direction?.toLowerCase()} · {String(p.vol_view ?? '').toLowerCase()}</span>
       : <span key={u} className={`pp-chip ${p.decision === 'PLAN' ? 'ok' : 'warn'}`} title={(p.held ?? []).join(' · ') || p.decision}>{u} {p.structure ? p.structure.replace(/_/g, ' ').toLowerCase() : p.decision}{p.lots ? ` × ${p.lots}` : ''}</span>; })}</>;
+}
+
+/** Steps 7–8 on the page (0.92.1): the focused underlying's chain read, view, direction, structure, strikes and size, without opening a window. */
+export function FnoReadout({ opt, plans, errs, focus, setFocus, engine, open }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>; focus: string;
+  setFocus: (u: string) => void; engine: Record<string, number | null>; open: (k: 'oc' | 'opt') => void }) {
+  const p = plans[focus];
+  return <section className="od-block" aria-label="F&O readout"><h5 className="dd-sec"><span className="dd-n">F&O</span> Steps 7–8 now · {focus}</h5>
+    <UlTabs opt={opt} focus={focus} setFocus={setFocus} plans={plans} />
+    {!p ? <p className="cfg-note">{errs[focus] || `Waiting for a stored read of ${focus}: add a scheduled read in Input.`}</p> : <div className="od-readout">
+      <Step n={7} title="Option chain intelligence" status={p.direction === 'NEUTRAL' ? '' : 'ok'}>
+        OC <b>{fmt(p.oc_score, 1)}</b> · {p.regime} · volatility {pill(p.vol_view, p.vol_view === 'NEUTRAL' ? '' : 'ok')} · direction {pill(p.direction, p.direction === 'NEUTRAL' ? '' : 'ok')}
+        <small> engine {engine[focus] == null ? 'not scoring' : fmt(engine[focus], 1)}{p.direction_score != null ? ` · used ${fmt(p.direction_score, 1)}` : ''}</small>
+        <div><button type="button" className="link" onClick={() => open('oc')}>Settings and reasons</button></div></Step>
+      <Step n={8} title="Options structure & size" status={p.decision === 'PLAN' ? 'ok' : 'warn'}>
+        {p.structure ? p.structure.replace(/_/g, ' ').toLowerCase() : 'no structure'} · {(p.legs ?? []).map((l: Row) => `${l.side} ${l.strike} ${l.kind}`).join(' · ') || '—'}
+        {' '}· {pill(p.decision, p.decision === 'PLAN' ? 'ok' : p.decision === 'HOLD' ? 'warn' : '')}{p.lots ? ` ${p.lots} lot(s) · max loss ${fmt(p.max_loss)}` : ''}
+        {(p.held ?? []).map((h: string) => <div key={h} className="cfg-error-text"><small>{h}</small></div>)}
+        <div><button type="button" className="link" onClick={() => open('opt')}>Settings and reasons</button></div></Step>
+    </div>}
+  </section>;
 }
 
 export function FnoIntel({ opt, set, plans, focus, setFocus, engine }: { opt: S; set: (p: S) => void; plans: Record<string, Row>; focus: string; setFocus: (u: string) => void; engine: Record<string, number | null> }) {
@@ -264,7 +308,7 @@ export function FnoOutput({ opt, plans, focus, setFocus, deskId, engine }: { opt
     <p className="cfg-note">F&O plans are evidence, not orders. Sending an options basket (instruments from the contract master, buy legs first, freeze-quantity and margin checks, leg-failure rule) through risk and the order engine is the next release; the desk's own orders above are unchanged.</p>
     <details className="od-set"><summary>Recorded plans ({(hist?.items ?? []).length})</summary>
       <table className="cfg-table compact"><thead><tr><th>When</th><th>Underlying</th><th>Decision</th><th>Structure</th><th>Max loss</th></tr></thead><tbody>
-        {(hist?.items ?? []).map((h: Row) => <tr key={h.id}><td><small>{new Date(h.created_at).toLocaleString()}</small></td><td>{h.underlying} {h.expiry}</td><td>{h.decision}</td>
+        {(hist?.items ?? []).map((h: Row) => <tr key={h.id}><td><small>{fmtTime(h.created_at, true, IST)}</small></td><td>{h.underlying} {h.expiry}</td><td>{h.decision}</td>
           <td>{(h.structure ?? '').replace(/_/g, ' ').toLowerCase()}</td><td>{fmt(h.plan?.max_loss)}</td></tr>)}
         {hist && !hist.items?.length && <tr><td colSpan={5} className="cfg-note">None yet.</td></tr>}
       </tbody></table></details>

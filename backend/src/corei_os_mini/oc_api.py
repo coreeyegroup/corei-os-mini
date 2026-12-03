@@ -315,10 +315,12 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
             raise HTTPException(409, exp.get('reason') or 'No expiry.')
         snap = chain.latest(db, payload.underlying, exp['expiry'])
         spec = rules.contract_spec(db, payload.underlying, exp['expiry'], now.date())
+        market_open = scheduler.is_open(db, payload.underlying, now)
     if not snap:
         raise HTTPException(409, f"No {payload.underlying} {exp['expiry']} chain has been read yet — add a scheduled read (watch) or read it now.")
     out = options_engine.plan(snap, spec, s, now, payload.engine_score)
     out['expiry_source'] = exp['source']
+    out['market_open'] = market_open   # 0.92.1: exchange session (NSE_FO / BSE_FO, holidays) for the desk ribbon
     if payload.record:
         with store.transaction() as db:
             pid = uuid4()

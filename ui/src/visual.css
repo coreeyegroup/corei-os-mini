@@ -459,3 +459,10 @@ td.warn { color: var(--warn, #c90); }
 .od-watch { table-layout: fixed; width: 100%; } .od-watch td, .od-watch th { overflow-wrap: anywhere; white-space: normal; }
 .od-block td button { padding: 1px 6px; margin: 1px 2px 1px 0; font-size: .85em; }
 .od-chart svg { max-height: 160px; }
+
+/* 0.92.1: F&O ribbon (IST clock, session, PCR, max pain, IV, VIX, walls, expiry), inline steps 7–8 */
+.od-ribbon { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 6px 10px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 6px; font-size: .92em; }
+.od-ribbon b { font-variant-numeric: tabular-nums; }
+.od-clock b { font-size: 1.1em; }
+.od-first { margin-top: 0; padding-top: 0; border-top: 0; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.od-readout .od-step + .od-step { margin-top: 6px; }

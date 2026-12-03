@@ -184,6 +184,9 @@ class Desk(tmd.MarketData):
         # the plan from the stored read, recorded append-only
         settings = {'no_entry_first_min': 0, 'no_entry_after': '23:59', 'max_read_age_s': 3600, 'min_quality': 0, 'direction_threshold': 1}
         p = self.ok(self.alice.post('/api/oc/plan', json={'underlying': 'NIFTY', 'settings': settings, 'record': True}))
+        # 0.92.1: the ribbon's figures come from the same read; the session flag is the exchange's (NSE_FO, holidays)
+        self.assertEqual(set(p['market']), {'pcr', 'atm_iv', 'iv_rank', 'vix', 'max_pain', 'days_to_expiry'})
+        self.assertIsInstance(p['market_open'], bool)
         self.assertIn(p['decision'], ('PLAN', 'WAIT', 'HOLD'))
         self.assertEqual(p['snapshot_id'], snap['id'])
         self.assertTrue(p['plan_id'])

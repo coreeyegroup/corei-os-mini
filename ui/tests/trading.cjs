@@ -295,7 +295,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/oc/plan')){ocPlanCalls.push(body);const legs=[{kind:'PE',side:'BUY',strike:'25700',lots:2,price:'40.00'},{kind:'PE',side:'SELL',strike:'25900',lots:2,price:'80.00'},{kind:'CE',side:'SELL',strike:'26100',lots:2,price:'85.00'},{kind:'CE',side:'BUY',strike:'26300',lots:2,price:'42.00'}];
        return ok({underlying:body.underlying,expiry:'2026-12-08',expiry_source:'exchange calendar (no contracts synced)',snapshot_id:'oc1',taken_at:new Date().toISOString(),spot:26010,future:26040,basis:30,atm:26000,
          direction:'NEUTRAL',direction_score:5,vol_view:'SELL',structure:'IRON_CONDOR',reasons:['direction score +5.0 (oc) vs ±20','IV rank 72 ≥ 60 (rich)','gamma dampening (moves held)','neutral + sell premium → iron condor'],
-         held:[],oc_score:5,regime:'RANGE',levels:{put_wall:25700,call_wall:26300,max_pain:26000},decision:'PLAN',lots:2,lot_size:'65',legs,net_premium:'10530.00',premium_side:'CREDIT',
+         held:[],oc_score:5,regime:'RANGE',levels:{put_wall:25700,call_wall:26300,max_pain:26000},market:{pcr:1.12,atm_iv:13.4,iv_rank:72,vix:12.8,max_pain:26000,days_to_expiry:5},market_open:true,decision:'PLAN',lots:2,lot_size:'65',legs,net_premium:'10530.00',premium_side:'CREDIT',
          max_profit:'10530.00',max_loss:'-15470.00',breakevens:['25819.00','26181.00'],pop:61.2,exits:{rule:'exit at a loss of 50% of the premium received…',stop_loss_rupees:'5265.00',target_rupees:'6318.00',time_exit_ist:'15:10'},
          ...(body.record?{plan_id:'p-123456789'}:{})});}
      if(url.includes('/oc/plans'))return ok({items:ocPlanCalls.filter(b=>b.record).map((b,i)=>({id:'p'+i,underlying:b.underlying,expiry:'2026-12-08',decision:'PLAN',structure:'IRON_CONDOR',plan:{max_loss:'-15470.00'},created_at:'2026-12-02T06:00:00Z'}))});
@@ -990,9 +990,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(calls.findLast(c=>c.url.endsWith('/start')).body.version,2,'start uses the version the save returned, not a stale one');
  assert.match($('.dk-desk').textContent,/Started: 1 run\(s\) active/);
  assert.match($('.dk-head').textContent,/running/);
- const beforeShort=calls.filter(c=>c.method!=='GET').length;
+ const beforeShort=calls.filter(c=>c.method!=='GET'&&!/\/flow(\/stream)?(\?|$)/.test(c.url)).length;
  promptAnswer='ok';button('Pause').click();await settle(4);
- assert.equal(calls.filter(c=>c.method!=='GET').length,beforeShort,'a too-short reason sends nothing');
+ assert.equal(calls.filter(c=>c.method!=='GET'&&!/\/flow(\/stream)?(\?|$)/.test(c.url)).length,beforeShort,'a too-short reason sends nothing');   // flow reads are POSTs on a timer
  assert.match($('.dk-desk').textContent,/please give a reason of at least 5 characters/,'and says so');
  promptAnswer='lunch break';button('Pause').click();await settle(8);
  assert.equal(calls.findLast(c=>c.url.endsWith('/pause')).body.reason,'lunch break');
@@ -1696,6 +1696,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.deepEqual(steps,['Market intelligence','Signal intelligence','Strategies','Decision engine','AI check','Trade plan & size','Option chain intelligence','Options structure & size'],'old steps kept, F&O steps added');
   assert.match($('[aria-label="Processing steps"]').textContent,/NIFTY bull|NIFTY neutral|NIFTY bear/i,'the F&O step card says the chain view');
   assert.ok(/Environment[\s\S]*What happens to a decision[\s\S]*Accounts[\s\S]*F&O plan/.test($$('.dk-col')[2].textContent),'every Custom output stays, the F&O plan added');
+  // 0.92.1: exchange time, ribbon, F&O first in Input, steps 7–8 on the page, chart in IST
+  {const rb=$('[aria-label="F&O market ribbon"]').textContent;
+   assert.match(rb,/\d\d:\d\d:\d\d IST/,'a live IST clock');assert.match(rb,/market open.*PCR 1\.12.*Max pain 26,000.*ATM IV 13\.4%.*IV rank 72.*VIX 12\.8.*Walls 25,700–26,300.*Expiry 5 d/,'ribbon figures');
+   assert.ok($('.dk-col').firstElementChild.nextElementSibling===$('[aria-label="F&O input"]')||$('.dk-col legend').nextElementSibling===$('[aria-label="F&O input"]'),'F&O input comes first');
+   assert.match($('[aria-label="F&O readout"]').textContent,/7Option chain intelligence.*RANGE.*sell.*neutral.*8Options structure & size.*iron condor.*BUY 25700 PE.*PLAN 2 lot/i,'steps 7–8 on the page');
+   const zb=$$('[aria-label="Chart time zone"] button').map(b=>b.textContent);assert.deepEqual(zb,['IST','UTC'],'the options desk chart is in IST, UTC on demand');}
   assert.equal(ocPlanCalls.at(-1).underlying,'NIFTY','a plan per underlying');
   assert.ok('engine_score' in ocPlanCalls.at(-1),'the desk engine score is passed');
   $('[aria-label="Option chain intelligence settings"]').click();await settle(6);

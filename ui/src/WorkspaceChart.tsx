@@ -77,7 +77,8 @@ const css = (name: string, fallback: string) => { try { return getComputedStyle(
 type Peer = { chart: IChartApi; series: ISeriesApi<any>; closeAt: (t: number) => number | null; hover: (t: number | null) => void };
 type Sync = { peers: Map<number, Peer>; busy: boolean };
 
-export default function WorkspaceChart({ value, onChange, disabled, engine, engineName }: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean;
+export default function WorkspaceChart({ value, onChange, disabled, engine, engineName, zone, zoneName }: { value: ChartSettings; onChange: (v: ChartSettings) => void; disabled?: boolean;
+  zone?: string; zoneName?: string;   // 0.92.1: a fixed zone (F&O desks: IST, exchange time) in place of the platform's
   engine?: Row; engineName?: string }) {
   const sync = useRef<Sync>({ peers: new Map(), busy: false }).current;
   const [max, setMax] = useState<number | null>(null);   // a maximized chart window (MT5), not saved
@@ -111,14 +112,14 @@ export default function WorkspaceChart({ value, onChange, disabled, engine, engi
             <small className="cfg-note">A change on one chart applies to every chart.</small></div></Drop>
         <span className="push" />
         <span role="group" aria-label="Chart time zone" className="seg" title="Times on the charts">
-          <button type="button" title={`The platform's time zone (Settings › Time & region): ${zoneLabel()}`} aria-pressed={!value.utc} onClick={() => set({ utc: false })}>{zoneLabel()}</button>
-          <button type="button" title="UTC" aria-pressed={value.utc} onClick={() => set({ utc: true })}>UTC</button></span>
+          <button type="button" title={zone ? `${zoneName ?? zone}: exchange time (${zone})` : `The platform's time zone (Settings › Time & region): ${zoneLabel()}`} aria-pressed={!value.utc} onClick={() => set({ utc: false })}>{zone ? (zoneName ?? zone) : zoneLabel()}</button>
+          {(zone || zoneLabel() !== 'UTC') && <button type="button" title="UTC" aria-pressed={value.utc} onClick={() => set({ utc: true })}>UTC</button>}</span>
         <label className="wc-h" title="Chart height"><Icon name="height" /><select aria-label="Chart height" value={value.height} onChange={e => set({ height: Number(e.target.value) })}>
           {[...new Set([320, 420, 520, 680, 860, 1100, value.height])].sort((x, y) => x - y).map(h => <option key={h} value={h}>{h} px</option>)}</select></label>
       </>}
     </div>
     {value.visible && <div className={`wc-grid wc-l${max != null ? '1' : value.layout}`} style={{ ['--wc-h' as string]: `${value.height}px` }}>
-      {value.charts.slice(0, n).map((p, i) => max != null && max !== i ? null : <ChartView key={i} index={i} pane={p} onPane={x => setPane(i, x)} utc={value.utc}
+      {value.charts.slice(0, n).map((p, i) => max != null && max !== i ? null : <ChartView key={i} index={i} pane={p} onPane={x => setPane(i, x)} utc={value.utc} zone={zone}
         link={value.link} sync={sync} disabled={disabled} maximized={max === i} onMax={n > 1 ? () => setMax(max === i ? null : i) : undefined} engine={engine} engineName={engineName} />)}
     </div>}
     {value.visible && n > 1 && <nav className="wc-tabs" aria-label="Chart windows">{value.charts.slice(0, n).map((p, i) =>
@@ -133,7 +134,7 @@ function SimPick({ value, onChange, disabled }: { value: string[]; onChange: (v:
   return disabled ? <small className="cfg-note">Read-only.</small> : <ChooseList title="Strategies" items={items} max={20} value={value} onChange={onChange} />;
 }
 
-function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, onMax, engine, engineName }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean;
+function ChartView({ index, pane, onPane, utc, zone, link, sync, disabled, maximized, onMax, engine, engineName }: { index: number; pane: Pane; onPane: (p: Pane) => void; utc: boolean; zone?: string;
   link: ChartSettings['link']; sync: Sync; disabled?: boolean; maximized?: boolean; onMax?: () => void; engine?: Row; engineName?: string }) {
   const [oneClick, setOneClick] = useState(false), [lots, setLots] = useState('0.01'), [ticket, setTicket] = useState<'BUY' | 'SELL' | null>(null);
   const [plans] = useData<Row>('md/plans', 120_000);
@@ -175,8 +176,8 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
   const api = useRef<{ chart: IChartApi; main: ISeriesApi<any>; vol?: ISeriesApi<any>; lines: Map<string, ISeriesApi<any>>;
     markers?: ISeriesMarkersPluginApi<Time>; priceLines: any[]; fitted: boolean } | null>(null);
   // the library draws times as UTC; 0.86.0: shifted to the platform's zone (the same as every table), not the computer's
-  const shift = (t: number) => utc ? t : t + zoneOffsetMin(t * 1000) * 60;
-  const unshift = (t: number) => utc ? t : t - zoneOffsetMin(t * 1000) * 60;
+  const shift = (t: number) => utc ? t : t + zoneOffsetMin(t * 1000, zone) * 60;
+  const unshift = (t: number) => utc ? t : t - zoneOffsetMin(t * 1000, zone) * 60;
   const bars: Row[] = useMemo(() => [...(data?.bars ?? []), ...(data?.forming ? [{ ...data.forming, forming: true }] : [])], [data]);
   const times = useMemo(() => bars.map(b => sec(b.t)), [bars]);
   const digits = digitsOf(bars.at(-1)?.c);
@@ -487,7 +488,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
         <section className="wc-ind-on"><div className="drop-cap">Now</div>
           {!di.on ? <small className="cfg-note">Turn it on to replay the recipe on this chart.</small> : traceErr ? <p className="cfg-error" role="alert">{traceErr}</p> : !trace ? <small className="cfg-note">Replaying…</small> : <>
             {(['confirmed', 'provisional'] as const).map(k => { const x = trace[k]; return x ? <div key={k} className={`wc-dnow ${k}`}>
-              <b>{k === 'confirmed' ? 'Last closed bar' : 'Forming bar (provisional)'}</b> <small>{fmtTime(sec(x.bar_time) * 1000).slice(0, -3)}</small><br />
+              <b>{k === 'confirmed' ? 'Last closed bar' : 'Forming bar (provisional)'}</b> <small>{fmtTime(sec(x.bar_time) * 1000, true, zone).slice(0, -3)}</small><br />
               <span className={`pill ${x.decision === 'BUY' ? 'ok' : x.decision === 'SELL' ? 'bad' : 'muted'}`}>{x.decision}</span> score {x.score ?? '—'} · agreement {x.agreement}%
               {x.plan && <><br /><small>{x.side_considered} plan: entry {px(x.plan.entry, digits)} · SL {px(x.plan.stop, digits)} · T1 {px(x.plan.target1, digits)} · T2 {px(x.plan.target2, digits)} · R:R {x.plan.rr}</small></>}</div>
               : k === 'provisional' && di.provisional ? <small key={k} className="cfg-note">No forming bar yet (no M1 bars after the last close).</small> : null; })}
@@ -495,7 +496,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
             <div className="wc-dstats">{([['Entries', trace.stats.trades], ['Reached T1', trace.stats.target1_rate == null ? '—' : `${trace.stats.target1_rate}%`], ['Won', trace.stats.win_rate == null ? '—' : `${trace.stats.win_rate}%`],
               ['Average R', trace.stats.avg_r ?? '—'], ['T2 / SL / expired', `${trace.stats.targets} / ${trace.stats.stops} / ${trace.stats.expired}`]] as [string, any][]).map(([l, v]) => <span key={l}><small>{l}</small><b>{v}</b></span>)}</div>
             <div className="dd-scroll"><table className="cfg-table wc-dlist" aria-label="Decision entries"><thead><tr><th>Entry</th><th>Side</th><th>Entry · SL · T1 · T2</th><th>Ended</th><th>R</th></tr></thead>
-              <tbody>{(trace.trades ?? []).slice(-12).reverse().map((t: Row) => <tr key={t.at}><td>{fmtTime(sec(t.at) * 1000).slice(0, -3)}</td><td className={t.side === 'BUY' ? 'ok' : 'bad'}>{t.side} {t.score}</td>
+              <tbody>{(trace.trades ?? []).slice(-12).reverse().map((t: Row) => <tr key={t.at}><td>{fmtTime(sec(t.at) * 1000, true, zone).slice(0, -3)}</td><td className={t.side === 'BUY' ? 'ok' : 'bad'}>{t.side} {t.score}</td>
                 <td className="num">{px(t.entry, digits)} · {px(t.stop, digits)} · {px(t.target1, digits)} · {px(t.target2, digits)}</td><td>{(OUT[t.outcome] ?? [t.outcome])[0]}</td><td className="num">{t.r}</td></tr>)}</tbody></table></div>
             {(trace.notes ?? []).map((nt: string) => <small key={nt} className="cfg-note">{nt}</small>)}</>}
         </section></div></FloatWin>}
@@ -533,7 +534,7 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
       <div ref={box} className="wc-box" aria-label={`${pane.symbol || 'empty'} ${pane.timeframe} chart`} />
       {(drawn || decisionSvg) && <svg className="wc-draw" width={w} height={h}>{decisionSvg}{provSvg}{drawn}</svg>}
       {pane.data_window && hb && <div className="wc-dw" aria-label="Data window">
-        <b>{pane.symbol} · {pane.timeframe}</b> {utc ? `${new Date(sec(hb.t) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : fmtTime(sec(hb.t) * 1000).slice(0, -3)}{hb.forming ? ' · forming' : ''}<br />
+        <b>{pane.symbol} · {pane.timeframe}</b> {utc ? `${new Date(sec(hb.t) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : fmtTime(sec(hb.t) * 1000, true, zone).slice(0, -3)}{hb.forming ? ' · forming' : ''}<br />
         O <b>{px(hb.o, digits)}</b> H <b>{px(hb.h, digits)}</b> L <b>{px(hb.l, digits)}</b> C <b>{px(hb.c, digits)}</b>{hb.v != null ? <> V <b>{qty(hb.v)}</b></> : null}
         {(data?.studies ?? []).map((s: Row) => <div key={s.id}>{s.label}: {s.lines.filter((l: Row) => l.values[hi] != null).map((l: Row) => `${l.name} ${l.values[hi]}`).join(' · ')}
           {s.score[hi] != null ? ` · score ${s.score[hi]}` : ''}</div>)}
@@ -555,9 +556,9 @@ function ChartView({ index, pane, onPane, utc, link, sync, disabled, maximized, 
       <summary>{pane.symbol} {pane.timeframe} recent closed bars</summary>
       {barTable && <div className="cfg-scroll" role="region" aria-label={`${pane.symbol} ${pane.timeframe} bar data`} tabIndex={0}>
         <table className="cfg-table compact">
-          <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th><th scope="col">Volume</th></tr></thead>
+          <thead><tr><th scope="col">Time ({zone ? 'IST' : 'UTC'})</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th><th scope="col">Volume</th></tr></thead>
           <tbody>{data.bars.slice(-20).reverse().map((bar: Row) => <tr key={bar.t}>
-            <th scope="row"><time dateTime={bar.t}>{String(bar.t).replace('T', ' ').replace(/Z$/, '')}</time></th>
+            <th scope="row"><time dateTime={bar.t}>{zone ? fmtTime(bar.t, true, zone) : String(bar.t).replace('T', ' ').replace(/Z$/, '')}</time></th>
             <td>{px(bar.o, digits)}</td><td>{px(bar.h, digits)}</td><td>{px(bar.l, digits)}</td><td>{px(bar.c, digits)}</td><td>{bar.v == null ? '—' : qty(bar.v)}</td>
           </tr>)}</tbody>
         </table>

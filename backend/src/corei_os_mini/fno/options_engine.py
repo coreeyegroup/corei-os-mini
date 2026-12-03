@@ -269,7 +269,10 @@ def plan(snap: dict, spec: dict, s: Settings, now: datetime, engine_score: float
     out = {'underlying': snap['underlying'], 'expiry': snap['expiry'], 'snapshot_id': str(snap['id']), 'taken_at': snap['taken_at'],
            'spot': snap.get('spot'), 'future': m.get('future'), 'basis': m.get('basis'), 'atm': atm, 'direction': side, 'direction_score': dscore,
            'vol_view': view, 'structure': st, 'reasons': why_d + why_v + why_s, 'held': held, 'oc_score': intel.get('score'),
-           'regime': intel.get('regime'), 'confidence': intel.get('confidence'), 'levels': lv}
+           'regime': intel.get('regime'), 'confidence': intel.get('confidence'), 'levels': lv,
+           # 0.92.1: the desk's header ribbon (read-only figures of the same read)
+           'market': {'pcr': m.get('pcr_oi'), 'atm_iv': m.get('atm_iv'), 'iv_rank': m.get('iv_rank'), 'vix': m.get('vix'),
+                      'max_pain': lv.get('max_pain'), 'days_to_expiry': m.get('days_to_expiry')}}
     if not st:
         return {**out, 'decision': 'WAIT'}
     lg = legs(st, rows, atm, lv, s)

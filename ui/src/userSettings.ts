@@ -105,8 +105,8 @@ export function useSettings(): number {
 const tz = () => { const z = setting<string>('region.timezone'); return z === 'LOCAL' ? undefined : z; };
 
 /** 0.86.0: minutes east of UTC of the chosen zone at a moment (charts draw times in the same zone as every other screen). */
-export function zoneOffsetMin(ms: number): number {
-  const z = tz(); if (!z) return -new Date(ms).getTimezoneOffset();
+export function zoneOffsetMin(ms: number, zone?: string): number {   // 0.92.1: `zone` overrides (F&O screens use exchange time, IST)
+  const z = zone ?? tz(); if (!z) return -new Date(ms).getTimezoneOffset();
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: z, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
     .formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000) / 60000);
@@ -114,12 +114,15 @@ export function zoneOffsetMin(ms: number): number {
 /** The chosen zone, short: "Local" for this computer, else the city (e.g. Kolkata, UTC). */
 export const zoneLabel = () => { const z = tz(); return !z ? 'Local' : z === 'UTC' ? 'UTC' : z.split('/').pop()!.replace('_', ' '); };
 
-/** A timestamp in the chosen zone, clock and date order. */
-export function fmtTime(v?: string | number | Date | null, withDate = true): string {
+/** Indian exchange time (NSE, BSE, MCX): F&O screens always show it, whatever the platform zone. */
+export const IST = 'Asia/Kolkata';
+
+/** A timestamp in the chosen zone (or `zone`), clock and date order. */
+export function fmtTime(v?: string | number | Date | null, withDate = true, zone?: string): string {
   if (v === null || v === undefined || v === '') return '—';
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: zone ?? tz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
     second: '2-digit', hour12: setting('region.clock') === '12' }).formatToParts(d).map(p => [p.type, p.value]));
   const time = `${parts.hour}:${parts.minute}:${parts.second}${parts.dayPeriod ? ' ' + parts.dayPeriod.toUpperCase() : ''}`;
   if (!withDate) return time;
