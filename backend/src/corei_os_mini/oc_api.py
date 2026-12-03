@@ -333,6 +333,136 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
     return _j(out)
 
 
+ULS = Query(min_length=2, max_length=200, pattern=r'^[A-Z0-9]{2,20}(,[A-Z0-9]{2,20}){0,9}$')
+
+
+@router.get('/session')
+def oc_session(underlyings: str = ULS, _=Depends(require_operator)):
+    """0.98.0: each underlying's F&O session now (open, closes at / next open, IST), with no chain read needed."""
+    now = datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        return _j({u: scheduler.session(db, u, now) for u in underlyings.split(',')})
+
+
+@router.get('/coverage')
+def oc_coverage(underlyings: str = ULS, rule: str = Query(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3})$'),
+                _=Depends(require_operator)):
+    """0.98.0: does a scheduled read cover the expiry this desk trades? Per underlying: the desk's expiry, the watch whose
+    rule lands on the same date, the newest stored read of that expiry, and a verdict (COVERED / NO_WATCH / NO_READ / STALE).
+    Found live: a desk on NEXT_WEEK (NIFTY 15 Dec) with the only read on CURRENT_WEEK (8 Dec) showed "no read" everywhere."""
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(fcal.IST).date()
+    out = {}
+    with store.transaction('read') as db:
+        ws = scheduler.watches(db)
+        for u in underlyings.split(','):
+            exp = fcal.resolve(db, u, rule, today)
+            e = exp.get('expiry')
+            cover = None
+            for w in ws:
+                if w['underlying'] == u and w['enabled'] and e and fcal.resolve(db, u, w['expiry_rule'], today).get('expiry') == e:
+                    cover = {'id': str(w['id']), 'rule': w['expiry_rule'], 'account_id': str(w['account_id']), 'account_code': w['account_code'],
+                             'every_s': w['every_s'], 'last_error': w['last_error']}
+                    break
+            r = db.execute('SELECT taken_at FROM oc_snapshots WHERE underlying=%s AND expiry=%s ORDER BY taken_at DESC LIMIT 1', (u, e)).fetchone() if e else None
+            age = None if not r else int((now - r['taken_at']).total_seconds())
+            sess = scheduler.session(db, u, now)
+            status = ('NO_EXPIRY' if not e else 'NO_WATCH' if not cover else 'NO_READ' if r is None
+                      else 'STALE' if sess['open'] and age > max(180, 4 * cover['every_s']) else 'COVERED')
+            others = sorted({str(w['account_id']) for w in ws if w['underlying'] == u})
+            out[u] = {'rule': rule, 'expiry': e, 'source': exp.get('source'), 'reason': exp.get('reason'), 'watch': cover,
+                      'read_at': r['taken_at'] if r else None, 'read_age_s': age, 'status': status, 'session': sess,
+                      'suggest_account_id': cover['account_id'] if cover else (others[0] if others else None)}
+    return _j(out)
+
+
+@router.get('/book')
+def oc_book(account_id: UUID, user=Depends(require_operator)):
+    """0.98.0: the account's option positions. A paper account: COREI's own book (positions from fills, marked at the read's
+    prices); a broker account: the broker's positions (fno.positions). One shape, `source` says which."""
+    from .trading import paper, portfolio
+    with store.transaction('read') as db:
+        if paper.is_paper(db, account_id):
+            rows = [r for r in portfolio.positions(db, account_id, open_only=False, mode='PAPER') if r['asset_class'] == 'OPTION']
+            ins = {str(r['id']): dict(r) for r in db.execute('SELECT id, underlying, expiry, strike, option_type, lot_size FROM cfg_instruments WHERE id = ANY(%s)',
+                                                               ([r['instrument_id'] for r in rows],)).fetchall()} if rows else {}
+            items, total = [], Decimal(0)
+            for r in rows:
+                i = ins.get(str(r['instrument_id']), {})
+                qty = Decimal(str(r['quantity']))
+                un = r['unrealised_pnl']
+                pnl = (Decimal(str(r['realised_pnl'] or 0)) + (un or 0)).quantize(Decimal('0.01'))
+                total += pnl
+                items.append({'instrument_id': str(r['instrument_id']), 'instrument_key': r.get('mark_broker_symbol') or r['symbol'], 'symbol': r['symbol'],
+                              'underlying': i.get('underlying'), 'expiry': i.get('expiry'), 'strike': None if i.get('strike') is None else f"{i['strike'].normalize():f}",
+                              'kind': i.get('option_type'), 'lot_size': None if not i.get('lot_size') else f"{i['lot_size'].normalize():f}",
+                              'lots': None if not i.get('lot_size') else f"{(qty / i['lot_size']).normalize():f}", 'quantity': f'{qty.normalize():f}',
+                              'average_price': None if r['avg_price'] is None else str(r['avg_price']), 'last_price': None if r['mark'] is None else str(r['mark']),
+                              'pnl': str(pnl), 'unrealised': None if un is None else str(un.quantize(Decimal('0.01'))), 'broker_pnl': None, 'pnl_differs': False,
+                              'open': qty != 0, 'mapped': True, 'valuation': r['valuation'], 'mark_at': r['mark_at']})
+            return _j({'source': 'COREI_PAPER', 'items': items, 'pnl': str(total),
+                       'note': 'COREI paper book: realised + unrealised at the latest option-chain read (mid). Marks move only as often as the scheduled read.'})
+    out = positions.read(account_id, user.username)
+    return _j({**out, 'source': 'BROKER'})
+
+
+class ExitAllIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: UUID
+    underlying: str | None = Field(None, pattern=r'^[A-Z0-9]{2,20}$')
+    reason: str = Field(min_length=5, max_length=500)
+    confirm: Literal['EXIT ALL']
+
+
+@router.post('/exit-all')
+def oc_exit_all(payload: ExitAllIn, user=Depends(_ops)):
+    """0.98.0: close every open option position of a paper account (or one underlying's) through flatten — risk-checked,
+    short legs bought back first, idempotent per position and minute. Broker accounts are squared off at the broker
+    (read-only here until live option exits are enabled)."""
+    from .trading import oms, paper, portfolio
+    with store.transaction('read') as db:
+        if not paper.is_paper(db, payload.account_id):
+            raise HTTPException(409, 'Exit all works on COREI paper accounts; square off a broker account at the broker (Upstox) for now.')
+        rows = [r for r in portfolio.positions(db, payload.account_id, mode='PAPER') if r['asset_class'] == 'OPTION']
+        uls = {str(r['id']): r['underlying'] for r in db.execute('SELECT id, underlying FROM cfg_instruments WHERE id = ANY(%s)',
+                                                                  ([r['instrument_id'] for r in rows],)).fetchall()} if rows else {}
+    rows = [r for r in rows if not payload.underlying or uls.get(str(r['instrument_id'])) == payload.underlying]
+    if not rows:
+        raise HTTPException(409, 'No open option position to close.')
+    minute = datetime.now(timezone.utc).strftime('%Y%m%d%H%M')
+    done = []
+    for r in sorted(rows, key=lambda r: Decimal(str(r['quantity'])) > 0):   # short legs first
+        try:
+            done.append(oms.flatten(user.username, payload.account_id, r['instrument_id'], payload.reason, f"exit-all:{r['instrument_id']}:{minute}", mode='PAPER'))
+        except HTTPException as e:
+            done.append({'instrument_id': str(r['instrument_id']), 'error': e.detail})
+    return _j({'closed': len([d for d in done if 'error' not in d]), 'results': done})
+
+
+@router.get('/journal')
+def oc_journal(days: int = Query(7, ge=1, le=90), underlying: str | None = Query(None, pattern=r'^[A-Z0-9]{2,20}$'), _=Depends(require_operator)):
+    """0.98.0: the desk's journal — every recorded plan and selection, and every basket, newest first; a recorded selection
+    carries its outcome on the reads after it (stop / target / horizon / time exit / day end, R)."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    s = options_engine.Settings()
+    with store.transaction('read') as db:
+        plans = db.execute("""SELECT id, underlying, expiry, taken_at, decision, structure, plan, actor, created_at FROM oc_plans
+                              WHERE created_at >= %s AND (%s::text IS NULL OR underlying=%s) ORDER BY created_at DESC LIMIT 300""",
+                           (since, underlying, underlying)).fetchall()
+        outcome = {}
+        for u in sorted({p['underlying'] for p in plans}):
+            for t in selector_backtest.report(db, u, since, s)['trades']:
+                outcome[t['plan_id']] = {k: t.get(k) for k in ('why', 'exit', 'exit_at', 'r', 'pnl')}
+        bs = [b for b in orders.baskets(200) if b['created_at'] >= since and (not underlying or b['underlying'] == underlying)]
+    items = [{'at': p['created_at'], 'kind': 'SELECTION' if (p['plan'] or {}).get('kind_of_plan') == 'SELECT' else 'PLAN', 'id': str(p['id']),
+              'underlying': p['underlying'], 'expiry': p['expiry'], 'decision': p['decision'], 'structure': p['structure'], 'actor': p['actor'],
+              'chosen': (p['plan'] or {}).get('chosen'), 'legs': (p['plan'] or {}).get('legs'), 'outcome': outcome.get(str(p['id']))} for p in plans]
+    items += [{'at': b['created_at'], 'kind': 'BASKET', 'id': b['id'], 'underlying': b['underlying'], 'expiry': b['expiry'], 'decision': b['state'],
+               'mode': b['mode'], 'actor': b['created_by'], 'orders': b['orders']} for b in bs]
+    items.sort(key=lambda x: x['at'], reverse=True)
+    return _j({'items': items[:400]})
+
+
 class BacktestIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     underlying: str = Field(pattern=r'^[A-Z0-9]{2,20}$')

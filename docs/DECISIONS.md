@@ -1175,3 +1175,20 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
   lists Mon 25 Jan. The prep job still imports the exchange list (it looks at imported holidays only).
 - Data check in the broker panel: an NSE/BSE index plan collected ALWAYS is flagged (found live: NIFTY 50 bars at 20:10–23:55
   IST from stale after-hours quotes); the fix is the plan's schedule (SESSIONS), the operator's choice in Market data.
+
+## DEC-143 · Professional correctness pass on the options desk: read coverage, session, paper book, exit all, journal, workspace tabs (release 0.98.0, 4 Dec 2026)
+- Found live: the desk "NIFTY weekly options" trades NEXT_WEEK (NIFTY 2026-12-15) while its only NIFTY scheduled read is
+  CURRENT_WEEK (2026-12-08), so every plan answered 409 "no read" and the whole F&O layer was empty. `GET /api/oc/coverage`
+  now resolves the desk's rule per underlying and says NO_EXPIRY / NO_WATCH / NO_READ / STALE (market open, older than
+  max(180 s, 4 reads)) / COVERED; a watch covers the desk only when its rule resolves to the same expiry. The desk shows the gap
+  and "Schedule and read now" adds a watch with the desk's rule on a logged-in account and runs it once.
+- `GET /api/oc/session`: open/closed, closing time or the next open (IST) from the exchange calendar (fixed + imported
+  holidays), so the ribbon is right before any read; the calendar's answer wins over a read's stale flag.
+- `GET /api/oc/book`: COREI paper books (where baskets fill) as option positions with P&L = realised + unrealised at the last
+  mark; broker accounts unchanged (read-only). `POST /api/oc/exit-all`: paper only (409 for broker), typed "EXIT ALL" and a
+  reason, short legs bought back first, each close through the order engine and risk (`oms.flatten`), idempotent per
+  instrument per minute. Broker exits stay at the broker until the live path is authorised (LIVE off by default).
+- `GET /api/oc/journal`: recorded plans and selections (with the selector report's outcome) and baskets, newest first.
+- Workspace tabs Overview · Option chain · Contract selector · Orders & positions · Journal · Full desk (Alt+1…6), the ribbon and
+  coverage alert on every tab; the chain falls back to the desk's expiry and says why it is empty.
+

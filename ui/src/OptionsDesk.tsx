@@ -69,16 +69,17 @@ export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record
 }
 
 /** The F&O strip over the desk chart: each underlying (spot, future and basis, expiry, decision), the update rate, and the intraday chart. */
-export function FnoBar({ opt, plans, errs, focus, setFocus, every, setEvery, tick, broker }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>;
-  focus: string; setFocus: (u: string) => void; every: number; setEvery: (n: number) => void; tick: number; broker?: Row | null }) {
+export function FnoBar({ opt, plans, errs, focus, setFocus, every, setEvery, tick, broker, session }: { opt: S; plans: Record<string, Row>; errs: Record<string, string>;
+  focus: string; setFocus: (u: string) => void; every: number; setEvery: (n: number) => void; tick: number; broker?: Row | null; session?: Row | null }) {
   const today = istDate(), x0 = plans[focus], mk = x0?.market ?? {};
   const [clock, setClock] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(t); }, []);
-  const open = x0?.market_open;
+  const ss = session?.[focus], open = ss?.open ?? x0?.market_open;   // 0.98.0: the exchange calendar's session now, even before any read
   return <section className="od" aria-label="F&O underlyings">
     <div className="od-ribbon" role="group" aria-label="F&O market ribbon">
       <span className="od-clock" title="Exchange time (NSE / BSE)"><b>{fmtTime(clock, false, IST)}</b> IST</span>
-      {pill(open == null ? 'session ?' : open ? 'market open' : 'market closed', open ? 'ok' : '')}
+      {pill(open == null ? 'session …' : open ? 'market open' : 'market closed', open ? 'ok' : '')}
+      {ss && (ss.open ? <small>closes {fmtTime(ss.closes_at, false, IST).slice(0, 5)} IST</small> : ss.next_open && <small>opens {new Intl.DateTimeFormat('en-GB', { timeZone: IST, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ss.next_open))} IST</small>)}
       {(broker?.accounts ?? []).filter((a: Row) => a.underlyings?.length).map((a: Row) => <LoginChip key={a.account_id} a={a} />)}
       {x0 && <>
         <span title="Put/call ratio of open interest">PCR <b>{fmt(mk.pcr)}</b></span>
@@ -509,24 +510,37 @@ export function FnoBroker() {
 /** Output 6: the F&O positions at the broker (read-only), P&L computed from the broker's values, the selected contract marked. */
 export function FnoPositions({ sels, focus }: { sels: Record<string, Row>; focus: string }) {
   const [b] = useData<Row>('oc/broker', 60_000);
-  const accts: Row[] = (b?.accounts ?? []).filter((a: Row) => a.login?.status === 'VALID' || a.login?.status === 'EXPIRING');
+  const [pp] = useData<Row>('trading/paper-accounts', 0);
+  // 0.98.0: COREI's paper books first (where baskets fill), then broker accounts logged in today
+  const accts: Row[] = [...(pp?.items ?? []).filter((x: Row) => x.status !== 'ARCHIVED').map((x: Row) => ({ account_id: x.id, code: `${x.code} (paper)`, paper: true })),
+    ...(b?.accounts ?? []).filter((a: Row) => a.login?.status === 'VALID' || a.login?.status === 'EXPIRING').map((a: Row) => ({ ...a, code: `${a.code} (broker)` }))];
   const [pick, setPick] = useState('');
-  const id = pick || accts[0]?.account_id || '';
-  const [p, err, reload] = useData<Row>(id ? `oc/positions?account_id=${id}` : null, 30_000, [id]);
+  const id = accts.some(a => a.account_id === pick) ? pick : accts[0]?.account_id || '';
+  const isPaper = !!accts.find(a => a.account_id === id)?.paper;
+  const [p, err, reload] = useData<Row>(id ? `oc/book?account_id=${id}` : null, 15_000, [id]);
+  const [confirm, setConfirm] = useState(''), [why, setWhy] = useState(''), [msg, setMsg] = useState(''), [e2, setE2] = useState('');
+  useEffect(() => { const f = () => reload(); window.addEventListener('corei-baskets-changed', f); return () => window.removeEventListener('corei-baskets-changed', f); }, [reload]);
+  const exitAll = () => api('oc/exit-all', 'POST', { account_id: id, reason: why, confirm }).then(r => { setMsg(`Exit all: ${r.closed} close order(s).`); setE2(''); setConfirm(''); reload(); })
+    .catch(e => setE2(String(e.message ?? e)));
+  const openN = (p?.items ?? []).filter((x: Row) => x.open).length;
   const c = sels[focus]?.chosen, exp = sels[focus]?.expiry;
   const mine = (x: Row) => c && x.underlying === focus && x.strike === String(c.strike) && x.kind === c.kind && x.expiry === exp;
   return <section className="od-block" aria-label="Broker positions">
-    {!accts.length ? <p className="cfg-note">Positions need an Upstox account logged in today.</p> : <>
+    {!accts.length ? <p className="cfg-note">No paper account and no broker account logged in today.</p> : <>
       <div className="od-row">Account <select aria-label="Positions account" value={id} onChange={e => setPick(e.target.value)}>{accts.map(a => <option key={a.account_id} value={a.account_id}>{a.code}</option>)}</select>
         <button type="button" onClick={reload}>Refresh</button> {p && <span>Day P&L <b className={Number(p.pnl) >= 0 ? 'up' : 'down'}>{fmt(p.pnl)}</b></span>}</div>
-      <Msg error={err} />
+      <Msg error={err || e2} notice={msg} />
       {p && <div className="cfg-scroll" role="region" aria-label="Positions table" tabIndex={0}><table className="cfg-table compact"><thead><tr><th>Contract</th><th>P&L</th><th>LTP</th><th>Avg</th><th>Lots</th><th>Qty</th><th>Broker P&L</th></tr></thead><tbody>
         {(p.items ?? []).map((x: Row) => <tr key={x.instrument_key} className={mine(x) ? 'od-pick' : x.open ? '' : 'od-out'} title={x.mapped ? '' : 'not in the synced contract master'}>
           <td>{x.mapped ? `${x.underlying} ${x.strike} ${x.kind}` : x.symbol}<br /><small>{x.mapped ? x.expiry : ''}</small>{mine(x) && <> {pill('selected', 'ok')}</>}{!x.open && <small> closed</small>}</td>
           <td className={Number(x.pnl) >= 0 ? 'od-pos' : 'od-neg'}><b>{fmt(x.pnl)}</b></td><td>{x.last_price ?? '—'}</td><td>{x.average_price}</td>
           <td>{x.lots ?? '—'}</td><td>{x.quantity}</td><td>{fmt(x.broker_pnl)}{x.pnl_differs && <small className="cfg-error-text" title="the broker's figure differs from its own values"> ≠</small>}</td></tr>)}
         {!(p.items ?? []).length && <tr><td colSpan={7} className="cfg-note">No F&O positions today.</td></tr>}</tbody></table></div>}
-      {p && <p className="cfg-note">{p.note} Read-only: square off at the broker.</p>}
+      {p && <p className="cfg-note">{p.note}{isPaper ? '' : ' Read-only: square off at the broker.'}</p>}
+      {isPaper && openN > 0 && <div className="od-row od-exit" role="group" aria-label="Exit all">
+        <input aria-label="Exit reason" placeholder="reason" value={why} onChange={e => setWhy(e.target.value)} />
+        <input aria-label="Type EXIT ALL" placeholder="type EXIT ALL" value={confirm} onChange={e => setConfirm(e.target.value)} />
+        <button type="button" className="danger" disabled={confirm !== 'EXIT ALL' || why.trim().length < 5} onClick={() => void exitAll()}>Exit all {openN} option position(s)</button></div>}
     </>}
   </section>;
 }
@@ -606,13 +620,13 @@ const kfmt = (v: unknown) => { const n = Number(v); return v == null || !isFinit
 
 /** The stored chain (no broker call) for the plan's expiry: ATM ± 8 strikes — CE OI, ΔOI, IV, LTP | strike | LTP, IV, ΔOI, OI —
  *  with the ATM, the OI walls, max pain and the selected contract marked. */
-export function MiniChain({ underlying, plan, sel, tick }: { underlying: string; plan?: Row; sel?: Row; tick: number }) {
-  const exp = plan?.expiry;
+export function MiniChain({ underlying, plan, sel, tick, span = 8, cov }: { underlying: string; plan?: Row; sel?: Row; tick: number; span?: number; cov?: Row }) {
+  const exp = plan?.expiry ?? cov?.expiry;   // 0.98.0: the desk's expiry even when no plan could be made
   const [d, err] = useData<Row>(exp ? `oc/chain?underlying=${encodeURIComponent(underlying)}&expiry=${exp}` : null, 0, [exp, tick]);
   const rows: Row[] = d?.rows ?? [];
   const spot = Number(d?.spot ?? plan?.spot);
   const i0 = rows.length ? rows.reduce((b, r, i) => Math.abs(Number(r.strike) - spot) < Math.abs(Number(rows[b].strike) - spot) ? i : b, 0) : 0;
-  const near = rows.slice(Math.max(0, i0 - 8), i0 + 9);
+  const near = rows.slice(Math.max(0, i0 - span), i0 + span + 1);
   const lv = d?.intel?.levels ?? plan?.levels ?? {}, pick = sel?.chosen;
   const maxOi = Math.max(1, ...near.flatMap(r => [Number(r.ce?.oi) || 0, Number(r.pe?.oi) || 0]));
   const side = (s: Row | null | undefined, kind: 'CE' | 'PE', k: string) => {
@@ -626,11 +640,11 @@ export function MiniChain({ underlying, plan, sel, tick }: { underlying: string;
     <header className="od-row"><b>{underlying} {exp ?? ''}</b> <small>{d ? `read ${ageText(age(d.taken_at))} ago · spot ${fmt(spot)} · walls ${fmt(lv.put_wall, 0)}–${fmt(lv.call_wall, 0)} · max pain ${fmt(lv.max_pain, 0)}` : ''}</small>
       <button type="button" className="link" onClick={() => goto('Option chain', 'workspace')}>Full chain ↗</button></header>
     <Msg error={err} />
-    {!near.length ? <p className="cfg-note">{exp ? 'No stored read yet.' : 'Waiting for a plan.'}</p> : <div className="cfg-scroll"><table className="cfg-table compact od-chain">
+    {!near.length ? <p className="cfg-note">{exp ? `No stored read of ${underlying} ${exp} yet${cov && cov.status !== 'COVERED' ? ': schedule it above' : ''}.` : (cov?.reason ?? 'No expiry for this rule.')}</p> : <div className="cfg-scroll"><table className="cfg-table compact od-chain">
       <caption>Calls left, puts right · CW call wall · PW put wall · MP max pain</caption>
       <thead><tr><th>CE OI</th><th>ΔOI</th><th className="od-iv">IV</th><th>LTP</th><th>Strike</th><th>LTP</th><th className="od-iv">IV</th><th>ΔOI</th><th>PE OI</th></tr></thead>
-      <tbody>{near.map((r, n) => { const k = r.strike_text ?? String(r.strike), ks = Number(r.strike), atm = n === Math.min(8, i0);
-        const tags = ([[Number(lv.call_wall), 'CW', 'call wall'], [Number(lv.put_wall), 'PW', 'put wall'], [Number(lv.max_pain), 'MP', 'max pain']] as const).filter(([v]) => v === ks);
+      <tbody>{near.map(r => { const k = r.strike_text ?? String(r.strike), ks = Number(r.strike);
+        const atm = r === rows[i0], tags = ([[Number(lv.call_wall), 'CW', 'call wall'], [Number(lv.put_wall), 'PW', 'put wall'], [Number(lv.max_pain), 'MP', 'max pain']] as const).filter(([v]) => v === ks);
         return <tr key={k} className={`${atm ? 'od-atm' : ''} ${ks < spot ? 'od-itm-ce' : 'od-itm-pe'}`}>{side(r.ce, 'CE', k)}
           <th scope="row" title={tags.map(t => t[2]).join(' · ') || (atm ? 'at the money' : '')}>{k}{tags.map(t => <span key={t[1]} className="od-tag" aria-label={t[2]}>{t[1]}</span>)}</th>{side(r.pe, 'PE', k)}</tr>; })}</tbody>
     </table></div>}
@@ -665,4 +679,51 @@ export function SelectorBacktest({ opt, focus }: { opt: S; focus: string }) {
     </>}
     {rep && <>{card(rep, `Recorded selections (${rep.recorded})`)}</>}
   </details>;
+}
+
+
+/* ---------- 0.98.0 read coverage, journal ---------- */
+/** Does a scheduled read cover the expiry this desk trades? One click schedules (and reads) what is missing. */
+export function FnoCoverage({ cov, rule, reload }: { cov: Row | null; rule: string; reload: () => void }) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [msg, setMsg] = useState('');
+  const gaps = Object.entries(cov ?? {}).filter(([, c]: [string, any]) => c.status === 'NO_WATCH' || c.status === 'NO_READ' || c.status === 'STALE' || c.status === 'NO_EXPIRY');
+  if (!gaps.length) return null;
+  const fix = async () => { setBusy(true); setErr(''); let n = 0;
+    try {
+      for (const [u, c] of gaps as [string, any][]) {
+        let wid = c.watch?.id;
+        if (!wid && c.suggest_account_id && c.expiry) wid = (await api('oc/watches', 'POST', { underlying: u, expiry_rule: rule, account_id: c.suggest_account_id, every_s: 30 })).id;
+        if (wid) { await api(`oc/watches/${wid}/run`, 'POST', {}).catch(() => null); n++; }
+      }
+      setMsg(`${n} read(s) scheduled and run now.`); reload();
+    } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); } };
+  return <div className="od-coverage" role="alert" aria-label="Read coverage">
+    <b>The desk's expiry is not being read</b>
+    <ul>{gaps.map(([u, c]: [string, any]) => <li key={u}><b>{u}</b> {c.expiry ? <>trades <b>{c.expiry}</b> ({(c.rule ?? rule).replace('_', ' ').toLowerCase()})</> : 'has no expiry for this rule'} —{' '}
+      {c.status === 'NO_WATCH' ? <>no scheduled read covers it{c.suggest_account_id ? '' : ': choose a broker account under Input › Scheduled reads'}</>
+        : c.status === 'NO_READ' ? <>scheduled ({c.watch?.rule.replace('_', ' ').toLowerCase()} via {c.watch?.account_code}), not read yet{c.watch?.last_error ? `: ${c.watch.last_error}` : ''}</>
+        : c.status === 'STALE' ? <>last read {ageText(c.read_age_s)} ago in market hours{c.watch?.last_error ? `: ${c.watch.last_error}` : ''}</> : c.reason}</li>)}</ul>
+    {gaps.some(([, c]: [string, any]) => c.suggest_account_id || c.watch) && <button type="button" className="primary" disabled={busy} onClick={() => void fix()}>{busy ? 'Scheduling…' : 'Schedule and read now'}</button>}
+    <Msg error={err} notice={msg} />
+  </div>;
+}
+
+/** Every recorded plan and selection (with its outcome) and every basket, newest first. */
+export function FnoJournal({ focus }: { focus: string }) {
+  const [days, setDays] = useState(7), [only, setOnly] = useState(false);
+  const [d, err] = useData<Row>(`oc/journal?days=${days}${only ? `&underlying=${focus}` : ''}`, 30_000, [days, only, focus]);
+  const items: Row[] = d?.items ?? [];
+  const what = (x: Row) => x.kind === 'BASKET' ? (x.orders ?? []).map((o: Row) => `${o.side} ${String(o.broker_symbol).split('|').pop()} ${o.filled_qty}/${o.quantity}`).join(' · ')
+    : x.chosen ? `${x.chosen.side ?? 'BUY'} ${x.chosen.strike} ${x.chosen.kind} @ ${x.chosen.entry} · stop ${x.chosen.stop} · target ${x.chosen.target}`
+    : (x.legs ?? []).map((l: Row) => `${l.side} ${l.strike} ${l.kind}`).join(' · ') || (x.structure ?? '').replace(/_/g, ' ').toLowerCase();
+  return <section className="od-block" aria-label="Desk journal">
+    <div className="od-row">Last <select aria-label="Journal days" value={days} onChange={e => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map(n => <option key={n} value={n}>{n} day(s)</option>)}</select>
+      <label><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} /> only {focus}</label></div>
+    <Msg error={err} />
+    <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>When (IST)</th><th>Kind</th><th>Underlying</th><th>What</th><th>Decision / state</th><th>Outcome</th><th>By</th></tr></thead><tbody>
+      {items.map(x => <tr key={`${x.kind}${x.id}`}><td>{fmtTime(x.at, true, IST)}</td><td>{x.kind.toLowerCase()}{x.mode ? ` · ${x.mode.toLowerCase()}` : ''}</td><td>{x.underlying} {x.expiry}</td>
+        <td><small>{what(x)}</small></td><td>{pill(x.decision, x.decision === 'PLAN' || x.decision === 'COMPLETE' ? 'ok' : x.decision === 'INCOMPLETE' || x.decision === 'FAILED' ? 'bad' : 'warn')}</td>
+        <td>{x.outcome ? <span className={Number(x.outcome.r) > 0 ? 'od-pos' : Number(x.outcome.r) < 0 ? 'od-neg' : ''}>{String(x.outcome.why).replace('_', ' ').toLowerCase()} {x.outcome.r != null ? `${x.outcome.r} R` : ''}</span> : '—'}</td><td>{x.actor}</td></tr>)}
+      {d && !items.length && <tr><td colSpan={7} className="cfg-note">Nothing recorded in this period: record a plan or a selection, or place a basket.</td></tr>}</tbody></table></div>
+  </section>;
 }

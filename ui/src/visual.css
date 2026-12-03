@@ -498,3 +498,13 @@ td.warn { color: var(--warn, #c90); }
 .od-chain td.od-pos { color: var(--ready); } .od-chain td.od-neg { color: var(--danger, #e5534b); }
 .od-ov-chart { overflow: hidden; }
 @media (max-width: 1800px) { .od-chain .od-iv { display: none; } }   /* IV stays in the full chain and the selector's table */
+
+/* 0.98.0: workspace tabs, coverage alert, wide chain, selector beside its pick, exit all */
+.mw-tabs.od-views { display: flex; flex-wrap: wrap; gap: 2px; overflow: visible; max-width: 100%; }
+.od-coverage { border: 1px solid var(--warn, #d29922); border-left-width: 4px; border-radius: 6px; padding: 8px 10px; margin: 6px 0; background: color-mix(in srgb, var(--warn, #d29922) 8%, transparent); }
+.od-coverage ul { margin: 4px 0 8px 18px; padding: 0; }
+.od-ov-wide { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.od-ov-wide .od-chain .od-iv { display: table-cell; }
+.od-overview.od-two { grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); }
+@media (max-width: 1100px) { .od-overview.od-two { grid-template-columns: 1fr; } }
+.od-exit { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); flex-wrap: wrap; gap: 6px; }

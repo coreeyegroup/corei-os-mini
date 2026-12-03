@@ -12,7 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
-import { FnoBar, FnoBaskets, FnoInput, FnoIntel, FnoOutput, FnoPick, MiniChain, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
+import { FnoBar, FnoBaskets, FnoCoverage, FnoInput, FnoIntel, FnoJournal, FnoOutput, FnoPick, MiniChain, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -296,8 +296,16 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const [fnoFocus, setFnoFocus] = useState<string>(opt.underlyings[0] ?? 'NIFTY');
   // 0.96.0: an Options desk opens on its one-screen overview; the full desk (every input, step and output) one click away, remembered per desk
   const viewKey = `corei.od.view.${desk.id}`;
-  const [fnoView, setFnoView] = useState<'overview' | 'full'>(() => { try { return localStorage.getItem(viewKey) === 'full' ? 'full' : 'overview'; } catch { return 'overview'; } });
-  const setView = (v: 'overview' | 'full') => { setFnoView(v); try { localStorage.setItem(viewKey, v); } catch { /* private window */ } };
+  // 0.98.0: six workspace tabs (Alt+1…6): one screen, the chain, the selector, orders & positions, the journal, the full desk
+  const VIEWS = [['overview', 'Overview'], ['chain', 'Option chain'], ['selector', 'Contract selector'], ['orders', 'Orders & positions'], ['journal', 'Journal'], ['full', 'Full desk']] as const;
+  type View = typeof VIEWS[number][0];
+  const [fnoView, setFnoView] = useState<View>(() => { try { const v = localStorage.getItem(viewKey); return (VIEWS.find(x => x[0] === v)?.[0] ?? 'overview') as View; } catch { return 'overview'; } });
+  const setView = (v: View) => { setFnoView(v); try { localStorage.setItem(viewKey, v); } catch { /* private window */ } };
+  useEffect(() => { if (!isOpt) return; const k = (e: KeyboardEvent) => { if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); setView(VIEWS[Number(e.key) - 1][0]); } };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [isOpt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const ulq = opt.underlyings.join(',');
+  const [fnoSession] = useData<Row>(isOpt && ulq ? `oc/session?underlyings=${ulq}` : null, 60_000, [ulq, fnoTick]);
+  const [fnoCov, , reloadCov] = useData<Row>(isOpt && ulq ? `oc/coverage?underlyings=${ulq}&rule=${encodeURIComponent(opt.expiry_rule)}` : null, 30_000, [ulq, opt.expiry_rule, fnoTick]);
   const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
   const stepNote = (k: string) => k === 'sel' ? selNote(opt) : k === 'oc' || k === 'opt' ? fnoNote(k, opt) : ({
     mi: inp.mi ? `${[dcs.engine.use_regime && 'market state', dcs.engine.use_htf && 'higher timeframes'].filter(Boolean).join(' + ')} · decides on ${dcs.engine.timeframe}` : 'not used by the engine',
@@ -440,14 +448,26 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     <FlowStrip flow={df.flow} error={df.error} onStage={onStage} onOpen={() => setFlowWin(true)} />
     {flowWin && <FlowWindow flow={df.flow} onReload={df.reload} onStage={onStage} onClose={() => setFlowWin(false)} />}
     {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
-    {isOpt && <nav className="mw-tabs od-views" aria-label="Options desk view">{([['overview', 'Overview'], ['full', 'Full desk']] as const).map(([v, l]) =>
-      <button key={v} type="button" aria-current={fnoView === v ? 'page' : undefined} onClick={() => setView(v)}>{l}</button>)}</nav>}
+    {isOpt && <nav className="mw-tabs od-views" aria-label="Options desk view">{VIEWS.map(([v, l], i) =>
+      <button key={v} type="button" aria-current={fnoView === v ? 'page' : undefined} title={`${l} (Alt+${i + 1})`} onClick={() => setView(v)}>{l}</button>)}</nav>}
+    {isOpt && fnoView !== 'full' && <>
+      <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} session={fnoSession} />
+      <FnoCoverage cov={fnoCov} rule={opt.expiry_rule} reload={() => { reloadCov(); setFnoTick(x => x + 1); }} />
+    </>}
+    {isOpt && fnoView === 'chain' && <div className="od-ov-wide"><MiniChain underlying={focusU} plan={fno.plans[focusU]} sel={fsel.plans[focusU]} tick={fnoTick} span={15} cov={fnoCov?.[focusU]} /></div>}
+    {isOpt && fnoView === 'selector' && <div className="od-overview od-two">
+      <FnoSelector opt={opt} set={setOpt} sels={fsel.plans} errs={fsel.errs} focus={focusU} setFocus={setFnoFocus} />
+      <section className="od-ov-card" aria-label="Selected contract card"><FnoPick opt={opt} sels={fsel.plans} focus={focusU} setFocus={setFnoFocus} deskId={desk.id} engine={fnoEngine} tick={fnoTick} />
+        <p className="cfg-note">Changes here are saved with the desk's Save.</p></section></div>}
+    {isOpt && fnoView === 'orders' && <div className="od-ov-low">
+      <div><h5 className="dd-sec">Options baskets (orders)</h5><FnoBaskets /></div>
+      <div><h5 className="dd-sec">Positions</h5><FnoPositions sels={fsel.plans} focus={focusU} /></div></div>}
+    {isOpt && fnoView === 'journal' && <FnoJournal focus={focusU} />}
     {isOpt && fnoView === 'overview' ? <>
       {/* 0.96.0: one screen — ribbon; index chart | option chain around ATM | decision card (steps 7–9, the pick, its basket); baskets and positions */}
-      <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} />
       <div className="od-overview">
         <div className="od-ov-chart"><DeskChart desk={desk} cfg={cfg} /></div>
-        <MiniChain underlying={focusU} plan={fno.plans[focusU]} sel={fsel.plans[focusU]} tick={fnoTick} />
+        <MiniChain underlying={focusU} plan={fno.plans[focusU]} sel={fsel.plans[focusU]} tick={fnoTick} cov={fnoCov?.[focusU]} />
         <section className="od-ov-card" aria-label="Decision card">
           <FnoReadout opt={opt} plans={fno.plans} sels={fsel.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={k => { setView('full'); setStep(k); setProcWin(true); }} />
           <h5 className="dd-sec"><span className="dd-n">→</span> Selected contract (CE/PE)</h5>
@@ -456,11 +476,12 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
       </div>
       <div className="od-ov-low">
         <div><h5 className="dd-sec">Options baskets (orders)</h5><FnoBaskets /></div>
-        <div><h5 className="dd-sec">Positions at the broker</h5><FnoPositions sels={fsel.plans} focus={focusU} /></div>
+        <div><h5 className="dd-sec">Positions</h5><FnoPositions sels={fsel.plans} focus={focusU} /></div>
       </div>
-    </> : <>
+    </> : (!isOpt || fnoView === 'full') && <>
     <DeskChart desk={desk} cfg={cfg} />
-    {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} />}
+    {isOpt && <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} session={fnoSession} />}
+    {isOpt && <FnoCoverage cov={fnoCov} rule={opt.expiry_rule} reload={() => { reloadCov(); setFnoTick(x => x + 1); }} />}
     <div className="dk-cols">
       <fieldset className="dk-col" disabled={!!busy}><legend>01 · Input</legend>
         {isOpt && <FnoInput opt={opt} set={setOpt} deskId={desk.id} tick={fnoTick} />}   {/* 0.92.1: F&O first on an Options desk */}
