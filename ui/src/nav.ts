@@ -25,8 +25,8 @@ export function goto(view: View, section?: string) {
 }
 
 export function openStrategyVersion(target: 'review' | 'backtest' | 'deploy', strategy: string, version: string, instrument?: string) {
-  const view = target === 'backtest' ? 'Strategies' : 'Configuration';
-  const section = target === 'review' ? 'strategies' : target === 'deploy' ? 'deployments' : 'backtest';
+  const view = 'Strategies';
+  const section = target === 'review' ? 'registry' : target === 'deploy' ? 'deployments' : 'backtest';
   writeRecordContext(view, section, { strategy, strategy_version: version, instrument });
   goto(view, section);
 }
@@ -141,7 +141,7 @@ let pendingStrategyRule: StrategyRule | null = null;
 
 export function setupStrategyFromRule(rule: StrategyRule) {
   pendingStrategyRule = rule;
-  goto('Configuration', 'strategies');
+  goto('Strategies', 'registry');
   window.dispatchEvent(new Event('corei-strategy-rule'));
 }
 
@@ -235,8 +235,8 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Configuration', section: 'groups', label: 'Account groups', group: 'Setup' },
   { view: 'Configuration', section: 'instruments', label: 'Instruments', group: 'Setup', keywords: 'symbols contracts' },
   { view: 'Configuration', section: 'mappings', label: 'Symbol mappings', group: 'Setup' },
-  { view: 'Configuration', section: 'strategies', label: 'Strategies (setup)', group: 'Setup' },
-  { view: 'Configuration', section: 'deployments', label: 'Deployments', group: 'Setup' },
+  { view: 'Strategies', section: 'registry', label: 'Strategies & evidence', group: 'Strategies' },
+  { view: 'Strategies', section: 'deployments', label: 'Deployments', group: 'Strategies' },
   { view: 'Configuration', section: 'approvals', label: 'Approvals', group: 'Controls', keywords: 'four eyes review' },
   { view: 'Configuration', section: 'controls', label: 'Order sending & policies', group: 'Controls', keywords: 'kill switch trading on off' },
   { view: 'Configuration', section: 'alerts', label: 'Alert channels', group: 'Controls', keywords: 'email telegram webhook' },
@@ -313,7 +313,7 @@ export const SETUP_GROUPS: [string, [string, string][]][] = [
   ['2 · Connect', [['@Portfolio:paper', 'Paper accounts ↗'], ['brokers', 'Connectivity map'], ['providers', 'Providers'], ['connections', 'Servers'], ['accounts', 'Accounts'], ['bridges', 'Bridge nodes'], ['groups', 'Account groups']]],
   ['3 · Markets', [['instruments', 'Instruments'], ['mappings', 'Symbol mappings'], ['fx', 'FX rates'], ['@Market data:plans', 'Market data plans ↗']]],
   ['4 · Risk', [['@Risk:limits', 'Profiles & limits ↗'], ['@Risk:kill', 'Kill switches ↗']]],
-  ['5 · Strategies', [['strategies', 'Strategies & evidence'], ['deployments', 'Deployments']]],
+  ['5 · Strategies', [['@Strategies:registry', 'Strategy workspace ↗']]],
   ['6 · Run', [['@My Workspaces:desks', 'Workspaces ↗'], ['controls', 'Order sending']]],
   ['7 · Team & alerts', [['approvals', 'Approvals (four-eyes)'], ['alerts', 'Alerts'], ['users', 'Users & roles']]],
   ['8 · Integrate', [['integrations', 'Integrations']]],

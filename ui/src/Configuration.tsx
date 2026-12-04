@@ -1817,15 +1817,15 @@ const strategyNext = (r: Row) => r.status === 'RETIRED' ? '—' : !Number(r.vers
   : !r.latest_approved ? 'Backtest, then approve a version' : !Number(r.active_deployments) ? 'Put it to work: My Workspaces › desk, or Deployments'
   : 'Running · watch Strategies › Performance';
 
-function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => void }) {
+export function StrategyRegistry({ roles }: { roles: string[] }) {
   const canEdit = roles.includes('TRADING_OPS'), canApprove = roles.includes('RISK_APPROVER');
   const [rows, setRows] = useState<Row[] | null>(null), [algos, setAlgos] = useState<Row[]>([]), [q, setQ] = useState('');
   const [draft, setDraft] = useState<Row | null>(null), [versions, setVersions] = useState<Row[]>([]), [form, setForm] = useState<Row | null>(null);
   const [rule, setRule] = useState<StrategyRule | null>(null);
   const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
   const visible = useViewVisible();
-  const linkedCode = useRecordField('Configuration', 'strategies', 'strategy');
-  const linkedVersion = useRecordField('Configuration', 'strategies', 'strategy_version');
+  const linkedCode = useRecordField('Strategies', 'registry', 'strategy');
+  const linkedVersion = useRecordField('Strategies', 'registry', 'strategy_version');
   useEffect(() => {
     if (!linkedCode || !linkedVersion) return;
     let active = true;
@@ -1866,7 +1866,7 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
   useEffect(() => { void (async () => { try { setAlgos((await api('config/algorithms')).items); } catch { /* shown on use */ } })(); }, []);
   async function run(task: () => Promise<any>, message: string, keep?: string) {
     setBusy(true); setError(''); setNotice('');
-    try { const result = await task(); setNotice(message); await load(keep ?? result?.id ?? result?.strategy_id); reloadRefs(); return result; }
+    try { const result = await task(); setNotice(message); await load(keep ?? result?.id ?? result?.strategy_id); return result; }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   function open(row: Row | null) {
@@ -1902,7 +1902,8 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
   }
   return <div className="cfg-records">
     <div className="cfg-list">
-      <div className="cfg-toolbar"><input aria-label="Search" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="cfg-toolbar"><input aria-label="Search" placeholder="Search strategies…" value={q} onChange={e => setQ(e.target.value)} />
+        <button onClick={() => goto('Strategy Studio', 'templates')}>Open Studio to build or scan</button>
         {canEdit ? <button className="primary" onClick={() => open(null)}>New strategy</button> : <span className="cfg-note">Read only</span>}</div>
       {rule && <p className="cfg-note"><strong>{rule.name} · v{rule.version}</strong> is ready to use. Choose New strategy or open an existing strategy and select New version.
         {' '}<button className="link" onClick={() => setRule(null)}>Clear selection</button></p>}
@@ -1919,7 +1920,7 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Strategy · ${draft.code}` : 'New strategy'}
-      subtitle={draft.id ? `Version ${draft.version} · updated ${new Date(draft.updated_at).toLocaleString()}` : undefined} onClose={() => { setDraft(null); if (linkedCode) writeRecordContext('Configuration', 'strategies', {}); }}>
+      subtitle={draft.id ? `Version ${draft.version} · updated ${new Date(draft.updated_at).toLocaleString()}` : undefined} onClose={() => { setDraft(null); if (linkedCode) writeRecordContext('Strategies', 'registry', {}); }}>
       <div className="cfg-detail">
       <form className="cfg-form" onSubmit={saveStrategy}>
         <fieldset className="cfg-plain" disabled={!canEdit}>
@@ -1972,10 +1973,10 @@ function sizingBody(s: Row | undefined): Row {
     : m === 'FIXED_NOTIONAL' ? { method: m, notional: String(s?.notional ?? '10000'), quantity: null } : { method: m, quantity: String(s?.quantity ?? '1') };
 }
 
-function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Row[]> }) {
+export function StrategyDeployments({ roles }: { roles: string[] }) {
   const canEdit = roles.includes('TRADING_OPS'), canApprove = roles.includes('RISK_APPROVER'), canStop = canEdit || canApprove;
   const [rows, setRows] = useState<Row[] | null>(null), [filters, setFilters] = useState<Row>({});
-  const [accounts, setAccounts] = useState<Row[]>([]), [mappings, setMappings] = useState<Row[]>([]), [strategies, setStrategies] = useState<Row[]>([]), [versions, setVersions] = useState<Row[]>([]);
+  const [accounts, setAccounts] = useState<Row[]>([]), [mappings, setMappings] = useState<Row[]>([]), [instruments, setInstruments] = useState<Row[]>([]), [providers, setProviders] = useState<Row[]>([]), [strategies, setStrategies] = useState<Row[]>([]), [versions, setVersions] = useState<Row[]>([]);
   const [draft, setDraft] = useState<Row | null>(null), [reason, setReason] = useState('');
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const load = async (keep?: string) => {
@@ -1987,14 +1988,14 @@ function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Ro
   };
   useEffect(() => { void load(); }, [JSON.stringify(filters)]);
   useEffect(() => { void (async () => {
-    try { const [a, m, s] = await Promise.all(['config/accounts', 'config/mappings', 'config/strategies'].map(x => api(x))); setAccounts(a.items); setMappings(m.items); setStrategies(s.items); }
+    try { const [a, m, s, i, p] = await Promise.all(['config/accounts', 'config/mappings', 'config/strategies', 'config/instruments', 'config/providers'].map(x => api(x))); setAccounts(a.items); setMappings(m.items); setStrategies(s.items); setInstruments(i.items); setProviders(p.items); }
     catch (e) { setError((e as Error).message); }
   })(); }, []);
   useEffect(() => { if (draft?.strategy_id) void (async () => setVersions((await api(`config/strategies/${draft.strategy_id}/versions`)).items))(); else setVersions([]); }, [draft?.strategy_id]);
-  const linkedStrategy = useRecordField('Configuration', 'deployments', 'strategy');
-  const linkedVersion = useRecordField('Configuration', 'deployments', 'strategy_version');
-  const linkedSymbol = useRecordField('Configuration', 'deployments', 'instrument');
-  const linkedInstrument = refs.instruments.find(r => r.symbol === linkedSymbol)?.id ?? '';
+  const linkedStrategy = useRecordField('Strategies', 'deployments', 'strategy');
+  const linkedVersion = useRecordField('Strategies', 'deployments', 'strategy_version');
+  const linkedSymbol = useRecordField('Strategies', 'deployments', 'instrument');
+  const linkedInstrument = instruments.find(r => r.symbol === linkedSymbol)?.id ?? '';
   useEffect(() => {
     if (canEdit && linkedStrategy && linkedVersion) {
       setDraft({ strategy_id: linkedStrategy, strategy_version_id: linkedVersion, instrument_id: linkedInstrument,
@@ -2019,9 +2020,9 @@ function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Ro
   return <div className="cfg-records">
     <div className="cfg-list">
       <div className="cfg-toolbar">
-        {filter('provider_id', 'Providers', refs.providers.map(r => [r.id, r.code]))}
+        {filter('provider_id', 'Providers', providers.map(r => [r.id, r.code]))}
         {filter('account_id', 'Accounts', accounts.map(r => [r.id, `${r.provider_code} · ${r.code}`]))}
-        {filter('instrument_id', 'Instruments', refs.instruments.map(r => [r.id, r.symbol]))}
+        {filter('instrument_id', 'Instruments', instruments.map(r => [r.id, r.symbol]))}
         {filter('strategy_id', 'Strategies', strategies.map(r => [r.id, r.code]))}
         {filter('status', 'Statuses', [['PROPOSED', 'Proposed'], ['ACTIVE', 'Active'], ['PAUSED', 'Paused'], ['ENDED', 'Ended']])}
         {canEdit ? <button className="primary" onClick={() => { setError(''); setNotice(''); setDraft({ strategy_id: filters.strategy_id ?? '', strategy_version_id: '', instrument_id: filters.instrument_id ?? '', account_id: filters.account_id ?? '', data_mapping_id: '', allocation_weight_bps: 10000, note: '',
@@ -2038,7 +2039,7 @@ function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Ro
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Deployment · ${draft.strategy_code} · ${draft.instrument_symbol} · ${draft.account_code}` : 'New deployment'}
-      subtitle={draft.id ? `${draft.status} · proposed by ${draft.proposed_by}${draft.activated_by ? ` · activated by ${draft.activated_by}` : ''}` : undefined} onClose={() => { setDraft(null); if (linkedStrategy) writeRecordContext('Configuration', 'deployments', {}); }}>
+      subtitle={draft.id ? `${draft.status} · proposed by ${draft.proposed_by}${draft.activated_by ? ` · activated by ${draft.activated_by}` : ''}` : undefined} onClose={() => { setDraft(null); if (linkedStrategy) writeRecordContext('Strategies', 'deployments', {}); }}>
       <div className="cfg-detail">
       {draft.id && <div className="cfg-blockers"><h3>Readiness</h3>{draft.blockers.length ? <ul>{draft.blockers.map((b: string) => <li key={b}>{BLOCKERS[b] ?? b}</li>)}</ul> : <p className="cfg-ok">Ready to trade</p>}</div>}
       <form className="cfg-form" onSubmit={e => { e.preventDefault(); void run(() => draft.id ? api(`config/deployments/${draft.id}`, 'PUT', { ...body(draft), version: draft.version }) : api('config/deployments', 'POST', body(draft)),
@@ -2049,7 +2050,7 @@ function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Ro
           <Field label="Strategy version" hint="Only approved versions can be activated"><select aria-label="Strategy version" required value={draft.strategy_version_id} onChange={e => setDraft({ ...draft, strategy_version_id: e.target.value })}>
             <option value="" disabled>Select…</option>{versions.filter(v => v.state !== 'RETIRED' || v.id === draft.strategy_version_id).map(v => <option key={v.id} value={v.id}>v{v.number} · {v.state} · {paramSummary(v.parameters)}</option>)}</select></Field>
           <Field label="Instrument" hint={draft.id ? 'Fixed after creation' : undefined}><select aria-label="Instrument" required disabled={!!draft.id} value={draft.instrument_id} onChange={e => setDraft({ ...draft, instrument_id: e.target.value, data_mapping_id: '' })}>
-            <option value="" disabled>Select…</option>{refs.instruments.map(i => <option key={i.id} value={i.id}>{i.symbol} · {i.name}</option>)}</select></Field>
+            <option value="" disabled>Select…</option>{instruments.map(i => <option key={i.id} value={i.id}>{i.symbol} · {i.name}</option>)}</select></Field>
           <Field label="Account (orders go here)" hint={draft.id ? 'Fixed after creation' : undefined}><select aria-label="Account" required disabled={!!draft.id} value={draft.account_id} onChange={e => setDraft({ ...draft, account_id: e.target.value })}>
             <option value="" disabled>Select…</option>{accounts.filter(a => a.purpose !== 'MARKET_DATA').map(a => <option key={a.id} value={a.id}>{a.provider_code} · {a.connection_code} · {a.code} · {a.environment}</option>)}</select></Field>
           <Field label="Market data from" hint="Any connection that maps this instrument for market data; it need not be the account's connection"><select aria-label="Market data from" required value={draft.data_mapping_id} onChange={e => setDraft({ ...draft, data_mapping_id: e.target.value })}>
@@ -2232,6 +2233,23 @@ function MovedTo({ view, section, label }: { view: View; section: string; label:
   return <p className="cfg-note">{label} moved to {view}. <button className="link" onClick={() => goto(view, section)}>Open {label} ↗</button></p>;
 }
 
+function LegacyStrategyRoute({ section }: { section: 'strategies' | 'deployments' }) {
+  const visible = useViewVisible();
+  const strategy = useRecordField('Configuration', section, 'strategy');
+  const strategyVersion = useRecordField('Configuration', section, 'strategy_version');
+  const instrument = useRecordField('Configuration', section, 'instrument');
+  const target = section === 'strategies' ? 'registry' : 'deployments';
+  useEffect(() => {
+    if (!visible || new URLSearchParams(window.location.search).get('view') !== 'Configuration') return;
+    const redirect = window.setTimeout(() => {
+      writeRecordContext('Strategies', target, { strategy, strategy_version: strategyVersion, instrument });
+      goto('Strategies', target);
+    }, 0);
+    return () => window.clearTimeout(redirect);
+  }, [visible, target, strategy, strategyVersion, instrument]);
+  return <p role="status">Opening the strategy workspace…</p>;
+}
+
 export default function Configuration() {
   const [user, setUser] = useState<Session | null>(null), [checking, setChecking] = useState(true), [changing, setChanging] = useState(false);
   // The top bar's account menu asks for a password change by opening Setup with this flag.
@@ -2318,8 +2336,8 @@ export default function Configuration() {
       {brokerLogin && !loginShown && <p role="status" className={brokerLogin === 'ok' ? 'cfg-ok' : 'cfg-error'}>{brokerLogin === 'ok' ? 'Broker login completed; today’s access token is stored.'
         : `Broker login failed${brokerReason ? ': ' + brokerReason : '.'}`} <button type="button" className="cfg-link" aria-label="Dismiss" onClick={() => setLoginShown(true)}>✕</button></p>}
       {error && <p role="alert" className="cfg-error">{error}</p>}
-      <SubWorkspace view="Configuration" label="Setup" tab={current.id} setTab={id => setSection(id as Section)} initial={['guide', 'health', 'brokers', 'instruments', 'strategies', 'controls']}
-        items={sections.filter(x => x.id !== 'paper').map(x => ({ id: x.id, label: x.label, hint: x.hint, group: (SETUP_GROUPS.find(([, its]) => its.some(([k]) => k === x.id))?.[0] ?? '').replace(/^\d · /, '') }))}
+      <SubWorkspace view="Configuration" label="Setup" tab={current.id} setTab={id => setSection(id as Section)} initial={['guide', 'health', 'brokers', 'instruments', 'controls']}
+        items={sections.filter(x => !['paper', 'strategies', 'deployments'].includes(x.id) || x.id === current.id).map(x => ({ id: x.id, label: x.label, hint: x.hint, group: (SETUP_GROUPS.find(([, its]) => its.some(([k]) => k === x.id))?.[0] ?? '').replace(/^\d · /, '') }))}
         render={(id: string) => <Fragment key={id === section && openId.id ? `${id}:${openId.n}` : id}>
           {BROKER_TABS.some(([b]) => b === id) && <nav className="cfg-views" aria-label="Brokers and accounts views">
             {BROKER_TABS.map(([b, label]) => <button key={b} aria-current={id === b ? 'page' : undefined} onClick={() => navigate(b)}><span>{label}</span>
@@ -2338,8 +2356,7 @@ export default function Configuration() {
         : id === 'controls' ? <div className="cfg-pane"><GoLive roles={user.roles} changed={() => void loadRefs()} /><OrderSending changed={() => void loadRefs()} roles={user.roles} /><Policies roles={user.roles} changed={() => void loadRefs()} /></div> : id === 'audit' ? <AuditLog />
         : id === 'users' ? <Users me={user} />
         : id === 'database' ? (user.roles.includes('ADMIN') ? <DatabaseEditor /> : <p className="cfg-note">The database editor needs the Administrator role.</p>)
-        : id === 'strategies' ? <Strategies roles={user.roles} reloadRefs={() => void loadRefs()} />
-        : id === 'deployments' ? <Deployments roles={user.roles} refs={refs} />
+        : id === 'strategies' || id === 'deployments' ? <LegacyStrategyRoute section={id} />
         : <Records key={id} entity={id as Entity} refs={refs} reloadRefs={() => void loadRefs()} canEdit={canEdit} navigate={navigate}
             openId={openId.id && id === section ? `${openId.id}` : undefined} />}</Fragment>} />
     </section>

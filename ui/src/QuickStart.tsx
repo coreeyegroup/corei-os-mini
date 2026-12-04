@@ -35,7 +35,7 @@ export function StartHere({ ctx }: { ctx: { canOps: boolean; canRisk: boolean } 
     </> : <>
       <h3>Nothing is running yet — start a paper strategy in one step</h3>
       <p className="cfg-note">Signals, risk decisions, orders, positions and post-trade fill up once a strategy runs. This makes one on an instrument you already collect,
-        on <b>paper</b> (COREI fills at live prices; nothing goes to a broker). Change or stop it any time in Setup › Strategies and Deployments.</p>
+        on <b>paper</b> (COREI fills at live prices; nothing goes to a broker). Change or stop it any time in Strategies › Deployments.</p>
       {!ready.length ? <>
         <p className="cfg-error">No collected instrument is ready{notReady.length ? `: ${notReady.map((s: Row) => `${s.broker_symbol} (${s.why_not})`).join('; ')}` : '.'}</p>
         <div className="cfg-actions"><button className="primary" onClick={() => goto('Market data', 'plans')}>Collect an instrument (Market data › Plans)</button></div>
@@ -51,7 +51,7 @@ export function StartHere({ ctx }: { ctx: { canOps: boolean; canRisk: boolean } 
         {preset && <p className="cfg-note">{preset.why}</p>}
         {!ctx.canRisk && <p className="cfg-note">You can create it; a Risk approver approves the version and activates it.</p>}
         <div className="cfg-actions"><button className="primary" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'Start on paper'}</button>
-          <button onClick={() => goto('Configuration', 'strategies')}>Set it up by hand (Setup)</button><button onClick={hide}>Not now</button></div>
+          <button onClick={() => goto('Strategies', 'registry')}>Open strategy workspace</button><button onClick={hide}>Not now</button></div>
         {err && <p role="alert" className="cfg-error">{err}</p>}
       </> : <p className="cfg-note">Trading operations start strategies.</p>}
     </>}

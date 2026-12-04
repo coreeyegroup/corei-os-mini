@@ -9,7 +9,7 @@ import { RiskProfiles } from './Governance';
 import { PaperAccounts } from './PaperAccounts';
 import { StrategyLibrary } from './StrategyLibrary';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, Choice, Field } from './Configuration';
+import { api, Choice, Field, StrategyRegistry, StrategyDeployments } from './Configuration';
 import { useViewVisible } from './visibility';
 import FloatingWindow from './FloatingWindow';
 import StageShell, { DeploymentFilter, ago, key, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
@@ -206,7 +206,7 @@ function Runtime({ ctx }: { ctx: Ctx }) {
   return <section className="intel">
     {focus && <DeploymentFilter label={deployment?.strategy_code ?? 'Selected deployment'} clear={clear} />}
     <RuntimeLine canRun={ctx.canOps || ctx.canRisk} />
-    <div className="intel-bar"><button onClick={() => goto('Configuration', 'strategies')}>Strategies and versions (Setup)</button><button onClick={() => goto('Configuration', 'deployments')}>Deployments (Setup)</button></div>
+    <div className="intel-bar"><button onClick={() => goto('Strategies', 'registry')}>Strategies & evidence</button><button onClick={() => goto('Strategies', 'deployments')}>Deployments</button></div>
     <Msg error={error} />
     <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Algorithm</th><th>Instrument</th><th>Account</th><th>Mode</th><th>Timeframe</th><th>Data from</th><th>Last bar</th><th>Target</th><th>State</th></tr></thead><tbody>
       {(data?.items ?? []).filter((r: Row) => !focus || r.deployment_id === focus.id).map((r: Row) => <tr key={r.deployment_id}><td>{r.strategy_code} v{r.version_number}</td><td><small>{r.algorithm}</small></td><td>{r.symbol}</td><td>{r.account_code}</td>
@@ -341,11 +341,13 @@ function Performance() {
 
 export function StrategiesView() {
   const sections: Section[] = [
-    { id: 'overview', label: 'Dashboard', group: 'Overview', hint: 'Every strategy at once: position and P&L, last signal and decision, drift, and how its decisions reach execution — pause, resume, change handoff.', render: ctx => <StrategyDashboard ctx={ctx} /> },
-    { id: 'runtime', label: 'Runtime', group: 'Overview', hint: 'Every deployment: is it running, on which bar, what target, and what needs attention.', render: ctx => <Runtime ctx={ctx} /> },
-    { id: 'library', label: 'Strategy library', group: 'Work', hint: 'Every strategy formula (100 and growing): search, read its equation and range, try it on an instrument, add it as a signal or create a draft strategy.', render: ctx => <StrategyLibrary ctx={ctx} /> },
-    { id: 'signals', label: 'Strategy signals', group: 'Work', hint: 'Signals raised by running strategies (and by hand) with their state and reasons; open one for its history; raise one by hand.', render: ctx => <SignalBoard ctx={ctx} /> },
-    { id: 'intents', label: 'Trade decisions', group: 'Work', hint: 'What each signal decided: target, position held, the order needed, and how it went to execution.', render: ctx => <DecisionFlow ctx={ctx} compact /> },
+    { id: 'registry', label: 'Strategies & evidence', group: 'Overview', hint: 'Create, version and review strategies. Open an approved version to start a deployment.', render: ctx => <StrategyRegistry roles={ctx.user.roles ?? []} /> },
+    { id: 'deployments', label: 'Deployments', group: 'Monitor', hint: 'Configure Paper and broker deployments with their instrument, account and feed.', render: ctx => <StrategyDeployments roles={ctx.user.roles ?? []} /> },
+    { id: 'overview', label: 'Dashboard', group: 'Monitor', hint: 'Every strategy at once: position and P&L, last signal and decision, drift, and how its decisions reach execution — pause, resume, change handoff.', render: ctx => <StrategyDashboard ctx={ctx} /> },
+    { id: 'runtime', label: 'Runtime', group: 'Monitor', hint: 'Every deployment: is it running, on which bar, what target, and what needs attention.', render: ctx => <Runtime ctx={ctx} /> },
+    { id: 'library', label: 'Strategy library', group: 'Overview', hint: 'Every strategy formula (100 and growing): search, read its equation and range, try it on an instrument, add it as a signal or create a draft strategy.', render: ctx => <StrategyLibrary ctx={ctx} /> },
+    { id: 'signals', label: 'Strategy signals', group: 'Monitor', hint: 'Signals raised by running strategies (and by hand) with their state and reasons; open one for its history; raise one by hand.', render: ctx => <SignalBoard ctx={ctx} /> },
+    { id: 'intents', label: 'Trade decisions', group: 'Monitor', hint: 'What each signal decided: target, position held, the order needed, and how it went to execution.', render: ctx => <DecisionFlow ctx={ctx} compact /> },
     { id: 'backtest', label: 'Backtest', group: 'Work', hint: 'A version, or an idea, on stored history with costs; trades, equity and metrics.', render: ctx => <Backtest ctx={ctx} /> },
     { id: 'research', label: 'Research campaigns', group: 'Work', hint: 'Batch backtests, cost scenarios, holdouts and portfolio comparisons.', render: ctx => <ResearchCampaigns ctx={ctx} /> },
     { id: 'compare', label: 'Compare backtests', group: 'Work', hint: 'Up to four saved backtests side by side: every metric and the equity curves.', render: () => <BacktestCompare /> },
@@ -358,11 +360,11 @@ export function StrategiesView() {
     { id: 'drift-settings', label: 'Drift settings', group: 'Configure', hint: 'When live results count as drift.', render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['drift_min_trades', 'drift_tolerance_pct']} /> },
     { id: 'algorithms', label: 'Algorithms', group: 'Configure', hint: 'The rule sets a version can use, each with its equation, strength formula and parameters.', render: () => <AlgorithmEquations /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every algorithm’s rule, sizing (fixed, value, % of equity at an ATR stop), protective exits, backtest fills and metrics, walk-forward and drift.', render: () => <Formulas stage="Strategies" /> },
-    { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Strategy rules, sizing and stop/target as graphs (n8n-style): draft, check on stored bars, propose and approve; an approved rule graph runs as a strategy (Setup › Strategies › algorithm Calculation graph).', render: ctx => <GraphWorkbench ctx={ctx} purposes={['STRATEGY_RULE', 'SIZING', 'PROTECTIVE']} /> },
+    { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Strategy rules, sizing and stop/target as graphs (n8n-style): draft, check on stored bars, propose and approve; an approved rule graph runs as a strategy (Strategies › Strategies & evidence › algorithm Calculation graph).', render: ctx => <GraphWorkbench ctx={ctx} purposes={['STRATEGY_RULE', 'SIZING', 'PROTECTIVE']} /> },
     { id: 'runtime-settings', label: 'Runtime switch', group: 'Configure', hint: 'Pause or resume every strategy at once.',
-      render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['runtime_enabled']} intro="Paused: no deployment is evaluated and no new signal is raised; orders already working stay as they are. Pause one deployment from Setup › Deployments." /> },
+      render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['runtime_enabled']} intro="Paused: no deployment is evaluated and no new signal is raised; orders already working stay as they are. Pause one deployment from Strategies › Deployments." /> },
   ];
-  return <StageShell view="Strategies" sections={sections} defaultSection="overview" initialTabs={['overview', 'runtime', 'signals', 'intents', 'workspace']} />;
+  return <StageShell view="Strategies" sections={sections} groupLabels={{ Overview: 'Strategies', Work: 'Test & research', Monitor: 'Run & monitor', Configure: 'Advanced' }} defaultSection="registry" initialTabs={['registry', 'library', 'research', 'deployments', 'overview']} />;
 }
 
 /* ---------- Stage 5 · Risk ---------- */
@@ -1031,7 +1033,7 @@ function ExecutionSettings({ ctx }: { ctx: Ctx }) {
     <SettingsForm canEdit={ctx.canRisk} fields={['paper_slippage_ticks', 'pre_check_orders', 'live_four_eyes', 'broker_timeout_seconds', 'unknown_check_seconds', 'max_deviation_points',
       'broker_magic', 'upstox_product', 'realign_max_attempts', 'recon_interval_minutes', 'recon_qty_tolerance', 'recon_kill_on_break']} />
     <h4>Paper and real</h4>
-    <p className="cfg-note">A deployment's mode is set in Setup › Deployments; a ticket chooses its own. <b>Paper</b>: COREI fills at the live bid/ask plus the slippage above. <b>Real (broker)</b>: demo or live
+    <p className="cfg-note">A deployment's mode is set in Strategies › Deployments; a ticket chooses its own. <b>Paper</b>: COREI fills at the live bid/ask plus the slippage above. <b>Real (broker)</b>: demo or live
       accounts — MT5 through the COREI terminal bridge (master password), Upstox through its order API — only when Setup › Order sending is on for that environment. A real order is recorded as
       SUBMITTED before it leaves COREI; with no answer it becomes UNKNOWN and is looked up by its tag, never sent again.</p>
     <button onClick={() => goto('Configuration', 'controls')}>Order sending (Setup)</button>

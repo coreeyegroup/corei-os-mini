@@ -480,7 +480,6 @@ tr.ex-pending td { background: color-mix(in srgb, var(--cfg-warn) 8%, transparen
 .intel b.up, .intel i.up { color: var(--ready); } .intel b.down, .intel i.down { color: var(--danger); }
 .sig-quint i.up, .sig-icbars i.up { background: var(--ready); } .sig-quint i.down, .sig-icbars i.down { background: var(--danger); }
 
-.sd-journey { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .sd-pagination { color: var(--muted); }
 .sd-sub, .sd-line, .sd-grid > span { overflow-wrap: anywhere; }
 

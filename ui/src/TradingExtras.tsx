@@ -127,7 +127,7 @@ export function Optimise({ ctx }: { ctx: Ctx }) {
       <Table cols={[['Parameters', r => <code>{JSON.stringify(r.parameters)}</code>], ['Score', r => r.score?.toFixed?.(3) ?? 'too few trades'], ['Net P&L', r => r.metrics.net_pnl], ['Trades', r => r.metrics.trades],
         ['Win %', r => r.metrics.win_rate_pct ?? '–'], ['PF', r => r.metrics.profit_factor ?? '–'], ['Max DD %', r => r.metrics.max_drawdown_pct], ['Sharpe', r => r.metrics.sharpe ?? '–']]}
         rows={out.results.slice(0, 100)} empty="" rowKey={r => JSON.stringify(r.parameters)} />
-      <p className="cfg-note">Results are advice: a person makes a new strategy version with the chosen parameters (Setup › Strategies), which is then approved and backtested as usual.</p></>}
+      <p className="cfg-note">Results are advice: a person makes a new strategy version with the chosen parameters (Strategies › Strategies & evidence), which is then approved and backtested as usual.</p></>}
     <h4>Earlier runs</h4>
     <Table cols={[['When', r => <small>{when(r.created_at)}</small>], ['Algorithm', r => r.algorithm], ['History', r => `${r.broker_symbol} ${r.timeframe} · ${r.account_code}`], ['Combinations', r => r.combinations],
       ['Best', r => <code>{JSON.stringify(r.best?.parameters ?? {})}</code>], ['Walk-forward', r => r.robustness?.verdict ?? '—'], ['By', r => r.created_by]]} rows={list?.items ?? []} empty="No optimisation yet." />
