@@ -180,7 +180,7 @@ def options(_: Principal = Depends(current_user)):
             SELECT DISTINCT a.id, a.code FROM cfg_accounts a
             JOIN md_collection_plans p ON p.account_id=a.id WHERE p.status <> 'ARCHIVED' ORDER BY a.code
         """).fetchall()
-    return {'rules': [{'key': r['key'], 'label': r['label'], 'saved': bool(r.get('version_id')),
+    return {'rules': [{'key': r['key'], 'label': r['label'], 'saved': bool(r.get('version_id')), 'version_id': r.get('version_id'),
                        'timeframe': r['parameters'].get('timeframe', 'H1') if r.get('version_id') else None} for r in rules],
             'instruments': [{'symbol': x['symbol'], 'asset_class': x['asset_class'], 'account_code': x['account_code']}
                             for x in instruments],
@@ -208,17 +208,49 @@ def campaign_scope(db, payload):
 
 
 @router.post('/preflight')
-def preflight(payload: Campaign, _: Principal = Depends(ops)):
+def preflight(payload: Campaign, check_history: bool = False, _: Principal = Depends(ops)):
+    request = payload.model_dump(mode='json')
+    reasons = {}
+    pending = []
     with store.transaction('read') as db:
         universe, recipes, pairs = campaign_scope(db, payload)
-    reasons = {}
-    for instrument in universe:
-        for tf in payload.timeframes:
-            for recipe in recipes:
-                issue = eligibility(recipe, instrument, tf)
+        for instrument in universe:
+            for tf in payload.timeframes:
+                eligible_recipes = []
+                for recipe in recipes:
+                    issue = eligibility(recipe, instrument, tf)
+                    if issue:
+                        reasons[issue[1]] = reasons.get(issue[1], 0) + 1
+                    elif check_history:
+                        eligible_recipes.append(recipe)
+                if eligible_recipes:
+                    pending.append((instrument, tf, eligible_recipes))
+        if not check_history:
+            return {'cases': pairs, 'eligible': pairs - sum(reasons.values()), 'reasons': reasons}
+
+        checked = 0
+        ready = 0
+        # Use the actual run's bar-source policy. Bound interactive reads for large campaigns.
+        for instrument, tf, eligible_recipes in pending[:8]:
+            bars, _ = backtest.load_bars(db, instrument['account_id'], instrument['broker_symbol'], tf,
+                                        bound(request['start']), bound(request['end'], end=True))
+            holdout = bound(request['holdout'])
+            cut = next((i for i, bar in enumerate(bars) if bar['bar_time'] >= holdout), len(bars))
+            for recipe in eligible_recipes:
+                checked += 1
+                try:
+                    parameters = campaign_parameters(recipe, tf)
+                    warmup = algorithms.warmup(recipe['algorithm'], parameters)
+                    issue = history_issue(instrument, request, bars, cut, warmup)
+                except (ValueError, HTTPException) as exc:
+                    issue = str(exc.detail if isinstance(exc, HTTPException) else exc)[:500]
                 if issue:
-                    reasons[issue[1]] = reasons.get(issue[1], 0) + 1
-    return {'cases': pairs, 'eligible': pairs - sum(reasons.values()), 'reasons': reasons}
+                    reasons[issue] = reasons.get(issue, 0) + 1
+                else:
+                    ready += 1
+
+    return {'cases': pairs, 'eligible': pairs - sum(reasons.values()), 'reasons': reasons,
+            'history_ready': ready, 'history_pending': sum(len(group[2]) for group in pending) - checked}
 
 
 @router.post('', status_code=201)
@@ -245,12 +277,16 @@ def lookup(db, campaign_id):
 
 
 @router.get('')
-def listing(_: Principal = Depends(current_user)):
+def listing(strategy_version_id: UUID | None = None, _: Principal = Depends(current_user)):
     with store.transaction('read') as db:
         return {'items': db.execute("""
             SELECT id, status, created_at, request->>'name' AS name
-            FROM research_campaigns ORDER BY created_at DESC, id DESC LIMIT 100
-        """).fetchall()}
+            FROM research_campaigns c
+            WHERE (%s::uuid IS NULL OR c.recipes @> jsonb_build_array(jsonb_build_object('version_id', %s::text))
+                OR EXISTS (SELECT 1 FROM research_reviews r WHERE r.campaign_id=c.id AND r.kind='PAPER_DRAFT'
+                             AND r.detail->>'version_id'=%s::text))
+            ORDER BY created_at DESC, id DESC LIMIT 100
+        """, (strategy_version_id, strategy_version_id, strategy_version_id)).fetchall()}
 
 
 @router.get('/{campaign_id}')
@@ -370,18 +406,28 @@ def qualifies(metrics, request):
             and Decimal(metrics['max_drawdown_pct']) <= Decimal(request['max_drawdown']))
 
 
-def evaluate(recipe, source, tf, request, bars, rows, cut):
+def campaign_parameters(recipe, tf):
     schema = algorithms.ALGORITHMS[recipe['algorithm']]['model']
-    parameters = schema.model_validate({**recipe['parameters'], 'timeframe': tf}).model_dump(mode='json')
-    warmup = algorithms.warmup(recipe['algorithm'], parameters)
+    return schema.model_validate({**recipe['parameters'], 'timeframe': tf}).model_dump(mode='json')
+
+
+def history_issue(source, request, bars, cut, warmup):
     if cut < warmup + 3 or len(bars) - cut < 3 or len(bars) >= backtest.MAX_BARS:
-        return 'BLOCKED', {'reason': 'Insufficient closed bars in the screening or holdout window, or the bar limit was reached.'}
+        return 'Insufficient closed bars in the screening or holdout window, or the bar limit was reached.'
+    if Decimal(source['min_quantity']) * Decimal(source['contract_size']) * Decimal(str(bars[0]['open'])) > Decimal(request['capital']):
+        return 'Minimum order notional exceeds the research capital.'
+    return None
+
+
+def evaluate(recipe, source, tf, request, bars, rows, cut):
+    parameters = campaign_parameters(recipe, tf)
+    warmup = algorithms.warmup(recipe['algorithm'], parameters)
+    if issue := history_issue(source, request, bars, cut, warmup):
+        return 'BLOCKED', {'reason': issue}
     walk = algorithms.run(recipe['algorithm'], parameters, bars, rows)
     costs = [Cost.model_validate(c) for c in request['cost_profiles'][source['asset_class']]]
     capital = Decimal(request['capital'])
     qty = Decimal(source['min_quantity'])
-    if qty * Decimal(source['contract_size']) * Decimal(bars[0]['open']) > capital:
-        return 'BLOCKED', {'reason': 'Minimum order notional exceeds the research capital.'}
 
     def segment(start, end, cost):
         target = walk[start:end]

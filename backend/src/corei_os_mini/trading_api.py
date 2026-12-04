@@ -1049,10 +1049,10 @@ def new_backtest(payload: dict, user: Principal = Depends(_ops_or_risk)):
 
 
 @router.get('/backtests')
-def backtests(response: Response, _: str = Depends(require_operator)):
+def backtests(response: Response, strategy_version_id: UUID | None = None, _: str = Depends(require_operator)):
     _no_store(response)
     with store.transaction('read') as db:
-        return {'items': _j(backtest.listing(db))}
+        return {'items': _j(backtest.listing(db, strategy_version_id=strategy_version_id))}
 
 
 @router.get('/backtests/{run_id}')
