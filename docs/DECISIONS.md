@@ -1347,3 +1347,27 @@ Owner decisions kept open (no option narrowed):
   summary per gap ID counts only current records (not expired, not withdrawn), and readiness computed from evidence
   builds on it in a later release. Risk approvers and Administrators record evidence; everyone signed in reads it
   (Setup › Team & alerts › Evidence register).
+
+## DEC-150 · Several agents, one repository: shared rules, checked in CI; sign-offs from evidence (release 1.6.0, 5 Dec 2026)
+- Owner: other AI agents change this repository too; versions must stay correct and git must carry the same
+  information, so that many agents can work on one project.
+- Findings from the git history:
+  - The same version was released twice by two agents, and fixed by hand at merge each time: 0.90.0 against
+    0.89.1 (merged as 0.90.1), and 1.4.0 against 1.4.0 (merged as 1.4.1).
+  - Decision numbers went out of order (DEC-133 after DEC-134).
+  - Releases 1.4.1 and 1.4.2 left no decision, gap or changelog record.
+  - Commits by the other agent carry the owner's identity (Core Eye Group), so authorship cannot be told apart.
+  - There were no release tags.
+- Decision:
+  - `AGENTS.md` is the single rulebook for every agent and person; `CLAUDE.md` points to it.
+  - `CHANGELOG.md` records every release with the agent that built it (backfilled from 1.0.0).
+  - Numbers (version, DEC, MW, migration) are taken last, after merging the latest main.
+  - CI runs `scripts/release_check.py` on every pull request: one version everywhere and above the base branch; a
+    changelog entry naming the agent; unique migration numbers, with new ones above main's; unique DEC and MW IDs.
+  - Each merge to main is tagged `v<version>` by a workflow.
+  - Commits end with an `Agent:` trailer.
+- Considered and kept out: a lock file or claim registry for version numbers. A claim is stale the moment another
+  branch merges, and the CI comparison with the live base branch catches the same collision without extra state.
+- The LIVE checklist's provider and operations sign-offs are now read from the evidence register (DEC-149). A
+  current REVIEW record for `SIGNOFF-SANDBOX` or `SIGNOFF-OPERATIONS` verifies them, and an expired one shows EXPIRED.
+  Test runs and drills do not count as a sign-off.

@@ -1,3 +1,10 @@
+## Agent and version
+- Agent (Claude, Codex, ChatGPT, person):
+- Version (next above main's VERSION):
+- [ ] Merged the latest `origin/main` just before opening this; numbers (version, DEC, MW, migration) taken after that
+- [ ] `CHANGELOG.md` entry `## [x.y.z] · date · Agent: <name>`
+- [ ] `python scripts/release_check.py --base origin/main` prints OK
+
 ## Gap and decision
 - Gap register IDs closed or changed (docs/GAP_REGISTER.md, e.g. C-05, MW-42):
 - Decision record (docs/DECISIONS.md, DEC-…):

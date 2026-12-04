@@ -97,7 +97,7 @@ def live_policy(db) -> dict:
 
 def release_coverage(db) -> dict:
     """Evidence visible in the release checklist. Scope and state are independent of order authorization."""
-    from .. import platform_mode
+    from .. import evidence, platform_mode
     from . import setup_gates
 
     setup = setup_gates.status(db, ('LIVE',))['tracks']['LIVE']
@@ -116,10 +116,11 @@ def release_coverage(db) -> dict:
         'setup': [{k: g[k] for k in ('id', 'name', 'level', 'state', 'goto')} for g in setup['gates'] if g['id'] != 'ORDER_SENDING'],
         'order_sending': {'enabled': bool(control.get('trading_enabled')), 'platform_blocked': platform_mode.get(db)['live_blocked']},
         'broker_comparisons': [store.clean(dict(row)) for row in recon],
+        # 1.6.0: read from the evidence register — a current REVIEW record for SIGNOFF-SANDBOX / SIGNOFF-OPERATIONS.
         'external_signoffs': [
-            {'id': 'SANDBOX', 'state': 'UNVERIFIED', 'name': 'Provider qualification',
+            {'id': 'SANDBOX', 'name': 'Provider qualification', 'evidence_id': 'SIGNOFF-SANDBOX', **evidence.signoff(db, 'SANDBOX'),
              'required': 'Independent sign-off for the release and each provider/environment, with sandbox or demo order, cancel, reject, uncertain-result recovery and reconciliation evidence.'},
-            {'id': 'OPERATIONS', 'state': 'UNVERIFIED', 'name': 'Operations qualification',
+            {'id': 'OPERATIONS', 'name': 'Operations qualification', 'evidence_id': 'SIGNOFF-OPERATIONS', **evidence.signoff(db, 'OPERATIONS'),
              'required': 'Independent sign-off for the release and host, with book isolation, alert delivery, recovery and restore rehearsals, and the measured workload.'},
         ],
     }

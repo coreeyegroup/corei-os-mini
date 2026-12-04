@@ -82,7 +82,10 @@ function ReleaseCoverage({ coverage }: { coverage?: Row }) {
     </div>)}
     <button type="button" onClick={() => goto('Post-trade', 'overview')}>Open reconciliation</button>
     <h4>Independent sign-offs</h4>
-    <ul>{coverage.external_signoffs.map((e: Row) => <li key={e.id}><b>{e.name}</b> · {words(e.state)}. {e.required}</li>)}</ul>
+    <ul aria-label="Independent sign-offs">{coverage.external_signoffs.map((e: Row) => <li key={e.id}><b>{e.name}</b> · {words(e.state)}. {e.required}
+      {(e.evidence ?? []).map((x: Row) => <small key={x.id} className="cfg-note"> Signed off by {x.verified_by} on {x.observed_on}{x.valid_until ? `, valid until ${x.valid_until}` : ''}: {x.claim}.</small>)}
+      {e.state !== 'VERIFIED' && e.evidence_id && <small className="cfg-note"> Record a Review with gap ID <code>{e.evidence_id}</code> in the Evidence register.</small>}</li>)}</ul>
+    <button type="button" onClick={() => goto('Configuration', 'evidence')}>Open the Evidence register</button>
   </details>;
 }
 
