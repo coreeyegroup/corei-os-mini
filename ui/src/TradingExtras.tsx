@@ -535,7 +535,7 @@ function AuditTrail() {
   const [data, error] = useData<Row>(`trading/posttrade/events?${q}`, 30_000, [q]);
   return <section className="intel">
     <div className="intel-bar"><input aria-label="Audit search" placeholder="Order ID, client ID, broker tag or number" value={f.search} onChange={e => setF({ ...f, search: e.target.value })} />
-      <select aria-label="Audit state" value={f.state} onChange={e => setF({ ...f, state: e.target.value })}><option value="">Every state</option>{['NEW', 'APPROVED', 'REJECTED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'FILLED', 'CANCEL_PENDING', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].map(s => <option key={s}>{s}</option>)}</select>
+      <select aria-label="Audit state" value={f.state} onChange={e => setF({ ...f, state: e.target.value })}><option value="">Every state</option>{['NEW', 'APPROVED', 'REJECTED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].map(s => <option key={s}>{s}</option>)}</select>
       <input aria-label="Audit actor" placeholder="Who (user, risk, broker…)" value={f.actor} onChange={e => setF({ ...f, actor: e.target.value })} />
       <AccountPick value={f.account} change={v => setF({ ...f, account: v })} label="Audit account" all />
       <select aria-label="Audit period" value={f.days} onChange={e => setF({ ...f, days: Number(e.target.value) })}>{days(f.days)}</select>

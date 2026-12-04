@@ -12,6 +12,8 @@ Purpose:
              seconds: new deals become fills; cancelled, rejected or expired orders are closed; a SUBMITTED order left
              by a crash becomes UNKNOWN first. Nothing is ever sent again to find out.
   cancel     CANCEL_PENDING is committed, then the broker is asked, then the result is looked up.
+  replace    an amendment left REPLACE_PENDING (no answer) is looked up: the new price working at the broker applies it;
+             otherwise it waits for an operator (alerted), never amended again blindly.
 Must never: send an order that risk refused or that a kill switch now blocks; send an UNKNOWN order again; hold a
 transaction during a broker call; apply a broker deal twice (oms_fills.broker_deal_id is unique per account).
 Dependencies: trading.oms (state machine and fills), trading.brokers (adapters), trading.risk (kill switches),
@@ -40,7 +42,7 @@ _wake = threading.Event()
 _started = threading.Lock()
 _running = {'thread': None}
 STATUS: dict = {'last_dispatch_at': None, 'last_sync_at': None, 'sent': 0, 'unknown': 0, 'errors': []}
-WORKING = ('ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'UNKNOWN')
+WORKING = ('ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')
 
 
 def _now() -> datetime:
@@ -276,10 +278,16 @@ def _apply_found(db, o: dict, found: dict, actor: str) -> dict:
         o = oms._fill(db, o, min(vol, D(o['quantity']) - D(o['filled_qty'])), price, None, actor, now, deal_id=str(d.get('ticket')),
                       detail={'found_by_tag': True, 'broker_time': d.get('time')})
     open_orders = found.get('orders') or []
+    if o['state'] == 'REPLACE_PENDING' and open_orders:
+        want = ((o.get('pending_replace') or {}).get('changes') or {}) if isinstance(o.get('pending_replace'), dict) else {}
+        target = want.get('limit_price') or want.get('stop_price')
+        seen = _dec(open_orders[0].get('price_open'))
+        if target is not None and seen is not None and seen == D(target) and set(want) <= {'limit_price', 'stop_price'}:
+            o = oms.close_replace(db, o, True, actor, {'found': 'the new price is working at the broker'})
     if o['state'] in ('UNKNOWN', 'SUBMITTED') and open_orders:
         o = oms._move(db, o, 'ACKNOWLEDGED', actor, {'found': 'working at the broker', 'ticket': open_orders[0].get('ticket')},
                       broker_order_id=str(open_orders[0].get('ticket')), acknowledged_at=now)
-    elif not open_orders and o['state'] in ('ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'UNKNOWN'):
+    elif not open_orders and o['state'] in ('ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN'):
         done = [h for h in found.get('history_orders') or [] if h.get('state') in ('CANCELED', 'REJECTED', 'EXPIRED')]
         if done:
             kind = done[-1]['state']
@@ -331,6 +339,10 @@ def check_one(order_id, actor: str = 'execution') -> dict | None:
             oms._alert(db, 'CRITICAL', 'Order still unknown: the broker shows nothing under its tag',
                        f"{cur.get('broker_symbol')} {cur['side']} {cur['quantity']} (tag {cur['broker_tag']}). Check the terminal; then resolve it on "
                        'Execution › Orders. It will not be sent again.')
+        if cur['state'] == 'REPLACE_PENDING' and (cur['checks'] or 0) in (2, 20):
+            oms._alert(db, 'WARNING', 'Order amendment still unconfirmed',
+                       f"{cur.get('broker_symbol')} {cur['side']} (tag {cur['broker_tag']}): the broker has not shown the new terms. Check the "
+                       'terminal, then resolve the amendment on Execution › Orders. It will not be amended again blindly.')
         if cur['state'] != before:
             log.info('order %s %s → %s by look-up', order_id, before, cur['state'])
         return store.clean(cur)
@@ -353,7 +365,10 @@ def _upstox_found(o: dict, actor: str) -> dict:
     state = brokers.UPSTOX_STATE.get(str(last.get('status') or '').lower(), 'ACKNOWLEDGED')
     ticket = last.get('order_id')
     if state in ('ACKNOWLEDGED', 'SUBMITTED', 'CANCEL_PENDING'):
-        found['orders'].append({'ticket': ticket, 'state': 'PLACED'})
+        row = {'ticket': ticket, 'state': 'PLACED'}
+        if 'pending' not in str(last.get('status') or '').lower():   # a settled working order shows its current price
+            row['price_open'] = last.get('trigger_price') if str(last.get('order_type') or '').upper() == 'SL-M' else last.get('price')
+        found['orders'].append(row)
     elif state in ('CANCELLED', 'REJECTED'):
         found['history_orders'].append({'ticket': ticket, 'state': 'CANCELED' if state == 'CANCELLED' else 'REJECTED', 'comment': last.get('status_message')})
     for t in up.trades(ticket) if ticket else []:

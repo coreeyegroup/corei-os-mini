@@ -81,28 +81,36 @@ class UpstoxV3Tests(unittest.TestCase):
 
 class UpstoxAmendmentTests(unittest.TestCase):
     def test_price_change_is_booked_only_on_upstox_acceptance(self):
+        """REPLACE_PENDING is recorded before Upstox is asked (outside that transaction); the new price applies only on
+        acceptance; no answer leaves it pending (504) without applying anything."""
         order_id = uuid4()
         order = {'id':order_id,'state':'ACKNOWLEDGED','mode':'BROKER','adapter':'UPSTOX',
                  'order_type':'LIMIT','account_id':uuid4(),'instrument_id':uuid4(),'broker_order_id':'order-1',
                  'quantity':Decimal('25'),'filled_qty':Decimal('0')}
+        pending = {**order, 'state':'REPLACE_PENDING', 'pending_replace':{'changes':{'limit_price':'10.05'}}}
         change = oms.ModifyIn(limit_price=Decimal('10.05'),reason='Verify amended price')
         database = MagicMock()
-        database.execute.return_value.fetchone.return_value = order
+        rows: list = []
+        database.execute.return_value.fetchone.side_effect = lambda: rows.pop(0) if rows else pending
 
         with patch.object(oms.store,'transaction',return_value=nullcontext(database)), \
              patch.object(oms,'instrument',return_value={'tick_size':'0.05'}), \
              patch.object(oms,'quote',return_value={}), \
              patch.object(oms.risk,'check',return_value={'reasons':[]}), \
+             patch.object(oms.store,'audit'), \
+             patch.object(brokers,'throttle'), \
              patch.object(brokers,'Upstox') as adapter, \
-             patch.object(oms,'_modified',return_value={'state':'ACKNOWLEDGED'}) as update:
+             patch.object(oms,'close_replace',return_value={'state':'ACKNOWLEDGED'}) as close:
             broker = adapter.return_value
+            rows[:] = [order, pending]
             self.assertEqual(oms.modify('operator',order_id,change), {'state':'ACKNOWLEDGED'})
             broker.modify_price.assert_called_once()
-            update.assert_called_once()
-            update.reset_mock()
+            self.assertTrue(close.call_args.args[2], 'applied on acceptance')
+            close.reset_mock()
             broker.modify_price.side_effect = brokers.Lost('fixture timeout')
+            rows[:] = [order, pending]
             with self.assertRaises(HTTPException) as error:
                 oms.modify('operator',order_id,change)
             self.assertEqual(error.exception.status_code,504)
-            update.assert_not_called()
+            close.assert_not_called()
             self.assertIn('modify_unanswered',database.execute.call_args.args[1][3])

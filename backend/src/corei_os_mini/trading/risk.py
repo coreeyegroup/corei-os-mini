@@ -5,7 +5,9 @@ whose "no" nothing downstream can bypass. It also decides how big an order may b
 Purpose: scoped kill switches (firm, account, strategy, instrument, deployment) with engage/release audited;
 versioned limits per scope (the tightest applies); position sizing (fixed quantity, % of equity at risk with an ATR
 stop, fixed notional) rounded down to the lot step; the pre-trade check that returns the approved quantity or every
-reason it refused; automatic kill switch when a loss or drawdown limit is breached; the decision log.
+reason it refused; automatic kill switch when a loss or drawdown limit is breached; the decision log. Daily loss
+counts from the owner's trading day (portfolio.trading_day_start). Loosening a limit that governs a LIVE account goes
+to a second Risk approver while four-eyes on LIVE changes is on (controls applies the approved request).
 Responsibilities: risk_kill_switches, risk_limits, risk_decisions (written in the order's transaction).
 Must never: send, change or cancel an order (execution owns orders), let an order through when a check could not be
 made (missing price, missing FX rate: refuse), or use floating point for an amount.
@@ -159,7 +161,25 @@ class LimitIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
-def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version: int | None = None) -> dict:
+def _touches_live(db, scope: str, target_id) -> bool:
+    """Does a limit at this scope govern a LIVE account? Firm, strategy and instrument limits apply to every account."""
+    if scope in ('FIRM', 'STRATEGY', 'INSTRUMENT'):
+        return bool(db.execute("SELECT 1 FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE c.environment='LIVE' LIMIT 1").fetchone())
+    account = target_id if scope == 'ACCOUNT' else (db.execute('SELECT account_id FROM cfg_deployments WHERE id=%s', (str(target_id),)).fetchone() or {}).get('account_id')
+    if not account:
+        return False
+    return bool(db.execute("SELECT 1 FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s AND c.environment='LIVE'",
+                           (str(account),)).fetchone())
+
+
+def _needs_second_person(db, before: dict, data: 'LimitIn | None') -> bool:
+    """Loosening a limit that governs a LIVE account (a higher value, disabling it, removing it) needs a second Risk
+    approver while four-eyes on LIVE changes is on. Adding a limit or tightening one never waits."""
+    loosens = data is None or (before['enabled'] and not data.enabled) or D(data.value) > D(before['value'])
+    return loosens and store.four_eyes_on(db) and _touches_live(db, before['scope'], before['target_id'])
+
+
+def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version: int | None = None, approved: bool = False) -> dict:
     if (data.scope == 'FIRM') != (data.target_id is None):
         raise HTTPException(422, 'A firm-wide limit has no target; every other scope needs one.')
     if data.kind in ('MAX_DRAWDOWN_PCT', 'MAX_VAR_PCT') and data.value > 100:
@@ -179,18 +199,30 @@ def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version:
                 raise HTTPException(409, 'This limit was changed by someone else: reload and try again.')
             if (before['scope'], str(before['target_id']), before['kind']) != (data.scope, str(data.target_id) if data.target_id else 'None', data.kind):
                 raise HTTPException(422, 'Scope, target and kind are fixed: add a new limit instead.')
+            if not approved and _needs_second_person(db, dict(before), data):
+                change = 'disable' if before['enabled'] and not data.enabled else f"raise {before['value'].normalize()} → {data.value.normalize()}"
+                return store.request_change(db, actor, 'risk_limits', limit_id, 'LOOSEN_RISK_LIMIT',
+                                            f"Loosen a LIVE risk limit: {before['kind']} ({before['scope'].lower()}) {change}",
+                                            {'record': data.model_dump(mode='json')}, base_version=before['version'], reason=data.reason)
             row = db.execute('UPDATE risk_limits SET value=%s, enabled=%s, note=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s RETURNING *',
                              (data.value, data.enabled, data.note, actor, limit_id)).fetchone()
             store.audit(db, actor, 'UPDATE_RISK_LIMIT', 'risk_limit', limit_id, dict(before), dict(row), data.reason)
         return store.clean(row)
 
 
-def delete_limit(actor: str, limit_id: UUID, reason: str) -> None:
+def delete_limit(actor: str, limit_id: UUID, reason: str, approved: bool = False) -> dict | None:
+    """Remove a limit. Removing one that governs a LIVE account goes to a second Risk approver (returns the request)."""
     with store.transaction('delete') as db:
-        before = db.execute('DELETE FROM risk_limits WHERE id=%s RETURNING *', (limit_id,)).fetchone()
-        if not before:
+        current = db.execute('SELECT * FROM risk_limits WHERE id=%s FOR UPDATE', (limit_id,)).fetchone()
+        if not current:
             raise HTTPException(404, 'Limit not found.')
+        if not approved and _needs_second_person(db, dict(current), None):
+            return store.request_change(db, actor, 'risk_limits', limit_id, 'DELETE_RISK_LIMIT',
+                                        f"Remove a LIVE risk limit: {current['kind']} ({current['scope'].lower()}) {current['value'].normalize()}",
+                                        {'record': json.loads(json.dumps(store.clean(current), default=str))}, base_version=current['version'], reason=reason)
+        before = db.execute('DELETE FROM risk_limits WHERE id=%s RETURNING *', (limit_id,)).fetchone()
         store.audit(db, actor, 'DELETE_RISK_LIMIT', 'risk_limit', limit_id, dict(before), None, reason)
+    return None
 
 
 def limits(db) -> list[dict]:
@@ -264,7 +296,7 @@ def lot(db, instrument_id, qty: Decimal) -> tuple[Decimal, str | None]:
 
 # ---------- the pre-trade check ----------
 
-WORKING_STATES = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'UNKNOWN')
+WORKING_STATES = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')
 
 
 def lock_book(db, account_id, mode: str) -> None:
@@ -455,7 +487,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         over('MAX_ORDERS_PER_MINUTE', Decimal(per_min + 1), 'orders this minute')
     valuation = None
     if not reducing:
-        day_start = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_start = portfolio.trading_day_start(db, now)
         over('MAX_POSITION_QTY', projected, 'position')
         loss_kinds = ('MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT')
         money_kinds = ('MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT')
@@ -468,8 +500,9 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         if any(k in lim for k in loss_kinds):
             if eq['missing_fx']:
                 reasons.append(f"FX_RATE_MISSING: cannot value positions in {', '.join(eq['missing_fx'])} in {eq['currency']}")
-            loss = -portfolio.day_pnl(db, order['account_id'], day_start=day_start, mode=mode)
-            inputs.update({'equity': str(eq['equity']), 'drawdown_pct': str(eq['drawdown_pct']), 'day_loss': str(loss)})
+            basis: dict = {}
+            loss = -portfolio.day_pnl(db, order['account_id'], day_start=day_start, mode=mode, explain=basis)
+            inputs.update({'equity': str(eq['equity']), 'drawdown_pct': str(eq['drawdown_pct']), 'day_loss': str(loss), 'day_loss_basis': basis})
             over('MAX_DAILY_LOSS', loss, 'loss today')
             over('MAX_DRAWDOWN_PCT', eq['drawdown_pct'], 'drawdown %')
         if run_loss_limits and deployment:
@@ -588,7 +621,7 @@ def auto_stop(db, now: datetime) -> list[dict]:
                 if any(k['scope'] == 'ACCOUNT' for k in engaged(db, {'ACCOUNT': str(aid)})):
                     break
                 if r['kind'] == 'MAX_DAILY_LOSS':
-                    value = -portfolio.day_pnl(db, aid, mode=mode)
+                    value = -portfolio.day_pnl(db, aid, day_start=portfolio.trading_day_start(db, now), mode=mode)
                 else:
                     value = portfolio.equity(db, aid, mode)['drawdown_pct']
                 if value <= D(r['value']):

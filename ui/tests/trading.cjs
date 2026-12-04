@@ -185,6 +185,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/signals'))return ok({items:[signal]});
    if(url.endsWith('/trading/orders?state=UNKNOWN&limit=200'))return ok({items:[{...order,id:'o9',mode:'BROKER',state:'UNKNOWN',broker_tag:'CABC',checks:2,last_check_at:now}]});
    if(url.endsWith('/trading/orders/o9/check-broker'))return ok({...order,id:'o9',state:'FILLED'});
+   if(url.endsWith('/trading/orders/o7/resolve-replace'))return ok({...order,id:'o7',mode:'BROKER',state:'ACKNOWLEDGED',order_type:'LIMIT',limit_price:'1.07',pending_replace:null});
+   if(url.endsWith('/trading/orders/o7'))return ok({...order,id:'o7',mode:'BROKER',adapter:'MT5_BRIDGE',state:'REPLACE_PENDING',order_type:'LIMIT',limit_price:'1.07',broker_tag:'CABC7',broker_order_id:'5001',
+     pending_replace:{changes:{limit_price:'1.075'},reason:'closer to market'},fills:[],risk:null,
+     events:[{id:1,state_to:'ACKNOWLEDGED',at:now,actor:'broker',detail:{}},{id:2,state_to:'REPLACE_PENDING',at:now,actor:'alice',detail:{replace_requested:{limit_price:'1.075'},reason:'closer to market'}}]});
    if(url.includes('/trading/orders/o1'))return ok({...order,events:[{id:1,state_to:'NEW',at:now,actor:'risk-ops',detail:{}},{id:2,state_to:'APPROVED',at:now,actor:'risk',detail:{}},
      {id:3,state_to:'SUBMITTED',at:now,actor:'paper',detail:{}},{id:4,state_to:'ACKNOWLEDGED',at:now,actor:'paper',detail:{}},{id:5,state_to:'FILLED',at:now,actor:'paper',detail:{price:'1.08011',slippage:'0.00001'}}],
      fills:[{id:'f1',quantity:'0.1',price:'1.08011',quote_bid:'1.08',quote_ask:'1.0801',realised_pnl:'0',currency:'USD'}],risk:{approved:true,inputs:{position_before:'0',position_after:'0.1',limits:{}}}});
@@ -782,6 +786,20 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('.fw').textContent,/Order · EURUSD/);
  $$('.fw button').find(b=>b.textContent==='Close').click();await settle();
  console.log('PASS: orders: the ticket sends one order per ticket; each order shows every step, the risk check and its fills.');
+ // 1.4.0 (C-05): an amendment waiting for the broker — old terms shown, no second amend or cancel, resolved by a Risk approver
+ {const link=new URL(orderLink);link.searchParams.set('order','o7');w.history.pushState(null,'',link.href);w.dispatchEvent(new w.PopStateEvent('popstate'));await settle(8);
+  const fw=$('.fw');assert.ok(fw&&/Order · EURUSD/.test(fw.textContent),'the pending order opens');
+  assert.match(fw.textContent,/Amendment waiting for the broker: limit price → 1\.075/);
+  assert.match(fw.textContent,/amendment asked: limit price → 1\.075/,'the request is in the timeline');
+  const names=$$('.fw button').map(b=>b.textContent);
+  assert.ok(!names.includes('Amend')&&!names.includes('Cancel order'),'no second amendment or cancel while one is unanswered');
+  $$('.fw button').find(b=>b.textContent==='Resolve amendment').click();await settle(2);
+  fill($('[aria-label="Amendment outcome"]'),'NOT_APPLIED');fill($('[aria-label="Resolve amendment reason"]'),'terminal shows 1.07');await settle(2);
+  await submit($('form[aria-label="Resolve amendment"]'));
+  const c=calls.filter(c=>c.url.endsWith('/trading/orders/o7/resolve-replace')).at(-1);
+  assert.deepEqual(c&&c.body,{outcome:'NOT_APPLIED',reason:'terminal shows 1.07'});
+  $$('.fw button').find(b=>b.textContent==='Close').click();await settle();
+  console.log('PASS: a pending amendment shows the old terms, blocks a second amend or cancel, and is resolved with a reason.');}
 
  // A real order is confirmed before it is sent; a LIVE account is called out.
  nav('Order ticket').click();await settle(6);

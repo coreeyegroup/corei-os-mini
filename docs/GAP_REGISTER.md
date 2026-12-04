@@ -187,8 +187,8 @@ Source: Claude end-to-end audit and build specification, ChatGPT lifecycle audit
 | C-23 | Manual resolution could overfill | DONE 0.53.0 | test_manual_resolution_capped_and_overfill_recorded |
 | C-28 / C-13 | Order rate limiter never called; no Upstox Algo Name | DONE 0.53.0 (single-process limiter) | test_dispatch_respects_the_connection_order_rate, test_upstox_algo_name_header_on_sending_calls |
 | C-22 | "Brokers agree" without working orders or cash compared | PARTIAL 0.53.0 (coverage recorded, text corrected; UI per-account coverage in W1-3) | run coverage in test_old_deal… |
-| C-25 | Daily loss adds all current unrealised P&L (UTC day) | OPEN — W1-6 (owner to define the trading day) | — |
-| C-05 | No pending-replace state for amendments | OPEN — W1-1 | — |
+| C-25 | Daily loss adds all current unrealised P&L (UTC day) | DONE 1.4.0 (DEC-148): owner-set trading day (time zone + start); unrealised counted from the day-start mark; runs keep full unrealised (shortcut) | — |
+| C-05 | No pending-replace state for amendments | DONE 1.4.0 (DEC-148): REPLACE_PENDING with look-up and operator resolution; tested with the scripted MT5 broker | — |
 | C-02 | No paper-to-live promotion gate | OPEN — W1-2 | — |
 | C-06 | Approved risk/sizing graphs not executed | OPEN — W1-4 | — |
 | C-24 | No account entitlements | OPEN — W1-7 (owner decision 7) | — |
@@ -304,7 +304,7 @@ Evidence: `backend/tests/test_governance.py`, `ui/tests/trading.cjs` (risk profi
 | S5 | Side-by-side comparison of versions | OPEN — proposal | — |
 | S7 | Live vs backtest drift alert and auto-pause | OPEN — drift exists; alert rule is a proposal | — |
 | R5 | Net exposure and correlation across workspaces | OPEN — proposal | — |
-| R6 | Second approver for LIVE limit changes | OPEN — proposal (four-eyes exists for LIVE configuration) | — |
+| R6 | Second approver for LIVE limit changes | DONE 1.4.0 (DEC-148): loosening a LIVE limit is a change request | — |
 | R2b | Workspace-scope limits | OPEN — proposal (strategy and run scopes exist) | — |
 
 ## K. Setup: systematic flow, gates and menus — 26 Nov 2026 (release 0.59.0)
@@ -435,7 +435,7 @@ the pre-LIVE readiness policy.
 | PS-1 | Setup path listed one missing trading symbol once per strategy (8× on the live system) | DONE 0.64.1 (`test_one_missing_trading_symbol_is_reported_once_not_per_strategy`, fails on 0.64.0 with 8 copies) |
 | PS-2 | No exchange trading calendar for India LIVE (build spec W1-6) | OPEN — before India LIVE |
 | PS-3 | No per-account entitlements (W1-7) | OPEN — before LIVE |
-| PS-4 | No PENDING_REPLACE (W1-1) | OPEN — before any LIVE order modify |
+| PS-4 | No PENDING_REPLACE (W1-1) | DONE 1.4.0 (REPLACE_PENDING); a real-account amendment drill is still to be evidenced |
 
 ## S. Integration gateway — 27 Nov 2026 (release 0.65.0)
 
@@ -565,6 +565,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-39 | 1.1.0 (DEC-145): trading-time volatility (live 47.6% vs 14.9% defect), monthly-only NEXT_WEEK + per-underlying expiry + ILLIQUID coverage, session-only intraday chart, Invalid time value fixed, events calendar (EVENT regime/hold), enforced basket exits (stop/target/trail/time, close now, cancel/modify), model registry (prior/logit/sklearn optional, auto), historical CSV import | TESTED (backend trading-time RV, EVENT first, overrides, NEXT_WEEK monthly-only, ILLIQUID, events add/import/remove audited and hold, stop exit closes once via flatten + alert, trail/time/credit rules, manual close, models train/pick/catalogue, history import once + labels; UI events dock, models table, event line, exit plan sent with basket, close/cancel/modify, per-underlying expiry in drawer and coverage). Open: V3 stream adapter (protobuf optional), broker adapters beyond Upstox, alert rules on signals, IV surface/skew views |
 | MW-40 | 1.2.0 (DEC-146): expiry dropdown of the exchange's fixed dates (cockpit bar, drawer, input; DATE: rule in settings, coverage and scheduled reads, migration 072); steps 7–9 results inside their own Processing cards | TESTED (backend DATE resolve listed/expired/not listed, override, watch with DATE, coverage, 422; UI cockpit dropdown dates + rules, picked date sent to the intelligence, reset to desk rule, input per-underlying dropdown, steps 7–9 inside .pp-card; screenshots 708/1600; rejected close is not an exit and is retried; exits/unwind close only the basket's own quantity) |
 | MW-41 | 1.3.0 (DEC-147): one expiry dropdown per index side by side in the cockpit, weekly/monthly groups, calendar-sourced dates marked, expiry in the watchlist; daily contract download includes every Options-desk index | TESTED (prep syncs watched + desk indices; UI expiry bar has one dropdown per index, weekly and monthly groups, trading expiry, picked date sent, reset; screenshots 1600/708) |
+| MW-42 | 1.4.0 (DEC-148): REPLACE_PENDING for broker amendments (look-up + operator resolve), trading-day setting and day-start mark for daily loss, four-eyes on loosening LIVE limits, PR template | TESTED (backend: scripted MT5 amend paths, Upstox amend unit, LIVE limit approvals, trading-day boundary and basis; UI: pending amendment dialog) |
 
 
 

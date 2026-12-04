@@ -8,6 +8,10 @@ match working paper limit orders against live prices, and resolve an order whose
 States: NEW → APPROVED | REJECTED; APPROVED → SUBMITTED → ACKNOWLEDGED → PARTIALLY_FILLED → FILLED;
 ACKNOWLEDGED/PARTIALLY_FILLED → CANCEL_PENDING → CANCELLED; → EXPIRED; SUBMITTED/ACKNOWLEDGED/CANCEL_PENDING →
 UNKNOWN (no answer from the broker) → resolved by a query or an operator, never by sending again.
+ACKNOWLEDGED/PARTIALLY_FILLED → REPLACE_PENDING (an amendment of a real order, FIX OrdStatus E) → back to
+ACKNOWLEDGED/PARTIALLY_FILLED with the new terms (accepted) or the old ones (refused). While pending, the order keeps
+its original terms (fills arrive on them), the requested terms wait in pending_replace, and nothing else is amended
+or cancelled; with no answer it is looked up or resolved by an operator, never amended again blindly.
 Adapters: PAPER (fills at the live bid/ask plus slippage in ticks; limit and stop orders when the price trades
 through). BROKER orders stop at APPROVED here (held for a second person when four-eyes applies) and the dispatcher
 (trading.execution) sends them outside this transaction, so SUBMITTED is on record before anything leaves COREI.
@@ -34,13 +38,15 @@ from ..md import markets
 from . import portfolio, risk
 from .common import D, ZERO, deployments, instrument, pinned_quote, quantize, quote, settings, trading_symbol
 
-OPEN = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'UNKNOWN')
+OPEN = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')
 TRANSITIONS = {
     'NEW': {'APPROVED', 'REJECTED'},
     'APPROVED': {'SUBMITTED', 'REJECTED'},
     'SUBMITTED': {'ACKNOWLEDGED', 'REJECTED', 'FILLED', 'PARTIALLY_FILLED', 'UNKNOWN', 'CANCELLED', 'EXPIRED'},
-    'ACKNOWLEDGED': {'PARTIALLY_FILLED', 'FILLED', 'CANCEL_PENDING', 'EXPIRED', 'UNKNOWN', 'CANCELLED'},
-    'PARTIALLY_FILLED': {'PARTIALLY_FILLED', 'FILLED', 'CANCEL_PENDING', 'EXPIRED', 'UNKNOWN', 'CANCELLED'},
+    'ACKNOWLEDGED': {'PARTIALLY_FILLED', 'FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'EXPIRED', 'UNKNOWN', 'CANCELLED'},
+    'PARTIALLY_FILLED': {'PARTIALLY_FILLED', 'FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'EXPIRED', 'UNKNOWN', 'CANCELLED'},
+    # Fills during a pending amendment keep it pending (FIX precedence); the broker's answer returns it to working.
+    'REPLACE_PENDING': {'REPLACE_PENDING', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'FILLED', 'CANCELLED', 'EXPIRED', 'REJECTED'},
     'CANCEL_PENDING': {'CANCELLED', 'FILLED', 'PARTIALLY_FILLED', 'UNKNOWN', 'ACKNOWLEDGED', 'EXPIRED'},
     'UNKNOWN': {'FILLED', 'PARTIALLY_FILLED', 'CANCELLED', 'REJECTED', 'ACKNOWLEDGED', 'EXPIRED'},
 }
@@ -54,6 +60,9 @@ def client_order_id(seed: str) -> str:
 def _move(db, order: dict, to: str, actor: str, detail: dict | None = None, **fields) -> dict:
     if to not in TRANSITIONS.get(order['state'], set()):
         raise HTTPException(409, f"An order in {order['state']} cannot become {to}.")
+    if order['state'] == 'REPLACE_PENDING' and to != 'REPLACE_PENDING' and 'pending_replace' not in fields:
+        fields['pending_replace'] = None   # the order closed while its amendment waited: the amendment is moot
+        detail = {**(detail or {}), 'replace': 'ABANDONED: the order closed first'}
     sets = ', '.join([f'{k}=%s' for k in fields] + ['state=%s', 'version=version+1', 'updated_at=now()'])
     row = db.execute(f'UPDATE oms_orders SET {sets} WHERE id=%s RETURNING *', (*fields.values(), to, str(order['id']))).fetchone()
     db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
@@ -98,7 +107,7 @@ def _fill(db, order: dict, qty: Decimal, price: Decimal, q: dict | None, actor: 
         _alert(db, 'CRITICAL', 'Fill above the order quantity', f"Order {order['client_order_id']}: ordered {order['quantity']}, filled {filled}.",
                {'order_id': order['id'], 'account_id': order['account_id']})
     avg = price if not D(order['filled_qty']) else (D(order['avg_fill_price']) * D(order['filled_qty']) + price * qty) / filled
-    to = 'FILLED' if filled >= D(order['quantity']) else 'PARTIALLY_FILLED'
+    to = 'FILLED' if filled >= D(order['quantity']) else 'REPLACE_PENDING' if order['state'] == 'REPLACE_PENDING' else 'PARTIALLY_FILLED'
     out = _move(db, order, to, actor, {'fill_qty': str(qty), 'price': str(price), 'slippage': str(slip) if slip is not None else None,
                                        'fill_quote': q,
                                        'realised_pnl': str(realised), 'deal': deal_id, **(detail or {})}, filled_qty=filled,
@@ -386,6 +395,8 @@ def cancel(actor: str, order_id: UUID, reason: str) -> dict:
                        (str(order_id), 'APPROVED', 'CANCELLED', json.dumps({'reason': reason, 'sent': False}), actor))
             store.audit(db, actor, 'CANCEL_ORDER', 'order', order_id, store.clean(o), store.clean(row), reason)
             return store.clean(row)
+        if o['state'] == 'REPLACE_PENDING':
+            raise HTTPException(409, 'An amendment of this order is waiting for the broker: cancel it once that is known (or resolve the amendment).')
         if o['state'] not in ('ACKNOWLEDGED', 'PARTIALLY_FILLED') and not (o['state'] == 'SUBMITTED' and o['mode'] == 'PAPER'):
             raise HTTPException(409, f"A {o['state'].lower().replace('_', ' ')} order cannot be cancelled"
                                 + (' now: its outcome at the broker is not known yet.' if o['state'] in ('SUBMITTED', 'UNKNOWN') else '.'))
@@ -478,45 +489,94 @@ def modify(actor: str, order_id: UUID, data: ModifyIn) -> dict:
             return store.clean(row)
         if not o.get('broker_order_id'):
             raise HTTPException(409, 'Look the order up at the broker before amending it.')
-        snapshot = o
-        if o.get('adapter') == 'UPSTOX':
-            from . import brokers
-            if set(changes) - {'limit_price', 'stop_price'}:
-                raise HTTPException(422, 'Upstox amendments on this ticket change the working limit or trigger price.')
-            # Serialize the broker amendment with other mutations of this order.
-            try:
-                brokers.Upstox(o['account_id'], actor, 'Amend Upstox order price').modify_price(o, changes)
-            except (brokers.NotSent, brokers.Refused) as exc:
-                raise HTTPException(409, f'Upstox did not amend the order: {exc}') from None
-            except brokers.Lost:
-                db.execute('INSERT INTO oms_order_events(order_id,state_from,state_to,detail,actor) VALUES (%s,%s,%s,%s,%s)',
-                           (str(order_id), o['state'], o['state'],
-                            json.dumps({'modify_unanswered': {key:str(value) for key,value in changes.items()}, 'reason':data.reason}), actor))
-            else:
-                return store.clean(_modified(db, o, changes, actor, data.reason, {'adapter':'UPSTOX'}))
-    if snapshot.get('adapter') == 'UPSTOX':
-        raise HTTPException(504, 'Upstox did not confirm the amendment. Check the broker’s order before trying again.')
-    from . import brokers   # MT5 uses its existing broker-first amendment path.
-    sym = snapshot['broker_symbol']
-    payload = {'action': 'modify', 'order': {'ticket': snapshot['broker_order_id'], 'tag': snapshot['broker_tag'], 'symbol': sym,
-                                             'price': str(changes.get('limit_price', changes.get('stop_price', snapshot.get('limit_price') or snapshot.get('stop_price') or 0))),
-                                             'sl': str(changes.get('stop_loss', snapshot.get('stop_loss')) or 0), 'tp': str(changes.get('take_profit', snapshot.get('take_profit')) or 0)}}
+        if o.get('adapter') == 'UPSTOX' and set(changes) - {'limit_price', 'stop_price'}:
+            raise HTTPException(422, 'Upstox amendments on this ticket change the working limit or trigger price.')
+        pend = {'changes': {k: _txt(v) for k, v in changes.items()}, 'reason': data.reason, 'requested_by': actor,
+                'requested_at': datetime.now(timezone.utc).isoformat()}
+        # REPLACE_PENDING is on record before the broker is asked; the broker call happens outside this transaction.
+        o = _move(db, o, 'REPLACE_PENDING', actor, {'replace_requested': pend['changes'], 'reason': data.reason},
+                  pending_replace=json.dumps(pend))
+        store.audit(db, actor, 'REQUEST_MODIFY_ORDER', 'order', order_id, None, store.clean(o), data.reason)
+    return _replace_at_broker(actor, order_id, o, changes)
+
+
+def _txt(v) -> str | None:
+    return None if v is None else format(D(v).normalize(), 'f')
+
+
+def close_replace(db, o: dict, applied: bool, actor: str, detail: dict | None = None) -> dict:
+    """End a pending amendment (the caller holds the order's row lock): applied → the requested terms become the
+    order's terms; not applied → the order keeps its terms. Either way it is working again."""
+    if o['state'] != 'REPLACE_PENDING':
+        return o
+    pend = o.get('pending_replace') or {}
+    if isinstance(pend, str):
+        pend = json.loads(pend)
+    changes = {k: None if v is None else D(v) for k, v in (pend.get('changes') or {}).items()} if applied else {}
+    back = 'PARTIALLY_FILLED' if D(o['filled_qty']) > 0 else 'ACKNOWLEDGED'
+    out = _move(db, o, back, actor, {'replace': 'APPLIED' if applied else 'NOT_APPLIED', 'changes': pend.get('changes'), **(detail or {})},
+                pending_replace=None, **changes)
+    store.audit(db, actor, 'MODIFY_ORDER' if applied else 'MODIFY_ORDER_NOT_APPLIED', 'order', o['id'], store.clean(o), store.clean(out),
+                str((detail or {}).get('reason') or pend.get('reason') or '')[:500])
+    return out
+
+
+def _replace_at_broker(actor: str, order_id, o: dict, changes: dict) -> dict:
+    """After REPLACE_PENDING is committed: ask the broker. Accepted → new terms; refused or not sent → old terms;
+    no answer → stays REPLACE_PENDING, looked up by the background sync or resolved by an operator."""
+    from . import brokers
     try:
-        brokers.throttle(snapshot['account_id'], wait_up_to=2.0)
-        reply = brokers.mt5_call(snapshot['account_id'], actor, 'trade', payload, 'Amend an order at the broker', 30)
+        brokers.throttle(o['account_id'], wait_up_to=2.0)
+        if o.get('adapter') == 'UPSTOX':
+            brokers.Upstox(o['account_id'], actor, 'Amend Upstox order price').modify_price(o, changes)
+            at_broker: dict = {'adapter': 'UPSTOX'}
+        else:   # MT5 through the terminal bridge
+            payload = {'action': 'modify', 'order': {
+                'ticket': o['broker_order_id'], 'tag': o['broker_tag'], 'symbol': o['broker_symbol'],
+                'price': str(changes.get('limit_price', changes.get('stop_price', o.get('limit_price') or o.get('stop_price') or 0))),
+                'sl': str(changes.get('stop_loss', o.get('stop_loss')) or 0), 'tp': str(changes.get('take_profit', o.get('take_profit')) or 0)}}
+            reply = brokers.mt5_call(o['account_id'], actor, 'trade', payload, 'Amend an order at the broker', 30)
+            res = (reply.get('results') or [{}])[0]
+            if not res.get('ok'):
+                raise brokers.Refused(str(res.get('text') or res.get('retcode') or 'refused'))
+            at_broker = {'retcode': res.get('retcode'), 'text': res.get('text')}
     except (brokers.NotSent, brokers.Refused) as exc:
-        raise HTTPException(409, f'The broker did not amend it: {exc}') from None
+        with store.transaction('write') as db:
+            cur = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(order_id),)).fetchone())
+            close_replace(db, cur, False, actor, {'refused': str(exc)[:300]})
+        raise HTTPException(409, f'The broker did not amend the order: {exc}') from None
     except brokers.Lost:
         with store.transaction('write') as db:
             db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
-                       (str(order_id), snapshot['state'], snapshot['state'], json.dumps({'modify_unanswered': {k: str(v) for k, v in changes.items()}, 'reason': data.reason}), actor))
-        raise HTTPException(504, 'No answer from the broker: the amendment may or may not have been made. Look the order up at the broker.') from None
-    res = (reply.get('results') or [{}])[0]
-    if not res.get('ok'):
-        raise HTTPException(409, f"The broker refused the amendment: {res.get('text') or res.get('retcode')}")
+                       (str(order_id), 'REPLACE_PENDING', 'REPLACE_PENDING',
+                        json.dumps({'modify_unanswered': {k: _txt(v) for k, v in changes.items()}}), actor))
+        raise HTTPException(504, 'No answer from the broker: the amendment may or may not have been made. The order stays '
+                                 'REPLACE_PENDING and is looked up; it is not amended or cancelled again until that is known.') from None
     with store.transaction('write') as db:
-        o = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(order_id),)).fetchone())
-        return store.clean(_modified(db, o, changes, actor, data.reason, {'retcode': res.get('retcode'), 'text': res.get('text')}))
+        cur = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(order_id),)).fetchone())
+        if cur['state'] == 'REPLACE_PENDING':
+            return store.clean(close_replace(db, cur, True, actor, {'broker': at_broker}))
+        db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
+                   (str(order_id), cur['state'], cur['state'], json.dumps({'replace_accepted_after_close': at_broker}, default=str), actor))
+        return store.clean(cur)
+
+
+class ResolveReplaceIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    outcome: Literal['APPLIED', 'NOT_APPLIED']
+    reason: str = Field(min_length=5, max_length=500)
+
+
+def resolve_replace(actor: str, order_id: UUID, data: ResolveReplaceIn) -> dict:
+    """An amendment with no answer: an operator states what the broker holds (after checking it), audited."""
+    with store.transaction('write') as db:
+        o = db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(order_id),)).fetchone()
+        if not o:
+            raise HTTPException(404, 'Order not found.')
+        o = dict(o)
+        if o['state'] != 'REPLACE_PENDING':
+            raise HTTPException(409, 'Only an order with an amendment waiting for the broker is resolved this way.')
+        return store.clean(close_replace(db, o, data.outcome == 'APPLIED', actor, {'resolved_by_operator': True, 'reason': data.reason}))
 
 
 class ResolveIn(BaseModel):
