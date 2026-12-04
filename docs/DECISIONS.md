@@ -1276,3 +1276,17 @@ Owner decisions kept open (no option narrowed):
   Exits, "Close now" and "Unwind" close only the basket's own filled quantity per contract (`exits.close_leg`).
   `oms.flatten` would have closed another basket's or a strategy's position in the same contract.
 
+## DEC-147 · Every index's expiry at once; weekly and monthly apart; desk indices in the daily contract download (release 1.3.0, 4 Dec 2026)
+- Owner, after checking the live 1.2.0 cockpit: the expiry choice was hard to find, it showed only monthly dates, and
+  expiries differ by index and exchange. Read-only findings: the cockpit showed one dropdown, for the index in focus.
+  That index was NIFTYNXT50, which has monthly expiries only. NIFTY's weeklies were listed, but only after switching
+  focus. SENSEX and BANKNIFTY dates came from the exchange calendar because the daily contract download covered only
+  indices with a scheduled read.
+- The cockpit now has one expiry bar with a dropdown for **every** index of the desk, side by side, each showing what it
+  trades now. Each dropdown keeps its own index's dates, never a shared list (NIFTY weekly Tuesday on NSE, SENSEX weekly
+  Thursday on BSE, the other indices monthly only, holidays moving a date earlier). Weekly and monthly dates sit in
+  separate groups; a group with no dates says so ("none for this index"). A date taken from the exchange calendar is
+  marked "calendar" until the broker's contract list confirms it. The watchlist shows each index's expiry.
+- Daily preparation (08:45 IST) now downloads contracts for every index an Options desk trades or picks an expiry for
+  (saved or staged config), as well as the scheduled reads' indices, for each Upstox account.
+

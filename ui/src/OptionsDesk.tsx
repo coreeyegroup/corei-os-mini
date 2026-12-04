@@ -245,16 +245,21 @@ export function ExpiryPick({ underlying, value, onChange, label = `Expiry for ${
   const today = new Date(new Date().getTime() + 330 * 60_000).toISOString().slice(0, 10);
   const days = (e: string) => Math.round((Date.parse(e) - Date.parse(today)) / 86_400_000);
   const nice = (e: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${e}T00:00:00Z`));
+  const kind = (x: Row) => String(x.kind ?? (x.weekly ? 'WEEKLY' : 'MONTHLY')).toUpperCase();
   const fixed = value.startsWith('DATE:') ? value.slice(5) : null;
   const known = !fixed || items.some(x => String(x.expiry) === fixed);
-  return <select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="od-exp">
+  const fromCal = items.some(x => x.source === 'calendar');
+  // 1.3.0: weekly and monthly dates in their own groups (each index has its own: NIFTY weekly Tuesday on NSE, SENSEX weekly
+  // Thursday on BSE, the others monthly only); dates from the exchange calendar are marked until the broker's list confirms them
+  const opt = (x: Row) => { const e = String(x.expiry), n = days(e);
+    return <option key={e} value={`DATE:${e}`}>{nice(e)} · {n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'}`}{x.source === 'calendar' ? ' · calendar' : ''}</option>; };
+  const wk = items.filter(x => kind(x) === 'WEEKLY'), mo = items.filter(x => kind(x) !== 'WEEKLY');
+  return <select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="od-exp"
+    title={fromCal ? `${underlying}: dates from the exchange calendar — not yet confirmed by the broker's contract list (synced daily at 08:45 IST)` : `${underlying}: the broker's listed expiries`}>
     {deskRule !== undefined && <option value="">desk default ({(RULES.find(r => r[0] === deskRule)?.[1] ?? deskRule).toLowerCase()})</option>}
-    <optgroup label="Expiry dates (fixed by the exchange)">
-      {fixed && !known && <option value={value}>{nice(fixed)} · {fixed < today ? 'expired' : 'not listed'}</option>}
-      {items.map(x => { const e = String(x.expiry), n = days(e);
-        return <option key={e} value={`DATE:${e}`}>{nice(e)} · {String(x.kind ?? '').toLowerCase() || 'listed'} · {n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'}`}</option>; })}
-      {d && !items.length && <option disabled value="none">no expiry listed — sync contracts</option>}
-    </optgroup>
+    {fixed && !known && <option value={value}>{nice(fixed)} · {fixed < today ? 'expired' : 'not listed'}</option>}
+    <optgroup label={`Weekly expiries${wk.length ? '' : ' — none for this index'}`}>{wk.map(opt)}</optgroup>
+    <optgroup label="Monthly expiries">{mo.map(opt)}{d && !items.length && <option disabled value="none">no expiry listed — sync contracts</option>}</optgroup>
     <optgroup label="Rolling rules (move to the next expiry by themselves)">{RULES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</optgroup>
   </select>;
 }
