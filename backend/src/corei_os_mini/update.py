@@ -32,7 +32,7 @@ from . import config_store as store
 
 ROOT = Path(os.environ.get('COREI_UPDATE_ROOT', '/var/lib/corei-os-mini/update'))
 FINAL = ('SUCCEEDED', 'ROLLED_BACK', 'FAILED', 'REFUSED')
-IN_FLIGHT = ('SUBMITTED', 'CANCEL_PENDING', 'UNKNOWN')
+IN_FLIGHT = ('SUBMITTED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')
 ACKS = {
     'RESTART': 'The workstation, market-data collector and order sending restart: about 1–3 minutes without prices or order handling.',
     'LIVE_SENDING_ON': 'LIVE order sending is ON: strategies may want to send LIVE orders during the restart.',

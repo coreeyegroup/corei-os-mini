@@ -110,7 +110,7 @@ STAGE5 = [
     F(name='Kill switches', equation='any engaged switch of the firm, account, strategy, instrument or deployment refuses new risk (closing orders pass)', code='trading/risk.py: check'),
     F(name='Limits (tightest of firm, account, strategy, instrument, deployment)', equation='order qty ≤ MAX_ORDER_QTY;  |position after| ≤ MAX_POSITION_QTY;  working orders < MAX_OPEN_ORDERS;  orders in the last 60 s < MAX_ORDERS_PER_MINUTE',
       code='trading/risk.py: check'),
-    F(name='Loss and drawdown', equation='today\'s realised + unrealised ≥ −MAX_DAILY_LOSS;  drawdown = (peak equity − equity) ÷ peak ≤ MAX_DRAWDOWN_PCT', code='trading/risk.py'),
+    F(name='Loss and drawdown', equation='realised since the trading-day start + (unrealised now − unrealised at the day start) ≥ −MAX_DAILY_LOSS (trading day: settings time zone and start; without a day-start record all open unrealised counts);  drawdown = (peak equity − equity) ÷ peak ≤ MAX_DRAWDOWN_PCT', code='trading/risk.py'),
     F(name='Exposure', equation='value = |qty| × price × contract size × FX;  gross = Σ value ≤ MAX_GROSS_EXPOSURE;  per instrument ≤ MAX_INSTRUMENT_EXPOSURE;  order value ≤ MAX_ORDER_NOTIONAL', code='trading/risk.py'),
     F(name='Margin and leverage', equation='margin = Σ value ÷ account leverage (only the growing part of a position adds);  margin% = margin ÷ equity ≤ MAX_MARGIN_PCT;  leverage = gross ÷ equity ≤ MAX_LEVERAGE',
       code='trading/risk.py: margin'),

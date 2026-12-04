@@ -359,10 +359,12 @@ def apply_preset(actor: str, data: PresetIn) -> dict:
 # ---------- run losses (strategy and run scope) ----------
 
 def run_day_loss(db, deployment_ids: list, account_id, day_start: datetime | None = None) -> Decimal:
-    """Today's loss (positive = loss) of these runs on one account, in the account currency: realised on today's fills
-    plus the current unrealised of their open positions."""
+    """Today's loss (positive = loss) of these runs on one account, in the account currency: realised on fills since
+    the trading day began (trading settings) plus the current unrealised of their open positions.
+    shortcut: runs have no day-start mark yet (equity is recorded per account book), so open positions count in full;
+    add per-run equity snapshots when strategy-level daily loss must match the account figure."""
     from . import portfolio
-    start = day_start or datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = day_start or portfolio.trading_day_start(db)
     ids = [str(d) for d in deployment_ids]
     if not ids:
         return ZERO

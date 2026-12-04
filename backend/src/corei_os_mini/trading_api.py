@@ -24,6 +24,8 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import config_store as store
@@ -688,6 +690,9 @@ class SettingsIn(BaseModel):
     var_lookback_bars: int | None = Field(default=None, ge=30, le=5000)
     var_timeframe: Literal['M15', 'M30', 'H1', 'H4', 'D1'] | None = None
     realign_max_attempts: int | None = Field(default=None, ge=0, le=50)
+    # Trading day for daily loss (1.4.0): IANA time zone and local start time; left out = unchanged.
+    trading_day_timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    trading_day_start: str | None = Field(default=None, pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
     version: int
     reason: str = Field(min_length=5, max_length=500)
 
@@ -701,6 +706,13 @@ def get_settings(response: Response, _: str = Depends(require_operator)):
 @router.put('/settings')
 def put_settings(payload: dict, user: Principal = Depends(_risk)):
     data = parse(SettingsIn, payload)
+    if data.trading_day_timezone is not None:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo(data.trading_day_timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise HTTPException(422, f'Unknown time zone {data.trading_day_timezone!r}: use an IANA name such as Asia/Kolkata, '
+                                     'America/New_York or UTC.') from None
     with store.transaction('write') as db:
         before = db.execute('SELECT * FROM tr_settings WHERE id FOR UPDATE').fetchone()
         if before['version'] != data.version:
@@ -1171,7 +1183,9 @@ def change_limit(limit_id: UUID, payload: dict, user: Principal = Depends(_risk)
 
 @router.delete('/risk/limits/{limit_id}', status_code=204)
 def remove_limit(limit_id: UUID, reason: str = Query(min_length=5, max_length=500), user: Principal = Depends(_risk)):
-    risk.delete_limit(user.username, limit_id, reason)
+    pending = risk.delete_limit(user.username, limit_id, reason)
+    if pending:   # a LIVE limit: removed only when a second Risk approver approves
+        return JSONResponse(jsonable_encoder(_j(pending)), status_code=202, headers={'Cache-Control': 'no-store'})
     return Response(status_code=204, headers={'Cache-Control': 'no-store'})
 
 
@@ -1290,6 +1304,12 @@ def modify_order(order_id: UUID, payload: dict, user: Principal = Depends(_ops_o
 @router.post('/orders/{order_id}/resolve')
 def resolve_order(order_id: UUID, payload: dict, user: Principal = Depends(_risk)):
     return _j(oms.resolve(user.username, order_id, parse(oms.ResolveIn, payload)))
+
+
+@router.post('/orders/{order_id}/resolve-replace')
+def resolve_replace(order_id: UUID, payload: dict, user: Principal = Depends(_risk)):
+    """An amendment left REPLACE_PENDING: a Risk approver states whether the broker holds the new terms (after checking)."""
+    return _j(oms.resolve_replace(user.username, order_id, parse(oms.ResolveReplaceIn, payload)))
 
 
 @router.get('/fills')

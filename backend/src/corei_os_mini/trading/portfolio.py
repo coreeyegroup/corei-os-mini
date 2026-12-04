@@ -242,11 +242,46 @@ def sizing_equity(db, dep: dict) -> dict:
     return {**equity(db, dep['account_id'], 'PAPER'), 'basis': 'paper book equity', 'kind': 'INTERNAL_BOOK', 'state': 'PRESENT', 'as_of': None}
 
 
-def day_pnl(db, account_id, day_start: datetime | None = None, mode: str | None = None) -> Decimal:
-    """Today's P&L of one book (or the whole account when mode is None), in the account's currency: realised on
-    today's fills plus current unrealised (UTC day). Holdings with unknown value are left out — callers that decide
-    on this figure check `equity(...)['complete']` first."""
-    start = day_start or datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+def trading_day_start(db, now: datetime | None = None) -> datetime:
+    """Start of the current trading day (UTC instant) for daily loss: the owner's time zone and local start time in
+    trading settings (default 00:00 UTC). A start later in the day than now belongs to the previous local day."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    now = now or datetime.now(timezone.utc)
+    row = db.execute('SELECT trading_day_timezone, trading_day_start FROM tr_settings WHERE id').fetchone() or {}
+    try:
+        tz = ZoneInfo(row.get('trading_day_timezone') or 'UTC')
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = timezone.utc
+    hh, mm = (int(x) for x in str(row.get('trading_day_start') or '00:00').split(':'))
+    local = now.astimezone(tz)
+    start = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if start > local:
+        start = (local - timedelta(days=1)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return start.astimezone(timezone.utc)
+
+
+def day_start_unrealised(db, account_id, start: datetime, mode: str | None = None) -> Decimal | None:
+    """Unrealised P&L of the book when the trading day began, from the minute equity record: the last snapshot at or
+    before the start, provided no fill of the book happened between it and the start. None when unknown."""
+    mark = db.execute('SELECT at, unrealised FROM pf_equity WHERE account_id=%s AND book=%s AND at <= %s AND at > %s ORDER BY at DESC LIMIT 1',
+                      (str(account_id), mode or 'ALL', start, start - timedelta(days=4))).fetchone()
+    if not mark:
+        return None
+    sql = 'SELECT 1 FROM oms_fills WHERE account_id=%s AND at > %s AND at < %s'
+    args: list = [str(account_id), mark['at'], start]
+    if mode:
+        sql += ' AND mode=%s'; args.append(mode)
+    if db.execute(sql + ' LIMIT 1', args).fetchone():
+        return None
+    return D(mark['unrealised'])
+
+
+def day_pnl(db, account_id, day_start: datetime | None = None, mode: str | None = None, explain: dict | None = None) -> Decimal:
+    """The trading day's P&L of one book (or the whole account when mode is None), in the account's currency:
+    realised on the day's fills plus the change in unrealised since the day began (the day-start mark). Without a
+    usable mark the whole current unrealised counts, as before, and `explain['basis']` says so. Holdings with unknown
+    value are left out — callers that decide on this figure check `equity(...)['complete']` first."""
+    start = day_start or trading_day_start(db)
     ccy = account_currency(db, account_id)
     total = ZERO
     sql = 'SELECT currency, sum(realised_pnl) AS r FROM oms_fills WHERE account_id=%s AND at >= %s'
@@ -260,6 +295,12 @@ def day_pnl(db, account_id, day_start: datetime | None = None, mode: str | None 
     for p in positions(db, account_id, mode=mode):
         if p['unrealised_account'] is not None:
             total += p['unrealised_account']
+    opening = day_start_unrealised(db, account_id, start, mode)
+    if opening is not None:
+        total -= opening
+    if explain is not None:
+        explain.update({'day_start': start.isoformat(), 'basis': 'CHANGE_SINCE_DAY_START' if opening is not None else 'ALL_OPEN_UNREALISED',
+                        'day_start_unrealised': None if opening is None else str(opening)})
     return total
 
 

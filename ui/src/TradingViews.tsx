@@ -58,6 +58,8 @@ const SETTING_LABEL: Record<string, [string, string]> = {
   var_confidence: ['VaR confidence %', '90, 95, 97.5, 99 or 99.5'],
   var_timeframe: ['VaR horizon (bar)', 'D1 = 1-day VaR'],
   var_lookback_bars: ['VaR look-back (bars)', 'Past bars used for the historical simulation'],
+  trading_day_timezone: ['Trading day time zone', 'IANA name, e.g. Asia/Kolkata, America/New_York, UTC'],
+  trading_day_start: ['Trading day starts at (HH:MM)', 'Local time in that zone; daily loss counts from here'],
   realign_max_attempts: ['Realign attempts', 'Times in a row a deployment retries a decision that was not executed (0 = never)'],
 };
 const SETTING_CHOICES: Record<string, [string, string][]> = {
@@ -506,19 +508,22 @@ function Limits({ ctx }: { ctx: Ctx }) {
   const save = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
     if (!targets.length) { setErr('Tick who the limits are for.'); return; }
-    setBusy(true); let done = 0;
+    setBusy(true); let done = 0; const waiting: string[] = [];
     try {
       for (const t of targets) {
         const ex: Record<string, Row> = Object.fromEntries(of(scope, t).map(x => [x.kind, x]));
         for (const k of changes) {
           const d = draft[k], value = d.value.trim(), cur = ex[k], body = { scope, target_id: t || null, kind: k, value, enabled: d.enabled, note: cur?.note ?? '', reason };
-          if (cur && value === '') await api(`trading/risk/limits/${cur.id}?reason=${encodeURIComponent(reason)}`, 'DELETE');
-          else if (cur) { if (String(cur.value) === value && cur.enabled === d.enabled) continue; await api(`trading/risk/limits/${cur.id}`, 'PUT', { ...body, version: cur.version }); }
-          else await api('trading/risk/limits', 'POST', body);
-          done++;
+          let r: any = null;
+          if (cur && value === '') r = await api(`trading/risk/limits/${cur.id}?reason=${encodeURIComponent(reason)}`, 'DELETE');
+          else if (cur) { if (String(cur.value) === value && cur.enabled === d.enabled) continue; r = await api(`trading/risk/limits/${cur.id}`, 'PUT', { ...body, version: cur.version }); }
+          else r = await api('trading/risk/limits', 'POST', body);
+          if (r?.change_request) waiting.push(r.change_request.summary); else done++;
         }
       }
-      setMsg(`Saved ${done} change${done === 1 ? '' : 's'}${targets.length > 1 ? ` on ${targets.length} targets` : ''}.`); setReason(''); reload();
+      setMsg(`Saved ${done} change${done === 1 ? '' : 's'}${targets.length > 1 ? ` on ${targets.length} targets` : ''}.`
+        + (waiting.length ? ` ${waiting.length} loosening${waiting.length === 1 ? '' : 's'} of a LIVE limit wait${waiting.length === 1 ? 's' : ''} for a second Risk approver under Approvals: ${waiting.join('; ')}.` : ''));
+      setReason(''); reload();
     } catch (x) { setErr(`${(x as Error).message}${done ? ` (${done} change(s) saved before this)` : ''}`); reload(); } finally { setBusy(false); }
   };
   return <section className="intel rl">
@@ -650,6 +655,9 @@ export function RiskView() {
     { id: 'exposure', label: 'Exposure', group: 'Monitor', hint: 'Net and gross position value per account and instrument.', render: () => <Exposure /> },
     { id: 'var', label: 'VaR and margin', group: 'Monitor', hint: 'How much each account could lose in a bad bar, and the margin in use.', render: ctx => <VarMargin ctx={ctx} /> },
     { id: 'stress', label: 'Stress tests', group: 'Monitor', hint: 'Today\'s positions under price shocks: everything, an asset class, a currency or one symbol.', render: ctx => <Stress ctx={ctx} /> },
+    { id: 'trading-day', label: 'Trading day', group: 'Configure', hint: 'When the daily loss resets: time zone and local start time.',
+      render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['trading_day_timezone', 'trading_day_start']} intro={'Daily loss = realised P&L since the trading day began + the change in open positions’ unrealised P&L since then (from the minute equity record). '
+        + 'Examples: Asia/Kolkata 09:00 for an Indian desk, America/New_York 17:00 for the FX rollover, UTC 00:00 for crypto. Default UTC 00:00.'} /> },
     { id: 'var-settings', label: 'VaR settings', group: 'Configure', hint: 'Confidence, horizon and look-back of the VaR.', render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['var_confidence', 'var_timeframe', 'var_lookback_bars']} /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every pre-trade check: limits, loss and drawdown, exposure, margin and leverage, price deviation, stale price, VaR, ES and stress.', render: () => <Formulas stage="Risk" /> },
     { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Draft and test risk graphs. These bindings are recorded for review. The pre-trade engine enforces its built-in checks.', render: ctx => <GraphWorkbench ctx={ctx} purposes={['RISK_CHECK']} /> },
@@ -816,10 +824,13 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
       {working && (!upstox || ['LIMIT','STOP'].includes(o.order_type)) && (ctx.canOps || ctx.canRisk) && !amend && <button onClick={() => setAmend({ limit_price: o.limit_price ?? '', stop_price: o.stop_price ?? '', stop_loss: upstox?'':o.stop_loss ?? '', take_profit: upstox?'':o.take_profit ?? '', quantity: '', reason: '' })}>Amend</button>}
       {o.hold_for_approval && o.state === 'APPROVED' && ctx.canRisk && <button className="primary" onClick={() => { const reason = window.prompt('Release this LIVE order to the broker? Reason:'); if (reason) void api(`trading/orders/${id}/release`, 'POST', { reason }).then(reload).catch(e => setErr((e as Error).message)); }}>Release to broker</button>}
       {o.mode === 'BROKER' && o.broker_tag && !['FILLED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'APPROVED'].includes(o.state) && (ctx.canOps || ctx.canRisk) && <button onClick={() => void api(`trading/orders/${id}/check-broker`, 'POST').then(reload).catch(e => setErr((e as Error).message))}>Look up at the broker</button>}
-      {o.state === 'UNKNOWN' && ctx.canRisk && <button onClick={() => setRes({ outcome: 'FILLED', price: '', quantity: '', reason: '' })}>Resolve</button>}<button onClick={close}>Close</button></div>}>
+      {o.state === 'UNKNOWN' && ctx.canRisk && <button onClick={() => setRes({ outcome: 'FILLED', price: '', quantity: '', reason: '' })}>Resolve</button>}
+      {o.state === 'REPLACE_PENDING' && ctx.canRisk && <button onClick={() => setRes({ outcome: 'APPLIED', replace: true, reason: '' })}>Resolve amendment</button>}<button onClick={close}>Close</button></div>}>
     <div className="cfg-form">
       <p>{statePill(o.state)} · {o.mode === 'BROKER' ? 'real' : 'paper'} · {o.order_type.toLowerCase()}{o.limit_price ? ` ${o.limit_price}` : ''}{o.stop_price ? ` stop ${o.stop_price}` : ''} {o.time_in_force} · filled {o.filled_qty}{o.avg_fill_price ? ` at ${o.avg_fill_price}` : ''}
         {o.hold_for_approval && <> · {pill('waiting for a second person', 'warn')}</>}</p>
+      {o.state === 'REPLACE_PENDING' && o.pending_replace && <p className="cfg-note">Amendment waiting for the broker: {Object.entries(o.pending_replace.changes ?? {}).map(([k, v]) => `${k.replace('_', ' ')} → ${v ?? 'removed'}`).join(', ')}.
+        The order keeps its current terms until the broker confirms; it cannot be amended or cancelled again until then.</p>}
       {o.mode === 'BROKER' && <p className="cfg-note">Adapter {o.adapter ?? '–'} · broker tag <code>{o.broker_tag ?? '–'}</code>{o.broker_order_id ? <> · broker order {o.broker_order_id}</> : null}
         {o.submitted_at && <> · sent {when(o.submitted_at)}</>}{o.checks ? <> · {o.checks} look-ups, last {ago(o.last_check_at)}</> : null}
         {o.stop_loss || o.take_profit ? <> · SL {o.stop_loss ?? '–'} / TP {o.take_profit ?? '–'}</> : null}{o.released_by && <> · released by {o.released_by}</>}</p>}
@@ -844,13 +855,13 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
         {e.detail?.price && <small> · price {e.detail.price}{e.detail.slippage ? ` (slippage ${e.detail.slippage})` : ''}</small>}{e.detail?.reason && <small> · {e.detail.reason}</small>}{e.detail?.reasons && <small> · {e.detail.reasons.join('; ')}</small>}
         {e.detail?.modified && <small> · amended {Object.entries(e.detail.modified).map(([k, v]: [string, any]) => `${k.replace('_', ' ')} ${v[0] ?? '–'} → ${v[1] ?? '–'}`).join(', ')}</small>}
         {e.detail?.match_blocked && <small> · paper match waiting · {e.detail.match_blocked.join(', ')}</small>}
-        {e.detail?.deal && <small> · deal {e.detail.deal}</small>}{e.detail?.found && <small> · {e.detail.found}</small>}{e.detail?.not_sent && <small> · not sent</small>}</li>)}</ol>
+        {e.detail?.deal && <small> · deal {e.detail.deal}</small>}{e.detail?.found && <small> · {e.detail.found}</small>}{e.detail?.replace_requested && <small> · amendment asked: {Object.entries(e.detail.replace_requested).map(([k, v]) => `${k.replace('_', ' ')} → ${v ?? 'removed'}`).join(', ')}</small>}{typeof e.detail?.replace === 'string' && <small> · amendment {e.detail.replace.toLowerCase().replace('_', ' ')}</small>}{e.detail?.not_sent && <small> · not sent</small>}</li>)}</ol>
       {o.risk && <><h4>Risk check</h4><p className="cfg-note">{o.risk.approved ? 'Approved' : 'Refused'} · position {o.risk.inputs?.position_before} → {o.risk.inputs?.position_after}
         {o.risk.inputs?.limits && Object.keys(o.risk.inputs.limits).length ? ` · ${Object.keys(o.risk.inputs.limits).length} applicable limits` : ''}</p>
         <button onClick={() => openOrderRisk(id)}>Inspect risk checks</button></>}
       {o.fills.length > 0 && <><h4>Fills</h4><table className="cfg-table compact"><tbody>{o.fills.map((f: Row) => <tr key={f.id}><td>{f.quantity} at {f.price}</td><td><small>bid {f.quote_bid ?? '–'} / ask {f.quote_ask ?? '–'}</small></td><td><small>realised {f.realised_pnl} {f.currency}</small></td><td><small>{f.broker_deal_id ? `deal ${f.broker_deal_id}` : ''}{f.latency_ms != null ? ` · ${f.latency_ms} ms` : ''}</small></td></tr>)}</tbody></table></>}
       {amend && <form className="intel-edit" onSubmit={sendAmend} aria-label="Amend order">
-        <p className="cfg-note">{upstox?'Update the working limit or trigger price at Upstox. Corei records the change once Upstox accepts it.':'New prices pass the pre-trade checks. Broker amendments are recorded after acceptance.'}</p>
+        <p className="cfg-note">{upstox?'Update the working limit or trigger price at Upstox. The order shows “replace pending” until Upstox accepts; the new terms apply only then.':o.mode==='PAPER'?'New prices pass the pre-trade checks and apply at once.':'New prices pass the pre-trade checks. The order shows “replace pending” until the broker accepts; the new terms apply only then.'}</p>
         <div className="cfg-pair">{o.order_type === 'LIMIT' && <Field label="Limit price"><input aria-label="Amend limit price" inputMode="decimal" value={amend.limit_price} onChange={e => setAmend({ ...amend, limit_price: e.target.value })} /></Field>}
           {o.order_type === 'STOP' && <Field label="Stop price"><input aria-label="Amend stop price" inputMode="decimal" value={amend.stop_price} onChange={e => setAmend({ ...amend, stop_price: e.target.value })} /></Field>}
           {o.mode === 'PAPER' && <Field label="Smaller quantity" hint={`Above ${o.filled_qty} filled, below ${o.quantity}`}><input aria-label="Amend quantity" inputMode="decimal" value={amend.quantity} onChange={e => setAmend({ ...amend, quantity: e.target.value })} /></Field>}</div>
@@ -858,7 +869,13 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
           <Field label="Take-profit (0 removes)"><input aria-label="Amend take profit" inputMode="decimal" value={amend.take_profit} onChange={e => setAmend({ ...amend, take_profit: e.target.value })} /></Field></div>}
         <Field label="Reason (audit log)"><input aria-label="Amend reason" value={amend.reason} onChange={e => setAmend({ ...amend, reason: e.target.value })} /></Field>
         <div className="cfg-actions"><button className="primary" disabled={amending||amend.reason.trim().length < 5}>{amending?'Amending…':'Amend order'}</button><button type="button" disabled={amending} onClick={() => setAmend(null)}>Cancel</button></div></form>}
-      {res && <form className="intel-edit" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve`, 'POST', { outcome: res.outcome, reason: res.reason, price: res.price || null, quantity: res.quantity || null })
+      {res?.replace && <form className="intel-edit" aria-label="Resolve amendment" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve-replace`, 'POST', { outcome: res.outcome, reason: res.reason })
+        .then(() => { setRes(null); reload(); }).catch(x => setErr((x as Error).message)); }}>
+        <p className="cfg-note">Use "Look up at the broker" first. Then state what the broker's order shows now.</p>
+        <Field label="At the broker"><Choice label="Amendment outcome" value={res.outcome} options={[['APPLIED', 'The new terms are working'], ['NOT_APPLIED', 'The old terms are still working']]} onChange={v => setRes({ ...res, outcome: v })} /></Field>
+        <Field label="Reason"><input aria-label="Resolve amendment reason" required minLength={5} value={res.reason} onChange={e => setRes({ ...res, reason: e.target.value })} /></Field>
+        <div className="cfg-actions"><button className="primary">Record</button></div></form>}
+      {res && !res.replace && <form className="intel-edit" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve`, 'POST', { outcome: res.outcome, reason: res.reason, price: res.price || null, quantity: res.quantity || null })
         .then(() => { setRes(null); reload(); }).catch(x => setErr((x as Error).message)); }}>
         <p className="cfg-note">Use "Look up at the broker" first; resolve by hand only when the broker shows nothing. COREI never sends an order with an unknown outcome again.</p>
         <Field label="Outcome"><Choice label="Resolve outcome" value={res.outcome} options={[['FILLED', 'Filled at the broker'], ['NOT_FILLED', 'Not filled']]} onChange={v => setRes({ ...res, outcome: v })} /></Field>
@@ -881,7 +898,7 @@ function Blotter({ ctx, openOnly = false }: { ctx: Ctx; openOnly?: boolean }) {
     || [row.account_code, row.symbol, row.strategy_code, row.client_order_id, row.broker_order_id].some(value => String(value ?? '').toLowerCase().includes(query)));
   return <section className="intel">
     {!openOnly && <div className="intel-bar"><select aria-label="Order state" value={state} onChange={e => setState(e.target.value)}><option value="">All states</option>
-      {['APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'FILLED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].map(s => <option key={s}>{s}</option>)}</select>
+      {['APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'FILLED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].map(s => <option key={s}>{s}</option>)}</select>
       <input type="search" aria-label="Find an order" placeholder="Account, symbol, strategy or order ID" value={search} onChange={event => setSearch(event.target.value)} />
       {data && <small>{rows.length} shown · latest 500 matching state</small>}</div>}
     <Msg error={error} />
@@ -998,6 +1015,7 @@ function OrdersOverview({ ctx }: { ctx: Ctx }) {
     {status && <Kpis items={[['Held for approval', status.held_for_approval ?? 0], ['Approved for dispatch',
       Math.max(0, (status.open?.APPROVED ?? 0) - (status.held_for_approval ?? 0))],
       ['Cancel pending', status.open?.CANCEL_PENDING ?? 0, 'Broker confirmation may still be outstanding'],
+      ['Amend pending', status.open?.REPLACE_PENDING ?? 0, 'An amendment waits for the broker’s confirmation', status.open?.REPLACE_PENDING ? 'warn' : ''],
       ['Dispatcher', status.running ? 'Running' : 'Stopped']]}/>}
     <h4>Working orders</h4><Blotter ctx={ctx} openOnly />
     <p className="cfg-note">Every order: new → approved by risk (or refused with reasons) → submitted → acknowledged → filled. A repeat of the same decision or ticket is one order, never two.

@@ -141,7 +141,7 @@ export const num = (v: any, d = 2) => v == null || v === '' ? '–' : Number(v).
 export const money = (v: any, ccy?: string) => v == null ? '–' : `${Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${ccy ? ' ' + ccy : ''}`;
 export const pill = (v: string, cls = '') => <span className={`cfg-pill ${cls}`}>{String(v).toLowerCase().replace(/_/g, ' ')}</span>;
 export const STATE_CLS: Record<string, string> = { FILLED: 'ok', ACTED: 'ok', VALID: 'ok', ACTIVE: 'ok', APPROVED: 'ok', ACKNOWLEDGED: 'demo', SUBMITTED: 'demo', NEW: 'demo',
-  PARTIALLY_FILLED: 'demo', REJECTED: 'live', UNKNOWN: 'live', CANCELLED: 'off', EXPIRED: 'off', CANCEL_PENDING: 'warn', REFUSED: 'live', NO_CHANGE: 'off', ORDERED: 'ok' };
+  PARTIALLY_FILLED: 'demo', REJECTED: 'live', UNKNOWN: 'live', CANCELLED: 'off', EXPIRED: 'off', CANCEL_PENDING: 'warn', REPLACE_PENDING: 'warn', REFUSED: 'live', NO_CHANGE: 'off', ORDERED: 'ok' };
 export const statePill = (v: string) => pill(v, STATE_CLS[v] ?? '');
 export function Kpis({ items }: { items: [string, ReactNode, string?, string?][] }) {
   return <div className="intel-kpis">{items.map(([l, v, hint, cls]) => <div key={l} className={`intel-kpi ${cls ?? ''}`} title={hint}><small>{l}</small><b>{v}</b></div>)}</div>;

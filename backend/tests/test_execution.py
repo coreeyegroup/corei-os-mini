@@ -31,6 +31,8 @@ class FakeBroker:
 
     def __init__(self):
         self.behaviour = 'ok'
+        self.modify = 'ok'      # ok | reject | notsent | lost (applied, answer lost) | lost_unapplied
+        self.modifies = 0
         self.sends = 0
         self.deals: list[dict] = []
         self.open: list[dict] = []
@@ -71,6 +73,19 @@ class FakeBroker:
             self.open = [x for x in self.open if x not in gone]
             self.history += [{**x, 'state': 'CANCELED'} for x in gone]
             return {'t': 'trade', 'action': 'cancel', 'results': [{'retcode': 10009, 'ok': True} for _ in gone]}
+        if action == 'modify':
+            if self.modify == 'notsent':
+                raise brokers.NotSent('BRIDGE_UNREACHABLE: cannot reach the bridge')
+            self.modifies += 1
+            if self.modify == 'reject':
+                return {'t': 'trade', 'action': 'modify', 'results': [{'retcode': 10015, 'ok': False, 'text': 'invalid price'}]}
+            hit = [x for x in self.open if x['comment'].startswith(o['tag'])]
+            if self.modify != 'lost_unapplied':
+                for x in hit:
+                    x['price_open'] = o['price']
+            if self.modify in ('lost', 'lost_unapplied'):
+                raise brokers.Lost('BRIDGE_NO_ANSWER: sent, then timeout')
+            return {'t': 'trade', 'action': 'modify', 'results': [{'retcode': 10009, 'ok': True, 'text': 'done'}]}
         # send
         if self.behaviour == 'notsent':
             raise brokers.NotSent('BRIDGE_UNREACHABLE: cannot reach the bridge')
@@ -79,7 +94,8 @@ class FakeBroker:
             return {'t': 'trade', 'action': 'send', 'results': [{'retcode': 10019, 'ok': False, 'text': 'not enough money'}]}
         if o['order_type'] != 'MARKET':
             self.ticket += 1
-            self.open.append({'ticket': self.ticket, 'symbol': o['symbol'], 'type': 'BUY_LIMIT', 'state': 'PLACED', 'comment': o['tag']})
+            self.open.append({'ticket': self.ticket, 'symbol': o['symbol'], 'type': 'BUY_LIMIT', 'state': 'PLACED', 'comment': o['tag'],
+                              'price_open': o.get('price')})
             return {'t': 'trade', 'action': 'send', 'results': [{'retcode': 10008, 'ok': True, 'order': self.ticket, 'deal': 0, 'volume': '0', 'price': '0'}]}
         d = self._deal(o, o['volume'], self.price)
         if self.behaviour == 'lost':
@@ -131,6 +147,122 @@ class Execution(tt.Trading):
 
     def order(self, oid):
         return self.ok(self.alice.get(f'/api/trading/orders/{oid}'))
+
+    def test_amendment_is_replace_pending_until_the_broker_answers(self):
+        """C-05: REPLACE_PENDING is on record before the broker is asked; old terms stay until the broker accepts;
+        refused → old terms; no answer → stays pending, blocks a second amend or cancel, resolved by look-up or operator."""
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+        lim = self.place(a, ins, 'amend-1', order_type='LIMIT', limit_price=Decimal('1.07000'))
+        execution.dispatch()
+        self.assertEqual(self.order(lim['id'])['state'], 'ACKNOWLEDGED')
+        url = f"/api/trading/orders/{lim['id']}"
+
+        # Accepted: pending first, then the new price, back to ACKNOWLEDGED.
+        done = self.ok(self.alice.post(url + '/modify', json={'limit_price': '1.07100', 'reason': 'closer to the market'}))
+        self.assertEqual((done['state'], Decimal(done['limit_price'])), ('ACKNOWLEDGED', Decimal('1.07100')))
+        self.assertIsNone(done['pending_replace'])
+        states = [e['state_to'] for e in self.order(lim['id'])['events']]
+        self.assertEqual(states[-2:], ['REPLACE_PENDING', 'ACKNOWLEDGED'])
+
+        # Refused: old terms kept, working again.
+        self.broker.modify = 'reject'
+        r = self.alice.post(url + '/modify', json={'limit_price': '1.07200', 'reason': 'try a better price'})
+        self.assertEqual(r.status_code, 409, r.text)
+        d = self.order(lim['id'])
+        self.assertEqual((d['state'], Decimal(d['limit_price'])), ('ACKNOWLEDGED', Decimal('1.07100')))
+
+        # No answer and not applied: stays REPLACE_PENDING with old terms; no second amend, no cancel.
+        self.broker.modify = 'lost_unapplied'
+        r = self.alice.post(url + '/modify', json={'limit_price': '1.07300', 'reason': 'try another price'})
+        self.assertEqual(r.status_code, 504, r.text)
+        d = self.order(lim['id'])
+        self.assertEqual((d['state'], Decimal(d['limit_price'])), ('REPLACE_PENDING', Decimal('1.07100')))
+        self.assertEqual(d['pending_replace']['changes'], {'limit_price': '1.073'})
+        n = self.broker.modifies
+        self.assertEqual(self.alice.post(url + '/modify', json={'limit_price': '1.07400', 'reason': 'again please'}).status_code, 409)
+        self.assertEqual(self.alice.post(url + '/cancel', json={'reason': 'not needed now'}).status_code, 409)
+        self.assertEqual(self.broker.modifies, n, 'never amended again while the first amendment is unanswered')
+        # The look-up sees the old price: still pending (an operator decides).
+        self.ok(self.alice.post(url + '/check-broker'))
+        self.assertEqual(self.order(lim['id'])['state'], 'REPLACE_PENDING')
+        res = self.ok(self.alice.post(url + '/resolve-replace', json={'outcome': 'NOT_APPLIED', 'reason': 'terminal shows 1.071'}))
+        self.assertEqual((res['state'], Decimal(res['limit_price'])), ('ACKNOWLEDGED', Decimal('1.07100')))
+
+        # No answer but applied at the broker: the look-up finds the new price working and applies it.
+        self.broker.modify = 'lost'
+        self.assertEqual(self.alice.post(url + '/modify', json={'limit_price': '1.07500', 'reason': 'move it up'}).status_code, 504)
+        found = self.ok(self.alice.post(url + '/check-broker'))
+        self.assertEqual((found['state'], Decimal(found['limit_price'])), ('ACKNOWLEDGED', Decimal('1.07500')))
+
+        # A fill while an amendment waits: on the original terms, still pending; the order closing ends the amendment.
+        self.broker.modify = 'lost_unapplied'
+        self.assertEqual(self.alice.post(url + '/modify', json={'limit_price': '1.07600', 'reason': 'one more move'}).status_code, 504)
+        with store.transaction('write') as db:
+            cur = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (lim['id'],)).fetchone())
+            cur = oms._fill(db, cur, Decimal('0.04'), Decimal('1.07500'), None, 'broker', NOW, deal_id='d-1', copy_to_followers=False)
+            self.assertEqual(cur['state'], 'REPLACE_PENDING')
+            cur = oms._fill(db, cur, Decimal('0.06'), Decimal('1.07500'), None, 'broker', NOW, deal_id='d-2', copy_to_followers=False)
+            self.assertEqual((cur['state'], cur['pending_replace']), ('FILLED', None))
+
+    def test_loosening_a_live_limit_needs_a_second_approver(self):
+        """R6: while four-eyes on LIVE changes is on, raising, disabling or removing a limit that governs a LIVE account
+        waits for a second Risk approver; adding or tightening applies at once; DEMO-only limits never wait."""
+        _c, a, _b, _ins = self.real_account('LIVE')
+        lim = self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'kind': 'MAX_ORDER_QTY',
+                                                                         'value': '5', 'reason': 'initial cap'}), 201)
+        with self.connect() as db:
+            db.execute("UPDATE cfg_policies SET value='true'::jsonb WHERE key='four_eyes_live_changes'")
+        body = {'scope': 'ACCOUNT', 'target_id': a['id'], 'kind': 'MAX_ORDER_QTY', 'enabled': True, 'reason': 'desk review'}
+        tight = self.ok(self.alice.put(f"/api/trading/risk/limits/{lim['id']}", json={**body, 'value': '3', 'version': lim['version']}))
+        self.assertEqual(Decimal(tight['value']), Decimal('3'), 'tightening applies at once')
+        held = self.ok(self.alice.put(f"/api/trading/risk/limits/{lim['id']}", json={**body, 'value': '10', 'version': tight['version']}))['change_request']
+        self.assertEqual(held['action'], 'LOOSEN_RISK_LIMIT')
+        current = lambda: next(x for x in self.ok(self.alice.get('/api/trading/risk/limits'))['items'] if x['id'] == lim['id'])  # noqa: E731
+        self.assertEqual(Decimal(current()['value']), Decimal('3'), 'not loosened before approval')
+        self.ok(self.alice.post(f"/api/config/approvals/{held['id']}/decision", json={'approve': True}), 403)
+        self.assertEqual(self.ok(self.bob.post(f"/api/config/approvals/{held['id']}/decision", json={'approve': True, 'note': 'Checked'}))['status'], 'APPLIED')
+        self.assertEqual(Decimal(current()['value']), Decimal('10'))
+        gone = self.alice.delete(f"/api/trading/risk/limits/{lim['id']}?reason=no%20longer%20needed")
+        self.assertEqual(gone.status_code, 202, gone.text)
+        self.assertEqual(gone.json()['change_request']['action'], 'DELETE_RISK_LIMIT')
+        self.ok(self.bob.post(f"/api/config/approvals/{gone.json()['change_request']['id']}/decision", json={'approve': True}))
+        self.assertFalse([x for x in self.ok(self.alice.get('/api/trading/risk/limits'))['items'] if x['id'] == lim['id']])
+
+    def test_daily_loss_follows_the_trading_day(self):
+        """C-25: the day starts at the owner's local time; open positions count only their change since that start."""
+        from corei_os_mini.trading import portfolio
+        _c, a, _b, _ins = self.real_account()
+        with self.connect() as db:
+            db.execute("UPDATE tr_settings SET trading_day_timezone='Asia/Kolkata', trading_day_start='09:15'")
+        with store.transaction('read') as db:
+            # 08:30 IST is before 09:15: the trading day began yesterday at 09:15 IST (03:45 UTC).
+            self.assertEqual(portfolio.trading_day_start(db, datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)),
+                             datetime(2026, 12, 3, 3, 45, tzinfo=timezone.utc))
+            self.assertEqual(portfolio.trading_day_start(db, datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc)),
+                             datetime(2026, 12, 4, 3, 45, tzinfo=timezone.utc))
+        start = datetime(2026, 12, 4, 3, 45, tzinfo=timezone.utc)
+        with store.transaction('write') as db:
+            explain: dict = {}
+            self.assertEqual(portfolio.day_pnl(db, a['id'], day_start=start, mode='BROKER', explain=explain), Decimal(0))
+            self.assertEqual(explain['basis'], 'ALL_OPEN_UNREALISED', 'no day-start record: as before')
+            db.execute("INSERT INTO pf_equity(account_id, book, at, equity, realised, unrealised, currency) VALUES (%s,'BROKER',%s,10000,0,-40,'USD')",
+                       (a['id'], start - timedelta(minutes=1)))
+            explain = {}
+            # Unrealised now 0 (nothing open), −40 at the day start: the day's change is +40, not the old figure.
+            self.assertEqual(portfolio.day_pnl(db, a['id'], day_start=start, mode='BROKER', explain=explain), Decimal(40))
+            self.assertEqual((explain['basis'], explain['day_start_unrealised']), ('CHANGE_SINCE_DAY_START', '-40.00'))
+            # A record older than four days is not a day-start mark.
+            self.assertIsNone(portfolio.day_start_unrealised(db, a['id'], start + timedelta(days=5), 'BROKER'))
+        from corei_os_mini.trading_api import SettingsIn
+        cur = self.ok(self.alice.get('/api/trading/settings'))
+        body = {k: v for k, v in cur.items() if k in SettingsIn.model_fields and v is not None}
+        bad = self.alice.put('/api/trading/settings', json={**body, 'trading_day_timezone': 'Mars/Olympus', 'reason': 'wrong zone test'})
+        self.assertEqual(bad.status_code, 422, bad.text)
+        self.assertIn('Unknown time zone', bad.text)
+        good = self.ok(self.alice.put('/api/trading/settings', json={**body, 'trading_day_timezone': 'America/New_York', 'trading_day_start': '17:00',
+                                                                    'reason': 'FX rollover day'}))
+        self.assertEqual((good['trading_day_timezone'], good['trading_day_start']), ('America/New_York', '17:00'))
 
     def test_sending_disabled_during_precheck(self):
         _connection, account, _other, instrument = self.real_account()

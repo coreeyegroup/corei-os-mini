@@ -342,7 +342,7 @@ def status_of(db, b: dict) -> dict:
         (b['order_ids'],)).fetchall()}
     orders = [rows[str(i)] for i in b['order_ids'] if str(i) in rows]
     filled = [o for o in orders if Decimal(str(o['filled_qty'] or 0)) > 0]
-    open_ = [o for o in orders if o['state'] in ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'UNKNOWN')]
+    open_ = [o for o in orders if o['state'] in ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')]
     short = [o for o in orders if o['state'] in ('REJECTED', 'CANCELLED', 'EXPIRED') or (o['state'] == 'FILLED' and Decimal(str(o['filled_qty'])) < Decimal(str(o['quantity'])))]
     state = 'WORKING' if open_ else 'COMPLETE' if all(o['state'] == 'FILLED' for o in orders) else 'INCOMPLETE' if filled else 'FAILED'
     return {'id': str(b['id']), 'mode': b['mode'], 'account_id': str(b['account_id']), 'underlying': b['underlying'], 'expiry': b['expiry'],
