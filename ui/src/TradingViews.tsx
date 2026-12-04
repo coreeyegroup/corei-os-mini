@@ -7,6 +7,7 @@
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
 import { PaperAccounts } from './PaperAccounts';
+import { StrategyWorkflow, openWorkflow } from './StrategyWorkflow';
 import { StrategyLibrary } from './StrategyLibrary';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, Choice, Field, StrategyRegistry, StrategyDeployments } from './Configuration';
@@ -257,6 +258,10 @@ function Backtest({ ctx }: { ctx: Ctx }) {
   const evidence = useScanEvidence('backtest');
   const code = useRecordField('Strategies', 'backtest', 'strategy');
   const version = useRecordField('Strategies', 'backtest', 'strategy_version');
+  const runId = useRecordField('Strategies', 'backtest', 'run');
+  const [linkedRun, linkedRunError] = useData<Row>(runId ? 'trading/backtests/' + runId : null, 0);
+  const wrongRun = linkedRun && version && linkedRun.strategy_version_id !== version;
+  useEffect(() => { setResult(wrongRun ? null : linkedRun); }, [linkedRun, wrongRun, version, runId]);
   const evidenceStrategyId = strategies.find((row: Row) => row.code === code)?.id;
   useEffect(() => {
     if (!evidenceStrategyId || !version) return;
@@ -310,7 +315,8 @@ function Backtest({ ctx }: { ctx: Ctx }) {
       {(ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" disabled={busy}>{busy ? 'Running…' : 'Run backtest'}</button></div>}
       <p className="cfg-note">Point in time: a decision on a bar's close is filled at the next bar's open. Same code as the live runtime.</p>
     </form>
-    <Msg error={err} />
+    <Msg error={err || linkedRunError || (wrongRun ? 'This run belongs to a different strategy version.' : '')} />
+    {code && version && <button onClick={() => openWorkflow(code, version)}>Return to version workflow</button>}
     {m && <>
       <Kpis items={[['Net P&L', money(m.net_pnl, m.currency), undefined, Number(m.net_pnl) >= 0 ? 'up' : 'down'], ['Return', `${m.return_pct}%`], ['Trades', m.trades], ['Win rate', m.win_rate_pct == null ? '–' : `${m.win_rate_pct}%`],
         ['Profit factor', m.profit_factor ?? '–'], ['Largest drawdown', `${m.max_drawdown_pct}%`], ['Sharpe', m.sharpe ?? '–'], ['Time in market', `${m.exposure_pct}%`]]} />
@@ -341,6 +347,7 @@ function Performance() {
 
 export function StrategiesView() {
   const sections: Section[] = [
+    { id: 'workflow', label: 'Strategy workflow', group: 'Overview', hint: 'Build or scan, then follow one saved version from testing through evidence, deployment and runtime.', render: ctx => <StrategyWorkflow ctx={ctx} /> },
     { id: 'registry', label: 'Strategies & evidence', group: 'Overview', hint: 'Create, version and review strategies. Open an approved version to start a deployment.', render: ctx => <StrategyRegistry roles={ctx.user.roles ?? []} /> },
     { id: 'deployments', label: 'Deployments', group: 'Monitor', hint: 'Configure Paper and broker deployments with their instrument, account and feed.', render: ctx => <StrategyDeployments roles={ctx.user.roles ?? []} /> },
     { id: 'overview', label: 'Dashboard', group: 'Monitor', hint: 'Every strategy at once: position and P&L, last signal and decision, drift, and how its decisions reach execution — pause, resume, change handoff.', render: ctx => <StrategyDashboard ctx={ctx} /> },
@@ -364,7 +371,7 @@ export function StrategiesView() {
     { id: 'runtime-settings', label: 'Runtime switch', group: 'Configure', hint: 'Pause or resume every strategy at once.',
       render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['runtime_enabled']} intro="Paused: no deployment is evaluated and no new signal is raised; orders already working stay as they are. Pause one deployment from Strategies › Deployments." /> },
   ];
-  return <StageShell view="Strategies" sections={sections} groupLabels={{ Overview: 'Strategies', Work: 'Test & research', Monitor: 'Run & monitor', Configure: 'Advanced' }} defaultSection="registry" initialTabs={['registry', 'library', 'research', 'deployments', 'overview']} />;
+  return <StageShell view="Strategies" sections={sections} groupLabels={{ Overview: 'Strategies', Work: 'Test & research', Monitor: 'Run & monitor', Configure: 'Advanced' }} defaultSection="workflow" initialTabs={['workflow', 'registry', 'library', 'research', 'deployments']} />;
 }
 
 /* ---------- Stage 5 · Risk ---------- */

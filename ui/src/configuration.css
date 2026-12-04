@@ -484,3 +484,9 @@ tr.ex-pending td { background: color-mix(in srgb, var(--cfg-warn) 8%, transparen
 .sd-sub, .sd-line, .sd-grid > span { overflow-wrap: anywhere; }
 
 .risk-check-evidence { overflow: auto; max-height: 18rem; }
+
+.strategy-workflow { display: grid; gap: 12px; }
+.strategy-workflow-version h3, .strategy-workflow-version p { margin: 0; }
+.strategy-workflow-stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0; }
+.strategy-workflow-stages > li { border: 1px solid var(--line); border-radius: 4px; padding: 10px; min-width: 0; }
+.strategy-workflow-stages button { margin: 0 6px 4px 0; }

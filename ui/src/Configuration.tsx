@@ -23,6 +23,7 @@ import ConnectTree from './ConnectTree';
 import { AccountRoutes, Alerts, Approvals, BrokerLogin, BrokerRead, CredentialUse, Evidence, HealthBoard, ImportAccounts, Policies, SymbolSpecs } from './ConfigControls';
 import { BlendEditor } from './SignalLibrary';
 import { SubWorkspace } from './SubWorkspace';
+import { openWorkflow } from './StrategyWorkflow';
 import { useRecordField, writeRecordContext } from './workspaceLinks';
 import { openStrategyVersion } from './nav';
 import { useViewVisible } from './visibility';
@@ -1828,7 +1829,7 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   const linkedCode = useRecordField('Strategies', 'registry', 'strategy');
   const linkedVersion = useRecordField('Strategies', 'registry', 'strategy_version');
   useEffect(() => {
-    if (!linkedCode || !linkedVersion) return;
+    if (!linkedCode) return;
     let active = true;
     async function review() {
       try {
@@ -1836,10 +1837,10 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
         const row = matches.items.find((item: Row) => item.code === linkedCode);
         if (!row) throw new Error('Linked strategy is unavailable.');
         const list = await api('config/strategies/' + row.id + '/versions');
-        if (!list.items.some((item: Row) => item.id === linkedVersion)) throw new Error('Linked version is unavailable.');
+        if (linkedVersion && !list.items.some((item: Row) => item.id === linkedVersion)) throw new Error('Linked version is unavailable.');
         if (active) {
           setDraft({ ...row, applies_text: (row.applies_to ?? []).join(', ') });
-          setVersions(list.items); setEvidenceFor(linkedVersion); setForm(null); setError('');
+          setVersions(list.items); setEvidenceFor(linkedVersion || null); setForm(null); setError('');
         }
       } catch (err) { if (active) setError((err as Error).message); }
     }
@@ -1904,7 +1905,6 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   return <div className="cfg-records">
     <div className="cfg-list">
       <div className="cfg-toolbar"><input aria-label="Search" placeholder="Search strategies…" value={q} onChange={e => setQ(e.target.value)} />
-        <button onClick={() => goto('Strategy Studio', 'templates')}>Open Studio to build or scan</button>
         {canEdit ? <button className="primary" onClick={() => open(null)}>New strategy</button> : <span className="cfg-note">Read only</span>}</div>
       {rule && <p className="cfg-note"><strong>{rule.name} · v{rule.version}</strong> is ready to use. Choose New strategy or open an existing strategy and select New version.
         {' '}<button className="link" onClick={() => setRule(null)}>Clear selection</button></p>}
@@ -1949,6 +1949,7 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
             <td><span className={`cfg-pill ${v.state === 'APPROVED' ? 'ok' : v.state === 'RETIRED' ? 'off' : 'warn'}`}>{v.state}</span></td>
             <td><small>created {v.created_by}{v.approved_by ? <><br />approved {v.approved_by}</> : null}</small></td>
             <td className="cfg-row-actions">
+              <button type="button" onClick={() => openWorkflow(draft.code, v.id)}>Open workflow</button>
               <button type="button" onClick={() => openStrategyVersion('backtest', draft.code, v.id)}>Test version</button>
               {canEdit && v.state === 'APPROVED' && <button type="button" onClick={() => openStrategyVersion('deploy', draft.id, v.id, draft.applies_to?.length === 1 ? draft.applies_to[0] : undefined)}>Propose Paper deployment</button>}
               {v.state === 'DRAFT' && canEdit && <button type="button" onClick={() => setForm({ ...v })}>Edit</button>}
@@ -2021,6 +2022,8 @@ export function StrategyDeployments({ roles }: { roles: string[] }) {
   return <div className="cfg-records">
     <div className="cfg-list">
       <div className="cfg-toolbar">
+        {linkedStrategy && linkedVersion && strategies.some(item => item.id === linkedStrategy) &&
+          <button onClick={() => openWorkflow(strategies.find(item => item.id === linkedStrategy)!.code, linkedVersion)}>Return to version workflow</button>}
         {filter('provider_id', 'Providers', providers.map(r => [r.id, r.code]))}
         {filter('account_id', 'Accounts', accounts.map(r => [r.id, `${r.provider_code} · ${r.code}`]))}
         {filter('instrument_id', 'Instruments', instruments.map(r => [r.id, r.symbol]))}

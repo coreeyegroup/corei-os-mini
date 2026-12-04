@@ -67,7 +67,7 @@ class ResearchCampaigns(fixtures.MarketData):
         }), 201)
         self.plan(account, second, 'RESEARCH_GBP', broker_symbol='GBPUSD')
         strat = self.ok(self.alice.post('/api/config/strategies', json={'code': 'BASELINE', 'name': 'Baseline'}), 201)
-        self.ok(self.alice.post(f"/api/config/strategies/{strat['id']}/versions", json={
+        version = self.ok(self.alice.post(f"/api/config/strategies/{strat['id']}/versions", json={
             'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'H1', 'fast': 3, 'slow': 5},
         }), 201)
         history = [{**r, 'open': r['open'] / 100, 'high': r['high'] / 100,
@@ -82,11 +82,22 @@ class ResearchCampaigns(fixtures.MarketData):
                    'timeframes': ['H1'], 'start': '2026-01-01', 'holdout': '2026-01-05', 'end': '2026-01-10'}
         preview = self.ok(self.alice.post(self.root_api + '/preflight', json=request))
         self.assertEqual(preview, {'cases': 2, 'eligible': 2, 'reasons': {}})
+        full = self.ok(self.alice.post(self.root_api + '/preflight?check_history=true', json=request))
+        self.assertEqual(full, {**preview, 'history_ready': 2, 'history_pending': 0})
+        blocked = self.ok(self.alice.post(self.root_api + '/preflight?check_history=true', json={**request, 'capital': '1'}))
+        self.assertEqual(blocked['eligible'], 0)
+        self.assertEqual(blocked['reasons'], {'Minimum order notional exceeds the research capital.': 2})
+        short = self.ok(self.alice.post(self.root_api + '/preflight?check_history=true',
+                                       json={**request, 'holdout': '2026-01-15', 'end': '2026-01-17'}))
+        self.assertEqual(short['reasons'], {'Insufficient closed bars in the screening or holdout window, or the bar limit was reached.': 2})
         self.ok(self.alice.post(self.root_api + '/preflight', json={**request, 'recipe_keys': ['unknown']}), 422)
         self.assertEqual(self.ok(self.alice.get(self.root_api))['items'], [])
         run = self.ok(self.alice.post(self.root_api, json=request), 201)
         url = f"{self.root_api}/{run['id']}"
         self.assertEqual(run['cases'], 2)
+        scoped = self.ok(self.alice.get(self.root_api, params={'strategy_version_id': version['id']}))
+        self.assertEqual([i['id'] for i in scoped['items']], [run['id']])
+        self.assertEqual(self.ok(self.alice.get(self.root_api, params={'strategy_version_id': str(uuid4())}))['items'], [])
         self.ok(self.alice.post(url + '/control/pause'))
         self.assertFalse(research.step())
         self.ok(self.alice.post(url + '/control/resume'))
@@ -112,6 +123,10 @@ class ResearchCampaigns(fixtures.MarketData):
             self.assertEqual(len(review['input_digest']), 64)
             draft = self.ok(self.alice.post(url + '/paper-draft', json=key), 201)
             self.assertEqual(self.ok(self.alice.post(url + '/paper-draft', json=key), 201)['version_id'], draft['version_id'])
+        paper_runs = self.ok(self.alice.get('/api/trading/backtests', params={'strategy_version_id': draft['version_id']}))
+        self.assertEqual([item['id'] for item in paper_runs['items']], [draft['backtest_id']])
+        scoped_drafts = self.ok(self.alice.get(self.root_api, params={'strategy_version_id': draft['version_id']}))
+        self.assertEqual([item['id'] for item in scoped_drafts['items']], [run['id']])
         with self.connect() as db:
             bt = db.execute('SELECT settings FROM tr_backtests WHERE id=%s', (draft['backtest_id'],)).fetchone()
             self.assertEqual(bt['settings']['research_campaign'], run['id'])
