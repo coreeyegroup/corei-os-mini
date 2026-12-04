@@ -549,7 +549,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
                   const all = before.length > 0 && before.every(x => d.engine.strategies.includes(x as string));
                   d.engine.strategies = all ? codes : d.engine.strategies.filter(x => codes.includes(x)); c.processing.decision = d; return c; })} />
         {cfg.processing.strategies.length > 0 && <p className="cfg-note">To enter independently on another timeframe, copy the strategy to that timeframe, collect its evidence and approve it, then select both strategies. Confirmation timeframes only validate an entry.
-          {' '}<button type="button" className="link" onClick={() => goto('Configuration', 'strategies')}>Open Strategy setup ↗</button></p>}
+          {' '}<button type="button" className="link" onClick={() => goto('Strategies', 'registry')}>Open Strategy setup ↗</button></p>}
               <IntelStep part="st" d={dcs} set={setDec} strategyCodes={chosenCodes} flow={df.flow} onRefresh={df.reload} />
               <Pipeline desk={desk} ver={desk.version} changed={changed} reloadCat={reloadCat} />
             </>}

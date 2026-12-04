@@ -25,8 +25,8 @@ export function goto(view: View, section?: string) {
 }
 
 export function openStrategyVersion(target: 'review' | 'backtest' | 'deploy', strategy: string, version: string, instrument?: string) {
-  const view = target === 'backtest' ? 'Strategies' : 'Configuration';
-  const section = target === 'review' ? 'strategies' : target === 'deploy' ? 'deployments' : 'backtest';
+  const view = 'Strategies';
+  const section = target === 'review' ? 'registry' : target === 'deploy' ? 'deployments' : 'backtest';
   writeRecordContext(view, section, { strategy, strategy_version: version, instrument });
   goto(view, section);
 }
@@ -141,7 +141,7 @@ let pendingStrategyRule: StrategyRule | null = null;
 
 export function setupStrategyFromRule(rule: StrategyRule) {
   pendingStrategyRule = rule;
-  goto('Configuration', 'strategies');
+  goto('Strategies', 'registry');
   window.dispatchEvent(new Event('corei-strategy-rule'));
 }
 
@@ -313,7 +313,7 @@ export const SETUP_GROUPS: [string, [string, string][]][] = [
   ['2 · Connect', [['@Portfolio:paper', 'Paper accounts ↗'], ['brokers', 'Connectivity map'], ['providers', 'Providers'], ['connections', 'Servers'], ['accounts', 'Accounts'], ['bridges', 'Bridge nodes'], ['groups', 'Account groups']]],
   ['3 · Markets', [['instruments', 'Instruments'], ['mappings', 'Symbol mappings'], ['fx', 'FX rates'], ['@Market data:plans', 'Market data plans ↗']]],
   ['4 · Risk', [['@Risk:limits', 'Profiles & limits ↗'], ['@Risk:kill', 'Kill switches ↗']]],
-  ['5 · Strategies', [['strategies', 'Strategies & evidence'], ['deployments', 'Deployments']]],
+  ['5 · Strategies', [['@Strategies:registry', 'Strategy workspace ↗']]],
   ['6 · Run', [['@My Workspaces:desks', 'Workspaces ↗'], ['controls', 'Order sending']]],
   ['7 · Team & alerts', [['approvals', 'Approvals (four-eyes)'], ['alerts', 'Alerts'], ['users', 'Users & roles']]],
   ['8 · Integrate', [['integrations', 'Integrations']]],

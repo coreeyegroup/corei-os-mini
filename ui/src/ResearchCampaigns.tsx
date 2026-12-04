@@ -265,9 +265,9 @@ function CampaignDetail({ id, ctx, refreshList }: { id: string; ctx: Ctx; refres
           <span>{entry.detail.members?.map(m => `${m.instrument} ${m.recipe} · ${m.allocation.Typical.trades} trades · ${m.allocation.Typical.unaffordable_entries} budget refusals · standalone ${m.standalone}%`).join(' | ')}</span>
         </> : entry.kind === 'PAPER_DRAFT' ? <>
           <strong>{entry.detail.strategy_code} · {entry.detail.candidate?.instrument} · {entry.detail.candidate?.timeframe}</strong>
-          <span>Draft ready for version approval in Setup.</span>{entry.detail.strategy_code && entry.detail.version_id
+          <span>Draft ready for version approval.</span>{entry.detail.strategy_code && entry.detail.version_id
             ? <button onClick={() => openStrategyVersion('review', entry.detail.strategy_code!, entry.detail.version_id!)}>Review this draft</button>
-            : <button onClick={() => goto('Configuration', 'strategies')}>Open strategy registry</button>}
+            : <button onClick={() => goto('Strategies', 'registry')}>Open strategy registry</button>}
         </> : <><strong>{entry.detail.candidate?.instrument} · {entry.detail.candidate?.timeframe} · {entry.detail.candidate?.recipe} · {entry.detail.decision?.toLowerCase().replaceAll('_', ' ')}</strong>
           <span>{entry.detail.reason}</span></>}
       </article>)}

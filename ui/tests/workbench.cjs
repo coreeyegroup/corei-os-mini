@@ -200,8 +200,8 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
    const side=[...sw.document.querySelectorAll('.sb-pane')][0];
    if(v==='Strategies'){
      assert.deepEqual([...sw.document.querySelectorAll('.view > div:not([hidden]) .sw-tab button[role=tab]')].map(b=>b.textContent),
-       ['Dashboard','Runtime','Strategy signals','Trade decisions','All panels']);
-     for(const name of ['Backtest','Optimise','Calculation graphs','Stage map']){
+       ['Strategies & evidence','Strategy library','Research campaigns','Deployments','Dashboard']);
+     for(const name of ['Backtest','Optimise','Calculation graphs','Stage map','All panels','Runtime']){
        assert.ok([...side.querySelectorAll('.sb-row')].some(b=>b.textContent.trim()===name));
      }
      continue;

@@ -169,7 +169,7 @@ export function ExecutionPolicies({ ctx }: { ctx: Ctx }) {
         <td>{r.policy.order_type === 'LIMIT' ? `limit · ${r.policy.limit_mode.toLowerCase()} ${r.policy.limit_offset_ticks} ticks` : 'market'}</td><td>{r.policy.time_in_force}</td>
         <td>{r.policy.handoff === 'APPROVE' ? `${r.policy.approval_minutes} min` : '—'}</td>
         <td>{ctx.canRisk && <button onClick={() => setEdit({ ...r, policy: { ...r.policy }, reason: '' })}>Change</button>}</td></tr>)}
-      {data && !(data.items ?? []).length && <tr><td colSpan={8} className="cfg-note">No deployments yet (Setup › Deployments).</td></tr>}</tbody></table></div>
+      {data && !(data.items ?? []).length && <tr><td colSpan={8} className="cfg-note">No deployments yet (Strategies › Deployments).</td></tr>}</tbody></table></div>
     {edit && p && <form className="cfg-form ex-policy" onSubmit={save}>
       <h4>Execution policy · {edit.strategy_code} · {edit.symbol} · {edit.account_code}</h4>
       <Field label="Handoff"><span className="ex-radio">{Object.entries(HANDOFF).map(([k, [l, d]]) => <label key={k} title={d}><input type="radio" name="handoff" checked={p.handoff === k} onChange={() => set('handoff', k)} /> {l}</label>)}</span></Field>
