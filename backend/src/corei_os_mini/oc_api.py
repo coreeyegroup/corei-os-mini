@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import config_store as store
 from .fno import payoff as fno_payoff
 from .fno import calendar as fcal
+from .fno import intelligence, signals as fno_signals
 from .fno import chain, guards, options_engine, orders, participants, positions, prep, providers, rules, scheduler, selector, selector_backtest
 from .operator_auth import require_operator, require_role
 
@@ -572,6 +573,30 @@ def oc_select(payload: PlanIn, user=Depends(require_operator)):
                         out['decision'], st, Jsonb(json.loads(json.dumps(out, default=str))), Jsonb(json.loads(s.model_dump_json())), user))
             out['plan_id'] = str(pid)
     return _j(out)
+
+
+@router.post('/intel')
+def oc_intel(payload: PlanIn, user=Depends(require_operator)):
+    """1.0.0: the options intelligence for one underlying — features, regime, forecast (p(up), move distribution, IV
+    direction) and every allowed trade valued after Indian costs, the best one sized (fno.intelligence). record=true stores
+    it as a DESK signal (labelled and measured later); nothing is ever sent from here."""
+    now = datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        out = intelligence.evaluate(db, payload.underlying, payload.settings, now, payload.engine_score)
+    if payload.record:
+        with store.transaction() as db:
+            snap = chain.latest(db, payload.underlying, out['expiry'])
+            out['signal_id'] = fno_signals.record(db, 'DESK', snap, out, user, payload.desk_id)
+    return _j(out)
+
+
+@router.get('/intel/report')
+def oc_intel_report(response: Response, underlying: str | None = Query(None, pattern=r'^[A-Z0-9]{2,20}$'), horizon: int | None = Query(None, ge=5, le=375),
+                    days: int = Query(30, ge=1, le=365), source: Literal['DESK', 'SHADOW'] | None = None, _: str = Depends(require_operator)):
+    """1.0.0: how the forecasts did — Brier score vs momentum and a coin flip, calibration buckets, per regime, the chosen trades' marks."""
+    _nc(response)
+    with store.transaction('read') as db:
+        return _j(fno_signals.report(db, underlying, horizon, days, source))
 
 
 @router.get('/plans')

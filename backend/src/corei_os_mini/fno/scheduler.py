@@ -138,6 +138,13 @@ def run_one(w: dict, now: datetime, fetch=None) -> dict:
             snap = chain.latest(db, w['underlying'], expiry)
             if snap and snap.get('rows'):
                 orders.publish_quotes(db, snap, w['account_id'])
+                try:   # 1.0.0: a shadow signal on every read and labels for the ones whose horizon passed (the learning data)
+                    with db.transaction():
+                        from . import intelligence, signals
+                        intelligence.shadow(db, snap, now)
+                        signals.label_due(db)
+                except Exception:  # noqa: BLE001 - the intelligence must never stop the reads
+                    log.exception('Shadow signal or labelling failed')
         db.execute("""UPDATE oc_watch SET last_run_at=%s, runs=runs+1, last_expiry=%s, last_error=%s,
                       last_ok_at=CASE WHEN %s THEN %s ELSE last_ok_at END WHERE id=%s""",
                    (now, expiry, err, err is None, now, str(w['id'])))

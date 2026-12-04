@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];
  let campaignCreated=false,campaignReviewed=false,campaignDrafted=false;
  const campaignKey={instrument:'EURUSD',timeframe:'H1',recipe:'EMA_TREND'};
  const campaignMetrics={net_pnl:'100',currency:'USD',trades:40,max_drawdown_pct:'5',return_pct:'1'};
@@ -338,6 +338,27 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.includes('/oc/coverage?'))return ok(Object.fromEntries(new URL(url,'http://x').searchParams.get('underlyings').split(',').map(u=>[u,ocCovGap&&u==='NIFTY'
          ?{rule:'NEXT_WEEK',expiry:'2026-12-15',status:'NO_WATCH',watch:null,suggest_account_id:'acc-up1',reason:null}
          :{rule:'CURRENT_WEEK',expiry:'2026-12-08',status:'COVERED',watch:{id:'w-1',rule:'CURRENT_WEEK',account_code:'UP1',every_s:60},read_age_s:20}])));
+     if(url.endsWith('/oc/intel')){ocIntelCalls.push(body);const u=body.underlying;   // 1.0.0 the options intelligence
+       const leg=(k,kind,side)=>({strike:String(k),kind,side});
+       const cand=(structure,label,legs,ev,pop,ml,dir,why)=>({structure,label,legs,ev_lot:ev,ev_per_risk:Number(ev)/Number(ml),pop,max_loss_lot:ml,defined_risk:true,debit:true,net_entry:'62.40',direction:dir,
+         costs_lot:{total:'58.21',stt:'6.12',exchange:'2.84',gst:'4.25',brokerage:'40.00',ipft:'0.04',sebi:'0.01',stamp:'0.12'},greeks_lot:{delta:24.5,gamma:0.0012,theta:-410,vega:220},why_not:why||[],excluded:[]});
+       const c1=cand('BULL_CALL_SPREAD','Bull call spread (debit)',[leg(26050,'CE','BUY'),leg(26250,'CE','SELL')],'812.40',0.46,'4114.21',1);
+       const c2=cand('LONG_CALL','Buy call',[leg(26050,'CE','BUY')],'640.10',0.41,'8164.21',1);
+       const c3=cand('IRON_CONDOR','Iron condor',[leg(25700,'PE','BUY'),leg(26400,'CE','BUY'),leg(25900,'PE','SELL'),leg(26200,'CE','SELL')],'-120.00',0.62,'9900.00',0,['expected value ₹-120.00 per lot after ₹80 costs is below ₹0']);
+       return ok({underlying:u,expiry:'2026-12-08',expiry_source:'BROKER',snapshot_id:'s-1',taken_at:'2026-12-07T05:00:00Z',read_age_s:25,
+         features:{spot:26012.5,ret_30:0.21,ret_60_sigma:1.3,atm_iv:13.4,iv_rank:42,call_wall:26300,put_wall:25700,gamma_regime:'AMPLIFYING',reads:18,days_to_expiry:1},
+         missing:['event: no events calendar yet (RBI, budget, CPI, results)'],levels:{call_wall:26300,put_wall:25700,max_pain:26000},
+         regime:{regime:'TREND_UP',confidence:72,playbook:'buy calls or bull debit spreads with the move; do not sell calls',why:['+1.30σ in 60 min, slope R² 0.81, amplifying gamma'],missing:[]},
+         forecast:{model:'prior-v1',horizon_min:60,p_up_raw:0.66,p_up:0.66,p_momentum:0.6,calibration:{state:'PRIOR',n:42,note:'Uncalibrated prior'},
+           contributions:[{key:'trend',label:'Index move over 30 min',value:0.65,weight:0.35,contribution:0.23},{key:'oc_score',label:'Option-chain score',value:0.3,weight:0.6,contribution:0.18},{key:'wall_room',label:'Room to the call wall vs the put wall',value:-0.2,weight:0.3,contribution:-0.06}],
+           missing:['engine'],distribution:{sigma:41.2,mean:17,vol_used:13.9,quantiles:{'5':25962,'25':26001,'50':26029,'75':26057,'95':26097}},p_iv_up:0.42,iv_change_expected:-0.16,direction:'UP'},
+         trade:{decision:'PLAN',held:[],evidence:'PRIOR',evaluated:96,exchange:'NSE',horizon_min:60,lot_size:'65',candidates:[c1,c2,c3],by_structure:[c1,c2,c3],
+           chosen:{...c1,entry:'62.40',target_value:'92.10',stop_value:'38.55',index_target:26057,index_stop:25976,lots:2,qty:'130',max_loss_rupees:'8228.42',ev_rupees:'1624.80',
+             exit_rule:'exit at value ≥ 92.10 (target), value ≤ 38.55 (stop), or after 60 min; no later than 15:10 IST',time_exit_min:60}},
+         decision:'PLAN',...(body.record?{signal_id:'sig-123456789'}:{})});}
+     if(url.includes('/oc/intel/report?'))return ok({n:142,pending:6,days:30,brier:{model:0.231,prior_raw:0.234,momentum:0.244,coin_flip:0.25},hit_rate:58.2,called:98,
+       bins:[{from:0.5,to:0.6,n:60,predicted:0.56,observed:0.58},{from:0.6,to:0.7,n:30,predicted:0.64,observed:0.5}],regimes:[{regime:'TREND_UP',n:40,brier:0.21,brier_momentum:0.23,hit_rate:63}],
+       trades:{n:20,avg_pnl_lot:310.5,win_rate:55,note:''},verdict:'EDGE: the model (Brier 0.231) beats momentum (0.244) and a coin flip (0.25) over 142 signals — still paper only until the owner approves.'});
      if(url.includes('/oc/journal?'))return ok({items:[{kind:'BASKET',id:'b-1',at:'2026-12-07T04:10:00Z',underlying:'NIFTY',expiry:'2026-12-08',mode:'PAPER',decision:'COMPLETE',actor:'ops',
          orders:[{side:'BUY',broker_symbol:'NIFTY26D0826050CE',filled_qty:'65',quantity:'65'}]},
        {kind:'SELECTION',id:'p-1',at:'2026-12-07T04:05:00Z',underlying:'NIFTY',expiry:'2026-12-08',decision:'PLAN',actor:'ops',chosen:{side:'BUY',strike:'26050',kind:'CE',entry:'124.60',stop:'99.70',target:'162.00'},outcome:{why:'TARGET',r:'1.5'}}]});
@@ -1779,7 +1800,44 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.equal(post.body.config.processing.options.defined_risk_only,true,'safe defaults');
   assert.equal(post.body.config.processing.options.direction_from,'BOTH','the desk engine and the chain both decide direction');
   assert.ok($('[aria-label="Workspace Nifty options"]'),'the options desk is the full desk');
-  // 0.96.0: it opens on the one-screen overview — index chart | chain around the money | decision card; the full desk one click away
+  // 1.0.0: it opens on the Cockpit — watchlist, chart + chain, the intelligence's signal card and trade ticket, the dock; settings in one drawer
+  assert.equal($('[aria-label="Options desk view"] [aria-current="page"]').textContent,'Cockpit');
+  {const ck=$('[aria-label="Options cockpit"]');assert.ok(ck,'the cockpit');await settle(8);
+   assert.equal(ocIntelCalls.at(-1).underlying,'NIFTY');assert.equal(ocIntelCalls.at(-1).settings.intel.horizon_min,60,'the desk intelligence settings are sent');
+   const sc=$('[aria-label="Signal"]').textContent;
+   assert.match(sc,/NIFTY.*2026-12-08.*read 25 s ago.*Trend up.*72%.*buy calls or bull debit spreads.*Next 60 min.*66%.*prior · 42 labelled.*Index range.*σ 41.*median 26,029.*Option prices \(IV\)falling/,'regime, playbook, p(up), calibration state, range, IV view');
+   assert.match(sc,/Why.*Index move over 30 min.*\+0\.23.*Option-chain score.*\+0\.18.*-0\.06.*Not used \(no data\): engine, event/,'reasons with their contributions; missing inputs said');
+   assert.equal($('[aria-label="Probability the index is up"]').getAttribute('aria-valuenow'),'66');
+   const tk=$('[aria-label="Trade ticket"]').textContent;
+   assert.match(tk,/PLAN.*96 trades valued.*uncalibrated prior forecast: trade them on paper.*Bull call spread \(debit\).*\+26050 CE −26250 CE.*EV ₹812\/lot.*PoP 46%.*Buy call.*Iron condor/,'the best trades by EV after costs');
+   assert.match(tk,/Costs₹58\.21 per lot.*STT ₹6\.12.*Size2 lot\(s\).*max loss ₹8,228\.42.*Exitexit at value ≥ 92\.10/,'costs, size, the exit rule');
+   assert.match($('[aria-label="Basket: Bull call spread (debit)"]').textContent,/Review basket/,'the chosen trade as a basket through risk');
+   assert.match($('[aria-label="Watchlist"]').textContent,/NIFTY26,013Trend up66% up · plan/,'the watchlist row');
+   const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
+   [...$('[aria-label="Signal"]').querySelectorAll('button')].find(b=>b.textContent==='Record signal').click();await settle(6);
+   assert.equal(ocIntelCalls.at(-1).record,true);assert.match($('[aria-label="Signal"]').textContent,/Recorded signal sig-1234/);
+   assert.equal(calls.filter(c=>c.url.endsWith('/trading/orders')).length,n,'recording never orders');
+   [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Signal report').click();await settle(8);
+   assert.match($('[aria-label="Signal report"]').textContent,/EDGE.*Labelled142.*Brier model0\.231.*Momentum0\.244.*Coin flip0\.25.*Hit rate58\.2% of 98/,'the report against baselines');
+   assert.match($('[aria-label="Calibration"]').textContent,/60%–70%3064%50%/,'calibration bucket');
+   [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Signal inputs').click();await settle(4);
+   assert.match($('[aria-label="Signal inputs"]').textContent,/Realised vol \(intraday\) %no data.*ATM IV %13\.4.*event: no events calendar/,'every input with its value or "no data"');
+   // settings drawer: sections, a preset, the diff, revert
+   $('[aria-label="Desk settings"]').click();await settle(4);
+   const dr=$('[aria-label="Cockpit settings"]');assert.ok(dr,'the settings drawer');
+   assert.deepEqual([...dr.querySelectorAll('[aria-label="Setting sections"] button')].map(b=>b.textContent),['Universe & expiry','Signal','Trades','Risk & sizing','Timing','Liquidity & costs','Learning']);
+   assert.match(dr.textContent,/No changes/);
+   [...dr.querySelectorAll('[aria-label="Presets"] button')].find(b=>b.textContent==='Premium seller').click();await settle(8);
+   assert.match(dr.textContent,/2 change\(s\) not saved.*Holding horizon \(min\): 60 → 120.*Structures:.*→ BULL_PUT_SPREAD, BEAR_CALL_SPREAD, IRON_CONDOR/,'the diff before Save');
+   assert.equal(ocIntelCalls.at(-1).settings.intel.horizon_min,120,'the cockpit re-plans with the settings on screen');
+   [...dr.querySelectorAll('[aria-label="Setting sections"] button')].find(b=>b.textContent.startsWith('Signal')).click();await settle(2);
+   [...dr.querySelectorAll('button')].find(b=>b.textContent==='Revert this section').click();await settle(6);
+   assert.match(dr.textContent,/1 change\(s\) not saved/,'one section reverted');
+   [...dr.querySelectorAll('[aria-label="Setting sections"] button')].find(b=>b.textContent.startsWith('Trades')).click();await settle(2);
+   [...dr.querySelectorAll('button')].find(b=>b.textContent==='Revert this section').click();await settle(6);
+   assert.doesNotMatch(dr.textContent,/not saved\.?Holding|change\(s\) not saved/,'both sections back to the saved values');
+   dr.querySelector('[aria-label="Close settings"]').click();await settle(2);assert.ok(!$('[aria-label="Cockpit settings"]'));}
+  [...$$('[aria-label="Options desk view"] button')].find(b=>b.textContent==='Overview').click();await settle(10);
   assert.equal($('[aria-label="Options desk view"] [aria-current="page"]').textContent,'Overview');
   {const ch=$('[aria-label="Option chain around the money"]');assert.ok(ch,'the chain beside the chart');
    assert.match(ch.textContent,/NIFTY 2026-12-08.*walls 25,900–26,100.*max pain 26,000/,'levels in the chain header');
@@ -1900,18 +1958,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    ocCovGap=false;await settle(10);}
   // session on the ribbon without any read; six workspace tabs with Alt+1…6; the journal
   assert.match($('[aria-label="F&O market ribbon"]').textContent,/market closed.*opens Mon,? 07 Dec,? 09:15 IST/i,'the next session from the server');
-  assert.deepEqual([...$$('[aria-label="Options desk view"] button')].map(b=>b.textContent),['Overview','Option chain','Contract selector','Orders & positions','Journal','Full desk']);
-  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'5',altKey:true}));await settle(8);
+  assert.deepEqual([...$$('[aria-label="Options desk view"] button')].map(b=>b.textContent),['Cockpit','Overview','Option chain','Contract selector','Orders & positions','Journal','Full desk']);
+  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'6',altKey:true}));await settle(8);
   assert.equal($('[aria-label="Options desk view"] [aria-current="page"]').textContent,'Journal');
   {const j=$('[aria-label="Desk journal"]').textContent;assert.match(j,/basket · paper.*BUY NIFTY26D0826050CE 65\/65.*complete/i,'baskets in the journal');
    assert.match(j,/selection.*BUY 26050 CE @ 124\.60 · stop 99\.70 · target 162\.00.*plan.*target 1\.5 R/i,'selections with their outcome');}
-  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'2',altKey:true}));await settle(8);
-  assert.ok($('.od-ov-wide [aria-label="Option chain around the money"]'),'the chain on its own tab');assert.ok(!$('.dk-col'));
   w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'3',altKey:true}));await settle(8);
-  assert.ok($('[aria-label="Contract selector"]')&&$('[aria-label="Selected contract card"]'),'the selector beside its pick');
+  assert.ok($('.od-ov-wide [aria-label="Option chain around the money"]'),'the chain on its own tab');assert.ok(!$('.dk-col'));
   w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'4',altKey:true}));await settle(8);
+  assert.ok($('[aria-label="Contract selector"]')&&$('[aria-label="Selected contract card"]'),'the selector beside its pick');
+  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'5',altKey:true}));await settle(8);
   assert.ok($('[aria-label="Options baskets"]')&&$('[aria-label="Broker positions"]'),'orders and positions');
-  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'6',altKey:true}));await settle(8);assert.ok($('.dk-col'),'the full desk');}
+  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'7',altKey:true}));await settle(8);assert.ok($('.dk-col'),'the full desk');
+  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'1',altKey:true}));await settle(8);assert.ok($('[aria-label="Options cockpit"]'),'Alt+1: the cockpit');}
  ocMdPlans=false;ocSessClosed=false;
  console.log('PASS: options desk: full Custom desk + F&O layer (input, three processing steps incl. contract selector, output), exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
  console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');

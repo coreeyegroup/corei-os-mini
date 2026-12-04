@@ -12,6 +12,7 @@
  * 0.86.0 (DEC-129): Processing in stage order; one trade plan (step 6) and one set of quality gates written to every
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
+import { Cockpit, CockpitSettings, useFnoIntel } from './OptionsCockpit';
 import { FnoBar, FnoBaskets, FnoCoverage, FnoInput, FnoIntel, FnoJournal, FnoOutput, FnoPick, MiniChain, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
@@ -297,16 +298,19 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   // 0.96.0: an Options desk opens on its one-screen overview; the full desk (every input, step and output) one click away, remembered per desk
   const viewKey = `corei.od.view.${desk.id}`;
   // 0.98.0: six workspace tabs (Alt+1…6): one screen, the chain, the selector, orders & positions, the journal, the full desk
-  const VIEWS = [['overview', 'Overview'], ['chain', 'Option chain'], ['selector', 'Contract selector'], ['orders', 'Orders & positions'], ['journal', 'Journal'], ['full', 'Full desk']] as const;
+  // 1.0.0: the Cockpit first (intelligence, trade, dock) — every earlier view stays
+  const VIEWS = [['cockpit', 'Cockpit'], ['overview', 'Overview'], ['chain', 'Option chain'], ['selector', 'Contract selector'], ['orders', 'Orders & positions'], ['journal', 'Journal'], ['full', 'Full desk']] as const;
   type View = typeof VIEWS[number][0];
-  const [fnoView, setFnoView] = useState<View>(() => { try { const v = localStorage.getItem(viewKey); return (VIEWS.find(x => x[0] === v)?.[0] ?? 'overview') as View; } catch { return 'overview'; } });
+  const [fnoView, setFnoView] = useState<View>(() => { try { const v = localStorage.getItem(viewKey); return (VIEWS.find(x => x[0] === v)?.[0] ?? 'cockpit') as View; } catch { return 'cockpit'; } });
   const setView = (v: View) => { setFnoView(v); try { localStorage.setItem(viewKey, v); } catch { /* private window */ } };
-  useEffect(() => { if (!isOpt) return; const k = (e: KeyboardEvent) => { if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); setView(VIEWS[Number(e.key) - 1][0]); } };
+  useEffect(() => { if (!isOpt) return; const k = (e: KeyboardEvent) => { if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); setView(VIEWS[Number(e.key) - 1][0]); } };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [isOpt]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ulq = opt.underlyings.join(',');
   const [fnoSession] = useData<Row>(isOpt && ulq ? `oc/session?underlyings=${ulq}` : null, 60_000, [ulq, fnoTick]);
   const [fnoCov, , reloadCov] = useData<Row>(isOpt && ulq ? `oc/coverage?underlyings=${ulq}&rule=${encodeURIComponent(opt.expiry_rule)}` : null, 30_000, [ulq, opt.expiry_rule, fnoTick]);
   const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
+  const fintel = useFnoIntel(isOpt && fnoView === 'cockpit' ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);   // 1.0.0 the intelligence
+  const [ckSet, setCkSet] = useState(false);
   const stepNote = (k: string) => k === 'sel' ? selNote(opt) : k === 'oc' || k === 'opt' ? fnoNote(k, opt) : ({
     mi: inp.mi ? `${[dcs.engine.use_regime && 'market state', dcs.engine.use_htf && 'higher timeframes'].filter(Boolean).join(' + ')} · decides on ${dcs.engine.timeframe}` : 'not used by the engine',
     si: `engine reads ${dcs.engine.signals.length} of ${liveSignals} live signals · ${dcs.engine.library_signals.length} formula(s)`,
@@ -450,7 +454,10 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     {/* 0.81.0: the chart first (MT5): whatever happens is seen at once; settings and results below */}
     {isOpt && <nav className="mw-tabs od-views" aria-label="Options desk view">{VIEWS.map(([v, l], i) =>
       <button key={v} type="button" aria-current={fnoView === v ? 'page' : undefined} title={`${l} (Alt+${i + 1})`} onClick={() => setView(v)}>{l}</button>)}</nav>}
-    {isOpt && fnoView !== 'full' && <>
+    {isOpt && ckSet && <CockpitSettings opt={opt} saved={{ ...OPTIONS_DEFAULT, ...((editable.processing as any).options ?? {}) }} setOpt={setOpt} onSave={() => void save()} dirty={dirty} close={() => setCkSet(false)} />}
+    {isOpt && fnoView === 'cockpit' && <Cockpit opt={opt} deskId={desk.id} focus={focusU} setFocus={setFnoFocus} tick={fnoTick} intel={fintel} chart={<DeskChart desk={desk} cfg={cfg} />}
+      cov={fnoCov} covReload={() => { reloadCov(); setFnoTick(x => x + 1); }} session={fnoSession} broker={fnoBroker} openSettings={() => setCkSet(true)} />}
+    {isOpt && fnoView !== 'full' && fnoView !== 'cockpit' && <>
       <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} session={fnoSession} />
       <FnoCoverage cov={fnoCov} rule={opt.expiry_rule} reload={() => { reloadCov(); setFnoTick(x => x + 1); }} />
     </>}
