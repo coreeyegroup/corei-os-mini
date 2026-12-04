@@ -1792,6 +1792,14 @@ function ParameterFields({ schema, value, change, disabled }: { schema: Row; val
     && !(graph && ['graph_code', 'graph_version', 'graph_parameters', 'graph_hash', 'definition'].includes(k)));
   return <>{shown.map(([key, prop]) => {
     const label = detailLabel(key);
+    const choices: string[] | undefined = prop.type === 'array' ? prop.items?.enum : undefined;
+    if (choices) {
+      const selected: string[] = Array.isArray(value[key]) ? value[key] : [];
+      return <Field key={key} label={label} hint={prop.description}><span className="st-choices">{choices.map(choice =>
+        <label key={choice}><input type="checkbox" disabled={disabled} aria-label={`${label} ${choice}`} checked={selected.includes(choice)}
+          onChange={e => change({ ...value, [key]: e.target.checked ? [...selected, choice] : selected.filter(v => v !== choice) })} />
+          {choice.toLowerCase().replaceAll('_', ' ')}</label>)}</span></Field>;
+    }
     return <Field key={key} label={label} hint={prop.description}>{prop.enum
       ? <Choice label={label} value={value[key] ?? ''} disabled={disabled} options={['', ...prop.enum].map(v => [v, v || 'Select…'] as [string, string])} onChange={v => change({ ...value, [key]: v })} />
       : <input aria-label={label} required disabled={disabled} type={prop.type === 'integer' || prop.type === 'number' ? 'number' : 'text'} min={prop.minimum} max={prop.maximum}

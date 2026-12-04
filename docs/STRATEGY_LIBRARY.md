@@ -77,3 +77,41 @@ graphs) or a SIGNAL_BLEND recipe of existing formulas.
   order-book depth. Each one turns its formulas READY with no change to the formulas.
 - A second symbol in strategy runtime (pairs, relative strength, India VIX gate) — today on the chart and in research.
 - Formula graphs for the 88 new formulas (today the 12 core ones have them).
+
+## Research campaigns (0.99.0)
+
+Open **Strategies → Research campaigns → New campaign**. Choose catalogue defaults, saved versions, or both. Pick the
+universe, timeframes, UTC history bounds, and the day the holdout begins. Each campaign uses the instrument minimum
+quantity and the starting capital you specify in each instrument’s quote currency. Dates and inputs are independent
+of live deployment settings. One account can be selected to restrict the source. Automatic mode selects one
+collected source per active instrument deterministically. A missing source produces a recorded blocked case.
+
+The worker freezes rules and source mappings on submission. It freezes closed bars, the source policy, and a SHA-256
+fingerprint as each instrument/timeframe group is committed. Results and the cursor commit together, so a process
+restart rolls back only the in-flight group. Pause and resume work at group boundaries. Each group reuses the same
+bars and feature calculations. Evaluator changes leave existing results readable and require a new campaign.
+Install migration 069 using the standard deploy script. Set `COREI_RESEARCH=off` for a worker-free workstation.
+
+Cost profiles vary by asset class and are editable before launch. The five scenarios are Near zero, Low, Typical,
+High and Extreme. Spread is in basis points of price and is charged on buys. Fees and slippage are per side.
+These estimates support ranking. A production execution check still needs the destination broker's terms and
+fill characteristics. Older single-backtest records retain the metrics recorded by their original evaluator.
+
+For each applicable signal or saved recipe, screening first evaluates all five scenarios. Typical and High must
+both pass minimum closed trades, positive net P&L and maximum drawdown before the holdout is evaluated. The
+holdout starts flat and uses the same frozen parameters. READY filters are exercised in an EMA baseline recipe
+where compatible. Components without an executable setup, incompatible markets, and missing-data cases are
+visible in the results. Use **Optimise** for walk-forward parameter searches for shortlisted saved recipes.
+
+Use **Suggest portfolio** to propose up to five distinct instruments, ranked by their high-cost screening scores,
+or select two to twelve qualified results yourself. Use **Compare portfolio** to save the comparison. It compares an equal-capital allocation of
+held-out daily equity against standalone returns, in a single quote currency and timeframe, with one recipe per
+instrument. It reruns each sleeve with its portion of starting capital, at minimum instrument quantity, and
+refuses entries the sleeve cannot afford. Results include typical and high costs. Sleeves do not share profits
+or borrow idle cash from one another. This model does not include leverage, currency conversion, or broker
+execution competition. Portfolio selection uses existing campaign evidence; confirm the chosen allocation on fresh history.
+
+A Risk approver can record a **Candidate for Paper** decision. **Create Paper draft** creates a separate,
+instrument-scoped strategy and pins a backtest built from the frozen history. The draft opens in **Setup →
+Strategies** for the normal evidence gate and approval. Review and draft creation place no orders and activate
+no deployment. The destination account, order sizing, and Paper activation go through the existing workflow.

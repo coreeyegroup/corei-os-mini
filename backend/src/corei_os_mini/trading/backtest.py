@@ -76,21 +76,28 @@ def load_bars(db, account_id, symbol: str, tf: str, start: datetime, end: dateti
 
 
 def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread_ticks: int, commission: Decimal, capital: Decimal,
-             tf: str) -> dict:
+             tf: str, *, spread_bps: Decimal = ZERO, fee_bps: Decimal = ZERO, slippage_bps: Decimal = ZERO,
+             daily: bool = False, cash_limit: bool = False) -> dict:
     """Trade the target changes: decided on bar i's close, filled at bar i+1's open."""
     tick = D(ins.get('tick_size')) or Decimal('0.00001')
     contract = D(ins.get('contract_size')) or Decimal(1)
     pos, entry, entry_time = ZERO, None, None
-    cash = ZERO
+    cash, entry_fee = ZERO, ZERO
     trades, equity = [], []
+    daily_equity = {}
     peak, max_dd = capital, ZERO
     rets, prev_eq = [], capital
-    bars_in_market = 0
+    bars_in_market = unaffordable = 0
 
     def px(i: int, side: int) -> Decimal:
         # Bars are bid prices (MT5 convention): a buy pays the spread (ask = bid + spread), a sell gets the bid.
         o = quantize(D(bars[i]['open']), tick)
-        return o + tick * spread_ticks if side > 0 else o
+        spread = tick * spread_ticks + quantize(o * spread_bps / 10000, tick)
+        slippage = quantize(o * slippage_bps / 10000, tick)
+        return o + (spread + slippage if side > 0 else -slippage)
+
+    def fee(price: Decimal, size: Decimal) -> Decimal:
+        return (commission + abs(price) * contract * fee_bps / 10000) * abs(size)
 
     for i in range(len(bars) - 1):
         want = {'LONG': qty, 'SHORT': -qty, 'FLAT': ZERO}[walk[i]['target']]
@@ -98,16 +105,24 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
             j = i + 1
             if pos != 0:  # close
                 exit_px = px(j, -1 if pos > 0 else 1)
-                pnl = (exit_px - entry) * pos * contract - commission * abs(pos)
-                cash += pnl
+                exit_net = (exit_px - entry) * pos * contract - fee(exit_px, pos)
+                cash += exit_net
+                pnl = exit_net - entry_fee
                 trades.append({'side': 'LONG' if pos > 0 else 'SHORT', 'entry_time': entry_time.isoformat(), 'entry': str(entry),
                                'exit_time': bars[j]['bar_time'].isoformat(), 'exit': str(exit_px), 'quantity': str(abs(pos)),
                                'pnl': str(pnl.quantize(Decimal('0.01'))), 'reason': walk[i]['reason']})
             pos = want
             if pos != 0:
-                entry, entry_time = px(j, 1 if pos > 0 else -1), bars[j]['bar_time']
-                cash -= commission * abs(pos)
-        mark = quantize(D(bars[i]['close']), tick)
+                price = px(j, 1 if pos > 0 else -1)
+                cost = fee(price, pos)
+                if cash_limit and price * contract * abs(pos) + cost > capital + cash:
+                    pos = ZERO
+                    unaffordable += 1
+                else:
+                    entry, entry_time = price, bars[j]['bar_time']
+                    entry_fee = cost
+                    cash -= entry_fee
+        mark = quantize(D(bars[i + 1]['close']), tick)
         eq = capital + cash + ((mark - entry) * pos * contract if pos != 0 else ZERO)
         if pos != 0:
             bars_in_market += 1
@@ -116,7 +131,10 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
         if prev_eq:
             rets.append(float(eq / prev_eq - 1))
         prev_eq = eq
-        equity.append((bars[i]['bar_time'], eq))
+        at = bars[i + 1]['bar_time']
+        equity.append((at, eq))
+        if daily:
+            daily_equity[at.date().isoformat()] = str(eq.quantize(Decimal('0.01')))
     wins = [D(t['pnl']) for t in trades if D(t['pnl']) > 0]
     losses = [D(t['pnl']) for t in trades if D(t['pnl']) < 0]
     net = sum((D(t['pnl']) for t in trades), ZERO)
@@ -124,7 +142,7 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
     sd = math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)) if len(rets) > 1 else 0.0
     per_year = engine.BARS_PER_YEAR.get(tf, 252)
     step = max(1, len(equity) // 400)
-    return {'metrics': {'bars': len(bars), 'trades': len(trades), 'net_pnl': str(net.quantize(Decimal('0.01'))),
+    return {**({'daily_equity': daily_equity} if daily else {}), 'metrics': {'bars': len(bars), 'trades': len(trades), 'net_pnl': str(net.quantize(Decimal('0.01'))),
                         'return_pct': str((net / capital * 100).quantize(Decimal('0.01'))),
                         'win_rate_pct': round(100 * len(wins) / len(trades), 1) if trades else None,
                         'profit_factor': round(float(sum(wins) / -sum(losses)), 2) if losses else None,
@@ -132,7 +150,8 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
                         'max_drawdown_pct': str(max_dd.quantize(Decimal('0.01'))),
                         'sharpe': round(mean / sd * math.sqrt(per_year), 2) if sd else None,
                         'exposure_pct': round(100 * bars_in_market / max(1, len(bars) - 1), 1),
-                        'open_position_at_end': str(pos), 'currency': ins.get('quote_currency') or ''},
+                        'open_position_at_end': str(pos), 'unaffordable_entries': unaffordable,
+                        'currency': ins.get('quote_currency') or ''},
             'trades': trades[-1000:], 'equity': [{'t': t.isoformat(), 'equity': str(e.quantize(Decimal('0.01')))} for t, e in equity[::step]]}
 
 

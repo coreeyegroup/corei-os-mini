@@ -35,7 +35,7 @@ export function VersionEvidence({ versionId, version, canApprove, onDone }: { ve
     {c.applies && !c.ok && c.fix && <div className="cfg-note">{c.fix}</div>}</li>;
   return <div className="gv-panel" aria-label={`Evidence of v${ev.number}`}>
     <ol className="gv-stages">{STAGES.map(s => <li key={s} className={s === ev.stage ? 'now' : STAGES.indexOf(s) < STAGES.indexOf(ev.stage) ? 'done' : ''}>{words(s)}</li>)}</ol>
-    <p className="cfg-note">Profile <b>{words(ev.policy.profile)}</b> · {ev.timeframe}. {ev.backtest ? `Backtest ${ev.backtest.metrics.trades} trades, net ${ev.backtest.metrics.net_pnl} ${ev.backtest.metrics.currency ?? ''}, max drawdown ${ev.backtest.metrics.max_drawdown_pct}%.` : 'No backtest of these exact parameters yet.'}
+    <p className="cfg-note">Profile <b>{words(ev.policy.profile)}</b> · {ev.timeframe}. {ev.backtest ? `Backtest ${ev.backtest.broker_symbol ?? ''} · ${ev.backtest.metrics.trades} trades, net ${ev.backtest.metrics.net_pnl} ${ev.backtest.metrics.currency ?? ''}, max drawdown ${ev.backtest.metrics.max_drawdown_pct}%.` : 'No backtest of these exact parameters yet.'}
       {' '}<button className="link" type="button" onClick={() => goto('Strategies')}>Backtest in Strategies ↗</button></p>
     <strong>To approve</strong><ul className="gv-checks">{ev.checks.map(row)}</ul>
     <strong>To run on LIVE (paper record)</strong><ul className="gv-checks">{ev.live_checks.map(row)}</ul>
