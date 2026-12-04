@@ -202,9 +202,6 @@ export function Cockpit({ opt, setOpt, deskId, focus, setFocus, tick, intel, cha
   return <div className="ck" aria-label="Options cockpit">
     <div className="ck-top" role="toolbar" aria-label="Cockpit bar">
       <b>{focus}</b>
-      <label className="ck-exp" title="The exchange's expiry dates for this underlying, or a rolling rule. Save the desk to keep it.">Expiry
-        <ExpiryPick underlying={focus} value={ruleOf(opt, focus)} onChange={v => setOpt(setRuleOf(opt, focus, v))} /></label>
-      {x && <small className="ck-exp-now">trading {x.expiry}</small>}
       {x && <span>{fmt(x.features.spot)} <small>{x.features.ret_30 != null ? `${x.features.ret_30 >= 0 ? '+' : ''}${fmt(x.features.ret_30, 2)}% 30m` : ''}</small></span>}
       {pill(ss ? (ss.open ? 'market open' : 'market closed') : 'session …', ss?.open ? 'ok' : '')}
       {ss && !ss.open && ss.next_open && <small>opens {new Intl.DateTimeFormat('en-GB', { timeZone: IST, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ss.next_open))} IST</small>}
@@ -213,11 +210,17 @@ export function Cockpit({ opt, setOpt, deskId, focus, setFocus, tick, intel, cha
       <small>hold {opt.intel?.horizon_min ?? 60} min · budget ₹{fmt(opt.max_loss, 0)}</small>
       <button type="button" onClick={openSettings} aria-label="Desk settings" title="All F&O settings, presets and what will change (S)">⚙ Settings</button>
     </div>
+    {/* 1.3.0: every index's expiry at once — each its own exchange dates (weekly / monthly) or a rolling rule; Save keeps it */}
+    <div className="ck-expbar" role="group" aria-label="Expiries">{opt.underlyings.map((u: string) => <label key={u} className={`ck-exp${u === focus ? ' on' : ''}`}>
+      <b>{u}</b><ExpiryPick underlying={u} value={ruleOf(opt, u)} onChange={v => setOpt(setRuleOf(opt, u, v))} />
+      {intel.plans[u] && <small className="ck-exp-now">trading {intel.plans[u].expiry}</small>}</label>)}
+      <small className="ck-exp-help">Each index has its own expiries (NIFTY weekly Tue · SENSEX weekly Thu · others monthly). Save the desk to keep a choice.</small></div>
     <FnoCoverage cov={cov} rule={opt.expiry_rule} reload={covReload} />
     <div className="ck-grid">
       <nav className="ck-rail" aria-label="Watchlist">{opt.underlyings.map((u: string) => { const y = intel.plans[u], g = y ? REG[y.regime.regime] ?? [y.regime.regime, ''] : null;
         return <button key={u} type="button" className={u === focus ? 'on' : ''} aria-current={u === focus ? 'true' : undefined} onClick={() => setFocus(u)}>
           <b>{u}</b><span>{y ? fmt(y.features.spot, 0) : intel.errs[u] ? '—' : '…'}</span>
+          {y && <small className="ck-rail-exp">exp {y.expiry}</small>}
           {y ? <><span className={`ck-chip ${g![1]}`}>{g![0]}</span><small>{pct(y.forecast.p_up)} up · {y.trade.decision.toLowerCase()}</small></>
             : <small className="cfg-error-text" title={intel.errs[u]}>{intel.errs[u] ? 'no read' : 'reading…'}</small>}
           {cov?.[u] && cov[u].status !== 'COVERED' && <small className="cfg-error-text">{cov[u].status.replace('_', ' ').toLowerCase()}</small>}</button>; })}</nav>

@@ -85,6 +85,17 @@ class Prep(tmd.MarketData):
         self.ok(self.alice.post('/api/oc/prep/run', json={'account_id': str(uuid4())}), 409)
         self.ok(self.alice.post('/api/oc/prep/run', json={'account_id': acct, 'steps': ['ORDERS']}), 422)
 
+    def test_options_desk_indices_are_synced_too(self):
+        """1.3.0: an index an Options desk trades (or picks an expiry for) is in the daily contract download, read or not."""
+        acct = self.account()
+        body = {'name': 'Options desk', 'template': 'OPTIONS', 'config': {'processing': {'options': {'underlyings': ['NIFTY', 'BANKNIFTY'],
+                'expiry_rule': 'CURRENT_WEEK', 'expiry_overrides': {'BANKNIFTY': 'CURRENT_MONTH'}}}}}
+        self.ok(self.alice.post('/api/trading/desks', json=body), 201)
+        self.login(acct, at(MON + timedelta(days=1), 3, 30))
+        synced = []
+        prep.run(acct, 'scheduler', at(MON, 9), ('CONTRACTS',), sync=lambda actor, a, u: synced.append(u) or {'underlying': u, 'contracts': 1})
+        self.assertEqual(sorted(synced), ['BANKNIFTY', 'NIFTY', 'SENSEX'], 'watched (NIFTY, SENSEX) and desk (BANKNIFTY) indices')
+
     def test_scheduled_read_without_login_records_it_and_calls_nobody(self):
         acct = self.account()
         with self.connect() as db:

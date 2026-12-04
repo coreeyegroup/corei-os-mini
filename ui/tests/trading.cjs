@@ -1831,7 +1831,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    {const bk=$('[aria-label="Basket: Bull call spread (debit)"]');[...bk.querySelectorAll('button')].find(b=>b.textContent==='Review basket').click();await settle(6);
     assert.deepEqual(ocBasketCalls.at(-1)[1].exit_plan,{debit:true,entry_value:'62.40',stop_value:'38.55',target_value:'92.10',exit_after_min:60,enforce_at_broker:false},'the exit plan is sent with the basket');
     assert.equal(ocBasketCalls.at(-1)[1].stop_loss,undefined,'no single-leg stop when the plan covers the basket');}
-   assert.match($('[aria-label="Watchlist"]').textContent,/NIFTY26,013Trend up66% up · plan/,'the watchlist row');
+   assert.match($('[aria-label="Watchlist"]').textContent,/NIFTY26,013exp 2026-12-08Trend up66% up · plan/,'the watchlist row');
    const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
    [...$('[aria-label="Signal"]').querySelectorAll('button')].find(b=>b.textContent==='Record signal').click();await settle(6);
    assert.equal(ocIntelCalls.at(-1).record,true);assert.match($('[aria-label="Signal"]').textContent,/Recorded signal sig-1234/);
@@ -1855,12 +1855,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Signal inputs').click();await settle(4);
    assert.match($('[aria-label="Signal inputs"]').textContent,/Realised vol \(intraday\) %no data.*ATM IV %13\.4.*event: no events calendar/,'every input with its value or "no data"');
    // 1.2.0: the expiry in the cockpit bar is a dropdown of the exchange's fixed dates (and the rolling rules)
-   {const ex=$('[aria-label="Cockpit bar"] [aria-label="Expiry for NIFTY"]');assert.ok(ex,'expiry dropdown in the cockpit bar');
-    assert.deepEqual([...ex.querySelectorAll('optgroup')].map(g=>g.label),['Expiry dates (fixed by the exchange)','Rolling rules (move to the next expiry by themselves)']);
-    assert.match([...ex.querySelectorAll('optgroup')[0].querySelectorAll('option')].map(o=>o.textContent).join('|'),/Tue, 08 Dec 2026 · .*\|Tue, 29 Dec 2026 · /,'the listed dates with weekday');
+   {const bar=$('[aria-label="Expiries"]');assert.ok(bar,'one expiry bar with every index');
+    const ex=bar.querySelector('[aria-label="Expiry for NIFTY"]');assert.ok(ex,'NIFTY has its own expiry dropdown');
+    assert.equal(bar.querySelectorAll('select').length,$$('[aria-label="Watchlist"] button').length,'one dropdown per index of the desk');
+    assert.deepEqual([...ex.querySelectorAll('optgroup')].map(g=>g.label),['Weekly expiries','Monthly expiries','Rolling rules (move to the next expiry by themselves)']);
+    assert.match([...ex.querySelectorAll('optgroup')[0].querySelectorAll('option')].map(o=>o.textContent).join('|'),/^Tue, 08 Dec 2026 · /,'weekly dates in their own group');
+    assert.match([...ex.querySelectorAll('optgroup')[1].querySelectorAll('option')].map(o=>o.textContent).join('|'),/^Tue, 29 Dec 2026 · /,'monthly dates in their own group');
+    assert.match(bar.textContent,/NIFTY.*trading 2026-12-08.*NIFTY weekly Tue · SENSEX weekly Thu · others monthly/);
     ex.value='DATE:2026-12-29';ex.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(10);
     assert.deepEqual(ocIntelCalls.at(-1).settings.expiry_overrides,{NIFTY:'DATE:2026-12-29'},'the cockpit trades the date picked');
-    const ex2=$('[aria-label="Cockpit bar"] [aria-label="Expiry for NIFTY"]');ex2.value='NEAREST';ex2.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
+    const ex2=$('[aria-label="Expiries"] [aria-label="Expiry for NIFTY"]');ex2.value='NEAREST';ex2.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
     assert.deepEqual(ocIntelCalls.at(-1).settings.expiry_overrides,{},'back to the desk rule');}
    // settings drawer: sections, a preset, the diff, revert
    $('[aria-label="Desk settings"]').click();await settle(4);

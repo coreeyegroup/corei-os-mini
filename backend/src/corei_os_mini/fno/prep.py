@@ -49,7 +49,20 @@ def _accounts(db) -> list[dict]:
                        LEFT JOIN oc_watch w ON w.account_id=a.id AND w.enabled
                        GROUP BY a.id, a.code, c.settings, t.expires_at ORDER BY a.code""").fetchall()
     from .providers import code_for
-    return [dict(r) for r in rs if code_for(r['api_base']) == 'UPSTOX']
+    # 1.3.0: also every index an Options desk trades (saved or staged config, its expiry choices included), so SENSEX or
+    # BANKNIFTY expiries come from the broker's contract list even before a scheduled read exists for them
+    desk = set()
+    for r in db.execute("""SELECT config, staged FROM ws_workspaces WHERE template='OPTIONS'""").fetchall():
+        for c in (r['config'], r['staged']):
+            o = ((c or {}).get('processing') or {}).get('options') or {}
+            desk |= {str(u) for u in (o.get('underlyings') or [])} | {str(u) for u in (o.get('expiry_overrides') or {})}
+    out = []
+    for r in rs:
+        if code_for(r['api_base']) == 'UPSTOX':
+            a = dict(r)
+            a['underlyings'] = sorted(set(a['underlyings']) | desk)
+            out.append(a)
+    return out
 
 
 def status(now: datetime | None = None) -> dict:
