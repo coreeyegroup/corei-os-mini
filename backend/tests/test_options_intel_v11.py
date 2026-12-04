@@ -46,6 +46,20 @@ class Pure(unittest.TestCase):
         self.assertIn('RBI policy', r['why'][0])
         self.assertEqual(regime.classify({'event_in_horizon': True, 'event_impact': 'LOW', 'event': 'x', 'event_minutes': 5})['regime'], 'MIXED', 'a low-impact event does not hold')
 
+    def test_optional_packages_reported_never_required(self):
+        from unittest import mock
+        from corei_os_mini.fno import providers
+        real = importlib.util.find_spec
+
+        def missing(name, *a, **k):   # the server has neither google nor scikit-learn
+            if name.startswith('google'):
+                raise ModuleNotFoundError("No module named 'google'")
+            return None if name == 'sklearn' else real(name, *a, **k)
+        with mock.patch('importlib.util.find_spec', missing):
+            up = next(x for x in providers.catalogue() if x['code'] == 'UPSTOX')
+            self.assertFalse(up['optional']['stream_v3']['protobuf_installed'])
+            self.assertEqual(models.sklearn_ok()[0], False)
+
     def test_settings_rule_for(self):
         s = oe.Settings(underlyings=['NIFTY', 'NIFTYNXT50'], expiry_rule='NEXT_WEEK', expiry_overrides={'NIFTYNXT50': 'CURRENT_MONTH'})
         self.assertEqual((s.rule_for('NIFTY'), s.rule_for('NIFTYNXT50')), ('NEXT_WEEK', 'CURRENT_MONTH'))
