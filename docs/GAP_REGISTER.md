@@ -189,9 +189,9 @@ Source: Claude end-to-end audit and build specification, ChatGPT lifecycle audit
 | C-22 | "Brokers agree" without working orders or cash compared | PARTIAL 0.53.0 (coverage recorded, text corrected; UI per-account coverage in W1-3) | run coverage in test_old_deal… |
 | C-25 | Daily loss adds all current unrealised P&L (UTC day) | DONE 1.4.0 (DEC-148): owner-set trading day (time zone + start); unrealised counted from the day-start mark; runs keep full unrealised (shortcut) | — |
 | C-05 | No pending-replace state for amendments | DONE 1.4.0 (DEC-148): REPLACE_PENDING with look-up and operator resolution; tested with the scripted MT5 broker | — |
-| C-02 | No paper-to-live promotion gate | OPEN — W1-2 | — |
+| C-02 | No paper-to-live promotion gate | DONE (verified 1.5.0, DEC-149): evidence profile live_paper_days / live_paper_trades enforced by governance.live_evidence_gap on activation, setup gates and desks; LIVE pilot caps and auto-demotion remain proposals | — |
 | C-06 | Approved risk/sizing graphs not executed | OPEN — W1-4 | — |
-| C-24 | No account entitlements | OPEN — W1-7 (owner decision 7) | — |
+| C-24 | No account entitlements | DONE 1.5.0 (DEC-149): per-user trading accounts enforced in the order engine's transaction (default every account) | — |
 
 Waves 1–3 and their acceptance criteria: COREI-OS-MINI Final Build Specification (claude.ai artifact LcgAGcpqD6fTsWWgEW9Har).
 
@@ -434,7 +434,7 @@ the pre-LIVE readiness policy.
 |---|---|---|
 | PS-1 | Setup path listed one missing trading symbol once per strategy (8× on the live system) | DONE 0.64.1 (`test_one_missing_trading_symbol_is_reported_once_not_per_strategy`, fails on 0.64.0 with 8 copies) |
 | PS-2 | No exchange trading calendar for India LIVE (build spec W1-6) | OPEN — before India LIVE |
-| PS-3 | No per-account entitlements (W1-7) | OPEN — before LIVE |
+| PS-3 | No per-account entitlements (W1-7) | DONE 1.5.0 (trading accounts per user) |
 | PS-4 | No PENDING_REPLACE (W1-1) | DONE 1.4.0 (REPLACE_PENDING); a real-account amendment drill is still to be evidenced |
 
 ## S. Integration gateway — 27 Nov 2026 (release 0.65.0)
@@ -566,6 +566,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-40 | 1.2.0 (DEC-146): expiry dropdown of the exchange's fixed dates (cockpit bar, drawer, input; DATE: rule in settings, coverage and scheduled reads, migration 072); steps 7–9 results inside their own Processing cards | TESTED (backend DATE resolve listed/expired/not listed, override, watch with DATE, coverage, 422; UI cockpit dropdown dates + rules, picked date sent to the intelligence, reset to desk rule, input per-underlying dropdown, steps 7–9 inside .pp-card; screenshots 708/1600; rejected close is not an exit and is retried; exits/unwind close only the basket's own quantity) |
 | MW-41 | 1.3.0 (DEC-147): one expiry dropdown per index side by side in the cockpit, weekly/monthly groups, calendar-sourced dates marked, expiry in the watchlist; daily contract download includes every Options-desk index | TESTED (prep syncs watched + desk indices; UI expiry bar has one dropdown per index, weekly and monthly groups, trading expiry, picked date sent, reset; screenshots 1600/708) |
 | MW-42 | 1.4.0 (DEC-148): REPLACE_PENDING for broker amendments (look-up + operator resolve), trading-day setting and day-start mark for daily loss, four-eyes on loosening LIVE limits, PR template | TESTED (backend: scripted MT5 amend paths, Upstox amend unit, LIVE limit approvals, trading-day boundary and basis; UI: pending amendment dialog) |
+| MW-43 | 1.5.0 (DEC-149): trading accounts per user (C-24) enforced in the order engine; evidence register (insert-only, withdrawal, expiry, per-gap summary, Setup screen); C-02 confirmed built | TESTED (backend: place/ticket/cancel/modify refused outside assigned accounts, admin validation; evidence record/withdraw/expire/summary/insert-only/audit. UI: user form trading accounts, evidence screen) |
 
 
 

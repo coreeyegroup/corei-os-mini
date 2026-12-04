@@ -205,6 +205,45 @@ class Execution(tt.Trading):
             cur = oms._fill(db, cur, Decimal('0.06'), Decimal('1.07500'), None, 'broker', NOW, deal_id='d-2', copy_to_followers=False)
             self.assertEqual((cur['state'], cur['pending_replace']), ('FILLED', None))
 
+    def test_trading_accounts_limit_who_may_trade_where(self):
+        """C-24: a user with assigned trading accounts places, amends, cancels and resolves only on those accounts —
+        through every path (order engine, ticket API); an unassigned user keeps platform-wide trading."""
+        from fastapi import HTTPException
+        from corei_os_mini.operator_auth import hash_password
+        _c, a, b, ins = self.real_account()
+        self.sending()
+        with self.connect() as db:
+            db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password, trade_account_scope) "
+                       "VALUES (%s,'carol','Carol',%s,ARRAY['TRADING_OPS'],false,%s)", (uuid4(), hash_password(tt.tmd.PASSWORD), [UUID(a['id'])]))
+        carol = self.sign_in('carol')
+        mine = self.place(a, ins, 'ent-1', order_type='LIMIT', limit_price=Decimal('1.07000'), actor='carol')
+        self.assertEqual(mine['state'], 'APPROVED')
+        with self.assertRaises(HTTPException) as denied:
+            self.place(b, ins, 'ent-2', actor='carol')
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertIn('VTM_B', str(denied.exception.detail))
+        ticket = carol.post('/api/trading/orders', json={'account_id': b['id'], 'instrument_id': ins['id'], 'side': 'BUY', 'quantity': '0.1',
+                                                         'mode': 'BROKER', 'ticket_key': 'ent-0003'})
+        self.assertEqual(ticket.status_code, 403, ticket.text)
+        self.quote(b['id'], 1.08000, 1.08010, NOW)
+        other = self.place(b, ins, 'ent-4', order_type='LIMIT', limit_price=Decimal('1.07000'))   # alice: platform-wide
+        execution.dispatch()
+        self.assertEqual(carol.post(f"/api/trading/orders/{other['id']}/cancel", json={'reason': 'not my account'}).status_code, 403)
+        self.assertEqual(carol.post(f"/api/trading/orders/{other['id']}/modify", json={'limit_price': '1.071', 'reason': 'not my account'}).status_code, 403)
+        self.assertEqual(self.order(other['id'])['state'], 'ACKNOWLEDGED', 'untouched')
+        self.assertEqual(self.ok(carol.post(f"/api/trading/orders/{mine['id']}/cancel", json={'reason': 'my own order'}))['state'], 'CANCELLED')
+        # Administration: trading accounts need a trading role; the record shows them.
+        self.ok(self.alice.post('/api/operator/reauth', json={'password': tt.tmd.PASSWORD}))
+        bad = self.alice.post('/api/admin/users', json={'username': 'olga', 'display_name': 'Olga', 'roles': ['OBSERVER'],
+                                                        'temporary_password': 'Synthetic-temp-pass', 'trade_account_scope': [a['id']]})
+        self.assertEqual(bad.status_code, 422, bad.text)
+        dave = self.ok(self.alice.post('/api/admin/users', json={'username': 'dave', 'display_name': 'Dave', 'roles': ['TRADING_OPS'],
+                                                                 'temporary_password': 'Synthetic-temp-pass', 'trade_account_scope': [b['id']]}), 201)
+        self.assertEqual(dave['trade_account_scope'], [b['id']])
+        widened = self.ok(self.alice.put(f"/api/admin/users/{dave['id']}", json={'display_name': 'Dave', 'roles': ['TRADING_OPS'], 'status': 'ACTIVE',
+                                                                               'version': dave['version'], 'trade_account_scope': None}))
+        self.assertIsNone(widened['trade_account_scope'])
+
     def test_loosening_a_live_limit_needs_a_second_approver(self):
         """R6: while four-eyes on LIVE changes is on, raising, disabling or removing a limit that governs a LIVE account
         waits for a second Risk approver; adding or tightening applies at once; DEMO-only limits never wait."""

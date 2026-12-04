@@ -98,6 +98,7 @@ class UpstoxAmendmentTests(unittest.TestCase):
              patch.object(oms,'quote',return_value={}), \
              patch.object(oms.risk,'check',return_value={'reasons':[]}), \
              patch.object(oms.store,'audit'), \
+             patch.object(oms,'require_trading_account'), \
              patch.object(brokers,'throttle'), \
              patch.object(brokers,'Upstox') as adapter, \
              patch.object(oms,'close_replace',return_value={'state':'ACKNOWLEDGED'}) as close:

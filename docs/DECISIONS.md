@@ -1320,3 +1320,30 @@ Owner decisions kept open (no option narrowed):
 - Dependency cap: opentelemetry-api 1.46.0, pulled in by FastAPI's built-in telemetry, makes every request fail
   (`get_logger()` signature). CI hit it on this release, and so would any fresh install, including the next server
   update. `opentelemetry-api<1.46` is pinned in backend/pyproject.toml until FastAPI and OpenTelemetry agree again.
+
+## DEC-149 · Who may trade which account; the evidence register; the paper-first gate confirmed (release 1.5.0, 5 Dec 2026)
+- Owner: "proceed to next build". This release continues Phase 1 of the solution blueprint and starts its evidence
+  spine. Before building, I checked the code for each remaining Phase 1 item:
+  - **C-02 (paper-to-live gate)** already exists. Each strategy version's evidence profile requires paper days and
+    paper trades (`live_paper_days`, `live_paper_trades`) before it may run on LIVE. The check is in
+    `governance.live_evidence_gap`, enforced on deployment activation, setup gates, desk start and workspace
+    activation. The register entry was stale and is closed. A LIVE pilot step with size caps, and automatic demotion,
+    remain proposals.
+  - **G16 (firm-wide reservation)** is not built. Each account's risk check is already serialised. A reservation across
+    accounts needs owner decisions first: a reporting currency and a netting policy.
+- **Trading accounts (C-24).** A user with a trading role (Trading operations, Risk approver, Administrator) can be
+  limited to selected accounts (`cfg_users.trade_account_scope`). The default is every account, which is how things
+  worked before 1.5.0. The order engine checks the limit in the order's own transaction on place, amend, cancel,
+  release, resolve and resolve-amendment. That covers tickets, baskets, routing, flatten and the API alike. System
+  actors (runtime, broker look-ups) are not users and keep their own controls. Changing a person's trading accounts
+  ends their sessions. Read-only Observers keep their separate assigned accounts.
+- **Evidence register (blueprint R2, Phase 0).** `gov_evidence` records each claim of readiness:
+  - the gap IDs it covers;
+  - the kind of proof (test, drill, DEMO run, LIVE run, review, screenshot, document) and the environment;
+  - where the proof is (a reference, never a secret) and the commit;
+  - when it was observed and until when it counts.
+
+  The table is insert-only at the database. A mistaken record is withdrawn by a new record pointing at it. The
+  summary per gap ID counts only current records (not expired, not withdrawn), and readiness computed from evidence
+  builds on it in a later release. Risk approvers and Administrators record evidence; everyone signed in reads it
+  (Setup › Team & alerts › Evidence register).

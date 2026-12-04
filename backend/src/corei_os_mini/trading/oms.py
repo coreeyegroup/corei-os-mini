@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .. import config_store as store
 from ..md import markets
 from . import portfolio, risk
-from .common import D, ZERO, deployments, instrument, pinned_quote, quantize, quote, settings, trading_symbol
+from .common import D, ZERO, deployments, instrument, pinned_quote, quantize, quote, require_trading_account, settings, trading_symbol
 
 OPEN = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')
 TRANSITIONS = {
@@ -151,6 +151,7 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
     """Create the order, run the risk check, and (paper) execute — all in the caller's transaction. A BROKER order stops
     at APPROVED: the dispatcher sends it after this transaction commits."""
     at = at or datetime.now(timezone.utc)
+    require_trading_account(db, actor, account_id)
     cid = client_order_id(seed)
     existing = db.execute('SELECT * FROM oms_orders WHERE client_order_id=%s', (cid,)).fetchone()
     if existing:
@@ -235,6 +236,7 @@ def release(actor: str, order_id: UUID, reason: str) -> dict:
         if not o:
             raise HTTPException(404, 'Order not found.')
         o = dict(o)
+        require_trading_account(db, actor, o['account_id'])
         if o['state'] != 'APPROVED' or not o['hold_for_approval']:
             raise HTTPException(409, 'This order is not waiting for approval.')
         from .. import platform_mode
@@ -388,6 +390,7 @@ def cancel(actor: str, order_id: UUID, reason: str) -> dict:
         if not o:
             raise HTTPException(404, 'Order not found.')
         o = dict(o)
+        require_trading_account(db, actor, o['account_id'])
         if o['state'] == 'APPROVED' and o['mode'] == 'BROKER':  # not sent yet (or held for approval): nothing at the broker
             row = db.execute("UPDATE oms_orders SET state='CANCELLED', hold_for_approval=false, version=version+1, updated_at=now() WHERE id=%s RETURNING *",
                              (str(order_id),)).fetchone()
@@ -448,6 +451,7 @@ def modify(actor: str, order_id: UUID, data: ModifyIn) -> dict:
         if not o:
             raise HTTPException(404, 'Order not found.')
         o = dict(o)
+        require_trading_account(db, actor, o['account_id'])
         if o['state'] not in MODIFIABLE:
             raise HTTPException(409, f"Only a working order can be amended; this one is {o['state'].lower().replace('_', ' ')}.")
         ins = instrument(db, o['instrument_id'])
@@ -574,6 +578,7 @@ def resolve_replace(actor: str, order_id: UUID, data: ResolveReplaceIn) -> dict:
         if not o:
             raise HTTPException(404, 'Order not found.')
         o = dict(o)
+        require_trading_account(db, actor, o['account_id'])
         if o['state'] != 'REPLACE_PENDING':
             raise HTTPException(409, 'Only an order with an amendment waiting for the broker is resolved this way.')
         return store.clean(close_replace(db, o, data.outcome == 'APPLIED', actor, {'resolved_by_operator': True, 'reason': data.reason}))
@@ -595,6 +600,7 @@ def resolve(actor: str, order_id: UUID, data: ResolveIn) -> dict:
         if not o:
             raise HTTPException(404, 'Order not found.')
         o = dict(o)
+        require_trading_account(db, actor, o['account_id'])
         if o['state'] != 'UNKNOWN':
             raise HTTPException(409, 'Only an order whose outcome is unknown is resolved this way.')
         store.audit(db, actor, 'RESOLVE_UNKNOWN_ORDER', 'order', order_id, store.clean(o), data.model_dump(mode='json'), data.reason)

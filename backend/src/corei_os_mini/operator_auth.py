@@ -392,6 +392,7 @@ class UserCreate(BaseModel):
     roles: Annotated[list[Role], Field(min_length=1, max_length=4)]
     temporary_password: Password
     account_scope: list[UUID] | None = Field(default=None, max_length=200)
+    trade_account_scope: list[UUID] | None = Field(default=None, max_length=200)   # None: every account (C-24)
 
 
 class UserUpdate(BaseModel):
@@ -401,6 +402,7 @@ class UserUpdate(BaseModel):
     status: Literal['ACTIVE', 'DISABLED']
     version: int = Field(ge=1)
     account_scope: list[UUID] | None = Field(default=None, max_length=200)
+    trade_account_scope: list[UUID] | None = Field(default=None, max_length=200)
 
 
 class PasswordReset(BaseModel):
@@ -410,8 +412,9 @@ class PasswordReset(BaseModel):
 
 def _public(row: dict) -> dict:
     public = {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k != 'password_hash'}
-    if public.get('account_scope') is not None:
-        public['account_scope'] = [str(account) for account in public['account_scope']]
+    for key in ('account_scope', 'trade_account_scope'):
+        if public.get(key) is not None:
+            public[key] = [str(account) for account in public[key]]
     return public
 
 
@@ -424,6 +427,19 @@ def _validated_scope(db, roles: list[str], accounts: list[UUID] | None) -> list[
     found = db.execute('SELECT count(*) AS n FROM cfg_accounts WHERE id = ANY(%s)', (accounts,)).fetchone()['n']
     if found != len(accounts):
         raise HTTPException(422, 'One or more selected accounts no longer exist.')
+    return accounts
+
+
+def _validated_trade_scope(db, roles: list[str], accounts: list[UUID] | None) -> list[UUID] | None:
+    """C-24: which accounts a trading user may place, amend and cancel orders on (None: every account)."""
+    if accounts is None:
+        return None
+    if not {'TRADING_OPS', 'RISK_APPROVER', 'ADMIN'} & set(roles):
+        raise HTTPException(422, 'Trading accounts apply to users with a trading role (Trading operations, Risk approver or Administrator).')
+    accounts = sorted(set(accounts))
+    found = db.execute('SELECT count(*) AS n FROM cfg_accounts WHERE id = ANY(%s)', (accounts,)).fetchone()['n']
+    if found != len(accounts):
+        raise HTTPException(422, 'One or more selected trading accounts no longer exist.')
     return accounts
 
 
@@ -458,10 +474,11 @@ def create_user(payload: UserCreate, response: Response, admin: Principal = Depe
             raise HTTPException(409, 'A user with this username already exists.')
         roles = sorted(set(payload.roles))
         scope = _validated_scope(db, roles, payload.account_scope)
-        row = db.execute('INSERT INTO cfg_users(id, username, display_name, password_hash, roles, account_scope) '
-                         'VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
+        trade = _validated_trade_scope(db, roles, payload.trade_account_scope)
+        row = db.execute('INSERT INTO cfg_users(id, username, display_name, password_hash, roles, account_scope, trade_account_scope) '
+                         'VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), payload.username, payload.display_name, hash_password(payload.temporary_password),
-                          roles, scope)).fetchone()
+                          roles, scope, trade)).fetchone()
         store.audit(db, admin.username, 'CREATE', 'user', row['id'], None, _public(row))
     return _public(row)
 
@@ -481,15 +498,19 @@ def update_user(user_id: UUID, payload: UserUpdate, response: Response, admin: P
                  else previous_scope)
         if scope is not None and roles != ['OBSERVER']:
             raise HTTPException(422, 'Assigned accounts require the Observer role only.')
-        scope_changed = scope != previous_scope
+        trade = (_validated_trade_scope(db, roles, payload.trade_account_scope) if 'trade_account_scope' in payload.model_fields_set
+                 else before['trade_account_scope'])
+        if trade is not None and not {'TRADING_OPS', 'RISK_APPROVER', 'ADMIN'} & set(roles):
+            trade = None   # no trading role left: nothing to limit
+        scope_changed = scope != previous_scope or trade != before['trade_account_scope']
         if user_id == admin.user_id and (roles != sorted(before['roles']) or payload.status != before['status'] or scope_changed):
             raise HTTPException(422, 'You cannot change your own roles or status. Ask another administrator.')
         losing_admin = 'ADMIN' in before['roles'] and before['status'] == 'ACTIVE' and ('ADMIN' not in roles or payload.status != 'ACTIVE')
         if losing_admin and _admins_remaining(db, user_id) == 0:
             raise HTTPException(422, 'At least one active administrator must remain.')
-        after = db.execute('UPDATE cfg_users SET display_name=%s, roles=%s, status=%s, account_scope=%s, '
+        after = db.execute('UPDATE cfg_users SET display_name=%s, roles=%s, status=%s, account_scope=%s, trade_account_scope=%s, '
                            'version=version+1, updated_at=now() WHERE id=%s RETURNING *',
-                           (payload.display_name, roles, payload.status, scope, user_id)).fetchone()
+                           (payload.display_name, roles, payload.status, scope, trade, user_id)).fetchone()
         if payload.status != 'ACTIVE' or roles != sorted(before['roles']) or scope_changed:
             db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (user_id,))
         store.audit(db, admin.username, 'UPDATE', 'user', user_id, _public(before), _public(after))
