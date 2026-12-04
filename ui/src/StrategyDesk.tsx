@@ -49,8 +49,12 @@ export function StrategyDashboard({ ctx }: { ctx: Ctx }) {
   const pnl = Object.entries(s.pnl_by_currency ?? {}) as [string, Row][];
   return <section className="intel">
     <nav className="sd-journey" aria-label="Strategy workflow">
+      <button onClick={() => ctx.open('library')}>Library</button>
       <button onClick={() => goto('Strategy Studio', 'templates')}>Build in Studio</button>
       <button onClick={() => ctx.open('backtest')}>Backtest</button>
+      <button onClick={() => ctx.open('research')}>Research campaigns</button>
+      <button onClick={() => goto('Strategy Studio', 'scan')}>Scan by instrument</button>
+      <button onClick={() => goto('Strategy Studio', 'scan-strategy')}>Scan by strategy</button>
       <button onClick={() => goto('Configuration', 'strategies')}>Approve a version</button>
       <button onClick={() => goto('Configuration', 'deployments')}>Manage deployments</button>
       <button onClick={() => ctx.open('performance')}>Review performance</button>

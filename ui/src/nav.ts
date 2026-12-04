@@ -24,6 +24,13 @@ export function goto(view: View, section?: string) {
   window.dispatchEvent(new CustomEvent('corei-goto', { detail: { view, section } }));
 }
 
+export function openStrategyVersion(target: 'review' | 'backtest' | 'deploy', strategy: string, version: string, instrument?: string) {
+  const view = target === 'backtest' ? 'Strategies' : 'Configuration';
+  const section = target === 'review' ? 'strategies' : target === 'deploy' ? 'deployments' : 'backtest';
+  writeRecordContext(view, section, { strategy, strategy_version: version, instrument });
+  goto(view, section);
+}
+
 type AccountDestination = 'positions' | 'broker' | 'breaks';
 const accountView = (destination: AccountDestination): View => destination === 'breaks' ? 'Post-trade' : 'Portfolio';
 
