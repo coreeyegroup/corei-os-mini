@@ -370,7 +370,7 @@ def baskets(limit: int = 30) -> list[dict]:
 
 
 def unwind(actor: str, basket_id: UUID, reason: str) -> dict:
-    """Close the filled legs of an incomplete basket through flatten (risk-checked, idempotent per basket): sold legs are
+    """Close the filled legs of an incomplete basket through the order engine (risk-checked, idempotent per basket): sold legs are
     bought back first, then bought legs sold. Never resends a leg; an UNKNOWN order must be resolved first."""
     from ..trading import oms
     with store.transaction('read') as db:
@@ -382,14 +382,15 @@ def unwind(actor: str, basket_id: UUID, reason: str) -> dict:
         raise HTTPException(409, f"Only an incomplete basket is unwound (this one is {st['state']}).")
     if any(o['state'] == 'UNKNOWN' for o in st['orders']):
         raise HTTPException(409, 'An order of this basket has an unknown outcome: resolve it first (Execution › Orders).')
-    done, seen = [], set()
-    for o in sorted(st['orders'], key=lambda o: o['side'] != 'SELL'):
-        if Decimal(str(o['filled_qty'] or 0)) <= 0 or o['instrument_id'] in seen:
-            continue
-        seen.add(o['instrument_id'])
-        key = hashlib.sha256(f"unwind:{basket_id}:{o['instrument_id']}".encode()).hexdigest()[:32]
+    from . import exits
+    done = []
+    # 1.2.0: only this basket's own filled quantity, sold legs bought back first (flatten closed the whole instrument)
+    for iid, own in sorted(exits.basket_net(st).items(), key=lambda kv: kv[1] > 0):
+        key = hashlib.sha256(f"unwind:{basket_id}:{iid}".encode()).hexdigest()[:32]
         try:
-            done.append(oms.flatten(actor, st['account_id'], UUID(o['instrument_id']), reason or f'unwind options basket {basket_id}', key, mode=st['mode']))
+            o = exits.close_leg(actor, st['account_id'], iid, own, st['mode'], f'flatten:{key}', reason or f'unwind options basket {basket_id}')
+            if o:
+                done.append({'orders': [o], 'state': o['state']})
         except HTTPException as e:
-            done.append({'instrument_id': o['instrument_id'], 'error': e.detail})
+            done.append({'instrument_id': iid, 'error': e.detail})
     return {'basket_id': str(basket_id), 'closes': done}

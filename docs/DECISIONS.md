@@ -1258,3 +1258,21 @@ Owner decisions kept open (no option narrowed):
   the next build (not in 1.1.0). **More brokers**: Zerodha, Angel One, Dhan, Fyers, ICICI, Kotak stay declared in the
   provider registry with their capabilities; adapters are later builds behind the same interface.
 
+## DEC-146 · Expiry picked from the exchange's dates; steps 7–9 aligned in their cards (release 1.2.0, 4 Dec 2026)
+- Owner: "every date is fixed and predefined — give a dropdown as in other terminals". An expiry can now be one exact
+  listed date, `DATE:yyyy-mm-dd`, as well as a rolling rule. Supported in the desk settings (`expiry_rule`,
+  `expiry_overrides`), the coverage API and scheduled reads (migration 072 widens `oc_watch.expiry_rule`).
+  `calendar.resolve` says when the chosen date has expired or is not listed, rather than silently picking another one.
+- `ExpiryPick`: one dropdown per underlying. It lists the broker's listed expiries (or the exchange calendar when none are
+  synced), each with weekday, weekly/monthly and days left, plus the rolling rules. It appears in the cockpit bar (for the
+  underlying in focus), the settings drawer (every underlying) and the F&O input (every underlying, with the desk default
+  rule above). Scheduled reads added from the input use that underlying's own choice.
+- Processing: the separate "F&O steps 7–9 now" block (its badge text overflowed its circle; its rows did not line up with
+  steps 1–6) is gone from the full desk. Each of steps 7, 8 and 9 shows its live result for the underlying in focus
+  inside its own card, at the same indent as steps 1–6. The overview keeps its readout, without the overflowing badge.
+- Found while testing after the market closed: an enforced exit whose close was rejected by risk (MARKET_CLOSED) was still
+  recorded as an exit, leaving the legs open. Now an exit is recorded only when every open leg has a working or filled
+  close; otherwise nothing is recorded and the next read tries again with a new idempotency key (one attempt per read).
+  Exits, "Close now" and "Unwind" close only the basket's own filled quantity per contract (`exits.close_leg`).
+  `oms.flatten` would have closed another basket's or a strategy's position in the same contract.
+

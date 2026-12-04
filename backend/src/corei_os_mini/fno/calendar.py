@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from . import rules
 
 IST = timezone(timedelta(hours=5, minutes=30))
-RULES = ('NEAREST', 'CURRENT_WEEK', 'NEXT_WEEK', 'CURRENT_MONTH', 'NEXT_MONTH')   # and MIN_DAYS:n
+RULES = ('NEAREST', 'CURRENT_WEEK', 'NEXT_WEEK', 'CURRENT_MONTH', 'NEXT_MONTH')   # and MIN_DAYS:n, DATE:yyyy-mm-dd (1.2.0: one listed expiry chosen from the list)
 
 
 # 0.97.0: national holidays on a fixed date that NSE and BSE close for every year (Republic Day, Maharashtra Day,
@@ -115,6 +115,13 @@ def resolve(db, underlying: str, rule: str, today: date) -> dict:
     elif rule.startswith('MIN_DAYS:'):
         n = int(rule.split(':', 1)[1])
         pick = next((p for p in pool if (p['expiry'] - today).days >= n), None)
+    elif rule.startswith('DATE:'):   # 1.2.0: the operator picked this exact expiry from the dropdown (exchange dates are fixed)
+        d = date.fromisoformat(rule.split(':', 1)[1])
+        pick = next((p for p in pool if p['expiry'] == d), None)
+        if not pick:
+            why = (f'{underlying} {d} has expired — choose a current expiry.' if d < today
+                   else f'{d} is not a listed {underlying} expiry ({source}) — choose one from the list.')
+            return {'expiry': None, 'source': source, 'reason': why}
     if not pick:
         return {'expiry': None, 'source': source, 'reason': f'No {underlying} expiry matches {rule}.'}
     return {'expiry': pick['expiry'], 'kind': pick['kind'], 'source': source, 'days': (pick['expiry'] - today).days}

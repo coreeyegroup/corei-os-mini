@@ -142,16 +142,18 @@ export function FnoInput({ opt, set, deskId, tick }: { opt: S; set: (p: S) => vo
   const [acct, setAcct] = useState(''), [ev, setEv] = useState(60), [err, setErr] = useState('');
   const toggleUl = (u: string) => set({ underlyings: opt.underlyings.includes(u) ? opt.underlyings.filter((x: string) => x !== u) : [...opt.underlyings, u].slice(0, 10) });
   const mine: Row[] = (watches?.items ?? []).filter((w: Row) => opt.underlyings.includes(w.underlying));
-  const add = (u: string) => api('oc/watches', 'POST', { underlying: u, expiry_rule: opt.expiry_rule, account_id: acct, every_s: ev, desk_id: deskId })
+  const add = (u: string) => api('oc/watches', 'POST', { underlying: u, expiry_rule: ruleOf(opt, u), account_id: acct, every_s: ev, desk_id: deskId })
     .then(() => { setErr(''); reloadW(); }).catch(e => setErr(String(e.message ?? e)));
   const flip = (w: Row) => api(`oc/watches/${w.id}`, 'PUT', { expiry_rule: w.expiry_rule, every_s: w.every_s, enabled: !w.enabled, version: w.version }).then(reloadW).catch(e => setErr(String(e.message ?? e)));
   const run = (w: Row) => api(`oc/watches/${w.id}/run`, 'POST').then(reloadW).catch(e => setErr(String(e.message ?? e)));
-  return <section className="od-block od-first" aria-label="F&O input"><h5 className="dd-sec"><span className="dd-n">F&O</span> Underlyings, expiry and option-chain reads</h5>
+  return <section className="od-block od-first" aria-label="F&O input"><h5 className="dd-sec">F&O · underlyings, expiry and option-chain reads</h5>
     <h4>Underlyings</h4>
     <div className="od-chips">{UNDERLYINGS.map(u => <label key={u} className={`pp-chip ${opt.underlyings.includes(u) ? 'ok' : ''}`}><input type="checkbox" checked={opt.underlyings.includes(u)} onChange={() => toggleUl(u)} /> {u}</label>)}</div>
-    <label className="od-row">Expiry <select aria-label="Expiry rule" value={opt.expiry_rule} onChange={e => set({ expiry_rule: e.target.value })}>{RULES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+    <label className="od-row">Default expiry for every underlying <select aria-label="Expiry rule" value={opt.expiry_rule} onChange={e => set({ expiry_rule: e.target.value })}>{RULES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+    <div className="od-exps" role="group" aria-label="Expiry per underlying">{opt.underlyings.map((u: string) => <label key={u} className="od-row"><b>{u}</b>
+      <ExpiryPick underlying={u} value={(opt.expiry_overrides ?? {})[u] ?? ''} deskRule={opt.expiry_rule} onChange={v => set(setRuleOf(opt, u, v))} /></label>)}</div>
     <p className="cfg-note">Expiries follow the exchange calendar: NIFTY weekly on Tuesday, SENSEX weekly on Thursday, other indices monthly (NSE last Tuesday, BSE last Thursday); a holiday moves an expiry to the previous trading day. The broker's listed contracts win; a difference is shown below.</p>
-    {opt.underlyings.map((u: string) => <Calendar key={u} underlying={u} rule={opt.expiry_rule} />)}
+    {opt.underlyings.map((u: string) => <Calendar key={u} underlying={u} rule={ruleOf(opt, u)} />)}
     <h4>Scheduled reads (server, market hours)</h4>
     <Msg error={wErr || err} />
     <table className="cfg-table compact od-watch"><thead><tr><th>Underlying</th><th>Expiry</th><th>Every</th><th>Last</th><th /></tr></thead><tbody>
@@ -173,7 +175,8 @@ export function FnoInput({ opt, set, deskId, tick }: { opt: S; set: (p: S) => vo
 function Calendar({ underlying, rule }: { underlying: string; rule: string }) {
   const [c] = useData<Row>(`oc/calendar?underlying=${encodeURIComponent(underlying)}`, 300_000, [underlying]);
   if (!c) return null;
-  const r = c.rules?.[rule] ?? c.rules?.NEAREST;
+  const r = rule.startsWith('DATE:') ? { expiry: rule.slice(5), kind: 'fixed', days: Math.round((Date.parse(rule.slice(5)) - Date.now()) / 86_400_000) + 1, source: 'chosen from the list' }
+    : c.rules?.[rule] ?? c.rules?.NEAREST;
   return <div className="od-cal"><b>{underlying}</b> {pill(c.status === 'OK' ? 'calendar = broker' : c.status === 'NOT_SYNCED' ? 'calendar only' : 'calendar ≠ broker', c.status === 'OK' ? 'ok' : 'warn')}
     {' '}<small>{r?.expiry ? `→ ${r.expiry} (${r.kind ?? ''}, ${r.days} d, ${r.source})` : r?.reason}</small>
     <small className="od-next">{(c.calendar ?? []).slice(0, 5).map((x: Row) => `${x.expiry}${x.kind === 'MONTHLY' ? ' M' : ''}${x.shifted ? '*' : ''}`).join(' · ')}{(c.calendar ?? []).some((x: Row) => x.shifted) && ' (* moved for a holiday)'}</small>
@@ -210,10 +213,61 @@ export function fnoChips(k: string, opt: S, plans: Record<string, Row>, errs: Re
 }
 
 /** Steps 7–8 on the page (0.92.1): the focused underlying's chain read, view, direction, structure, strikes and size, without opening a window. */
+/** 1.2.0: the live result of step 7, 8 or 9 for the underlying in focus, inside that step's own card (same alignment as
+ *  steps 1–6). Replaces the separate "F&O steps 7–9 now" block, whose numbering and indentation did not line up. */
+export function FnoStepDetail({ k, opt, plans, sels, errs, focus, setFocus, engine, open }: { k: 'oc' | 'opt' | 'sel'; opt: S; plans: Record<string, Row>; sels: Record<string, Row>;
+  errs: Record<string, string>; focus: string; setFocus: (u: string) => void; engine: Record<string, number | null>; open: (k: 'oc' | 'opt' | 'sel') => void }) {
+  const p = plans[focus], r = sels[focus];
+  const label = k === 'oc' ? 'Option chain intelligence' : k === 'opt' ? 'Options structure' : 'Contract selector';
+  const ul = opt.underlyings.length > 1 && <span className="pp-ul" role="tablist" aria-label={`${label}: underlying`}>{opt.underlyings.map((u: string) =>
+    <button key={u} type="button" role="tab" aria-selected={u === focus} className={u === focus ? 'on' : ''} onClick={e => { e.stopPropagation(); setFocus(u); }}>{u}</button>)}</span>;
+  const body = !p ? <span className="cfg-note">{errs[focus] || `Waiting for a stored read of ${focus}: add a scheduled read in Input.`}</span>
+    : k === 'oc' ? <><span className="pp-dl"><b>{focus}</b> OC <b>{fmt(p.oc_score, 1)}</b> · {p.regime}</span>
+        <span className="pp-dl">volatility {pill(p.vol_view, p.vol_view === 'NEUTRAL' ? '' : 'ok')} · direction {pill(p.direction, p.direction === 'NEUTRAL' ? '' : 'ok')}
+          <small> engine {engine[focus] == null ? 'not scoring' : fmt(engine[focus], 1)}{p.direction_score != null ? ` · used ${fmt(p.direction_score, 1)}` : ''}</small></span></>
+    : k === 'opt' ? <><span className="pp-dl"><b>{focus}</b> {p.structure ? p.structure.replace(/_/g, ' ').toLowerCase() : 'no structure'} · {(p.legs ?? []).map((l: Row) => `${l.side} ${l.strike} ${l.kind}`).join(' · ') || '—'}</span>
+        <span className="pp-dl">{pill(p.decision, p.decision === 'PLAN' ? 'ok' : p.decision === 'HOLD' ? 'warn' : '')}{p.lots ? ` ${p.lots} lot(s) · max loss ${fmt(p.max_loss)}` : ''}</span>
+        {(p.held ?? []).map((h: string) => <span key={h} className="pp-dl cfg-error-text">{h}</span>)}</>
+    : <><span className="pp-dl"><b>{focus}</b> {r?.chosen ? <>{r.chosen.side ?? 'BUY'} <b>{r.chosen.strike} {r.chosen.kind}</b> @ {r.chosen.entry} · stop {r.chosen.stop} · target {r.chosen.target} · R:R {r.chosen.rr}</> : (r?.decision ?? '…')}
+        {' '}{r && pill(r.decision, r.decision === 'PLAN' ? 'ok' : r.decision === 'HOLD' ? 'warn' : '')}</span>
+        {(r?.held ?? []).slice(0, 2).map((h: string) => <span key={h} className="pp-dl cfg-error-text">{h}</span>)}</>;
+  return <div className="pp-detail" aria-label={`F&O step ${k === 'oc' ? 7 : k === 'opt' ? 8 : 9} now`}>{k === 'oc' && ul}{body}
+    <button type="button" className="link pp-dl" onClick={() => open(k)}>{k === 'sel' ? 'Candidates, settings and reasons' : 'Settings and reasons'}</button></div>;
+}
+
+/** 1.2.0: the expiry of one underlying, picked like in a broker terminal: the exchange's fixed dates (listed contracts, or the
+ *  calendar when none are synced) as a dropdown — each with weekday, weekly/monthly and days left — plus the rolling rules
+ *  (Nearest, Current week …) for a desk that should move to the next expiry by itself. Value: a rule or "DATE:yyyy-mm-dd". */
+export function ExpiryPick({ underlying, value, onChange, label = `Expiry for ${underlying}`, deskRule }: { underlying: string; value: string; onChange: (v: string) => void;
+  label?: string; deskRule?: string }) {
+  const [d] = useData<Row>(`oc/expiries?underlying=${encodeURIComponent(underlying)}`, 300_000, [underlying]);
+  const items: Row[] = d?.items ?? [];
+  const today = new Date(new Date().getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  const days = (e: string) => Math.round((Date.parse(e) - Date.parse(today)) / 86_400_000);
+  const nice = (e: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${e}T00:00:00Z`));
+  const fixed = value.startsWith('DATE:') ? value.slice(5) : null;
+  const known = !fixed || items.some(x => String(x.expiry) === fixed);
+  return <select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="od-exp">
+    {deskRule !== undefined && <option value="">desk default ({(RULES.find(r => r[0] === deskRule)?.[1] ?? deskRule).toLowerCase()})</option>}
+    <optgroup label="Expiry dates (fixed by the exchange)">
+      {fixed && !known && <option value={value}>{nice(fixed)} · {fixed < today ? 'expired' : 'not listed'}</option>}
+      {items.map(x => { const e = String(x.expiry), n = days(e);
+        return <option key={e} value={`DATE:${e}`}>{nice(e)} · {String(x.kind ?? '').toLowerCase() || 'listed'} · {n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'}`}</option>; })}
+      {d && !items.length && <option disabled value="none">no expiry listed — sync contracts</option>}
+    </optgroup>
+    <optgroup label="Rolling rules (move to the next expiry by themselves)">{RULES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</optgroup>
+  </select>;
+}
+
+/** The effective expiry rule of one underlying in a desk (its own choice, else the desk default). */
+export const ruleOf = (opt: S, u: string): string => (opt.expiry_overrides ?? {})[u] ?? opt.expiry_rule;
+/** Set one underlying's expiry: the desk default when it equals it, else a per-underlying choice. */
+export const setRuleOf = (opt: S, u: string, v: string): S => { const o = { ...(opt.expiry_overrides ?? {}) }; if (!v || v === opt.expiry_rule) delete o[u]; else o[u] = v; return { expiry_overrides: o }; };
+
 export function FnoReadout({ opt, plans, sels, errs, focus, setFocus, engine, open }: { opt: S; plans: Record<string, Row>; sels: Record<string, Row>; errs: Record<string, string>; focus: string;
   setFocus: (u: string) => void; engine: Record<string, number | null>; open: (k: 'oc' | 'opt' | 'sel') => void }) {
   const p = plans[focus], r = sels[focus];
-  return <section className="od-block" aria-label="F&O readout"><h5 className="dd-sec"><span className="dd-n">F&O</span> Steps 7–9 now · {focus}</h5>
+  return <section className="od-block" aria-label="F&O readout"><h5 className="dd-sec">Steps 7–9 now · {focus}</h5>
     <UlTabs opt={opt} focus={focus} setFocus={setFocus} plans={plans} />
     {!p ? <p className="cfg-note">{errs[focus] || `Waiting for a stored read of ${focus}: add a scheduled read in Input.`}</p> : <div className="od-readout">
       <Step n={7} title="Option chain intelligence" status={p.direction === 'NEUTRAL' ? '' : 'ok'}>

@@ -48,10 +48,10 @@ class Settings(BaseModel):
     """The Options desk's processing settings (stored in the desk config; every field has a safe default)."""
     model_config = ConfigDict(extra='forbid')
     underlyings: list[str] = Field(default_factory=lambda: ['NIFTY'], min_length=1, max_length=10)
-    expiry_rule: str = Field('NEAREST', pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3})$')
+    expiry_rule: str = Field('NEAREST', pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3}|DATE:[0-9]{4}-[0-9]{2}-[0-9]{2})$')
     # 1.1.0: a rule per underlying when one desk mixes weekly and monthly-only indices (e.g. NIFTY next week, NIFTYNXT50 current month)
     expiry_overrides: dict[Annotated[str, StringConstraints(pattern=r'^[A-Z0-9]{2,20}$')],
-                           Annotated[str, StringConstraints(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3})$')]] = Field(default_factory=dict, max_length=20)
+                           Annotated[str, StringConstraints(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3}|DATE:[0-9]{4}-[0-9]{2}-[0-9]{2})$')]] = Field(default_factory=dict, max_length=20)
 
     def rule_for(self, underlying: str) -> str:
         return self.expiry_overrides.get(underlying, self.expiry_rule)
