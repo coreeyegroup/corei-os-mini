@@ -130,6 +130,35 @@ def set_plan(actor: str, basket_id: UUID, plan: ExitPlanIn, reason: str) -> dict
     return after
 
 
+def basket_net(st: dict) -> dict[str, Decimal]:
+    """The basket's own filled quantity per instrument (+ bought, − sold)."""
+    net: dict[str, Decimal] = {}
+    for o in st['orders']:
+        q = Decimal(str(o.get('filled_qty') or 0))
+        if q:
+            net[str(o['instrument_id'])] = net.get(str(o['instrument_id']), Decimal(0)) + (q if o['side'] == 'BUY' else -q)
+    return {k: v for k, v in net.items() if v}
+
+
+def close_leg(actor: str, account_id, instrument_id: str, own: Decimal, mode: str, seed: str, reason: str) -> dict | None:
+    """1.2.0: close this basket's own quantity of one instrument — never another basket's or a strategy's position in the
+    same contract (flatten would close the whole instrument). Through the order engine and risk, idempotent by `seed`."""
+    from ..trading import oms
+    with store.transaction('write') as db:
+        pos = Decimal(str(db.execute('SELECT coalesce(sum(quantity), 0) AS q FROM pf_positions WHERE account_id=%s AND instrument_id=%s AND mode=%s',
+                                     (str(account_id), instrument_id, mode)).fetchone()['q']))
+        if pos == 0 or (pos > 0) != (own > 0):
+            return None
+        qty = min(abs(own), abs(pos))
+        o = oms.place(db, account_id=account_id, instrument_id=UUID(instrument_id), side='SELL' if own > 0 else 'BUY', quantity=qty, mode=mode,
+                      seed=seed, actor=actor, source='FLATTEN', flatten=True)
+        store.audit(db, actor, 'FLATTEN_POSITION', 'order', o['id'], None, o, reason)
+    if mode == 'BROKER':
+        from ..trading import execution
+        execution.dispatch_soon()
+    return o
+
+
 def _open_orders(db, st: dict) -> list[tuple[str, Decimal]]:
     ids = sorted({o['instrument_id'] for o in st['orders']})
     if not ids:
@@ -141,7 +170,6 @@ def _open_orders(db, st: dict) -> list[tuple[str, Decimal]]:
 
 def close(basket_id: UUID, why: str, actor: str, detail: dict) -> dict:
     """Close every open leg of the basket through flatten (risk-checked, idempotent per basket and leg) and record it once."""
-    from ..trading import oms
     from . import orders
     from .. import alerts
     with store.transaction('read') as db:
@@ -154,16 +182,29 @@ def close(basket_id: UUID, why: str, actor: str, detail: dict) -> dict:
         if any(o['state'] == 'UNKNOWN' for o in st['orders']):
             raise HTTPException(409, 'An order of this basket has an unknown outcome: resolve it first (Execution › Orders).')
         legs = _open_orders(db, st)
+        own = basket_net(st)
+    legs = [(iid, q) for iid, q in legs if iid in own]
     if not legs:
         raise HTTPException(409, 'No open leg to close.')
     done = []
     for iid, _q in legs:
-        key = hashlib.sha256(f'basket-exit:{basket_id}:{iid}'.encode()).hexdigest()[:32]
+        # one attempt per read (or per minute for a manual close): a rejected attempt is retried with a new key, never resent within one
+        attempt = str(detail.get('at') or datetime.now().strftime('%Y%m%d%H%M'))
+        key = hashlib.sha256(f'basket-exit:{basket_id}:{iid}:{attempt}'.encode()).hexdigest()[:32]
         try:
-            r = oms.flatten(actor, st['account_id'], UUID(iid), f'{why.lower()} exit of options basket {basket_id}', key, mode=st['mode'])
-            done += [o['id'] for o in r['orders']]
+            o = close_leg(actor, st['account_id'], iid, own[iid], st['mode'], f'basket-exit:{key}', f'{why.lower()} exit of options basket {basket_id}')
+            if o is None:
+                continue
+            if o.get('state') == 'REJECTED':   # e.g. MARKET_CLOSED, kill switch: the leg is still open
+                detail = {**detail, 'errors': [*detail.get('errors', []), f'{iid}: rejected — {"; ".join(o.get("reasons") or [])}']}
+            else:
+                done.append(o['id'])
         except HTTPException as e:
             detail = {**detail, 'errors': [*detail.get('errors', []), f'{iid}: {e.detail}']}
+    if detail.get('errors'):
+        # 1.2.0: an exit is recorded only when every open leg has a close order working or filled; otherwise nothing is
+        # recorded and the next read tries again (found when risk rejected a close after the market closed)
+        raise HTTPException(409, {'message': f'{why.lower()} exit not completed — will retry on the next read', 'errors': detail['errors'], 'orders': [str(x) for x in done]})
     with store.transaction() as db:
         db.execute("""INSERT INTO fno_basket_exits(basket_id, why, net_value, peak_value, detail, order_ids, actor) VALUES (%s,%s,%s,%s,%s,%s,%s)
                       ON CONFLICT DO NOTHING""",

@@ -101,6 +101,25 @@ class Desk(to.Baskets):
         self.assertEqual((rows['NIFTYNXT50']['status'], rows['NIFTYNXT50']['quality']), ('ILLIQUID', 20), 'read, but nothing trades in it')
         self.ok(self.alice.get('/api/oc/coverage?underlyings=NIFTY&rule=NEXT_WEEK&overrides=NIFTY:LAST'), 422)
 
+    def test_fixed_expiry_date_from_the_list(self):
+        """1.2.0: an exact listed expiry (DATE:yyyy-mm-dd) for a desk, a per-underlying override and a scheduled read."""
+        acct = self.setup_book()
+        with self.connect() as db:
+            self.assertEqual(fcal.resolve(db, 'NIFTY', f'DATE:{EX}', date(2026, 12, 2))['expiry'], EX)
+            r = fcal.resolve(db, 'NIFTY', 'DATE:2026-12-09', date(2026, 12, 2))
+            self.assertIsNone(r['expiry'])
+            self.assertIn('not a listed NIFTY expiry', r['reason'])
+            self.assertIn('has expired', fcal.resolve(db, 'NIFTY', 'DATE:2026-11-24', date(2026, 12, 2))['reason'])
+        s = oe.Settings(underlyings=['NIFTY'], expiry_overrides={'NIFTY': f'DATE:{EX}'})
+        self.assertEqual(s.rule_for('NIFTY'), f'DATE:{EX}')
+        with self.assertRaises(Exception):
+            oe.Settings(expiry_rule='DATE:2026-12')
+        w = self.ok(self.alice.post('/api/oc/watches', json={'underlying': 'NIFTY', 'expiry_rule': f'DATE:{EX}', 'account_id': acct, 'every_s': 60}), 201)
+        self.assertEqual(w['expiry_rule'], f'DATE:{EX}', 'a scheduled read can follow one exact expiry (migration 072)')
+        cov = self.ok(self.alice.get(f'/api/oc/coverage?underlyings=NIFTY&rule=NEAREST&overrides=NIFTY:DATE:{EX}'))
+        self.assertEqual(cov['NIFTY']['rule'], f'DATE:{EX}')
+        self.ok(self.alice.get('/api/oc/coverage?underlyings=NIFTY&rule=DATE:2026-1-8'), 422)
+
     def test_events_calendar_and_event_hold(self):
         acct = self.setup_book()
         at = (NOW + timedelta(minutes=30)).astimezone(IST)
@@ -132,7 +151,8 @@ class Desk(to.Baskets):
         bad = orders.preview('alice', self.basket(acct, one, exit_plan=exits.ExitPlanIn(debit=False, stop_value=px)), NOW)
         self.assertTrue(any('this basket is a debit' in p for p in bad['problems']))
         out = orders.place('alice', self.basket(acct, one, exit_plan=plan, key='exit-stop-1'), NOW)
-        st = self.ok(self.alice.get('/api/oc/baskets'))['items'][0]
+        b2 = orders.place('alice', self.basket(acct, one, key='exit-manual-1'), NOW)   # a second basket in the same contract, no plan
+        st = next(b for b in self.ok(self.alice.get('/api/oc/baskets'))['items'] if b['id'] == out['id'])
         self.assertEqual(st['exit_plan']['stop_value'], str(plan.stop_value))
         self.assertIsNone(st['exit'])
         self.assertEqual(exits.check_all('NIFTY', EX), [], 'no level reached on the entry read')
@@ -140,22 +160,37 @@ class Desk(to.Baskets):
         with self.connect() as db:
             orders.publish_quotes(db, chain.latest(db, 'NIFTY', EX), acct)
             db.execute("UPDATE md_latest SET received_at=now(), source_time=now() WHERE broker_symbol LIKE 'NSE_FO|%%'")
-        fired = exits.check_all('NIFTY', EX)
+        from unittest import mock
+        with mock.patch('corei_os_mini.md.markets.is_open', return_value=False):   # risk rejects the closes: nothing is recorded, retried later
+            self.assertEqual(exits.check_all('NIFTY', EX), [])
+        with self.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM fno_basket_exits').fetchone(), 'a rejected close is not an exit')
+        self.read(acct, 25690.0, NOW + timedelta(minutes=3))   # the next read: a new attempt (one attempt per read, never resent within one)
+        with self.connect() as db:
+            orders.publish_quotes(db, chain.latest(db, 'NIFTY', EX), acct)
+            db.execute("UPDATE md_latest SET received_at=now(), source_time=now() WHERE broker_symbol LIKE 'NSE_FO|%%'")
+        with mock.patch('corei_os_mini.md.markets.is_open', return_value=True):   # the market open (independent of the hour the suite runs)
+            fired = exits.check_all('NIFTY', EX)
         self.assertEqual([f['why'] for f in fired], ['STOP'])
         self.assertEqual(exits.check_all('NIFTY', EX), [], 'closed once')
-        st = self.ok(self.alice.get('/api/oc/baskets'))['items'][0]
+        st = next(b for b in self.ok(self.alice.get('/api/oc/baskets'))['items'] if b['id'] == out['id'])
         self.assertEqual(st['exit']['why'], 'STOP')
         with self.connect() as db:
             q = db.execute("SELECT sum(quantity) AS q FROM pf_positions WHERE account_id=%s AND mode='PAPER'", (acct,)).fetchone()['q']
-            self.assertEqual(Decimal(q or 0), 0, 'every leg closed through flatten')
+            self.assertEqual(Decimal(q or 0), 65, "the stop closed its own basket's 65, not the other basket's 65 in the same contract")
             self.assertEqual(db.execute("SELECT count(*) AS n FROM cfg_alert_outbox WHERE event='TRADING' AND title LIKE '%%stop exit%%'").fetchone()['n'], 1)
         self.ok(self.alice.post(f"/api/oc/baskets/{out['id']}/close", json={'reason': 'manual close test'}), 409)
         self.ok(self.alice.post(f"/api/oc/baskets/{out['id']}/exit-plan", json={'plan': {'debit': True, 'stop_value': '1'}, 'reason': 'too late now'}), 409)
         # a second basket closed by hand
-        b2 = orders.place('alice', self.basket(acct, one, key='exit-manual-1'), NOW + timedelta(minutes=2))
+        mp = mock.patch('corei_os_mini.md.markets.is_open', return_value=True)
+        mp.start()
+        self.addCleanup(mp.stop)
         self.ok(self.alice.post(f"/api/oc/baskets/{b2['id']}/exit-plan", json={'plan': {'debit': True, 'trail_pct': '25', 'exit_after_min': 30}, 'reason': 'add a trail later'}))
         r = self.ok(self.alice.post(f"/api/oc/baskets/{b2['id']}/close", json={'reason': 'manual close test'}))
         self.assertEqual(r['why'], 'MANUAL')
+        with self.connect() as db:
+            q = db.execute("SELECT sum(quantity) AS q FROM pf_positions WHERE account_id=%s AND mode='PAPER'", (acct,)).fetchone()['q']
+            self.assertEqual(Decimal(q or 0), 0, 'the manual close took the second basket flat')
 
     def test_time_and_trail_rules(self):
         legs = [{'strike': '26000', 'kind': 'CE', 'side': 'BUY', 'qty': Decimal(65)}]

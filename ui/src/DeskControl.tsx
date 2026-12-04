@@ -13,6 +13,7 @@
  * setting that reads them; the route is an Output choice; choosers open in place (one window level).
  */
 import { Cockpit, CockpitSettings, useFnoIntel } from './OptionsCockpit';
+import { FnoStepDetail } from './OptionsDesk';
 import { FnoBar, FnoBaskets, FnoCoverage, FnoInput, FnoIntel, FnoJournal, FnoOutput, FnoPick, MiniChain, FnoPositions, FnoReadout, FnoSelector, FnoStructure, INDEX_KEYS, OPTIONS_DEFAULT, fnoChips, fnoNote, selChips, selNote, useFnoPlans, useFnoSelect } from './OptionsDesk';
 import { IST } from './userSettings';
 import ExecutePanel from './ExecutePanel';
@@ -325,8 +326,10 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
   const reg = (g?: string) => g === 'TREND_UP' ? '▲' : g === 'TREND_DOWN' ? '▼' : g === 'RANGE' ? '↔' : g ? '~' : '·';
   const warn = (t: string) => <span className="pp-chip bad" role="alert">⚠ {t}</span>;
   const stepOut = (k: string): ReactNode => {
-    if (k === 'oc' || k === 'opt') return opt.underlyings.length ? fnoChips(k, opt, fno.plans, fno.errs) : warn('no underlying chosen (Input)');
-    if (k === 'sel') return opt.underlyings.length ? selChips(opt, fsel.plans, fsel.errs) : warn('no underlying chosen (Input)');
+    // 1.2.0: steps 7–9 show their live result for the underlying in focus inside their own card
+    const det = (x: 'oc' | 'opt' | 'sel') => <FnoStepDetail k={x} opt={opt} plans={fno.plans} sels={fsel.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={kk => { setStep(kk); setProcWin(true); }} />;
+    if (k === 'oc' || k === 'opt') return opt.underlyings.length ? <>{fnoChips(k, opt, fno.plans, fno.errs)}{det(k)}</> : warn('no underlying chosen (Input)');
+    if (k === 'sel') return opt.underlyings.length ? <>{selChips(opt, fsel.plans, fsel.errs)}{det('sel')}</> : warn('no underlying chosen (Input)');
     if (k === 'mi') return !inp.mi ? warn('not used: the engine ignores the market')
       : rowsNow.length ? rowsNow.slice(0, 6).map(r => <span key={r.instrument_id} className={`pp-chip ${r.mi.now?.regime === 'TREND_UP' ? 'ok' : r.mi.now?.regime === 'TREND_DOWN' ? 'bad' : ''}`}
         title={r.mi.now ? `${r.symbol}: ${String(r.mi.now.regime).toLowerCase()} · volatility ${String(r.mi.now.volatility).toLowerCase()} · ${Math.round(r.mi.now.confidence)}%` : `${r.symbol}: not computed`}>{r.symbol} {reg(r.mi.now?.regime)}</span>)
@@ -455,7 +458,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     {isOpt && <nav className="mw-tabs od-views" aria-label="Options desk view">{VIEWS.map(([v, l], i) =>
       <button key={v} type="button" aria-current={fnoView === v ? 'page' : undefined} title={`${l} (Alt+${i + 1})`} onClick={() => setView(v)}>{l}</button>)}</nav>}
     {isOpt && ckSet && <CockpitSettings opt={opt} saved={{ ...OPTIONS_DEFAULT, ...((editable.processing as any).options ?? {}) }} setOpt={setOpt} onSave={() => void save()} dirty={dirty} close={() => setCkSet(false)} />}
-    {isOpt && fnoView === 'cockpit' && <Cockpit opt={opt} deskId={desk.id} focus={focusU} setFocus={setFnoFocus} tick={fnoTick} intel={fintel} chart={<DeskChart desk={desk} cfg={cfg} />}
+    {isOpt && fnoView === 'cockpit' && <Cockpit opt={opt} setOpt={setOpt} deskId={desk.id} focus={focusU} setFocus={setFnoFocus} tick={fnoTick} intel={fintel} chart={<DeskChart desk={desk} cfg={cfg} />}
       cov={fnoCov} covReload={() => { reloadCov(); setFnoTick(x => x + 1); }} session={fnoSession} broker={fnoBroker} openSettings={() => setCkSet(true)} />}
     {isOpt && fnoView !== 'full' && fnoView !== 'cockpit' && <>
       <FnoBar opt={opt} plans={fno.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} every={fnoEvery} setEvery={setFnoEvery} tick={fnoTick} broker={fnoBroker} session={fnoSession} />
@@ -525,7 +528,6 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
             <span className="dd-n">{i + 1}</span><span className="pp-t"><span className="dd-sl">{l}</span><small title={stepNote(k)}>{stepNote(k)}</small></span>
             {trail.current[k] && <Spark values={trail.current[k]} label={`${l} trend`} />}<span className="pp-edit">Edit</span></button>
           <div className="pp-out">{stepOut(k)}</div></li>)}</ol>
-        {isOpt && <FnoReadout opt={opt} plans={fno.plans} sels={fsel.plans} errs={fno.errs} focus={focusU} setFocus={setFnoFocus} engine={fnoEngine} open={k => { setStep(k); setProcWin(true); }} />}
         <div className="pp-actions"><button type="button" className="primary" aria-label="Decision board" title="Per instrument: every step's result, the engine's decision, odds, plan and the AI check, now" onClick={() => setBoard(true)}><Icon name="data" /> Decision board</button>
           <small>Every step's result per instrument, now. Evaluated on each bar close; risk limits always apply after.</small></div>
         {procWin && (() => { const i = steps.findIndex(x => x[0] === step); const prev = steps[i - 1], next = steps[i + 1];

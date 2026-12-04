@@ -16,7 +16,7 @@
 import { useState, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { Msg, pill, useData, type Row } from './StageShell';
-import { FnoBasket, FnoBaskets, FnoCoverage, FnoJournal, FnoPositions, MiniChain, OPTIONS_DEFAULT, useFnoPlans } from './OptionsDesk';
+import { ExpiryPick, FnoBasket, FnoBaskets, FnoCoverage, FnoJournal, FnoPositions, MiniChain, OPTIONS_DEFAULT, ruleOf, setRuleOf, useFnoPlans } from './OptionsDesk';
 import { IST } from './userSettings';
 import './options-cockpit.css';
 
@@ -192,8 +192,8 @@ function Inputs({ x }: { x?: Row }) {
 }
 
 /** The cockpit: watchlist · chart and chain · signal and trade · dock (positions, orders, journal, signal report, inputs). */
-export function Cockpit({ opt, deskId, focus, setFocus, tick, intel, chart, cov, covReload, session, broker, openSettings }: {
-  opt: S; deskId: string; focus: string; setFocus: (u: string) => void; tick: number; intel: { plans: Record<string, Row>; errs: Record<string, string> };
+export function Cockpit({ opt, setOpt, deskId, focus, setFocus, tick, intel, chart, cov, covReload, session, broker, openSettings }: {
+  opt: S; setOpt: (p: S) => void; deskId: string; focus: string; setFocus: (u: string) => void; tick: number; intel: { plans: Record<string, Row>; errs: Record<string, string> };
   chart: ReactNode; cov: Row | null; covReload: () => void; session?: Row | null; broker?: Row | null; openSettings: () => void }) {
   const [dock, setDock] = useState<'positions' | 'orders' | 'journal' | 'report' | 'inputs' | 'events'>('positions');
   const x = intel.plans[focus], ss = session?.[focus];
@@ -201,12 +201,16 @@ export function Cockpit({ opt, deskId, focus, setFocus, tick, intel, chart, cov,
   const record = () => api('oc/intel', 'POST', { underlying: focus, settings: opt, desk_id: deskId, record: true });
   return <div className="ck" aria-label="Options cockpit">
     <div className="ck-top" role="toolbar" aria-label="Cockpit bar">
-      <b>{focus}</b>{x && <span>{fmt(x.features.spot)} <small>{x.features.ret_30 != null ? `${x.features.ret_30 >= 0 ? '+' : ''}${fmt(x.features.ret_30, 2)}% 30m` : ''}</small></span>}
+      <b>{focus}</b>
+      <label className="ck-exp" title="The exchange's expiry dates for this underlying, or a rolling rule. Save the desk to keep it.">Expiry
+        <ExpiryPick underlying={focus} value={ruleOf(opt, focus)} onChange={v => setOpt(setRuleOf(opt, focus, v))} /></label>
+      {x && <small className="ck-exp-now">trading {x.expiry}</small>}
+      {x && <span>{fmt(x.features.spot)} <small>{x.features.ret_30 != null ? `${x.features.ret_30 >= 0 ? '+' : ''}${fmt(x.features.ret_30, 2)}% 30m` : ''}</small></span>}
       {pill(ss ? (ss.open ? 'market open' : 'market closed') : 'session …', ss?.open ? 'ok' : '')}
       {ss && !ss.open && ss.next_open && <small>opens {new Intl.DateTimeFormat('en-GB', { timeZone: IST, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ss.next_open))} IST</small>}
       {login.map((l: string) => <small key={l} className={l.includes('needed') ? 'cfg-error-text' : ''}>{l}</small>)}
       <span className="ck-sp" />
-      <small>expiry rule {String(opt.expiry_rule).replace('_', ' ').toLowerCase()} · hold {opt.intel?.horizon_min ?? 60} min · budget ₹{fmt(opt.max_loss, 0)}</small>
+      <small>hold {opt.intel?.horizon_min ?? 60} min · budget ₹{fmt(opt.max_loss, 0)}</small>
       <button type="button" onClick={openSettings} aria-label="Desk settings" title="All F&O settings, presets and what will change (S)">⚙ Settings</button>
     </div>
     <FnoCoverage cov={cov} rule={opt.expiry_rule} reload={covReload} />
@@ -246,8 +250,8 @@ const STRUCTS: [string, string][] = [['LONG_CALL', 'Buy call'], ['LONG_PUT', 'Bu
 export const SECTIONS: [string, F[]][] = [
   ['Universe & expiry', [
     { path: 'underlyings', label: 'Underlyings', help: 'Indices the cockpit watches (watchlist).', kind: 'multi', opts: ULS },
-    { path: 'expiry_rule', label: 'Expiry', help: 'Which expiry is traded; the scheduled reads must cover it (Read coverage).', kind: 'select', opts: RULES },
-    { path: 'expiry_overrides', label: 'Per-underlying expiry', help: 'A different rule for one index (e.g. a monthly-only index such as NIFTYNXT50 on the current month while NIFTY trades next week).', kind: 'overrides', opts: RULES }]],
+    { path: 'expiry_rule', label: 'Default expiry rule', help: 'Rolls by itself to the next expiry; any underlying can instead take a fixed date below. The scheduled reads must cover it (Read coverage).', kind: 'select', opts: RULES },
+    { path: 'expiry_overrides', label: 'Expiry per underlying', help: 'Pick an exact expiry date from the exchange list (fixed dates), or a rolling rule for that index; "desk default" follows the rule above.', kind: 'overrides', opts: RULES }]],
   ['Signal', [
     { path: 'intel.horizon_min', label: 'Holding horizon (min)', help: 'The forecast, the trade value and the time stop are measured over this.', kind: 'num', min: 5, max: 375 },
     { path: 'intel.min_prob_edge', label: 'Directional edge p(up)', help: 'A bullish trade needs p(up) at least this; a bearish one at most 1 − this.', kind: 'num', min: 0.5, max: 0.95, step: 0.01 },
@@ -311,9 +315,9 @@ export function CockpitSettings({ opt, saved, setOpt, onSave, dirty, close }: { 
       {f.kind === 'bool' ? <input id={id} type="checkbox" checked={!!v} onChange={e => set(f.path, e.target.checked)} />
         : f.kind === 'select' ? <select id={id} value={v} onChange={e => set(f.path, e.target.value)}>{f.opts!.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         : f.kind === 'time' ? <input id={id} type="time" value={v} onChange={e => set(f.path, e.target.value)} />
-        : f.kind === 'overrides' ? <div id={id} className="ck-multi" role="group" aria-label={f.label}>{(o.underlyings ?? []).map((u: string) => <label key={u}>{u}{' '}
-            <select aria-label={`Expiry for ${u}`} value={(v ?? {})[u] ?? ''} onChange={e => { const n = { ...(v ?? {}) }; if (e.target.value) n[u] = e.target.value; else delete n[u]; set(f.path, n); }}>
-              <option value="">desk rule</option>{f.opts!.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>)}</div>
+        : f.kind === 'overrides' ? <div id={id} className="ck-multi ck-exps" role="group" aria-label={f.label}>{(o.underlyings ?? []).map((u: string) => <label key={u}><b>{u}</b>{' '}
+            <ExpiryPick underlying={u} label={`Expiry for ${u}`} value={(v ?? {})[u] ?? ''} deskRule={o.expiry_rule}
+              onChange={x => { const n = { ...(v ?? {}) }; if (x && x !== o.expiry_rule) n[u] = x; else delete n[u]; set(f.path, n); }} /></label>)}</div>
         : f.kind === 'multi' ? <div id={id} className="ck-multi" role="group" aria-label={f.label}>{f.opts!.map(([k, l]) => <label key={k}><input type="checkbox" checked={(v ?? []).includes(k)}
             onChange={e => set(f.path, e.target.checked ? [...(v ?? []), k] : (v ?? []).filter((x: string) => x !== k))} /> {l}</label>)}</div>
         : <input id={id} type="number" min={f.min} max={f.max} step={f.step ?? 1} value={v ?? ''} onChange={e => set(f.path, typeof v === 'string' ? e.target.value : Number(e.target.value))} />}

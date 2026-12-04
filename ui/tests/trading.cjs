@@ -1854,12 +1854,20 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
     assert.equal(ocV11.at(-1)[0],'delete');assert.match(ocV11.at(-1)[1],/events\/ev-1\?reason=date%20moved%20by%20RBI/);}
    [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Signal inputs').click();await settle(4);
    assert.match($('[aria-label="Signal inputs"]').textContent,/Realised vol \(intraday\) %no data.*ATM IV %13\.4.*event: no events calendar/,'every input with its value or "no data"');
+   // 1.2.0: the expiry in the cockpit bar is a dropdown of the exchange's fixed dates (and the rolling rules)
+   {const ex=$('[aria-label="Cockpit bar"] [aria-label="Expiry for NIFTY"]');assert.ok(ex,'expiry dropdown in the cockpit bar');
+    assert.deepEqual([...ex.querySelectorAll('optgroup')].map(g=>g.label),['Expiry dates (fixed by the exchange)','Rolling rules (move to the next expiry by themselves)']);
+    assert.match([...ex.querySelectorAll('optgroup')[0].querySelectorAll('option')].map(o=>o.textContent).join('|'),/Tue, 08 Dec 2026 · .*\|Tue, 29 Dec 2026 · /,'the listed dates with weekday');
+    ex.value='DATE:2026-12-29';ex.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(10);
+    assert.deepEqual(ocIntelCalls.at(-1).settings.expiry_overrides,{NIFTY:'DATE:2026-12-29'},'the cockpit trades the date picked');
+    const ex2=$('[aria-label="Cockpit bar"] [aria-label="Expiry for NIFTY"]');ex2.value='NEAREST';ex2.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
+    assert.deepEqual(ocIntelCalls.at(-1).settings.expiry_overrides,{},'back to the desk rule');}
    // settings drawer: sections, a preset, the diff, revert
    $('[aria-label="Desk settings"]').click();await settle(4);
    const dr=$('[aria-label="Cockpit settings"]');assert.ok(dr,'the settings drawer');
    assert.deepEqual([...dr.querySelectorAll('[aria-label="Setting sections"] button')].map(b=>b.textContent),['Universe & expiry','Signal','Trades','Risk & sizing','Timing','Liquidity & costs','Learning']);
    {const sel=dr.querySelector('[aria-label="Expiry for NIFTY"]');assert.ok(sel,'a per-underlying expiry');sel.value='CURRENT_MONTH';sel.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
-    assert.match(dr.textContent,/Per-underlying expiry: none → NIFTY CURRENT_MONTH/);assert.match(calls.filter(c=>c.url.includes('/oc/coverage?')).at(-1).url,/overrides=NIFTY%3ACURRENT_MONTH/,'coverage uses the override');
+    assert.match(dr.textContent,/Expiry per underlying: none → NIFTY CURRENT_MONTH/);assert.match(calls.filter(c=>c.url.includes('/oc/coverage?')).at(-1).url,/overrides=NIFTY%3ACURRENT_MONTH/,'coverage uses the override');
     dr.querySelector('[aria-label="Expiry for NIFTY"]').value='';dr.querySelector('[aria-label="Expiry for NIFTY"]').dispatchEvent(new w.Event('change',{bubbles:true}));await settle(6);}
    assert.doesNotMatch(dr.textContent,/change\(s\) not saved/,'the override cleared again');
    [...dr.querySelectorAll('[aria-label="Presets"] button')].find(b=>b.textContent==='Premium seller').click();await settle(8);
@@ -1942,7 +1950,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   // 0.93.0: contract selector — which call or put, entry / stop / target on its premium, every candidate with its data and reasons
   assert.equal(ocSelCalls.at(-1).underlying,'NIFTY');assert.ok('engine_score' in ocSelCalls.at(-1));
   assert.match($('[aria-label="Processing steps"]').textContent,/Contract selector.*NIFTY 26050 CE @ 124\.60/,'step 9 card says the pick');
-  assert.match($('[aria-label="F&O readout"]').textContent,/9Contract selector.*BUY 26050 CE @ 124\.60 · stop 109\.80 · target 151\.40 · R:R 1\.81/,'step 9 on the page');
+  assert.match($('[aria-label="F&O step 9 now"]').textContent,/NIFTY BUY 26050 CE @ 124\.60 · stop 109\.80 · target 151\.40 · R:R 1\.81.*Candidates, settings and reasons/,'step 9 inside its own card');
+  assert.ok($('[aria-label="F&O step 9 now"]').closest('.pp-card'),'aligned with steps 1–6: inside the step card');
+  assert.ok($('[aria-label="Expiry per underlying"] [aria-label="Expiry for NIFTY"]'),'Input: an expiry dropdown per underlying');
+  assert.ok(!$('.pp-list ~ [aria-label="F&O readout"]'),'no separate block after the steps');
   assert.match($('[aria-label="Selected contract"]').textContent,/BUY NIFTY 2026-12-08 26050 CE.*Entry124\.60.*Stop109\.80.*Target151\.40.*Reward : risk1\.81.*Lots × lot1 × 65.*Worst case \(premium\)8,099/,'the pick with its levels and size');
   assert.match($('[aria-label="Processing steps"]').textContent,/NIFTY bull|NIFTY neutral|NIFTY bear/i,'the F&O step card says the chain view');
   assert.ok(/Environment[\s\S]*What happens to a decision[\s\S]*Accounts[\s\S]*F&O plan/.test($$('.dk-col')[2].textContent),'every Custom output stays, the F&O plan added');
@@ -1950,7 +1961,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   {const rb=$('[aria-label="F&O market ribbon"]').textContent;
    assert.match(rb,/\d\d:\d\d:\d\d IST/,'a live IST clock');assert.match(rb,/market open.*PCR 1\.12.*Max pain 26,000.*ATM IV 13\.4%.*IV rank 72.*VIX 12\.8.*Walls 25,700–26,300.*Expiry 5 d/,'ribbon figures');
    assert.ok($('.dk-col').firstElementChild.nextElementSibling===$('[aria-label="F&O input"]')||$('.dk-col legend').nextElementSibling===$('[aria-label="F&O input"]'),'F&O input comes first');
-   assert.match($('[aria-label="F&O readout"]').textContent,/7Option chain intelligence.*RANGE.*sell.*neutral.*8Options structure & size.*iron condor.*BUY 25700 PE.*PLAN 2 lot/i,'steps 7–8 on the page');
+   assert.match($('[aria-label="F&O step 7 now"]').textContent,/RANGE.*sell.*neutral/i,'step 7 in its card');
+   assert.match($('[aria-label="F&O step 8 now"]').textContent,/iron condor.*BUY 25700 PE.*PLAN 2 lot/i,'step 8 in its card');
    const zb=$$('[aria-label="Chart time zone"] button').map(b=>b.textContent);assert.deepEqual(zb,['IST','UTC'],'the options desk chart is in IST, UTC on demand');}
   assert.equal(ocPlanCalls.at(-1).underlying,'NIFTY','a plan per underlying');
   assert.ok('engine_score' in ocPlanCalls.at(-1),'the desk engine score is passed');

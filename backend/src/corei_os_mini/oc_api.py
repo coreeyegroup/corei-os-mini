@@ -231,7 +231,7 @@ def oc_calendar(response: Response, underlying: str = UL, _: str = Depends(requi
 class WatchIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     underlying: str = Field(min_length=1, max_length=40, pattern=r'^[A-Z0-9&_-]+$')
-    expiry_rule: str = Field('NEAREST', pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3})$')
+    expiry_rule: str = Field('NEAREST', pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3}|DATE:[0-9]{4}-[0-9]{2}-[0-9]{2})$')
     account_id: UUID
     every_s: int = Field(60, ge=15, le=3600)
     enabled: bool = True
@@ -240,7 +240,7 @@ class WatchIn(BaseModel):
 
 class WatchChange(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    expiry_rule: str = Field(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3})$')
+    expiry_rule: str = Field(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:[0-9]{1,3}|DATE:[0-9]{4}-[0-9]{2}-[0-9]{2})$')
     every_s: int = Field(ge=15, le=3600)
     enabled: bool
     version: int = Field(ge=1)
@@ -348,8 +348,8 @@ def oc_session(underlyings: str = ULS, _=Depends(require_operator)):
 
 
 @router.get('/coverage')
-def oc_coverage(underlyings: str = ULS, rule: str = Query(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3})$'),
-                overrides: str = Query('', pattern=r'^([A-Z0-9]{2,20}:(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3})(,|$)){0,20}$'),
+def oc_coverage(underlyings: str = ULS, rule: str = Query(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3}|DATE:\d{4}-\d{2}-\d{2})$'),
+                overrides: str = Query('', pattern=r'^([A-Z0-9]{2,20}:(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3}|DATE:\d{4}-\d{2}-\d{2})(,|$)){0,20}$'),
                 _=Depends(require_operator)):
     """0.98.0: does a scheduled read cover the expiry this desk trades? Per underlying: the desk's expiry, the watch whose
     rule lands on the same date, the newest stored read of that expiry, and a verdict (COVERED / NO_WATCH / NO_READ / STALE).
