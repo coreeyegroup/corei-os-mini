@@ -1239,7 +1239,7 @@ export default function StrategyStudio() {
               <button onClick={() => { setBrokerOpen(true); document.getElementById(brokerPanelId)?.focus(); }}>Find broker symbols</button>
               <button onClick={() => goto('Market data', 'plans')}>Review collection plans</button>
               <button onClick={() => goto('Market data', 'backfill')}>Review backfill jobs</button>
-              <button onClick={() => goto('Configuration', 'strategies')}>Strategy setup</button>
+              <button onClick={() => goto('Strategies', 'registry')}>Strategy setup</button>
             </div>
           </>}
           <details><summary>Data sources and readiness by instrument</summary>
@@ -1278,7 +1278,7 @@ export default function StrategyStudio() {
       {observing && <details className="studio-panel studio-details">
         <summary>Deployment coverage</summary>
         <div className="studio-section-title">
-          <button onClick={() => goto('Configuration', 'deployments')}>Configure deployments</button>
+          <button onClick={() => goto('Strategies', 'deployments')}>Configure deployments</button>
         </div>
         <StudioTable title="Deployment coverage" items={matching.map(row => ({ ...row, instrument: row.instrument_symbol ?? row.symbol }))}
           columns={[[ 'Strategy', 'strategy_code' ], [ 'Instrument', 'instrument' ], [ 'Account', 'account_code' ],
@@ -1374,8 +1374,8 @@ export default function StrategyStudio() {
         <summary>Strategy lifecycle</summary>
         <div className="studio-actions">
           <button onClick={() => goto('Strategies', 'graphs')}>Calculation graph builder</button>
-          <button onClick={() => goto('Configuration', 'strategies')}>Create strategy or version</button>
-          <button onClick={() => goto('Configuration', 'deployments')}>Assign instruments and accounts</button>
+          <button onClick={() => goto('Strategies', 'registry')}>Create strategy or version</button>
+          <button onClick={() => goto('Strategies', 'deployments')}>Assign instruments and accounts</button>
         </div>
       </details>
     </div>}

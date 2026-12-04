@@ -479,6 +479,6 @@ export function AlgorithmEquations() {
     {(data?.items ?? []).map((a: Row) => <tr key={a.id}><td><b>{a.label}</b><br /><code>{a.id}</code></td><td><small>{a.description}</small></td><td><code className="sig-eq">{a.equation ?? '—'}</code></td>
       <td><code className="sig-eq">{a.strength_equation ?? '—'}</code></td>
       <td><small>{Object.entries(a.schema?.properties ?? {}).map(([k, p]: [string, any]) => `${k}${p.default != null && typeof p.default !== 'object' ? ` (${p.default})` : ''}`).join(', ')}</small></td></tr>)}</tbody></table></div>
-    <p className="cfg-note">Each version of a strategy names one algorithm and its parameters (Setup › Strategies). SIGNAL_BLEND combines Stage 3 library signals with weights; the rule builder takes conditions on any feature.</p></section>;
+    <p className="cfg-note">Each version of a strategy names one algorithm and its parameters (Strategies › Strategies & evidence). SIGNAL_BLEND combines Stage 3 library signals with weights; the rule builder takes conditions on any feature.</p></section>;
 }
 

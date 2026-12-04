@@ -17,7 +17,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { api, Field } from './Configuration';
 import { Kpis, Msg, pill, useData, type Ctx, type Row } from './StageShell';
 import { MiniSpark, SourcePick, TfPick } from './SignalLibrary';
-import { goto, openStrategyVersion } from './nav';
+import { openStrategyVersion } from './nav';
 
 const ROLE_HELP: Record<string, string> = {
   SIGNAL: 'gives a direction: −100 strong short … +100 strong long; can drive a strategy',
@@ -31,15 +31,7 @@ const DATA_HELP: Record<string, string> = {
   third: 'a third symbol', universe: 'a set of instruments', rates: 'interest rates', macro: 'macro data (real exchange rate)',
   funding: 'crypto funding rates', depth: 'order-book depth', options: 'the option chain (OI, IV, Greeks)', oi: 'futures open interest',
 };
-const FLOW: [string, string, () => void][] = [
-  ['1 Library', 'pick and try a formula', () => undefined],
-  ['2 Build', 'rules and revisions', () => goto('Strategy Studio', 'templates')],
-  ['3 Backtest', 'test one version', () => goto('Strategies', 'backtest')],
-  ['4 Research', 'compare candidates', () => goto('Strategies', 'research')],
-  ['5 Approve', 'version evidence', () => goto('Configuration', 'strategies')],
-  ['6 Deploy', 'paper and broker proposals', () => goto('Configuration', 'deployments')],
-  ['7 Monitor', 'running deployments', () => goto('Strategies', 'runtime')],
-];
+
 
 export function StrategyLibrary({ ctx }: { ctx: Ctx }) {
   const [cat, error] = useData<Row>('trading/signal-library/catalogue', 0);
@@ -53,8 +45,7 @@ export function StrategyLibrary({ ctx }: { ctx: Ctx }) {
   const sel = all.find(x => x.kind === open);
   return <section className="intel">
     <Msg error={error} />
-    <nav className="sl-flow" aria-label="Strategy workflow">{FLOW.map(([t, d, go], i) =>
-      <button key={t} type="button" className={i === 0 ? 'on' : ''} onClick={go}><b>{t}</b><small>{d}</small></button>)}</nav>
+
     <Kpis items={[['Formulas', all.length], ['Ready now', count(x => x.status === 'READY'), 'run on the bars and volume already collected'],
       ['Need more data', count(x => x.status === 'NEEDS_DATA'), 'research on the chart with the data; strategies once it is collected'],
       ['Signals', count(x => x.role === 'SIGNAL')], ['Filters', count(x => x.role === 'FILTER')], ['Sizing, portfolio, options', count(x => !['SIGNAL', 'FILTER'].includes(x.role))]]} />
@@ -112,7 +103,7 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
         const v = await api(`config/strategies/${s.id}/versions`, 'POST', { algorithm: 'SIGNAL_BLEND', notes: `From the strategy library: ${x.no}. ${x.label}`,
           parameters: { timeframe: form.timeframe ?? 'H1', components: [{ kind: x.kind, parameters, weight: 1 }], entry: Number(form.entry ?? 40), exit: Number(form.exit ?? 10) } });
         setCreated({ code: s.code, version: v.id });
-        setMsg(`Strategy ${s.code} created with draft version${v.number ? ` ${v.number}` : ''}: backtest it (Strategies › Backtest), then approve it in Setup › Strategies.`);
+        setMsg(`Strategy ${s.code} created with draft version${v.number ? ` ${v.number}` : ''}: backtest it (Strategies › Backtest), then approve it in Strategies › Strategies & evidence.`);
       }
       setAct('');
     } catch (y) { setErr((y as Error).message); }

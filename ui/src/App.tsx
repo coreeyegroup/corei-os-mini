@@ -76,7 +76,7 @@ const descriptions: Record<View, string> = {
 };
 const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow'};
 /* The rail: home, then the trading flow in order (1 market data → 8 post-trade), watching, setting up. */
-const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Infrastructure'];
+const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Strategies','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Infrastructure'];
 const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow'};
 const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22};
 function stored() {
@@ -617,10 +617,10 @@ function SystemMap({ overview }: { overview: OverviewData | null }) {
     ['Connect a broker account', (overview?.setup?.done ?? 0) > 0, 'Configuration', 'brokers'],
     ['Collect its market data', (overview?.feeds.active_plans ?? 0) > 0, 'Market data', 'plans'],
     ['Read the market', !!intel && Number(intel.covered ?? 0) > 0, 'Intelligence', 'dashboard'],
-    ['Write and approve a strategy', !!t && sum(t.deployments) > 0, 'Configuration', 'strategies'],
+    ['Write and approve a strategy', !!t && sum(t.deployments) > 0, 'Strategies', 'registry'],
     ['Backtest it', !!t && t.backtests > 0, 'Strategies', 'backtest'],
     ['Set risk limits', !!t && t.limits > 0, 'Risk', 'limits'],
-    ['Deploy on paper and activate', !!t && (t.deployments?.ACTIVE ?? 0) > 0, 'Configuration', 'deployments'],
+    ['Deploy on paper and activate', !!t && (t.deployments?.ACTIVE ?? 0) > 0, 'Strategies', 'deployments'],
     ['Watch signals, orders and P&L', !!t && sum(t.orders_today) > 0, 'Signals', 'overview'],
   ];
   return <section className="dense-box wide sysmap" aria-label="How COREI works">

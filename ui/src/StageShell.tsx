@@ -73,14 +73,14 @@ export function StageBar({ view, title, hint }: { view: View; title: string; hin
   </header>;
 }
 
-export default function StageShell({ view, sections, title, allPanels = true, defaultSection, initialTabs }: { view: View; sections: Section[]; title?: string; allPanels?: boolean; defaultSection?: string; initialTabs?: string[] }) {
+export default function StageShell({ view, sections, title, allPanels = true, defaultSection, initialTabs, groupLabels }: { view: View; sections: Section[]; title?: string; allPanels?: boolean; defaultSection?: string; initialTabs?: string[]; groupLabels?: Partial<Record<Section['group'], string>> }) {
   const isStage = Boolean(stageOf(view));
-  const all = [...(allPanels ? [{ id: 'workspace', label: 'All panels', group: 'Overview' as const, hint: 'Every item of this stage on one page — dashboards, work, monitors and settings — each opens and closes.', render: () => null }] : []),
+  const all = [...(allPanels ? [{ id: 'workspace', label: 'All panels', group: (groupLabels ? 'Configure' : 'Overview') as Section['group'], hint: 'Every item of this stage on one page — dashboards, work, monitors and settings — each opens and closes.', render: () => null }] : []),
     ...sections, ...(isStage ? [{ id: 'stage', label: 'Stage map', group: 'Configure' as const, hint: 'What this stage does, its components and how far each is built.', render: () => null }] : [])];
   // One order everywhere: by group (Overview, Work, Monitor, Configure), as the side bar shows them.
   all.sort((a, b) => GROUPS.indexOf(a.group as typeof GROUPS[number]) - GROUPS.indexOf(b.group as typeof GROUPS[number]));
   const [tab, setTab] = useSection<string>(view, defaultSection ?? all[0].id, all.map(s => s.id));
-  useEffect(() => { publishSections(view, all.map(s => ({ id: s.id, label: s.label, group: s.group }))); }, [view, all.map(s => s.id).join()]);
+  useEffect(() => { publishSections(view, all.map(s => ({ id: s.id, label: s.label, group: groupLabels?.[s.group] ?? s.group }))); }, [view, all.map(s => s.id).join()]);
   const [user, setUser] = useState<Row | null | undefined>(undefined);
   useEffect(() => {
     const check = () => void api('operator/session').then(s => setUser(s?.username ? s : null)).catch(() => setUser(null));
@@ -89,7 +89,7 @@ export default function StageShell({ view, sections, title, allPanels = true, de
   const stage = stageOf(view) ?? { title: title ?? String(view) };
   const current = all.find(s => s.id === tab) ?? all[0];
   const nav = <nav className="cfg-nav" aria-label={`${stage.title} sections`}>
-    {GROUPS.map(g => <Fragment key={g}><span className="cfg-nav-group">{g}</span>
+    {GROUPS.map(g => <Fragment key={g}><span className="cfg-nav-group">{groupLabels?.[g] ?? g}</span>
       {all.filter(s => s.group === g).map(s => <button key={s.id} aria-current={tab === s.id ? 'page' : undefined} onClick={() => setTab(s.id)}><span>{s.label}</span></button>)}</Fragment>)}
   </nav>;
   if (tab === 'stage' && !user) return <div className="cfg md">{nav}<Stage view={view} open={v => goto(v)} /></div>;
@@ -103,7 +103,7 @@ export default function StageShell({ view, sections, title, allPanels = true, de
       <StageBar view={view} title={current.label} hint={current.hint} />
       {isStage && tab === 'workspace' && <StartHere ctx={ctx} />}
       <SubWorkspace view={view} label={stage.title} tab={tab} setTab={setTab} initial={initialTabs ?? all.map(x => x.id)}
-        items={all.map(x => ({ id: x.id, label: x.label, group: x.group, hint: x.hint }))}
+        items={all.map(x => ({ id: x.id, label: x.label, group: groupLabels?.[x.group] ?? x.group, hint: x.hint }))}
         render={id => <div className="cfg-pane">{id === 'workspace' ? <Workspace view={view} sections={sections.map(x => ({ ...x, render: () => x.render(ctx) }))} alone={setTab} />
           : id === 'stage' ? <Stage view={view} open={v => goto(v)} /> : (all.find(x => x.id === id) ?? all[0]).render(ctx)}</div>} />
     </section>

@@ -8,7 +8,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
-import { goto, openDeployment } from './nav';
+import { openDeployment } from './nav';
 import { utcShort } from './userSettings';
 
 const HAND: Record<string, string> = { AUTO: 'automatic', APPROVE: 'trader approves', SIGNAL_ONLY: 'signal only' };
@@ -48,18 +48,8 @@ export function StrategyDashboard({ ctx }: { ctx: Ctx }) {
   };
   const pnl = Object.entries(s.pnl_by_currency ?? {}) as [string, Row][];
   return <section className="intel">
-    <nav className="sd-journey" aria-label="Strategy workflow">
-      <button onClick={() => ctx.open('library')}>Library</button>
-      <button onClick={() => goto('Strategy Studio', 'templates')}>Build in Studio</button>
-      <button onClick={() => ctx.open('backtest')}>Backtest</button>
-      <button onClick={() => ctx.open('research')}>Research campaigns</button>
-      <button onClick={() => goto('Strategy Studio', 'scan')}>Scan by instrument</button>
-      <button onClick={() => goto('Strategy Studio', 'scan-strategy')}>Scan by strategy</button>
-      <button onClick={() => goto('Configuration', 'strategies')}>Approve a version</button>
-      <button onClick={() => goto('Configuration', 'deployments')}>Manage deployments</button>
-      <button onClick={() => ctx.open('performance')}>Review performance</button>
-    </nav>
-    {data && <Kpis items={[['Running', s.active ?? 0, 'Active deployments evaluated on every closed bar', 'up'], ['Paused', s.paused ?? 0], ['Proposed', s.proposed ?? 0, 'Waiting for activation (Setup › Deployments)'],
+
+    {data && <Kpis items={[['Running', s.active ?? 0, 'Active deployments evaluated on every closed bar', 'up'], ['Paused', s.paused ?? 0], ['Proposed', s.proposed ?? 0, 'Waiting for activation (Deployments)'],
       ['Paper · broker', `${s.paper ?? 0} · ${s.real ?? 0}`], ['Long · short', `${s.long ?? 0} · ${s.short ?? 0}`, 'Running strategies holding a position'],
       ['Signals · orders today', `${s.signals_today ?? 0} · ${s.orders_today ?? 0}`], ['Waiting for execution', s.pending ?? 0, 'Decisions of "trader approves" strategies (Execution › Decision queue)', s.pending ? 'warn' : ''],
       ['Drifting', s.drifting ?? 0, 'Live results worse than the backtest', s.drifting ? 'warn' : ''], ['Need attention', s.errors ?? 0, 'Last run ended with a problem', s.errors ? 'warn' : ''],
@@ -70,12 +60,11 @@ export function StrategyDashboard({ ctx }: { ctx: Ctx }) {
         <option value="">All execution modes</option>{modes.map(m => <option key={m}>{m}</option>)}
       </select>
       <input aria-label="Find a strategy" placeholder="Strategy, instrument, account, algorithm…" value={q} onChange={e => { setQ(e.target.value); setPage(0); }} />
-      <button onClick={() => goto('Configuration', 'deployments')}>+ Deploy a strategy (Setup)</button>
       <button onClick={reload}>Reload</button>
     </div>
     <Msg error={error || err} notice={msg} />
     {!data && !error && <p role="status">Loading deployments…</p>}
-    {data && !items.length && <p className="cfg-note ex-empty">No deployments yet. Approve a strategy version, then choose an instrument, account and execution mode in Setup.</p>}
+    {data && !items.length && <p className="cfg-note ex-empty">No deployments yet. Approve a strategy version, then choose an instrument, account and execution mode in Deployments.</p>}
     {data && !!items.length && !rows.length && <p className="cfg-note ex-empty">No deployments match these filters.</p>}
     {rows.length > 0 && <div className="intel-bar sd-pagination" aria-label="Deployment results">
       <span>{currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, rows.length)} of {rows.length} deployments</span>

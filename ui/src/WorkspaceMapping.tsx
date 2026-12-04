@@ -85,7 +85,7 @@ export default function WorkspaceMapping({config,accounts,selectedDeployment,dis
       !deployments&&!deploymentError?<p role="status">Loading existing deployment mappings…</p>:<>
       <div className="mw-actions"><strong>{scoped.length} mapped deployments</strong><small>{scoped.filter(d=>d.status==='ACTIVE').length} active · {scoped.filter(d=>d.status==='PAUSED').length} paused</small>
         <input aria-label="Search mapped deployments" placeholder="Instrument, strategy, account…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>
-        <button onClick={()=>goto('Configuration','deployments')}>Existing deployment setup ↗</button></div>
+        <button onClick={()=>goto('Strategies','deployments')}>Existing deployment setup ↗</button></div>
       {all.length>=2000&&<p className="cfg-error">The existing deployment API returns at most 2,000 records. This roster may be incomplete; use the existing setup filters for additional records.</p>}
       {!scoped.length&&deployments&&<p>No existing deployment matches the selected instrument, strategy and account scope. Research remains available. Use existing deployment setup to configure one; nothing is created automatically.</p>}
       {filtered.slice(currentPage*PAGE,(currentPage+1)*PAGE).map(d=>{
