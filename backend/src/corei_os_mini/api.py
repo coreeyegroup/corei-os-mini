@@ -17,6 +17,7 @@ from .intel_api import router as intel_router
 from .calc_api import router as calc_router
 from .strategy_registry import router as strategy_router
 from .controls_api import router as controls_router
+from .evidence import router as evidence_router
 from .infra_api import router as infra_router
 from .md_api import router as md_router
 from .research_api import router as research_router
@@ -102,6 +103,7 @@ app.include_router(admin_router)
 # Strategy routes first: config_router's /api/config/{entity} would otherwise claim them.
 app.include_router(strategy_router)
 app.include_router(controls_router)
+app.include_router(evidence_router)
 app.include_router(infra_router)
 app.include_router(md_router)
 app.include_router(research_router)

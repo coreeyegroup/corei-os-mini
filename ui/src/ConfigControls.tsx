@@ -114,6 +114,67 @@ export function Approvals({ me, roles, changed }: { me: string; roles: string[];
   </div>;
 }
 
+/* ---------- evidence register (1.5.0) ---------- */
+
+const EVIDENCE_KINDS: [string, string][] = [['TEST', 'Test run'], ['DRILL', 'Failure drill'], ['DEMO_RUN', 'DEMO run'], ['LIVE_RUN', 'LIVE run'],
+  ['REVIEW', 'Review'], ['SCREENSHOT', 'Screenshot'], ['DOCUMENT', 'Document']];
+
+/** What each readiness claim rests on: recorded proof per gap ID, insert-only, withdrawn by a new record, with expiry. */
+export function Evidence({ roles }: { roles: string[] }) {
+  const can = roles.includes('RISK_APPROVER') || roles.includes('ADMIN');
+  const today = new Date().toISOString().slice(0, 10);
+  const blank = { claim: '', gap_ids: '', kind: 'TEST', environment: 'NONE', artifact: '', commit_sha: '', observed_on: today, valid_until: '', note: '' };
+  const [items, setItems] = useState<Row[] | null>(null), [summary, setSummary] = useState<Row[]>([]), [gap, setGap] = useState('');
+  const [draft, setDraft] = useState<Row | null>(null), [why, setWhy] = useState<Record<string, string>>({}), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const load = async () => {
+    try { const [l, s] = await Promise.all([api(`governance/evidence${gap ? '?gap=' + encodeURIComponent(gap) : ''}`), api('governance/evidence/summary')]);
+      setItems(l.items); setSummary(s.items); setError(''); } catch (e) { setError((e as Error).message); } };
+  useEffect(() => { void load(); }, [gap]);
+  async function save(e: FormEvent) {
+    e.preventDefault(); if (!draft) return; setError(''); setNotice('');
+    try { await api('governance/evidence', 'POST', { ...draft, gap_ids: String(draft.gap_ids).split(/[\s,]+/).filter(Boolean).map((g: string) => g.toUpperCase()),
+      valid_until: draft.valid_until || null }); setDraft(null); setNotice('Evidence recorded.'); await load(); }
+    catch (err) { setError((err as Error).message); }
+  }
+  async function withdraw(id: string) {
+    setError(''); setNotice('');
+    try { await api(`governance/evidence/${id}/withdraw`, 'POST', { reason: why[id] ?? '' }); setNotice('Withdrawn: a withdrawal record was added.'); await load(); }
+    catch (err) { setError((err as Error).message); }
+  }
+  return <div className="cfg-evidence">
+    <p className="cfg-note"><b>Why evidence is recorded:</b> readiness for DEMO and LIVE rests on proof — a test run, a failure drill, a DEMO run, a review — not on someone saying so.
+      Each record names the gap IDs it covers (Gap register), where the proof is and until when it counts. Records are never edited: a mistake is withdrawn by a new record.</p>
+    {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
+    <section className="cfg-panel" aria-label="Evidence per gap"><h3>Per gap ID</h3>
+      {summary.length === 0 ? <p className="cfg-empty">No evidence recorded yet.</p> :
+        <table className="cfg-table compact"><thead><tr><th>Gap</th><th>Current</th><th>Expired</th><th>Withdrawn</th><th>Latest</th></tr></thead><tbody>
+          {summary.map(g => <tr key={g.gap_id}><td><button type="button" className="cfg-link" onClick={() => setGap(g.gap_id)}>{g.gap_id}</button></td>
+            <td>{g.current ? g.current : <span className="cfg-pill warn">0</span>}</td><td>{g.expired}</td><td>{g.withdrawn}</td><td>{g.latest ?? '–'}</td></tr>)}</tbody></table>}
+    </section>
+    <div className="cfg-toolbar">{gap && <button type="button" onClick={() => setGap('')}>All gaps (showing {gap})</button>}
+      {can && !draft && <button type="button" className="primary" onClick={() => setDraft({ ...blank, gap_ids: gap })}>Record evidence</button>}
+      {!can && <span className="cfg-note">Recording evidence needs the Risk approver or Administrator role.</span>}</div>
+    {draft && <form className="cfg-form cfg-panel" aria-label="Record evidence" onSubmit={save}>
+      <Field label="Claim" hint="What this proves, in one sentence"><input aria-label="Evidence claim" required minLength={5} maxLength={500} value={draft.claim} onChange={e => setDraft({ ...draft, claim: e.target.value })} /></Field>
+      <div className="cfg-pair"><Field label="Gap IDs" hint="e.g. C-05 PS-4"><input aria-label="Evidence gap IDs" value={draft.gap_ids} onChange={e => setDraft({ ...draft, gap_ids: e.target.value })} /></Field>
+        <Field label="Kind"><Choice label="Evidence kind" value={draft.kind} options={EVIDENCE_KINDS} onChange={v => setDraft({ ...draft, kind: v })} /></Field>
+        <Field label="Environment"><Choice label="Evidence environment" value={draft.environment} options={[['NONE', 'None'], ['PAPER', 'Paper'], ['DEMO', 'DEMO'], ['LIVE', 'LIVE']]} onChange={v => setDraft({ ...draft, environment: v })} /></Field></div>
+      <div className="cfg-pair"><Field label="Where the proof is" hint="Link, file or run reference — never a password"><input aria-label="Evidence artifact" maxLength={1000} value={draft.artifact} onChange={e => setDraft({ ...draft, artifact: e.target.value })} /></Field>
+        <Field label="Commit" hint="Release commit it applies to"><input aria-label="Evidence commit" pattern="[0-9a-f]{7,40}" value={draft.commit_sha} onChange={e => setDraft({ ...draft, commit_sha: e.target.value.trim().toLowerCase() })} /></Field></div>
+      <div className="cfg-pair"><Field label="Observed on"><input aria-label="Evidence observed on" type="date" required value={draft.observed_on} onChange={e => setDraft({ ...draft, observed_on: e.target.value })} /></Field>
+        <Field label="Valid until" hint="Blank: no expiry"><input aria-label="Evidence valid until" type="date" value={draft.valid_until} onChange={e => setDraft({ ...draft, valid_until: e.target.value })} /></Field></div>
+      <Field label="Note"><input aria-label="Evidence note" maxLength={1000} value={draft.note} onChange={e => setDraft({ ...draft, note: e.target.value })} /></Field>
+      <div className="cfg-actions"><button className="primary">Record</button><button type="button" onClick={() => setDraft(null)}>Cancel</button></div></form>}
+    {!items ? <p className="cfg-note">Loading…</p> : items.length === 0 ? <p className="cfg-empty">No records.</p> :
+      <table className="cfg-table" aria-label="Evidence records"><thead><tr><th>Status</th><th>Claim</th><th>Gaps</th><th>Kind</th><th>Observed</th><th>Valid until</th><th>Proof</th><th>By</th><th /></tr></thead><tbody>
+        {items.map(r => <tr key={r.id}><td><Status value={r.status} /></td><td>{r.claim}{r.note ? <small className="cfg-note"> · {r.note}</small> : null}</td><td>{(r.gap_ids ?? []).join(', ')}</td>
+          <td>{r.kind.replace('_', ' ').toLowerCase()}{r.environment !== 'NONE' ? ` · ${r.environment}` : ''}</td><td>{r.observed_on}</td><td>{r.valid_until ?? '–'}</td>
+          <td>{r.artifact ? <code>{r.artifact}</code> : '–'}{r.commit_sha ? <small> · {r.commit_sha}</small> : null}</td><td>{r.verified_by}</td>
+          <td>{can && ['CURRENT', 'EXPIRED'].includes(r.status) && <span className="cfg-actions"><input aria-label={`Withdraw reason ${r.id}`} placeholder="Why withdraw" value={why[r.id] ?? ''} onChange={e => setWhy({ ...why, [r.id]: e.target.value })} />
+            <button type="button" disabled={(why[r.id] ?? '').trim().length < 5} onClick={() => void withdraw(r.id)}>Withdraw</button></span>}</td></tr>)}</tbody></table>}
+  </div>;
+}
+
 /* ---------- policies ---------- */
 
 export function Policies({ roles, changed }: { roles: string[]; changed: () => void }) {

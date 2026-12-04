@@ -20,7 +20,7 @@ import DatabaseEditor from './DatabaseEditor';
 import FloatingWindow from './FloatingWindow';
 import { BridgeNodes } from './BridgeNodes';
 import ConnectTree from './ConnectTree';
-import { AccountRoutes, Alerts, Approvals, BrokerLogin, BrokerRead, CredentialUse, HealthBoard, ImportAccounts, Policies, SymbolSpecs } from './ConfigControls';
+import { AccountRoutes, Alerts, Approvals, BrokerLogin, BrokerRead, CredentialUse, Evidence, HealthBoard, ImportAccounts, Policies, SymbolSpecs } from './ConfigControls';
 import { BlendEditor } from './SignalLibrary';
 import { SubWorkspace } from './SubWorkspace';
 import { useRecordField, writeRecordContext } from './workspaceLinks';
@@ -29,8 +29,8 @@ import { useViewVisible } from './visibility';
 import { Info } from './Info';
 
 export type Row = Record<string, any>;
-type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
-type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'alerts' | 'database' | 'bridges'>;
+type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
+type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'alerts' | 'database' | 'bridges'>;
 export type Navigate = (section: string, id?: string) => void;
 export type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string; account_scoped?: boolean };
 const ROLE_LABEL: Record<string, string> = { ADMIN: 'Administrator', TRADING_OPS: 'Trading operations', RISK_APPROVER: 'Risk approver', OBSERVER: 'Observer' };
@@ -54,6 +54,7 @@ const SECTIONS: { id: Section; label: string; hint: string }[] = [
   { id: 'strategies', label: 'Strategies', hint: 'Strategy rules and their approved versions' },
   { id: 'deployments', label: 'Deployments', hint: 'Which strategy version trades which instrument on which account, and from which data source' },
   { id: 'approvals', label: 'Approvals', hint: 'LIVE changes waiting for a second person (four-eyes)' },
+  { id: 'evidence', label: 'Evidence', hint: 'What each readiness claim rests on: test runs, drills, DEMO runs and reviews per gap ID' },
   { id: 'controls', label: 'Order sending', hint: 'Firm-wide switch per environment, and control policies' },
   { id: 'alerts', label: 'Alerts', hint: 'E-mail, Telegram and webhook notifications' },
   { id: 'users', label: 'Users', hint: 'Who can sign in and what each role may do' },
@@ -2141,7 +2142,7 @@ function Users({ me }: { me: Session }) {
   };
   useEffect(() => { void load(); }, []);
   useEffect(() => {
-    if (!draft || draft.account_scope == null || accountOptions !== null || accountError) return;
+    if (!draft || (draft.account_scope == null && draft.trade_account_scope == null) || accountOptions !== null || accountError) return;
     void api('admin/user-account-options')
       .then(data => setAccountOptions(data.items))
       .catch(err => setAccountError((err as Error).message));
@@ -2152,12 +2153,15 @@ function Users({ me }: { me: Session }) {
     try {
       const originalScope = rows?.find(row => row.id === draft.id)?.account_scope ?? null;
       const scopeChanged = JSON.stringify(originalScope) !== JSON.stringify(draft.account_scope ?? null);
+      const originalTrade = rows?.find(row => row.id === draft.id)?.trade_account_scope ?? null;
+      const tradeChanged = JSON.stringify(originalTrade) !== JSON.stringify(draft.trade_account_scope ?? null);
       const saved = draft.id ? await api(`admin/users/${draft.id}`, 'PUT', {
         display_name: draft.display_name, roles: draft.roles, status: draft.status, version: draft.version,
         ...(scopeChanged ? { account_scope: draft.account_scope ?? null } : {}),
+        ...(tradeChanged ? { trade_account_scope: draft.trade_account_scope ?? null } : {}),
       }) : await api('admin/users', 'POST', {
         username: draft.username, display_name: draft.display_name, roles: draft.roles,
-        temporary_password: draft.temporary_password, account_scope: draft.account_scope ?? null,
+        temporary_password: draft.temporary_password, account_scope: draft.account_scope ?? null, trade_account_scope: draft.trade_account_scope ?? null,
       });
       setNotice(draft.id ? 'User updated. Their sessions end if roles, account access or status changed.' : 'User created. Give them the temporary password; they must change it at first sign-in.');
       await load(saved.id);
@@ -2171,10 +2175,10 @@ function Users({ me }: { me: Session }) {
   const toggleRole = (role: string) => setDraft(d => d && ({ ...d, roles: d.roles.includes(role) ? d.roles.filter((r: string) => r !== role) : [...d.roles, role] }));
   return <div className="cfg-records">
     <div className="cfg-list">
-      <div className="cfg-toolbar"><button className="primary" onClick={() => { setError(''); setNotice(''); setDraft({ username: '', display_name: '', roles: ['OBSERVER'], status: 'ACTIVE', temporary_password: '', account_scope: null }); }}>New user</button></div>
+      <div className="cfg-toolbar"><button className="primary" onClick={() => { setError(''); setNotice(''); setDraft({ username: '', display_name: '', roles: ['OBSERVER'], status: 'ACTIVE', temporary_password: '', account_scope: null, trade_account_scope: null }); }}>New user</button></div>
       {!rows ? <p className="cfg-note">Loading…</p> : <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Username</th><th>Name</th><th>Roles</th><th>Status</th><th>Last sign-in</th><th>Sessions</th></tr></thead><tbody>
         {rows.map(r => <tr key={r.id} tabIndex={0} className={draft?.id === r.id ? 'selected' : ''} onClick={() => { setError(''); setNotice(''); setReset(''); setDraft({ ...r }); }}>
-          <td>{r.username}{r.username === me.username ? ' (you)' : ''}</td><td>{r.display_name}</td><td>{r.roles.map((x: string) => ROLE_LABEL[x]).join(', ')}{r.account_scope != null && <small> · {r.account_scope.length} assigned accounts</small>}</td>
+          <td>{r.username}{r.username === me.username ? ' (you)' : ''}</td><td>{r.display_name}</td><td>{r.roles.map((x: string) => ROLE_LABEL[x]).join(', ')}{r.account_scope != null && <small> · {r.account_scope.length} assigned accounts</small>}{r.trade_account_scope != null && <small> · trades {r.trade_account_scope.length} account(s)</small>}</td>
           <td><Status value={r.status} />{r.must_change_password ? <small className="cfg-note"> · must change password</small> : null}{r.locked_until && new Date(r.locked_until) > new Date() ? <span className="cfg-pill warn">Locked</span> : null}</td>
           <td>{r.last_login_at ? new Date(r.last_login_at).toLocaleString() : 'Never'}</td><td>{r.active_sessions}</td></tr>)}
       </tbody></table></div>}
@@ -2212,6 +2216,25 @@ function Users({ me }: { me: Session }) {
           </label>)}
           <small>An empty assignment grants no account access.</small>
         </fieldset>}
+        {['TRADING_OPS', 'RISK_APPROVER', 'ADMIN'].some(role => draft.roles.includes(role)) && <>
+          <Field label="Trading accounts" hint="Which accounts this person may place, amend, cancel and resolve orders on">
+            <Choice label="Trading accounts" disabled={self} value={draft.trade_account_scope == null ? 'ALL' : 'SELECTED'}
+              options={[['ALL', 'Every account'], ['SELECTED', 'Selected accounts only']]}
+              onChange={value => setDraft({ ...draft, trade_account_scope: value === 'ALL' ? null : [] })} />
+          </Field>
+          {draft.trade_account_scope != null && <fieldset className="cfg-subform" disabled={self} aria-label="Selected trading accounts">
+            <legend>Selected trading accounts</legend>
+            {accountError && <p role="alert">{accountError}</p>}
+            {!accountError && accountOptions === null && <p role="status">Loading accounts…</p>}
+            {(accountOptions ?? []).map(account => <label className="cfg-check" key={account.id}>
+              <input type="checkbox" aria-label={`Trade ${account.code}`} checked={draft.trade_account_scope.includes(account.id)} onChange={event => {
+                const scope = draft.trade_account_scope.filter((id: string) => id !== account.id);
+                setDraft({ ...draft, trade_account_scope: event.target.checked ? [...scope, account.id] : scope });
+              }} />
+              {account.code}
+            </label>)}
+            <small>None selected: this person can view but not trade any account. Their sessions end when this changes.</small>
+          </fieldset>}</>}
         {draft.id ? <Field label="Status"><Choice label="Status" value={draft.status} disabled={self} options={[['ACTIVE', 'Active'], ['DISABLED', 'Disabled (cannot sign in)']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>
           : <Field label="Temporary password" hint={`At least ${me.password_min ?? 15} characters. The user must change it at first sign-in.`}><input aria-label="Temporary password" required minLength={me.password_min ?? 15} type="password" autoComplete="new-password" value={draft.temporary_password} onChange={e => setDraft({ ...draft, temporary_password: e.target.value })} /></Field>}
         {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
@@ -2349,6 +2372,7 @@ export default function Configuration() {
         : id === 'health' ? <div className="cfg-pane"><HealthBoard navigate={navigate} /></div>
         : id === 'brokers' ? <div className="cfg-pane ct-pane"><ConnectTree navigate={navigate} canEdit={canEdit} changed={() => void loadRefs()} focus={id === section ? openId.id : undefined} /></div>
         : id === 'approvals' ? <div className="cfg-pane"><Approvals me={user.username} roles={user.roles} changed={() => void loadRefs()} /></div>
+        : id === 'evidence' ? <div className="cfg-pane"><Evidence roles={user.roles} /></div>
         : id === 'alerts' ? <div className="cfg-pane"><Alerts canEdit={canEdit} /></div>
         : id === 'integrations' ? <Integrations isAdmin={user.roles.includes('ADMIN')} />
         : id === 'mode' ? <PlatformMode isAdmin={user.roles.includes('ADMIN')} />

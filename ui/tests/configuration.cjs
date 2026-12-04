@@ -19,7 +19,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
 
  // ---- mock backend ----
  let signedIn=false;const session={roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],must:true};
- const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;
+ const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const evidence=[],evidenceCalls=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
@@ -140,10 +140,19 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.endsWith('/config/policies'))return ok({items:[{key:'four_eyes_live_changes',value:true,version:1,kind:'bool',description:'LIVE changes need a second person.',updated_by:'system',updated_at:new Date().toISOString()}]});
    if(url.includes('/credential-use'))return ok({items:[]});
    if(url.includes('/symbol-specs'))return ok({items:[]});
+   if(url.endsWith('/admin/user-account-options'))return ok({items:[{id:'acc-live',code:'UPSTOX_AL3696'},{id:'acc-demo',code:'VTM_DEMO'}]});
+   if(url.includes('/governance/evidence')){
+     if(method==='POST'&&url.endsWith('/withdraw')){const id=url.split('/evidence/')[1].split('/')[0];const r=evidence.find(e=>e.id===id);r.status='WITHDRAWN';
+       const wd={id:'ev'+(evidence.length+1),claim:'Withdrawal of: '+r.claim,gap_ids:r.gap_ids,kind:'DOCUMENT',environment:'NONE',observed_on:'2026-12-05',status:'WITHDRAWAL',withdraws:id,verified_by:'risk-ops',note:JSON.parse(options.body).reason};
+       evidence.unshift(wd);evidenceCalls.push(['withdraw',id,JSON.parse(options.body)]);return ok(wd,201);}
+     if(method==='POST'){const b=JSON.parse(options.body);evidenceCalls.push(['record',b]);const r={id:'ev'+(evidence.length+1),...b,status:'CURRENT',verified_by:'risk-ops'};evidence.unshift(r);return ok(r,201);}
+     if(url.includes('/summary')){const m={};for(const e of evidence)if(e.status!=='WITHDRAWAL')for(const g of e.gap_ids){m[g]=m[g]||{gap_id:g,current:0,expired:0,withdrawn:0,latest:null};
+       if(e.status==='CURRENT'){m[g].current++;m[g].latest=e.observed_on;}else if(e.status==='WITHDRAWN')m[g].withdrawn++;}return ok({items:Object.values(m)});}
+     return ok({items:evidence});}
    if(url.includes('/api/admin/users')){
      if(method==='GET')return ok({items:users});
      const body=JSON.parse(options.body);
-     if(method==='POST'&&url.endsWith('/users')){const u={id:'u'+(users.length+1),username:body.username.toLowerCase(),display_name:body.display_name,roles:body.roles,status:'ACTIVE',must_change_password:true,version:1,active_sessions:0};users.push(u);return ok(u,201);}
+     if(method==='POST'&&url.endsWith('/users')){const u={id:'u'+(users.length+1),username:body.username.toLowerCase(),display_name:body.display_name,roles:body.roles,status:'ACTIVE',must_change_password:true,version:1,active_sessions:0,trade_account_scope:body.trade_account_scope};users.push(u);return ok(u,201);}
      if(method==='PUT'){const u=users.find(x=>url.endsWith(x.id));Object.assign(u,body,{version:u.version+1});return ok(u);}
      return ok({reset:true});}
    // 0.77.0: the Go LIVE checklist (stateful): limits per account, the second-person check, an alert channel.
@@ -841,13 +850,36 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  button('New user').click();await tick();
  fill(byLabel('Username'),'Olga');fill(byLabel('Display name'),'Olga Observer');fill(byLabel('Temporary password'),'Temp-pass-4821');
  byLabel('Trading operations').click();await tick();
+ // 1.5.0 (C-24): a trading role offers which accounts this person may trade; none chosen = every account
+ fill(byLabel('Trading accounts'),'SELECTED');await tick();await tick();await tick();
+ byLabel('Trade UPSTOX_AL3696').click();await tick();
  await submit($('.fw .cfg-form'));
  assert.deepEqual(users[1].roles.sort(),['OBSERVER','TRADING_OPS']);
+ assert.deepEqual(users[1].trade_account_scope,['acc-live'],'trades only the selected account');
+ assert.match($('.cfg-table').textContent,/trades 1 account/);
  // Own roles cannot be changed.
  w.confirm=()=>true;$('[aria-label="Close window"]').click();await tick();
  vis('.cfg-table tbody tr')[0].click();await tick();
  assert.ok(byLabel('Administrator').matches(':disabled'));
  console.log('PASS: administrator manages users and roles; own roles locked.');
+ // 1.5.0: the evidence register — record proof per gap ID, withdraw by a new record, summary per gap
+ w.confirm=()=>true;if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
+ nav('Evidence register').click();await tick();await tick();
+ assert.match($('[aria-label="Evidence per gap"]').textContent,/No evidence recorded yet/);
+ button('Record evidence').click();await tick();
+ const ef=$('[aria-label="Record evidence"]');
+ fill(ef.querySelector('[aria-label="Evidence claim"]'),'Amendment drill on the DEMO account');fill(ef.querySelector('[aria-label="Evidence gap IDs"]'),'c-05, PS-4');
+ fill(ef.querySelector('[aria-label="Evidence kind"]'),'DRILL');fill(ef.querySelector('[aria-label="Evidence environment"]'),'DEMO');
+ fill(ef.querySelector('[aria-label="Evidence artifact"]'),'runs/drill-1');await tick();
+ await submit(ef);await tick();await tick();
+ assert.deepEqual((({claim,gap_ids,kind,environment,artifact,valid_until})=>({claim,gap_ids,kind,environment,artifact,valid_until}))(evidenceCalls.at(-1)[1]),
+   {claim:'Amendment drill on the DEMO account',gap_ids:['C-05','PS-4'],kind:'DRILL',environment:'DEMO',artifact:'runs/drill-1',valid_until:null},'gap IDs upper-cased and split');
+ assert.match($('[aria-label="Evidence per gap"]').textContent,/C-05.*1/);
+ const wr=$('[aria-label="Evidence records"] [aria-label^="Withdraw reason"]');fill(wr,'wrong account used');await tick();
+ [...$('[aria-label="Evidence records"]').querySelectorAll('button')].find(b=>b.textContent==='Withdraw').click();await tick();await tick();
+ assert.deepEqual(evidenceCalls.at(-1).slice(0,1),['withdraw']);assert.equal(evidenceCalls.at(-1)[2].reason,'wrong account used');
+ assert.match($('[aria-label="Evidence records"]').textContent,/Withdrawal of: Amendment drill/);
+ console.log('PASS: evidence register: proof recorded per gap ID, withdrawn by a new record, summarised per gap.');
  // Integrations: a connection per application, a key shown once, a real Bearer test without the session, an explorer with permissions.
  w.confirm=()=>true;if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
  nav('Integrations').click();for(let i=0;i<4;i++)await tick();

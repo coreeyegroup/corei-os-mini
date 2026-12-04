@@ -238,6 +238,7 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Strategies', section: 'registry', label: 'Strategies & evidence', group: 'Strategies' },
   { view: 'Strategies', section: 'deployments', label: 'Deployments', group: 'Strategies' },
   { view: 'Configuration', section: 'approvals', label: 'Approvals', group: 'Controls', keywords: 'four eyes review' },
+  { view: 'Configuration', section: 'evidence', label: 'Evidence register', group: 'Controls', keywords: 'readiness proof drill test run gap' },
   { view: 'Configuration', section: 'controls', label: 'Order sending & policies', group: 'Controls', keywords: 'kill switch trading on off' },
   { view: 'Configuration', section: 'alerts', label: 'Alert channels', group: 'Controls', keywords: 'email telegram webhook' },
   { view: 'Configuration', section: 'users', label: 'Users & roles', group: 'Controls' },
@@ -315,7 +316,7 @@ export const SETUP_GROUPS: [string, [string, string][]][] = [
   ['4 · Risk', [['@Risk:limits', 'Profiles & limits ↗'], ['@Risk:kill', 'Kill switches ↗']]],
   ['5 · Strategies', [['@Strategies:registry', 'Strategy workspace ↗']]],
   ['6 · Run', [['@My Workspaces:desks', 'Workspaces ↗'], ['controls', 'Order sending']]],
-  ['7 · Team & alerts', [['approvals', 'Approvals (four-eyes)'], ['alerts', 'Alerts'], ['users', 'Users & roles']]],
+  ['7 · Team & alerts', [['approvals', 'Approvals (four-eyes)'], ['evidence', 'Evidence register'], ['alerts', 'Alerts'], ['users', 'Users & roles']]],
   ['8 · Integrate', [['integrations', 'Integrations']]],
   ['9 · Admin', [['mode', 'Platform mode'], ['audit', 'Audit log'], ['database', 'Database']]],
 ];

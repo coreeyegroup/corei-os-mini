@@ -5,7 +5,7 @@ lot", "what is the price now and how old is it" and "what is 1 USD in INR"; answ
 stages consistent.
 Purpose: Decimal helpers (exact money and quantities), instrument facts, quote lookup (the account's own symbol, else
 the deployment's data source, else any source of the instrument), FX conversion from collected FX pairs, the
-trading settings row, and deployment loading with its data source resolved.
+trading settings row, deployment loading with its data source resolved, and which accounts a person may trade.
 Must never: write anything, or use binary floating point for a price, quantity or amount that leaves this module
 (stored prices are double precision; they are converted here with the instrument's precision).
 Dependencies: config_store, md.markets. Consumers: trading.*.
@@ -16,6 +16,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
 
 from .. import config_store as store
 
@@ -228,3 +231,16 @@ def deployments(db, status: str | None = 'ACTIVE', deployment_id=None) -> list[d
 def account_currency(db, account_id) -> str:
     r = db.execute('SELECT base_currency FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
     return (r and r['base_currency']) or 'USD'
+
+
+def require_trading_account(db, actor: str, account_id) -> None:
+    """C-24: a person with assigned trading accounts acts on orders of those accounts only. Platform users without an
+    assignment (NULL) and system actors (runtime, paper, broker, integrations) are not limited here — their own
+    controls apply. Raises 403 naming the account."""
+    row = db.execute('SELECT trade_account_scope FROM cfg_users WHERE username=%s', (actor,)).fetchone()
+    scope = row['trade_account_scope'] if row else None
+    if scope is None or UUID(str(account_id)) in scope:
+        return
+    acc = db.execute('SELECT code FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
+    raise HTTPException(403, f"{actor} is not assigned to trade account {acc['code'] if acc else account_id}. "
+                             'An administrator assigns trading accounts under Configuration › Users.')
