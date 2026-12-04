@@ -4,7 +4,7 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
-## [1.6.0] · 2026-12-05 · Agent: Claude
+## [1.7.0] · 2026-12-05 · Agent: Claude
 - Several agents can work on the repository safely. `AGENTS.md` is the shared rulebook, and `CLAUDE.md` points to it.
   This changelog is backfilled from 1.0.0. `scripts/release_check.py` runs in CI on every pull request and checks:
   - one version in every version file, and a version above the base branch;
@@ -17,7 +17,15 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
 - Release sign-offs are read from the evidence register. Provider qualification and operations qualification on the
   LIVE checklist are VERIFIED by a current Review record for `SIGNOFF-SANDBOX` / `SIGNOFF-OPERATIONS`; an expired one
   shows EXPIRED. Gap IDs in the register may now be longer, for example `SIGNOFF-OPERATIONS`.
-- DEC-150, MW-44. Not verified: the tag workflow's first run happens on this merge.
+- Built as 1.6.0 and renumbered to 1.7.0 before merge, because PR #75 merged 1.6.0 first — the rule in AGENTS.md
+  working as intended.
+- DEC-150, MW-44. Not verified: the tag workflow's first run happens on this merge (earlier releases are not tagged).
+
+## [1.6.0] · 2026-12-05 · Agent: not recorded (committed as Core Eye Group; PR #75)
+- Strategy Intelligence lifecycle workbench: top-level Studio access restored. A shareable strategy and version
+  selection is linked to exact backtests, research campaigns, evidence review, Paper proposal and deployment runtime.
+  Adds a read-only campaign history and a minimum-order preflight, using the worker's bar policy and validation
+  (eight input groups per request). No DEC or MW was recorded.
 
 ## [1.5.0] · 2026-12-05 · Agent: Claude
 - C-24: trading accounts per user, enforced by the order engine (place, amend, cancel, release, resolve). Evidence

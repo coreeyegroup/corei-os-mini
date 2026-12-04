@@ -1348,7 +1348,7 @@ Owner decisions kept open (no option narrowed):
   builds on it in a later release. Risk approvers and Administrators record evidence; everyone signed in reads it
   (Setup › Team & alerts › Evidence register).
 
-## DEC-150 · Several agents, one repository: shared rules, checked in CI; sign-offs from evidence (release 1.6.0, 5 Dec 2026)
+## DEC-150 · Several agents, one repository: shared rules, checked in CI; sign-offs from evidence (release 1.7.0, 5 Dec 2026)
 - Owner: other AI agents change this repository too; versions must stay correct and git must carry the same
   information, so that many agents can work on one project.
 - Findings from the git history:
@@ -1366,6 +1366,8 @@ Owner decisions kept open (no option narrowed):
     changelog entry naming the agent; unique migration numbers, with new ones above main's; unique DEC and MW IDs.
   - Each merge to main is tagged `v<version>` by a workflow.
   - Commits end with an `Agent:` trailer.
+- This release was itself built as 1.6.0 while another agent's PR #75 also claimed 1.6.0. #75 merged first, so
+  this release merged main and took 1.7.0, exactly as the rules require.
 - Considered and kept out: a lock file or claim registry for version numbers. A claim is stale the moment another
   branch merges, and the CI comparison with the live base branch catches the same collision without extra state.
 - The LIVE checklist's provider and operations sign-offs are now read from the evidence register (DEC-149). A
