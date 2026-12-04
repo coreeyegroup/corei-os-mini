@@ -105,7 +105,9 @@ def resolve(db, underlying: str, rule: str, today: date) -> dict:
     elif rule == 'CURRENT_WEEK':
         pick = (wk or pool)[0]
     elif rule == 'NEXT_WEEK':
-        pick = (wk[1:2] or pool[1:2] or [None])[0]
+        # 1.1.0: an index with no weekly (monthly only) has no "next week" contract: the first expiry at least 7 days away,
+        # not the second monthly — the live desk read NIFTYNXT50's January monthly (no trades) for a "next week" rule
+        pick = (wk[1:2] or pool[1:2] or [None])[0] if wk else next((p for p in pool if (p['expiry'] - today).days >= 7), None)
     elif rule == 'CURRENT_MONTH':
         pick = (mo or [None])[0]
     elif rule == 'NEXT_MONTH':

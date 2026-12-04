@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];const ocV11=[];const ocEvents=[{id:'ev-1',at:'2026-12-05T04:30:00Z',name:'RBI policy',kind:'CENTRAL_BANK',impact:'HIGH',underlyings:[],source:'manual'}];
  let campaignCreated=false,campaignReviewed=false,campaignDrafted=false;
  const campaignKey={instrument:'EURUSD',timeframe:'H1',recipe:'EMA_TREND'};
  const campaignMetrics={net_pnl:'100',currency:'USD',trades:40,max_drawdown_pct:'5',return_pct:'1'};
@@ -322,7 +322,21 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      if(url.endsWith('/oc/basket')){ocBasketCalls.push(['place',body]);ocBasketPlaced=true;return ok({id:'bk-11112222',mode:body.mode,state:'COMPLETE',underlying:'NIFTY',expiry:'2026-12-08',created_at:new Date().toISOString(),
        orders:[{id:'o1',side:'BUY',broker_symbol:'NSE_FO|26050CE',state:'FILLED',quantity:'65',filled_qty:'65'}],can_unwind:false});}
      if(url.includes('/oc/baskets?'))return ok({items:ocBasketPlaced?[{id:'bk-incomplete',mode:'PAPER',state:'INCOMPLETE',underlying:'NIFTY',expiry:'2026-12-08',created_at:'2026-12-07T05:00:00Z',
-       orders:[{id:'o2',side:'BUY',broker_symbol:'NSE_FO|26000CE',state:'FILLED',quantity:'65',filled_qty:'65'},{id:'o3',side:'SELL',broker_symbol:'NSE_FO|26100CE',state:'CANCELLED',quantity:'65',filled_qty:'0'}],can_unwind:true}]:[]});
+       orders:[{id:'o2',side:'BUY',broker_symbol:'NSE_FO|26000CE',state:'FILLED',quantity:'65',filled_qty:'65'},{id:'o3',side:'SELL',broker_symbol:'NSE_FO|26100CE',state:'CANCELLED',quantity:'65',filled_qty:'0'}],can_unwind:true},
+       {id:'bk-exit',mode:'PAPER',state:'COMPLETE',underlying:'NIFTY',expiry:'2026-12-08',created_at:'2026-12-07T05:10:00Z',can_unwind:false,exit:null,value_now:'62.10',
+        exit_plan:{debit:true,stop_value:'40.00',target_value:'90.00',trail_pct:'25',exit_after_min:60},orders:[{id:'o4',side:'BUY',broker_symbol:'NSE_FO|26050CE',state:'FILLED',quantity:'65',filled_qty:'65'}]},
+       {id:'bk-work',mode:'BROKER',state:'WORKING',underlying:'NIFTY',expiry:'2026-12-08',created_at:'2026-12-07T05:12:00Z',can_unwind:false,exit:null,value_now:null,exit_plan:{debit:true,stop_value:'40.00',enforce_at_broker:false},
+        orders:[{id:'o5',side:'BUY',broker_symbol:'NSE_FO|26100CE',state:'ACKNOWLEDGED',quantity:'65',filled_qty:'0'}]},
+       {id:'bk-done',mode:'PAPER',state:'COMPLETE',underlying:'NIFTY',expiry:'2026-12-08',created_at:'2026-12-07T04:50:00Z',can_unwind:false,exit:{why:'STOP',net_value:'38.95'},value_now:null,
+        exit_plan:{debit:true,stop_value:'40.00'},orders:[{id:'o6',side:'BUY',broker_symbol:'NSE_FO|25950CE',state:'FILLED',quantity:'65',filled_qty:'65'}]}]:[]});
+     if(/\/oc\/baskets\/[^/]+\/close$/.test(url)){ocV11.push(['close',url,body]);return ok({basket_id:'bk-exit',why:'MANUAL',orders:['c9'],errors:[]});}
+     if(/\/trading\/orders\/[^/]+\/(cancel|modify)$/.test(url)){ocV11.push([url.split('/').pop(),url,body]);return ok({id:'o5',state:'CANCEL_PENDING'});}
+     if(url.includes('/oc/events/import')){ocV11.push(['import',url,body]);return ok({added:2,already:0,errors:[{line:4,error:'kind must be one of …'}]});}
+     if(/\/oc\/events\/[^/?]+\?reason=/.test(url)){ocV11.push(['delete',url,body]);return ok({removed:'ev-1'});}
+     if(url.endsWith('/oc/events')&&method==='POST'){ocV11.push(['event',url,body]);ocEvents.push({id:'ev-2',...body,at:'2026-12-12T09:00:00Z',source:'manual'});return ok(ocEvents.at(-1));}
+     if(url.includes('/oc/events?'))return ok({items:ocEvents});
+     if(url.includes('/oc/intel/models?'))return ok({items:[{id:'prior-v1',label:'Stated prior',available:true,reason:'',trained_on:0,holdout_brier:null},
+       {id:'logit-v1',label:'Logistic regression',available:true,reason:'',trained_on:240,holdout_brier:0.231},{id:'sklearn-gbm',label:'Gradient boosting',available:false,reason:'scikit-learn is not installed on the server',trained_on:0,holdout_brier:null}]});
      if(/\/oc\/baskets\/[^/]+\/unwind$/.test(url)){ocBasketCalls.push(['unwind',body,url]);return ok({basket_id:'bk-incomplete',closes:[{orders:[{id:'c1'}]}]});}
      if(url.endsWith('/oc/broker'))return ok({day:'2026-12-07',now_ist:'09:20',prep_after:'08:45',accounts:[{account_id:'acc-up1',code:'UP1',underlyings:['NIFTY'],
          login:{status:'VALID',expires_at:new Date(Date.now()+18*3600e3).toISOString(),minutes_left:1080},
@@ -346,17 +360,17 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        const c2=cand('LONG_CALL','Buy call',[leg(26050,'CE','BUY')],'640.10',0.41,'8164.21',1);
        const c3=cand('IRON_CONDOR','Iron condor',[leg(25700,'PE','BUY'),leg(26400,'CE','BUY'),leg(25900,'PE','SELL'),leg(26200,'CE','SELL')],'-120.00',0.62,'9900.00',0,['expected value ₹-120.00 per lot after ₹80 costs is below ₹0']);
        return ok({underlying:u,expiry:'2026-12-08',expiry_source:'BROKER',snapshot_id:'s-1',taken_at:'2026-12-07T05:00:00Z',read_age_s:25,
-         features:{spot:26012.5,ret_30:0.21,ret_60_sigma:1.3,atm_iv:13.4,iv_rank:42,call_wall:26300,put_wall:25700,gamma_regime:'AMPLIFYING',reads:18,days_to_expiry:1},
+         features:{spot:26012.5,ret_30:0.21,ret_60_sigma:1.3,atm_iv:13.4,iv_rank:42,call_wall:26300,put_wall:25700,gamma_regime:'AMPLIFYING',reads:18,days_to_expiry:1,event:'RBI policy (high)',event_minutes:1490,event_in_horizon:false},
          missing:['event: no events calendar yet (RBI, budget, CPI, results)'],levels:{call_wall:26300,put_wall:25700,max_pain:26000},
          regime:{regime:'TREND_UP',confidence:72,playbook:'buy calls or bull debit spreads with the move; do not sell calls',why:['+1.30σ in 60 min, slope R² 0.81, amplifying gamma'],missing:[]},
          forecast:{model:'prior-v1',horizon_min:60,p_up_raw:0.66,p_up:0.66,p_momentum:0.6,calibration:{state:'PRIOR',n:42,note:'Uncalibrated prior'},
            contributions:[{key:'trend',label:'Index move over 30 min',value:0.65,weight:0.35,contribution:0.23},{key:'oc_score',label:'Option-chain score',value:0.3,weight:0.6,contribution:0.18},{key:'wall_room',label:'Room to the call wall vs the put wall',value:-0.2,weight:0.3,contribution:-0.06}],
-           missing:['engine'],distribution:{sigma:41.2,mean:17,vol_used:13.9,quantiles:{'5':25962,'25':26001,'50':26029,'75':26057,'95':26097}},p_iv_up:0.42,iv_change_expected:-0.16,direction:'UP'},
+           models:{'prior-v1':0.66,'logit-v1':0.61},model_used:'prior-v1',missing:['engine'],distribution:{sigma:41.2,mean:17,vol_used:13.9,quantiles:{'5':25962,'25':26001,'50':26029,'75':26057,'95':26097}},p_iv_up:0.42,iv_change_expected:-0.16,direction:'UP'},
          trade:{decision:'PLAN',held:[],evidence:'PRIOR',evaluated:96,exchange:'NSE',horizon_min:60,lot_size:'65',candidates:[c1,c2,c3],by_structure:[c1,c2,c3],
            chosen:{...c1,entry:'62.40',target_value:'92.10',stop_value:'38.55',index_target:26057,index_stop:25976,lots:2,qty:'130',max_loss_rupees:'8228.42',ev_rupees:'1624.80',
              exit_rule:'exit at value ≥ 92.10 (target), value ≤ 38.55 (stop), or after 60 min; no later than 15:10 IST',time_exit_min:60}},
          decision:'PLAN',...(body.record?{signal_id:'sig-123456789'}:{})});}
-     if(url.includes('/oc/intel/report?'))return ok({n:142,pending:6,days:30,brier:{model:0.231,prior_raw:0.234,momentum:0.244,coin_flip:0.25},hit_rate:58.2,called:98,
+     if(url.includes('/oc/intel/report?'))return ok({models:[{model:'logit-v1',n:142,brier:0.229},{model:'prior-v1',n:142,brier:0.236}],n:142,pending:6,days:30,brier:{model:0.231,prior_raw:0.234,momentum:0.244,coin_flip:0.25},hit_rate:58.2,called:98,
        bins:[{from:0.5,to:0.6,n:60,predicted:0.56,observed:0.58},{from:0.6,to:0.7,n:30,predicted:0.64,observed:0.5}],regimes:[{regime:'TREND_UP',n:40,brier:0.21,brier_momentum:0.23,hit_rate:63}],
        trades:{n:20,avg_pnl_lot:310.5,win_rate:55,note:''},verdict:'EDGE: the model (Brier 0.231) beats momentum (0.244) and a coin flip (0.25) over 142 signals — still paper only until the owner approves.'});
      if(url.includes('/oc/journal?'))return ok({items:[{kind:'BASKET',id:'b-1',at:'2026-12-07T04:10:00Z',underlying:'NIFTY',expiry:'2026-12-08',mode:'PAPER',decision:'COMPLETE',actor:'ops',
@@ -1808,10 +1822,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    assert.match(sc,/NIFTY.*2026-12-08.*read 25 s ago.*Trend up.*72%.*buy calls or bull debit spreads.*Next 60 min.*66%.*prior · 42 labelled.*Index range.*σ 41.*median 26,029.*Option prices \(IV\)falling/,'regime, playbook, p(up), calibration state, range, IV view');
    assert.match(sc,/Why.*Index move over 30 min.*\+0\.23.*Option-chain score.*\+0\.18.*-0\.06.*Not used \(no data\): engine, event/,'reasons with their contributions; missing inputs said');
    assert.equal($('[aria-label="Probability the index is up"]').getAttribute('aria-valuenow'),'66');
+   assert.match(sc,/Next eventRBI policy \(high\)in 1\.0 days/,'the next event from the calendar');
+   assert.match(sc,/Modelsprior-v1 66% ✓ · logit-v1 61%/,'every model scored the signal; the one used is marked');
    const tk=$('[aria-label="Trade ticket"]').textContent;
    assert.match(tk,/PLAN.*96 trades valued.*uncalibrated prior forecast: trade them on paper.*Bull call spread \(debit\).*\+26050 CE −26250 CE.*EV ₹812\/lot.*PoP 46%.*Buy call.*Iron condor/,'the best trades by EV after costs');
    assert.match(tk,/Costs₹58\.21 per lot.*STT ₹6\.12.*Size2 lot\(s\).*max loss ₹8,228\.42.*Exitexit at value ≥ 92\.10/,'costs, size, the exit rule');
-   assert.match($('[aria-label="Basket: Bull call spread (debit)"]').textContent,/Review basket/,'the chosen trade as a basket through risk');
+   assert.match($('[aria-label="Basket: Bull call spread (debit)"]').textContent,/enforce exits: value stop 38\.55 · target 92\.10 · 60 min.*Review basket/,'the chosen trade as a basket through risk, with its enforced exits');
+   {const bk=$('[aria-label="Basket: Bull call spread (debit)"]');[...bk.querySelectorAll('button')].find(b=>b.textContent==='Review basket').click();await settle(6);
+    assert.deepEqual(ocBasketCalls.at(-1)[1].exit_plan,{debit:true,entry_value:'62.40',stop_value:'38.55',target_value:'92.10',exit_after_min:60,enforce_at_broker:false},'the exit plan is sent with the basket');
+    assert.equal(ocBasketCalls.at(-1)[1].stop_loss,undefined,'no single-leg stop when the plan covers the basket');}
    assert.match($('[aria-label="Watchlist"]').textContent,/NIFTY26,013Trend up66% up · plan/,'the watchlist row');
    const n=calls.filter(c=>c.url.endsWith('/trading/orders')).length;
    [...$('[aria-label="Signal"]').querySelectorAll('button')].find(b=>b.textContent==='Record signal').click();await settle(6);
@@ -1820,13 +1839,29 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Signal report').click();await settle(8);
    assert.match($('[aria-label="Signal report"]').textContent,/EDGE.*Labelled142.*Brier model0\.231.*Momentum0\.244.*Coin flip0\.25.*Hit rate58\.2% of 98/,'the report against baselines');
    assert.match($('[aria-label="Calibration"]').textContent,/60%–70%3064%50%/,'calibration bucket');
+   assert.match($('[aria-label="Forecast models"]').textContent,/prior-v1yes.*logit-v1yes2400\.2310\.229 \(142\).*sklearn-gbmscikit-learn is not installed/,'the models, trained, measured, and what is missing');
+   [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Events').click();await settle(6);
+   {const ev=$('[aria-label="Events calendar"]');assert.match(ev.textContent,/RBI policy.*central bank.*HIGH.*all.*manual/i,'the calendar');
+    fill(ev.querySelector('[aria-label="Event time"]'),'2026-12-12 14:30');fill(ev.querySelector('[aria-label="Event name"]'),'US CPI');
+    ev.querySelector('[aria-label="Event kind"]').value='INFLATION';ev.querySelector('[aria-label="Event kind"]').dispatchEvent(new w.Event('change',{bubbles:true}));
+    fill(ev.querySelector('[aria-label="Event underlyings"]'),'NIFTY, BANKNIFTY');await settle(2);
+    [...ev.querySelectorAll('button')].find(b=>b.textContent==='Add').click();await settle(6);
+    assert.deepEqual(ocV11.at(-1)[2],{at:'2026-12-12 14:30',name:'US CPI',kind:'INFLATION',impact:'HIGH',underlyings:['NIFTY','BANKNIFTY']});
+    fill(ev.querySelector('[aria-label="Events CSV"]'),'at,name,kind,impact\n2026-12-18,Fed,FED,HIGH');await settle(2);[...ev.querySelectorAll('button')].find(b=>b.textContent==='Import').click();await settle(6);
+    assert.match($('[aria-label="Events calendar"]').textContent,/Imported 2, already there 0, 1 row\(s\) with errors: line 4/);
+    const rm=[...$('[aria-label="Events calendar"]').querySelectorAll('button')].find(b=>b.textContent==='Remove');assert.ok(rm.disabled,'a reason first');
+    fill($('[aria-label="Event remove reason"]'),'date moved by RBI');await settle(2);[...$('[aria-label="Events calendar"]').querySelectorAll('button')].find(b=>b.textContent==='Remove').click();await settle(6);
+    assert.equal(ocV11.at(-1)[0],'delete');assert.match(ocV11.at(-1)[1],/events\/ev-1\?reason=date%20moved%20by%20RBI/);}
    [...$$('[aria-label="Cockpit dock"] button')].find(b=>b.textContent==='Signal inputs').click();await settle(4);
    assert.match($('[aria-label="Signal inputs"]').textContent,/Realised vol \(intraday\) %no data.*ATM IV %13\.4.*event: no events calendar/,'every input with its value or "no data"');
    // settings drawer: sections, a preset, the diff, revert
    $('[aria-label="Desk settings"]').click();await settle(4);
    const dr=$('[aria-label="Cockpit settings"]');assert.ok(dr,'the settings drawer');
    assert.deepEqual([...dr.querySelectorAll('[aria-label="Setting sections"] button')].map(b=>b.textContent),['Universe & expiry','Signal','Trades','Risk & sizing','Timing','Liquidity & costs','Learning']);
-   assert.match(dr.textContent,/No changes/);
+   {const sel=dr.querySelector('[aria-label="Expiry for NIFTY"]');assert.ok(sel,'a per-underlying expiry');sel.value='CURRENT_MONTH';sel.dispatchEvent(new w.Event('change',{bubbles:true}));await settle(8);
+    assert.match(dr.textContent,/Per-underlying expiry: none → NIFTY CURRENT_MONTH/);assert.match(calls.filter(c=>c.url.includes('/oc/coverage?')).at(-1).url,/overrides=NIFTY%3ACURRENT_MONTH/,'coverage uses the override');
+    dr.querySelector('[aria-label="Expiry for NIFTY"]').value='';dr.querySelector('[aria-label="Expiry for NIFTY"]').dispatchEvent(new w.Event('change',{bubbles:true}));await settle(6);}
+   assert.doesNotMatch(dr.textContent,/change\(s\) not saved/,'the override cleared again');
    [...dr.querySelectorAll('[aria-label="Presets"] button')].find(b=>b.textContent==='Premium seller').click();await settle(8);
    assert.match(dr.textContent,/2 change\(s\) not saved.*Holding horizon \(min\): 60 → 120.*Structures:.*→ BULL_PUT_SPREAD, BEAR_CALL_SPREAD, IRON_CONDOR/,'the diff before Save');
    assert.equal(ocIntelCalls.at(-1).settings.intel.horizon_min,120,'the cockpit re-plans with the settings on screen');
@@ -1891,7 +1926,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    fill($('[aria-label="Unwind reason"]'),'sell leg did not fill');await settle(2);
    [...$('[aria-label="Options baskets"]').querySelectorAll('button')].find(b=>b.textContent==='Unwind filled legs').click();await settle(6);
    assert.equal(ocBasketCalls.at(-1)[0],'unwind');assert.equal(ocBasketCalls.at(-1)[1].reason,'sell leg did not fill');
-   assert.match($('[aria-label="Options baskets"]').textContent,/Unwind requested: 1 close order/);}
+   assert.match($('[aria-label="Options baskets"]').textContent,/Unwind requested: 1 close order/);
+   // 1.1.0: the exit plan and its live value; close now; cancel / re-price a working order — each with the reason
+   const bt=$('[aria-label="Options baskets"]').textContent;
+   assert.match(bt,/value 62\.10 · stop 40\.00 · target 90\.00 · trail 25% · 60 min/,'the exit plan with the value it watches');
+   assert.match(bt,/not enforced at the broker/,'a broker basket is not closed by COREI unless asked');
+   assert.match(bt,/stop exit at 38\.95/i,'a fired exit');
+   const bb=()=>[...$('[aria-label="Options baskets"]').querySelectorAll('button')];
+   bb().find(b=>b.textContent==='Close now').click();await settle(6);
+   assert.deepEqual(ocV11.at(-1).slice(0,1),['close']);assert.match(ocV11.at(-1)[1],/bk-exit\/close$/);assert.equal(ocV11.at(-1)[2].reason,'sell leg did not fill');
+   bb().find(b=>b.textContent==='Cancel').click();await settle(6);
+   {const c=calls.filter(c=>c.url.endsWith('/trading/orders/o5/cancel')).at(-1);assert.ok(c&&c.method==='POST','cancel through the order engine');assert.equal(c.body.reason,'sell leg did not fill');}
+   fill($('[aria-label="New limit o5"]'),'131.50');await settle(2);bb().find(b=>b.textContent==='Modify').click();await settle(6);
+   {const c=calls.filter(c=>c.url.endsWith('/trading/orders/o5/modify')).at(-1);assert.deepEqual(c.body,{limit_price:'131.50',reason:'sell leg did not fill'});}}
   // 0.93.0: contract selector — which call or put, entry / stop / target on its premium, every candidate with its data and reasons
   assert.equal(ocSelCalls.at(-1).underlying,'NIFTY');assert.ok('engine_score' in ocSelCalls.at(-1));
   assert.match($('[aria-label="Processing steps"]').textContent,/Contract selector.*NIFTY 26050 CE @ 124\.60/,'step 9 card says the pick');

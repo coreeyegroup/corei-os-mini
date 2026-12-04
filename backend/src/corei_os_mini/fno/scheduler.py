@@ -148,6 +148,12 @@ def run_one(w: dict, now: datetime, fetch=None) -> dict:
         db.execute("""UPDATE oc_watch SET last_run_at=%s, runs=runs+1, last_expiry=%s, last_error=%s,
                       last_ok_at=CASE WHEN %s THEN %s ELSE last_ok_at END WHERE id=%s""",
                    (now, expiry, err, err is None, now, str(w['id'])))
+    if err is None and expiry:   # 1.1.0: enforced basket exits on the new read (each closes through flatten, outside this transaction)
+        try:
+            from . import exits
+            exits.check_all(w['underlying'], expiry)
+        except Exception:  # noqa: BLE001 - an exit failure is logged and retried on the next read; it must not stop the reads
+            log.exception('Basket exit check failed')
     return {'id': str(w['id']), 'underlying': w['underlying'], 'expiry': expiry, 'error': err}
 
 

@@ -21,6 +21,7 @@ import { DecisionFlow, DecisionQueue, ExecutionPolicies } from './ExecutionFlow'
 import ResearchCampaigns from './ResearchCampaigns';
 import { BacktestCompare, StrategyDashboard } from './StrategyDesk';
 import { Allocation, Attribution, BrokerBook, Connections, CopyTrading, Drift, Optimise, Routing, Stress, Unknown, VarMargin, Waiting } from './TradingExtras';
+import { utcShort } from './userSettings';
 
 /* ---------- shared ---------- */
 
@@ -111,7 +112,7 @@ function SignalTable({ rows, open }: { rows: Row[]; open?: (r: Row) => void }) {
   if (!rows.length) return <p className="cfg-note">No signals yet. They appear when an active deployment's strategy changes its target on a closed bar (Strategies › Runtime shows each deployment's state).</p>;
   return <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>Bar (UTC)</th><th>Strategy</th><th>Instrument</th><th>Account</th><th>Side</th><th>Strength</th><th>State</th><th>Why</th></tr></thead><tbody>
     {rows.map(r => <tr key={r.id} className={open ? 'clickable' : ''} onClick={() => open?.(r)}>
-      <td><small>{new Date(r.bar_time).toISOString().slice(5, 16).replace('T', ' ')}</small></td><td>{r.strategy_code ?? '—'}{r.version_number ? ` v${r.version_number}` : ''} <small className="cfg-note">{r.source === 'MANUAL' ? 'manual' : r.timeframe}</small></td>
+      <td><small>{utcShort(r.bar_time)}</small></td><td>{r.strategy_code ?? '—'}{r.version_number ? ` v${r.version_number}` : ''} <small className="cfg-note">{r.source === 'MANUAL' ? 'manual' : r.timeframe}</small></td>
       <td>{r.symbol}</td><td>{r.account_code} <small className="cfg-note">{(r.mode ?? 'PAPER').toLowerCase()}</small></td>
       <td><b className={r.side === 'BUY' ? 'up' : r.side === 'SELL' ? 'down' : ''}>{r.side}</b></td><td>{r.strength}</td><td>{statePill(r.state)}</td>
       <td><small>{r.reasons?.length ? r.reasons[0] : (r.explanation ?? [])[0]}</small></td></tr>)}</tbody></table></div>;
@@ -206,7 +207,7 @@ function Runtime({ ctx }: { ctx: Ctx }) {
     <Msg error={error} />
     <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Algorithm</th><th>Instrument</th><th>Account</th><th>Mode</th><th>Timeframe</th><th>Data from</th><th>Last bar</th><th>Target</th><th>State</th></tr></thead><tbody>
       {(data?.items ?? []).filter((r: Row) => !focus || r.deployment_id === focus.id).map((r: Row) => <tr key={r.deployment_id}><td>{r.strategy_code} v{r.version_number}</td><td><small>{r.algorithm}</small></td><td>{r.symbol}</td><td>{r.account_code}</td>
-        <td>{(r.mode ?? 'PAPER').toLowerCase()}</td><td>{r.timeframe}</td><td><small>{r.source_symbol ?? '—'}</small></td><td><small>{r.last_bar_time ? new Date(r.last_bar_time).toISOString().slice(5, 16).replace('T', ' ') : '—'}</small></td>
+        <td>{(r.mode ?? 'PAPER').toLowerCase()}</td><td>{r.timeframe}</td><td><small>{r.source_symbol ?? '—'}</small></td><td><small>{r.last_bar_time ? utcShort(r.last_bar_time) : '—'}</small></td>
         <td>{r.last_target ?? '—'}</td><td>{r.status !== 'ACTIVE' ? pill(r.status, 'off') : r.last_error ? <small className="cfg-error-text">{r.last_error}</small> : pill('running', 'ok')}</td></tr>)}
       {data && !(data.items ?? []).some((r: Row) => !focus || r.deployment_id === focus.id) && <tr><td colSpan={10} className="cfg-note">
         {focus ? 'The linked deployment or its runtime evidence is unavailable.' : 'No deployment has run yet. Approve a version in Setup, then configure and activate a deployment.'}

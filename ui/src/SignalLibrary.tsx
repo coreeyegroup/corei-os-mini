@@ -14,6 +14,7 @@ import { Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './Stage
 import { goto } from './nav';
 import { openGraph } from './calc/ports';
 import { openFormula } from './calc/FormulaGraph';
+import { utcShort } from './userSettings';
 
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 const scoreCls = (s: any) => s == null ? 'sig-none' : s >= 60 ? 'sig-l3' : s >= 20 ? 'sig-l2' : s > 0 ? 'sig-l1' : s <= -60 ? 'sig-s3' : s <= -20 ? 'sig-s2' : s < 0 ? 'sig-s1' : 'sig-zero';
@@ -307,7 +308,7 @@ export function SignalDashboard() {
           <td><button className="link" title="Focus this instrument in every Signals panel" onClick={() => setFocus({ src: `${r.account_id}|${r.broker_symbol}`, tf })}>{r.account_code} · {r.broker_symbol}</button></td>
           <td className={`sig-cell ${scoreCls(r.score)}`}>{fmtScore(r.score)}</td><td><span className="sig-bar"><i style={{ width: `${r.agree_pct ?? 0}%` }} /></span> <small>{r.agree_pct ?? '–'}% agree of {r.n}{r.stale_scores ? ` · ${r.stale_scores} stale left out` : ''}</small></td></tr>)}</tbody></table></div>
       <div><h4>Latest flips</h4>
-        <table className="cfg-table compact intel-table"><tbody>{(flips?.items ?? []).map((e: Row) => <tr key={e.id}><td><small>{new Date(e.bar_time).toISOString().slice(5, 16).replace('T', ' ')}</small></td>
+        <table className="cfg-table compact intel-table"><tbody>{(flips?.items ?? []).map((e: Row) => <tr key={e.id}><td><small>{utcShort(e.bar_time)}</small></td>
           <td><b>{e.code}</b> <small>{e.broker_symbol}</small></td><td className="sig-flip"><small className={`sig-d ${e.from_direction}`}>{String(e.from_direction ?? '').toLowerCase()}</small>→<small className={`sig-d ${e.to_direction}`}>{String(e.to_direction).toLowerCase()}</small></td></tr>)}
           {flips && !(flips.items ?? []).length && <tr><td className="cfg-note">None yet.</td></tr>}</tbody></table></div>
     </div>

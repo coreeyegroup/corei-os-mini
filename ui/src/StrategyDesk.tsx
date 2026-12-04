@@ -9,6 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 import { goto, openDeployment } from './nav';
+import { utcShort } from './userSettings';
 
 const HAND: Record<string, string> = { AUTO: 'automatic', APPROVE: 'trader approves', SIGNAL_ONLY: 'signal only' };
 const book = (row: Row) => row.mode === 'PAPER' ? 'Paper' : row.environment ? `Broker ${row.environment}` : 'Broker';
@@ -93,7 +94,7 @@ export function StrategyDashboard({ ctx }: { ctx: Ctx }) {
           <span><small>Drift</small><b className={d === 'DRIFT' ? 'down' : d === 'OK' ? 'up' : ''}>{(d ?? 'not checked').toLowerCase().replace(/_/g, ' ')}</b></span>
           <span><small>Today</small><b>{r.signals_today} sig · {r.orders_today} ord</b></span>
         </div>
-        <p className="sd-line"><small className="sd-k">Last signal</small>{ls ? <>{<b className={ls.side === 'BUY' ? 'up' : ls.side === 'SELL' ? 'down' : ''}>{ls.side}</b>} {ls.strength} · {ls.state.toLowerCase()} · {new Date(ls.bar_time).toISOString().slice(5, 16).replace('T', ' ')} <small className="cfg-note">{ls.why}</small></> : <small className="cfg-note">none yet</small>}</p>
+        <p className="sd-line"><small className="sd-k">Last signal</small>{ls ? <>{<b className={ls.side === 'BUY' ? 'up' : ls.side === 'SELL' ? 'down' : ''}>{ls.side}</b>} {ls.strength} · {ls.state.toLowerCase()} · {utcShort(ls.bar_time)} <small className="cfg-note">{ls.why}</small></> : <small className="cfg-note">none yet</small>}</p>
         <p className="sd-line"><small className="sd-k">Last decision</small>{ld ? <>{ld.outcome.toLowerCase().replace(/_/g, ' ')}{ld.side ? ` · ${ld.side.toLowerCase()} ${fmt(ld.quantity)}` : ''} · {when(ld.created_at)}</> : <small className="cfg-note">none yet</small>}
           {r.pending > 0 && <button className="link" onClick={() => openDeployment('queue', scope(r))}> {r.pending} waiting →</button>}</p>
         {r.last_error && <p className="cfg-error-text"><small>{r.last_error}</small></p>}

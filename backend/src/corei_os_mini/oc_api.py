@@ -33,6 +33,8 @@ from . import config_store as store
 from .fno import payoff as fno_payoff
 from .fno import calendar as fcal
 from .fno import intelligence, signals as fno_signals
+from .fno import events as fev
+from .fno import exits
 from .fno import chain, guards, options_engine, orders, participants, positions, prep, providers, rules, scheduler, selector, selector_backtest
 from .operator_auth import require_operator, require_role
 
@@ -311,7 +313,7 @@ def oc_plan(payload: PlanIn, user=Depends(require_operator)):
     now = datetime.now(timezone.utc)
     s = payload.settings
     with store.transaction('read') as db:
-        exp = fcal.resolve(db, payload.underlying, s.expiry_rule, now.astimezone(fcal.IST).date())
+        exp = fcal.resolve(db, payload.underlying, s.rule_for(payload.underlying), now.astimezone(fcal.IST).date())
         if not exp.get('expiry'):
             raise HTTPException(409, exp.get('reason') or 'No expiry.')
         snap = chain.latest(db, payload.underlying, exp['expiry'])
@@ -347,6 +349,7 @@ def oc_session(underlyings: str = ULS, _=Depends(require_operator)):
 
 @router.get('/coverage')
 def oc_coverage(underlyings: str = ULS, rule: str = Query(pattern=r'^(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3})$'),
+                overrides: str = Query('', pattern=r'^([A-Z0-9]{2,20}:(NEAREST|CURRENT_WEEK|NEXT_WEEK|CURRENT_MONTH|NEXT_MONTH|MIN_DAYS:\d{1,3})(,|$)){0,20}$'),
                 _=Depends(require_operator)):
     """0.98.0: does a scheduled read cover the expiry this desk trades? Per underlying: the desk's expiry, the watch whose
     rule lands on the same date, the newest stored read of that expiry, and a verdict (COVERED / NO_WATCH / NO_READ / STALE).
@@ -356,8 +359,10 @@ def oc_coverage(underlyings: str = ULS, rule: str = Query(pattern=r'^(NEAREST|CU
     out = {}
     with store.transaction('read') as db:
         ws = scheduler.watches(db)
+        ov = dict(x.split(':', 1) for x in overrides.split(',') if x)   # 1.1.0: the desk's per-underlying rules
         for u in underlyings.split(','):
-            exp = fcal.resolve(db, u, rule, today)
+            rule_u = ov.get(u, rule)
+            exp = fcal.resolve(db, u, rule_u, today)
             e = exp.get('expiry')
             cover = None
             for w in ws:
@@ -365,13 +370,16 @@ def oc_coverage(underlyings: str = ULS, rule: str = Query(pattern=r'^(NEAREST|CU
                     cover = {'id': str(w['id']), 'rule': w['expiry_rule'], 'account_id': str(w['account_id']), 'account_code': w['account_code'],
                              'every_s': w['every_s'], 'last_error': w['last_error']}
                     break
-            r = db.execute('SELECT taken_at FROM oc_snapshots WHERE underlying=%s AND expiry=%s ORDER BY taken_at DESC LIMIT 1', (u, e)).fetchone() if e else None
+            r = db.execute('SELECT taken_at, metrics FROM oc_snapshots WHERE underlying=%s AND expiry=%s ORDER BY taken_at DESC LIMIT 1', (u, e)).fetchone() if e else None
+            m = (r['metrics'] or {}) if r else {}
             age = None if not r else int((now - r['taken_at']).total_seconds())
             sess = scheduler.session(db, u, now)
             status = ('NO_EXPIRY' if not e else 'NO_WATCH' if not cover else 'NO_READ' if r is None
-                      else 'STALE' if sess['open'] and age > max(180, 4 * cover['every_s']) else 'COVERED')
+                      else 'STALE' if sess['open'] and age > max(180, 4 * cover['every_s'])
+                      # 1.1.0: read, but nothing trades in it (no ATM IV, quality under 50): e.g. a far monthly of a thin index
+                      else 'ILLIQUID' if m.get('atm_iv') is None and float(m.get('quality') or 0) < 50 else 'COVERED')
             others = sorted({str(w['account_id']) for w in ws if w['underlying'] == u})
-            out[u] = {'rule': rule, 'expiry': e, 'source': exp.get('source'), 'reason': exp.get('reason'), 'watch': cover,
+            out[u] = {'rule': rule_u, 'quality': m.get('quality'), 'expiry': e, 'source': exp.get('source'), 'reason': exp.get('reason'), 'watch': cover,
                       'read_at': r['taken_at'] if r else None, 'read_age_s': age, 'status': status, 'session': sess,
                       'suggest_account_id': cover['account_id'] if cover else (others[0] if others else None)}
     return _j(out)
@@ -438,6 +446,34 @@ def oc_exit_all(payload: ExitAllIn, user=Depends(_ops)):
         except HTTPException as e:
             done.append({'instrument_id': str(r['instrument_id']), 'error': e.detail})
     return _j({'closed': len([d for d in done if 'error' not in d]), 'results': done})
+
+
+class ExitPlanSetIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    plan: exits.ExitPlanIn
+    reason: str = Field(min_length=5, max_length=300)
+
+
+class CloseIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(min_length=5, max_length=300)
+
+
+@router.post('/baskets/{basket_id}/exit-plan')
+def oc_basket_exit_plan(basket_id: UUID, payload: ExitPlanSetIn, user=Depends(_ops)):
+    """1.1.0: set or change a basket's stop / target / trailing / time exit (audited). Paper baskets are closed by COREI when
+    a level is reached; a broker basket only with enforce_at_broker on."""
+    return _j(exits.set_plan(user.username, basket_id, payload.plan, payload.reason))
+
+
+@router.post('/baskets/{basket_id}/close')
+def oc_basket_close(basket_id: UUID, payload: CloseIn, user=Depends(_ops)):
+    """1.1.0: close every open leg of one basket now (short legs first, through flatten and risk), recorded as a MANUAL exit."""
+    with store.transaction('read') as db:
+        b = db.execute('SELECT mode FROM fno_baskets WHERE id=%s', (str(basket_id),)).fetchone()
+    if not b:
+        raise HTTPException(404, 'Basket not found.')
+    return _j(exits.close(basket_id, 'MANUAL', user.username, {'reason': payload.reason}))
 
 
 @router.get('/journal')
@@ -550,7 +586,7 @@ def oc_select(payload: PlanIn, user=Depends(require_operator)):
     now = datetime.now(timezone.utc)
     s = payload.settings
     with store.transaction('read') as db:
-        exp = fcal.resolve(db, payload.underlying, s.expiry_rule, now.astimezone(fcal.IST).date())
+        exp = fcal.resolve(db, payload.underlying, s.rule_for(payload.underlying), now.astimezone(fcal.IST).date())
         if not exp.get('expiry'):
             raise HTTPException(409, exp.get('reason') or 'No expiry.')
         snap = chain.latest(db, payload.underlying, exp['expiry'])
@@ -575,6 +611,52 @@ def oc_select(payload: PlanIn, user=Depends(require_operator)):
     return _j(out)
 
 
+class EventIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    at: str = Field(min_length=10, max_length=40)   # '2026-12-05 10:00' (IST) or ISO with offset or '2026-12-05'
+    name: str = Field(min_length=2, max_length=200)
+    kind: Literal['CENTRAL_BANK', 'BUDGET', 'INFLATION', 'GDP', 'FED', 'RESULTS', 'ELECTION', 'EXPIRY', 'GLOBAL', 'OTHER']
+    impact: Literal['HIGH', 'MEDIUM', 'LOW']
+    underlyings: list[str] = Field(default_factory=list, max_length=20)
+    source: str = Field('manual', max_length=100)
+
+
+class EventsCsvIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    csv: str = Field(min_length=10, max_length=500_000)
+    source: str = Field('csv import', max_length=100)
+
+
+@router.get('/events')
+def oc_events(response: Response, days: int = Query(60, ge=1, le=400), back: int = Query(7, ge=0, le=400), underlying: str | None = Query(None, pattern=r'^[A-Z0-9]{2,20}$'),
+              _: str = Depends(require_operator)):
+    """1.1.0: the market events calendar (RBI, budget, CPI, Fed, results …) around today, the intelligence's EVENT input."""
+    _nc(response)
+    now = datetime.now(timezone.utc)
+    with store.transaction('read') as db:
+        return _j({'items': fev.between(db, now - timedelta(days=back), now + timedelta(days=days), underlying)})
+
+
+@router.post('/events', status_code=201)
+def oc_event_add(payload: EventIn, user=Depends(_ops)):
+    try:
+        return _j(fev.add(user.username, payload.model_dump()))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.post('/events/import')
+def oc_events_import(payload: EventsCsvIn, user=Depends(_ops)):
+    """CSV with the columns at,name,kind,impact[,underlyings]; each bad row is reported, the good ones are added."""
+    return _j(fev.import_csv(user.username, payload.csv, payload.source))
+
+
+@router.delete('/events/{event_id}')
+def oc_event_remove(event_id: UUID, reason: str = Query(min_length=5, max_length=300), user=Depends(_ops)):
+    fev.remove(user.username, event_id, reason)
+    return {'removed': str(event_id)}
+
+
 @router.post('/intel')
 def oc_intel(payload: PlanIn, user=Depends(require_operator)):
     """1.0.0: the options intelligence for one underlying — features, regime, forecast (p(up), move distribution, IV
@@ -588,6 +670,31 @@ def oc_intel(payload: PlanIn, user=Depends(require_operator)):
             snap = chain.latest(db, payload.underlying, out['expiry'])
             out['signal_id'] = fno_signals.record(db, 'DESK', snap, out, user, payload.desk_id)
     return _j(out)
+
+
+class HistoryCsvIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    csv: str = Field(min_length=20, max_length=30_000_000)
+    source: str = Field(min_length=2, max_length=40, pattern=r'^[A-Za-z0-9 ._-]+$')
+    shadow: bool = True
+
+
+@router.post('/history/import')
+def oc_history_import(payload: HistoryCsvIn, user=Depends(_ops)):
+    """1.1.0: past option chains from any vendor or export (CSV) become stored reads, with shadow signals and labels, so the
+    report and the models can learn from history at once (fno.history_import). Existing reads are never overwritten."""
+    from .fno import history_import
+    return _j(history_import.import_csv(user.username, payload.csv, payload.source, payload.shadow))
+
+
+@router.get('/intel/models')
+def oc_intel_models(response: Response, underlying: str = Query(pattern=r'^[A-Z0-9]{2,20}$'), horizon: int = Query(60, ge=5, le=375),
+                    min_samples: int = Query(200, ge=30, le=100000), _: str = Depends(require_operator)):
+    """1.1.0: the forecast models — which are available, why not, how many labels each is trained on, holdout Brier."""
+    _nc(response)
+    from .fno import models as fm
+    with store.transaction('read') as db:
+        return {'items': fm.catalogue(db, underlying, horizon, min_samples)}
 
 
 @router.get('/intel/report')

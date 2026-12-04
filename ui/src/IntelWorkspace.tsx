@@ -7,6 +7,7 @@
  * Must never: change market data or orders; every change here is audited by the API. */
 import { FormEvent, useEffect, useState } from 'react';
 import { api } from './Configuration';
+import { utcShort } from './userSettings';
 
 type Row = Record<string, any>;
 const HTFS = ['M5', 'M15', 'H1', 'H4', 'D1'];
@@ -193,7 +194,7 @@ export function RulesView({ canEdit }: { canEdit: boolean }) {
     <h4>Fired</h4>
     <table className="cfg-table compact intel-table"><thead><tr><th>When</th><th>Rule</th><th>Instrument</th><th>Bar (UTC)</th><th>Message</th></tr></thead><tbody>
       {(fires?.items ?? []).map((f: Row) => <tr key={f.id}><td><small>{when(f.fired_at)}</small></td><td>{f.rule_name}</td><td>{f.broker_symbol} <small className="cfg-note">{f.account_code}</small></td>
-        <td><small>{new Date(f.bar_time).toISOString().slice(5, 16).replace('T', ' ')}</small></td><td>{f.message}</td></tr>)}
+        <td><small>{utcShort(f.bar_time)}</small></td><td>{f.message}</td></tr>)}
       {fires && !fires.items.length && <tr><td colSpan={5} className="cfg-note">Nothing fired yet.</td></tr>}</tbody></table>
   </section>;
 }

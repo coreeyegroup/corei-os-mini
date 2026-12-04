@@ -76,22 +76,24 @@ class Intel(to.Baskets):
     test_broker_margin_is_checked_and_fails_closed = None
     test_incomplete_basket_unwinds_filled_legs = None
 
-    OI_CE = {k: (90000 if k == 26300 else 20000) for k in range(25500, 26550, 50)}   # walls: 26300 CE, 25700 PE
+    OI_CE = {k: (90000 if k == 26500 else 20000) for k in range(25500, 26550, 50)}   # walls: 26500 CE, 25700 PE (room above the trend)
     OI_PE = {k: (90000 if k == 25700 else 20000) for k in range(25500, 26550, 50)}
 
-    def pay(self, sp, t):
-        return tf.payload(spot=sp, now=t, expiry=to.EX, oi_ce=self.OI_CE, oi_pe=self.OI_PE)
+    def pay(self, sp, t, pe_grow=0.0):
+        return tf.payload(spot=sp, now=t, expiry=to.EX, oi_ce=self.OI_CE, oi_pe={k: int(v * (1 + pe_grow)) for k, v in self.OI_PE.items()})
 
-    def reads(self, acct, spots, step_min=10):
+    def reads(self, acct, spots, step_min=10, pe_grow=0.0):
+        """pe_grow: put open interest added on each read (put writing: a bullish chain)."""
         t = to.NOW
-        for sp in spots:
-            chain.read('test', 'NIFTY', to.EX, acct, min_age=0, fetch=lambda path, q, sp=sp, t=t: self.pay(sp, t) if path != '/v2/market-quote/ltp' else {}, now=t)
+        for i, sp in enumerate(spots):
+            chain.read('test', 'NIFTY', to.EX, acct, min_age=0, fetch=lambda path, q, sp=sp, t=t, g=pe_grow * i: self.pay(sp, t, g) if path != '/v2/market-quote/ltp' else {}, now=t)
             last = t
             t += timedelta(minutes=step_min)
         return last
 
     def test_neutral_forecast_finds_no_edge_after_costs(self):
         acct = self.setup_book()
+        self.OI_CE = {k: (90000 if k == 26300 else 20000) for k in range(25500, 26550, 50)}   # walls symmetric around the spot
         last = self.reads(acct, [26000.0] * 7)
         s = oe.Settings(underlyings=['NIFTY'], defined_risk_only=False)
         with self.connect() as db:
@@ -108,13 +110,13 @@ class Intel(to.Baskets):
 
     def test_rising_index_trend_bullish_trade_signal_label_and_report(self):
         acct = self.setup_book()
-        last = self.reads(acct, [26000.0 + 30 * i for i in range(8)])   # +210 pts in 70 min at 14% IV (σ60 ≈ 39 pts)
+        last = self.reads(acct, [26000.0 + 30 * i for i in range(8)], pe_grow=0.15)   # +210 pts in 70 min (σ60 in trading time ≈ 92 pts) with put writing
         s = oe.Settings(underlyings=['NIFTY'], max_loss=Decimal('50000'))
         with self.connect() as db:
             out = intelligence.evaluate(db, 'NIFTY', s, last + timedelta(seconds=30))
         self.assertEqual(out['regime']['regime'], 'TREND_UP', out['regime'])
         self.assertGreater(out['forecast']['p_up'], 0.55)
-        self.assertGreater(out['features']['ret_60_sigma'], 3)
+        self.assertGreater(out['features']['ret_60_sigma'], 1.5)
         best = out['trade']['candidates'][0]
         self.assertEqual(best['direction'], 1, best)
         self.assertGreater(Decimal(best['ev_lot']), 0, best)
