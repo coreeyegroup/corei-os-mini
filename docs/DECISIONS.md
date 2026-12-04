@@ -1317,3 +1317,6 @@ Owner decisions kept open (no option narrowed):
   tightening a limit applies at once. The single-approver rule of DEC-31 applies unchanged.
 - Phase 0: a pull-request template asks for gap IDs, test evidence, the guardrail checklist and "verified / not
   verified".
+- Dependency cap: opentelemetry-api 1.46.0, pulled in by FastAPI's built-in telemetry, makes every request fail
+  (`get_logger()` signature). CI hit it on this release, and so would any fresh install, including the next server
+  update. `opentelemetry-api<1.46` is pinned in backend/pyproject.toml until FastAPI and OpenTelemetry agree again.
