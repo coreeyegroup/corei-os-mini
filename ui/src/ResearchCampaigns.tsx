@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { goto } from './nav';
+import { useRecordField, writeRecordContext } from './workspaceLinks';
+import { openStrategyVersion, goto } from './nav';
 import { api, Field } from './Configuration';
 import { money, Msg, num, pill, useData, when, type Ctx } from './StageShell';
 import './research-campaigns.css';
@@ -22,13 +23,14 @@ type Result = Key & {
     last_profitable_tier?: string | null; forward_windows?: { start: string; end: string; typical: Metrics }[] };
 };
 type Options = {
+  rules?: { key: string; label: string; saved: boolean; timeframe: string | null }[];
   instruments: { symbol: string; asset_class: string; account_code: string | null }[];
   accounts: { id: string; code: string }[];
   catalogue_count: number; cost_profiles: Record<string, Cost[]>;
 };
 type Saved = { id: string; name: string; status: string; created_at: string };
 type Review = { kind: string; actor: string; created_at: string; detail: {
-  decision?: string; reason?: string; candidate?: Key; currency?: string; net_change?: string; strategy_code?: string;
+  decision?: string; reason?: string; candidate?: Key; currency?: string; net_change?: string; strategy_code?: string; version_id?: string;
   return_pct?: string; daily_drawdown_pct?: string; capital_per_instrument?: string;
   high_cost?: { return_pct: string; daily_drawdown_pct: string };
   members?: (Key & { standalone: string; allocation: Record<string, { trades: number; unaffordable_entries: number }> })[];
@@ -55,11 +57,25 @@ function NewCampaign({ options, launch, busy }: { options: Options; launch: (bod
     const next = (overrides[asset] ?? options.cost_profiles[asset]).map((cost, i) => i === index ? { ...cost, [key]: value } : cost);
     setOverrides({ ...overrides, [asset]: next });
   };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    launch({ ...form, timeframes, instruments: all ? [] : symbols, min_trades: Number(form.min_trades),
-      preferred_account: form.preferred_account || null, cost_overrides: overrides });
+  const [selectedRules, setSelectedRules] = useState<string[]>([]);
+  const [ruleSearch, setRuleSearch] = useState('');
+  const [preview, setPreview] = useState<{ request: string; cases: number; eligible: number; reasons: Record<string, number> } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const rules = (options.rules ?? []).filter(r => (form.scope === 'BOTH' || r.saved === (form.scope === 'SAVED'))
+    && (!r.timeframe || timeframes.includes(r.timeframe)));
+  const keys = rules.filter(r => selectedRules.includes(r.key)).map(r => r.key);
+  const body = { ...form, timeframes, instruments: all ? [] : symbols, recipe_keys: keys, min_trades: Number(form.min_trades),
+    preferred_account: form.preferred_account || null, cost_overrides: overrides };
+  const request = JSON.stringify(body);
+  const invalid = busy || checking || !timeframes.length || (!all && !symbols.length) || !options.instruments.length || (!!selectedRules.length && !keys.length);
+  const preflight = async () => {
+    setChecking(true); setPreviewError(''); setPreview(null);
+    try { const result = await api(ROOT + '/preflight', 'POST', body); setPreview({ ...result, request }); }
+    catch (err) { setPreviewError((err as Error).message); }
+    finally { setChecking(false); }
   };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!invalid) launch(body); };
   return <form className="research-form" onSubmit={submit}>
     <div className="research-grid">
       <Field label="Campaign name"><input required maxLength={100} value={form.name} onChange={e => set('name', e.target.value)} /></Field>
@@ -77,6 +93,12 @@ function NewCampaign({ options, launch, busy }: { options: Options; launch: (bod
       <Field label="Minimum trades per period"><input type="number" required min="2" max="10000" value={form.min_trades} onChange={e => set('min_trades', e.target.value)} /></Field>
       <Field label="Max drawdown (%)"><input type="number" required min="0.01" max="100" step="0.01" value={form.max_drawdown} onChange={e => set('max_drawdown', e.target.value)} /></Field>
     </div>
+    {!!options.rules?.length && <details><summary>Choose individual rules · {selectedRules.length ? keys.length + ' selected in scope' : 'All rules in scope'}</summary>
+      <input aria-label="Find a campaign rule" placeholder="Rule or strategy code" value={ruleSearch} onChange={e => setRuleSearch(e.target.value)} />
+      <button type="button" onClick={() => setSelectedRules([])}>Use all in scope</button>
+      <div className="research-symbols">{rules.filter(r => (r.key + ' ' + r.label).toLowerCase().includes(ruleSearch.toLowerCase())).map(r =>
+        <label key={r.key}><input type="checkbox" checked={selectedRules.includes(r.key)} onChange={e => setSelectedRules(e.target.checked ? [...selectedRules, r.key] : selectedRules.filter(k => k !== r.key))} />{r.key}</label>)}</div>
+    </details>}
     <fieldset className="research-select"><legend>Timeframes</legend>
       {FRAMES.map(tf => <label key={tf}><input type="checkbox" checked={timeframes.includes(tf)}
         onChange={e => setFrames(e.target.checked ? [...timeframes, tf] : timeframes.filter(x => x !== tf))} />{tf}</label>)}
@@ -103,7 +125,12 @@ function NewCampaign({ options, launch, busy }: { options: Options; launch: (bod
             <input aria-label={`${cost.label} ${label}`} type="number" min="0" max="1000" step="any" required value={cost[key]}
               onChange={e => updateCost(index, key, e.target.value)} /></td>)}</tr>)}</tbody></table></div>
     </details>
-    <div className="research-toolbar"><button className="primary" disabled={busy || !timeframes.length || (!all && !symbols.length) || !options.instruments.length}>Start campaign</button>
+    {previewError && <p role="alert">{previewError}</p>}
+    {preview?.request === request && <section aria-label="Campaign preflight"><strong>{count(preview.eligible)} of {count(preview.cases)} cases eligible for history checks</strong>
+      <p>History coverage, affordability and trade counts are evaluated during the run.</p>
+      {Object.entries(preview.reasons).map(([reason, total]) => <p key={reason}>{count(total)} · {reason}</p>)}</section>}
+    <div className="research-toolbar"><button type="button" disabled={invalid} onClick={() => void preflight()}>{checking ? 'Checking…' : 'Check scope'}</button>
+      <button className="primary" disabled={invalid}>Start campaign</button>
       <small>{prefix}{count(all ? options.instruments.length : symbols.length)} instruments · {count(timeframes.length)} timeframes</small></div>
   </form>;
 }
@@ -238,7 +265,9 @@ function CampaignDetail({ id, ctx, refreshList }: { id: string; ctx: Ctx; refres
           <span>{entry.detail.members?.map(m => `${m.instrument} ${m.recipe} · ${m.allocation.Typical.trades} trades · ${m.allocation.Typical.unaffordable_entries} budget refusals · standalone ${m.standalone}%`).join(' | ')}</span>
         </> : entry.kind === 'PAPER_DRAFT' ? <>
           <strong>{entry.detail.strategy_code} · {entry.detail.candidate?.instrument} · {entry.detail.candidate?.timeframe}</strong>
-          <span>Draft ready for version approval in Setup.</span><button type="button" onClick={() => goto('Configuration', 'strategies')}>Open Setup → Strategies</button>
+          <span>Draft ready for version approval in Setup.</span>{entry.detail.strategy_code && entry.detail.version_id
+            ? <button onClick={() => openStrategyVersion('review', entry.detail.strategy_code!, entry.detail.version_id!)}>Review this draft</button>
+            : <button onClick={() => goto('Configuration', 'strategies')}>Open strategy registry</button>}
         </> : <><strong>{entry.detail.candidate?.instrument} · {entry.detail.candidate?.timeframe} · {entry.detail.candidate?.recipe} · {entry.detail.decision?.toLowerCase().replaceAll('_', ' ')}</strong>
           <span>{entry.detail.reason}</span></>}
       </article>)}
@@ -250,7 +279,8 @@ export default function ResearchCampaigns({ ctx }: { ctx: Ctx }) {
   const canManage = ctx.canOps || ctx.canRisk;
   const [options, optionError] = useData<Options>(canManage ? `${ROOT}/options` : null, 0);
   const [saved, error, refresh] = useData<{ items: Saved[] }>(ROOT, 6000);
-  const [chosen, setChosen] = useState('');
+  const chosen = useRecordField('Strategies', 'research', 'run');
+  const setChosen = (run: string) => { writeRecordContext('Strategies', 'research', { run }); goto('Strategies', 'research'); };
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');

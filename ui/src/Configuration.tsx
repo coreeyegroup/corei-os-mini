@@ -23,6 +23,8 @@ import ConnectTree from './ConnectTree';
 import { AccountRoutes, Alerts, Approvals, BrokerLogin, BrokerRead, CredentialUse, HealthBoard, ImportAccounts, Policies, SymbolSpecs } from './ConfigControls';
 import { BlendEditor } from './SignalLibrary';
 import { SubWorkspace } from './SubWorkspace';
+import { useRecordField, writeRecordContext } from './workspaceLinks';
+import { openStrategyVersion } from './nav';
 import { useViewVisible } from './visibility';
 import { Info } from './Info';
 
@@ -1822,6 +1824,27 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
   const [rule, setRule] = useState<StrategyRule | null>(null);
   const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
   const visible = useViewVisible();
+  const linkedCode = useRecordField('Configuration', 'strategies', 'strategy');
+  const linkedVersion = useRecordField('Configuration', 'strategies', 'strategy_version');
+  useEffect(() => {
+    if (!linkedCode || !linkedVersion) return;
+    let active = true;
+    async function review() {
+      try {
+        const matches = await api('config/strategies?q=' + encodeURIComponent(linkedCode));
+        const row = matches.items.find((item: Row) => item.code === linkedCode);
+        if (!row) throw new Error('Linked strategy is unavailable.');
+        const list = await api('config/strategies/' + row.id + '/versions');
+        if (!list.items.some((item: Row) => item.id === linkedVersion)) throw new Error('Linked version is unavailable.');
+        if (active) {
+          setDraft({ ...row, applies_text: (row.applies_to ?? []).join(', ') });
+          setVersions(list.items); setEvidenceFor(linkedVersion); setForm(null); setError('');
+        }
+      } catch (err) { if (active) setError((err as Error).message); }
+    }
+    void review();
+    return () => { active = false; };
+  }, [linkedCode, linkedVersion]);
   useEffect(() => {
     if (!visible || !canEdit) return;
     const receive = () => {
@@ -1896,7 +1919,7 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Strategy · ${draft.code}` : 'New strategy'}
-      subtitle={draft.id ? `Version ${draft.version} · updated ${new Date(draft.updated_at).toLocaleString()}` : undefined} onClose={() => setDraft(null)}>
+      subtitle={draft.id ? `Version ${draft.version} · updated ${new Date(draft.updated_at).toLocaleString()}` : undefined} onClose={() => { setDraft(null); if (linkedCode) writeRecordContext('Configuration', 'strategies', {}); }}>
       <div className="cfg-detail">
       <form className="cfg-form" onSubmit={saveStrategy}>
         <fieldset className="cfg-plain" disabled={!canEdit}>
@@ -1924,6 +1947,8 @@ function Strategies({ roles, reloadRefs }: { roles: string[]; reloadRefs: () => 
             <td><span className={`cfg-pill ${v.state === 'APPROVED' ? 'ok' : v.state === 'RETIRED' ? 'off' : 'warn'}`}>{v.state}</span></td>
             <td><small>created {v.created_by}{v.approved_by ? <><br />approved {v.approved_by}</> : null}</small></td>
             <td className="cfg-row-actions">
+              <button type="button" onClick={() => openStrategyVersion('backtest', draft.code, v.id)}>Test version</button>
+              {canEdit && v.state === 'APPROVED' && <button type="button" onClick={() => openStrategyVersion('deploy', draft.id, v.id, draft.applies_to?.length === 1 ? draft.applies_to[0] : undefined)}>Propose Paper deployment</button>}
               {v.state === 'DRAFT' && canEdit && <button type="button" onClick={() => setForm({ ...v })}>Edit</button>}
               <button type="button" aria-expanded={evidenceFor === v.id} onClick={() => setEvidenceFor(evidenceFor === v.id ? null : v.id)}>{v.state === 'DRAFT' && canApprove ? 'Evidence & approve' : 'Evidence'}</button>
               {canEdit && v.state !== 'RETIRED' && <button type="button" disabled={busy} onClick={() => void run(async () => { const m = await copyToTimeframe(v.id, v.parameters?.timeframe ?? 'H1'); if (!m) throw new Error('No copy made.'); return { id: draft.id }; }, 'Timeframe copy made: find it in the list as a draft.', draft.id)}>Copy to timeframe…</button>}
@@ -1966,6 +1991,17 @@ function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Ro
     catch (e) { setError((e as Error).message); }
   })(); }, []);
   useEffect(() => { if (draft?.strategy_id) void (async () => setVersions((await api(`config/strategies/${draft.strategy_id}/versions`)).items))(); else setVersions([]); }, [draft?.strategy_id]);
+  const linkedStrategy = useRecordField('Configuration', 'deployments', 'strategy');
+  const linkedVersion = useRecordField('Configuration', 'deployments', 'strategy_version');
+  const linkedSymbol = useRecordField('Configuration', 'deployments', 'instrument');
+  const linkedInstrument = refs.instruments.find(r => r.symbol === linkedSymbol)?.id ?? '';
+  useEffect(() => {
+    if (canEdit && linkedStrategy && linkedVersion) {
+      setDraft({ strategy_id: linkedStrategy, strategy_version_id: linkedVersion, instrument_id: linkedInstrument,
+        account_id: '', data_mapping_id: '', allocation_weight_bps: 10000, note: '', mode: 'PAPER',
+        signal_expiry_bars: 2, sizing: { method: 'FIXED_QTY', quantity: '1' } });
+    }
+  }, [canEdit, linkedStrategy, linkedVersion, linkedInstrument]);
   const body = (d: Row) => ({ strategy_id: d.strategy_id, strategy_version_id: d.strategy_version_id, instrument_id: d.instrument_id, account_id: d.account_id,
     data_mapping_id: d.data_mapping_id, allocation_weight_bps: Number(d.allocation_weight_bps), note: d.note ?? '', mode: d.mode ?? 'PAPER',
     signal_expiry_bars: Number(d.signal_expiry_bars ?? 2), sizing: sizingBody(d.sizing), realign: d.realign !== false,
@@ -2002,7 +2038,7 @@ function Deployments({ roles, refs }: { roles: string[]; refs: Record<string, Ro
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Deployment · ${draft.strategy_code} · ${draft.instrument_symbol} · ${draft.account_code}` : 'New deployment'}
-      subtitle={draft.id ? `${draft.status} · proposed by ${draft.proposed_by}${draft.activated_by ? ` · activated by ${draft.activated_by}` : ''}` : undefined} onClose={() => setDraft(null)}>
+      subtitle={draft.id ? `${draft.status} · proposed by ${draft.proposed_by}${draft.activated_by ? ` · activated by ${draft.activated_by}` : ''}` : undefined} onClose={() => { setDraft(null); if (linkedStrategy) writeRecordContext('Configuration', 'deployments', {}); }}>
       <div className="cfg-detail">
       {draft.id && <div className="cfg-blockers"><h3>Readiness</h3>{draft.blockers.length ? <ul>{draft.blockers.map((b: string) => <li key={b}>{BLOCKERS[b] ?? b}</li>)}</ul> : <p className="cfg-ok">Ready to trade</p>}</div>}
       <form className="cfg-form" onSubmit={e => { e.preventDefault(); void run(() => draft.id ? api(`config/deployments/${draft.id}`, 'PUT', { ...body(draft), version: draft.version }) : api('config/deployments', 'POST', body(draft)),

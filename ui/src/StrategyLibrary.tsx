@@ -17,7 +17,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { api, Field } from './Configuration';
 import { Kpis, Msg, pill, useData, type Ctx, type Row } from './StageShell';
 import { MiniSpark, SourcePick, TfPick } from './SignalLibrary';
-import { goto } from './nav';
+import { goto, openStrategyVersion } from './nav';
 
 const ROLE_HELP: Record<string, string> = {
   SIGNAL: 'gives a direction: −100 strong short … +100 strong long; can drive a strategy',
@@ -33,12 +33,12 @@ const DATA_HELP: Record<string, string> = {
 };
 const FLOW: [string, string, () => void][] = [
   ['1 Library', 'pick and try a formula', () => undefined],
-  ['2 Signal', 'live board and research', () => goto('Signals', 'board')],
-  ['3 Strategy', 'blend, gates, sizing', () => goto('Configuration', 'strategies')],
-  ['4 Backtest', 'history with costs', () => goto('Strategies', 'backtest')],
-  ['5 Paper', 'run on paper', () => goto('Strategies', 'runtime')],
-  ['6 Approve', 'evidence and approval', () => goto('Configuration', 'strategies')],
-  ['7 Live', 'deploy with risk limits', () => goto('Strategies', 'overview')],
+  ['2 Build', 'rules and revisions', () => goto('Strategy Studio', 'templates')],
+  ['3 Backtest', 'test one version', () => goto('Strategies', 'backtest')],
+  ['4 Research', 'compare candidates', () => goto('Strategies', 'research')],
+  ['5 Approve', 'version evidence', () => goto('Configuration', 'strategies')],
+  ['6 Deploy', 'paper and broker proposals', () => goto('Configuration', 'deployments')],
+  ['7 Monitor', 'running deployments', () => goto('Strategies', 'runtime')],
 ];
 
 export function StrategyLibrary({ ctx }: { ctx: Ctx }) {
@@ -90,6 +90,7 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
   const [src, setSrc] = useState(''), [tf, setTf] = useState('H1'), [second, setSecond] = useState(''), [third, setThird] = useState('');
   const [params, setParams] = useState<Row>({});
   const [act, setAct] = useState<'' | 'signal' | 'strategy'>(''), [form, setForm] = useState<Row>({}), [msg, setMsg] = useState(''), [err, setErr] = useState('');
+  const [created, setCreated] = useState<{code: string; version: string} | null>(null);
   const [account, symbol] = src.split('|');
   const spec = useMemo(() => JSON.stringify([{ id: 'x', kind: x.kind, params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)])),
     ...(second ? { second } : {}), ...(third ? { third } : {}) }]), [x.kind, params, second, third]);
@@ -110,6 +111,7 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
         const s = await api('config/strategies', 'POST', { code: form.code, name: form.name });
         const v = await api(`config/strategies/${s.id}/versions`, 'POST', { algorithm: 'SIGNAL_BLEND', notes: `From the strategy library: ${x.no}. ${x.label}`,
           parameters: { timeframe: form.timeframe ?? 'H1', components: [{ kind: x.kind, parameters, weight: 1 }], entry: Number(form.entry ?? 40), exit: Number(form.exit ?? 10) } });
+        setCreated({ code: s.code, version: v.id });
         setMsg(`Strategy ${s.code} created with draft version${v.number ? ` ${v.number}` : ''}: backtest it (Strategies › Backtest), then approve it in Setup › Strategies.`);
       }
       setAct('');
@@ -155,5 +157,6 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
       <div className="cfg-actions"><button className="primary">{act === 'signal' ? 'Add signal' : 'Create draft'}</button><button type="button" onClick={() => setAct('')}>Cancel</button></div>
     </form>}
     <Msg error={err} notice={msg} />
+    {created && <button onClick={() => openStrategyVersion('backtest', created.code, created.version)}>Backtest {created.code}</button>}
   </aside>;
 }

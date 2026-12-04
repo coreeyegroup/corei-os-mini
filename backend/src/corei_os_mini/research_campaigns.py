@@ -69,6 +69,7 @@ class Campaign(Input):
     min_trades: int = Field(default=20, ge=2, le=10000)
     max_drawdown: Decimal = Field(default=Decimal(20), gt=0, le=100)
     scope: Literal['CATALOGUE', 'SAVED', 'BOTH'] = 'BOTH'
+    recipe_keys: list[str] = Field(default_factory=list, max_length=2000)
     preferred_account: UUID | None = None
     cost_overrides: dict[str, list[Cost]] = Field(default_factory=dict, max_length=len(MARKETS))
 
@@ -153,17 +154,71 @@ def sources(db, preferred=None) -> list[dict]:
     """, (preferred, preferred)).fetchall()
 
 
+def campaign_recipes(db, scope, timeframes=None):
+    recipes = catalogue_recipes() if scope != 'SAVED' else []
+    if scope != 'CATALOGUE':
+        saved = db.execute("""
+            SELECT s.code, s.applies_to, v.id, v.algorithm, v.parameters, v.number
+            FROM cfg_strategies s JOIN cfg_strategy_versions v ON v.strategy_id=s.id
+            WHERE s.status='ACTIVE' AND v.state IN ('APPROVED','DRAFT')
+            ORDER BY s.code, v.number
+        """).fetchall()
+        for v in saved:
+            if timeframes is None or v['parameters'].get('timeframe', 'H1') in timeframes:
+                recipes.append({'key': f"{v['code']} v{v['number']}", 'label': v['code'], 'role': 'SIGNAL', 'markets': [],
+                                'missing': [], 'version_id': str(v['id']), 'applies_to': v['applies_to'],
+                                'algorithm': v['algorithm'], 'parameters': v['parameters']})
+    return recipes
+
+
 @router.get('/options')
 def options(_: Principal = Depends(current_user)):
     with store.transaction('read') as db:
         instruments = sources(db)
+        rules = campaign_recipes(db, 'BOTH')
         accounts = db.execute("""
             SELECT DISTINCT a.id, a.code FROM cfg_accounts a
             JOIN md_collection_plans p ON p.account_id=a.id WHERE p.status <> 'ARCHIVED' ORDER BY a.code
         """).fetchall()
-    return {'instruments': [{'symbol': x['symbol'], 'asset_class': x['asset_class'], 'account_code': x['account_code']}
+    return {'rules': [{'key': r['key'], 'label': r['label'], 'saved': bool(r.get('version_id')),
+                       'timeframe': r['parameters'].get('timeframe', 'H1') if r.get('version_id') else None} for r in rules],
+            'instruments': [{'symbol': x['symbol'], 'asset_class': x['asset_class'], 'account_code': x['account_code']}
                             for x in instruments],
             'accounts': accounts, 'cost_profiles': profiles(), 'catalogue_count': len(signal_library.catalogue())}
+
+
+def campaign_scope(db, payload):
+    universe = sources(db, payload.preferred_account)
+    selected = set(payload.instruments)
+    if selected - {x['symbol'] for x in universe}:
+        raise HTTPException(422, 'The selected universe contains an unknown or inactive instrument.')
+    universe = [x for x in universe if not selected or x['symbol'] in selected]
+    recipes = campaign_recipes(db, payload.scope, payload.timeframes)
+    if payload.recipe_keys:
+        keys = set(payload.recipe_keys)
+        if keys - {r['key'] for r in recipes}:
+            raise HTTPException(422, 'A selected rule is unavailable for this scope or timeframe.')
+        recipes = [r for r in recipes if r['key'] in keys]
+    pairs = len(universe) * len(payload.timeframes) * len(recipes)
+    if not pairs:
+        raise HTTPException(422, 'No instruments or rules match the campaign selection.')
+    if pairs > 250000:
+        raise HTTPException(422, f'{pairs:,} cases exceed the 250,000-case campaign limit. Use fewer timeframes or instruments.')
+    return universe, recipes, pairs
+
+
+@router.post('/preflight')
+def preflight(payload: Campaign, _: Principal = Depends(ops)):
+    with store.transaction('read') as db:
+        universe, recipes, pairs = campaign_scope(db, payload)
+    reasons = {}
+    for instrument in universe:
+        for tf in payload.timeframes:
+            for recipe in recipes:
+                issue = eligibility(recipe, instrument, tf)
+                if issue:
+                    reasons[issue[1]] = reasons.get(issue[1], 0) + 1
+    return {'cases': pairs, 'eligible': pairs - sum(reasons.values()), 'reasons': reasons}
 
 
 @router.post('', status_code=201)
@@ -173,29 +228,7 @@ def create(payload: Campaign, user: Principal = Depends(ops)):
     settings['cost_profiles'] = {**profiles(), **settings.pop('cost_overrides')}
     settings['indicators'] = engine.custom_definitions()
     with store.transaction() as db:
-        universe = sources(db, payload.preferred_account)
-        selected = set(payload.instruments)
-        if selected - {x['symbol'] for x in universe}:
-            raise HTTPException(422, 'The selected universe contains an unknown or inactive instrument.')
-        universe = [x for x in universe if not selected or x['symbol'] in selected]
-        recipes = catalogue_recipes() if payload.scope != 'SAVED' else []
-        if payload.scope != 'CATALOGUE':
-            saved = db.execute("""
-                SELECT s.code, s.applies_to, v.id, v.algorithm, v.parameters, v.number
-                FROM cfg_strategies s JOIN cfg_strategy_versions v ON v.strategy_id=s.id
-                WHERE s.status='ACTIVE' AND v.state IN ('APPROVED','DRAFT')
-                ORDER BY s.code, v.number
-            """).fetchall()
-            for v in saved:
-                if v['parameters'].get('timeframe', 'H1') in payload.timeframes:
-                    recipes.append({'key': f"{v['code']} v{v['number']}", 'label': v['code'], 'role': 'SIGNAL', 'markets': [],
-                                    'missing': [], 'version_id': str(v['id']), 'applies_to': v['applies_to'],
-                                    'algorithm': v['algorithm'], 'parameters': v['parameters']})
-        pairs = len(universe) * len(payload.timeframes) * len(recipes)
-        if not pairs:
-            raise HTTPException(422, 'No instruments or rules match the campaign selection.')
-        if pairs > 250000:
-            raise HTTPException(422, f'{pairs:,} cases exceed the 250,000-case campaign limit. Use fewer timeframes or instruments.')
+        universe, recipes, pairs = campaign_scope(db, payload)
         db.execute('INSERT INTO research_campaigns(id, created_by, request, recipes, revision) VALUES (%s,%s,%s,%s,%s)',
                    (run_id, user.username, Jsonb(jsonable_encoder(settings, custom_encoder={Decimal: str})), Jsonb(recipes), revision()))
         with db.cursor() as cursor:
