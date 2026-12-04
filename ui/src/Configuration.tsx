@@ -2241,8 +2241,11 @@ function LegacyStrategyRoute({ section }: { section: 'strategies' | 'deployments
   const target = section === 'strategies' ? 'registry' : 'deployments';
   useEffect(() => {
     if (!visible || new URLSearchParams(window.location.search).get('view') !== 'Configuration') return;
-    writeRecordContext('Strategies', target, { strategy, strategy_version: strategyVersion, instrument });
-    goto('Strategies', target);
+    const redirect = window.setTimeout(() => {
+      writeRecordContext('Strategies', target, { strategy, strategy_version: strategyVersion, instrument });
+      goto('Strategies', target);
+    }, 0);
+    return () => window.clearTimeout(redirect);
   }, [visible, target, strategy, strategyVersion, instrument]);
   return <p role="status">Opening the strategy workspace…</p>;
 }
