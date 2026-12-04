@@ -78,7 +78,13 @@ class ResearchCampaigns(fixtures.MarketData):
                 VALUES (%s,%s,'H1',%s,%s,%s,%s,%s,50,50,'BROKER')
             """, [(account['id'], symbol, r['bar_time'], r['open'], r['high'], r['low'], r['close'])
                   for symbol in ('EURUSD', 'GBPUSD') for r in history])
-        run = self.create_campaign('SAVED')
+        request = {'name': 'Scope preview', 'scope': 'BOTH', 'recipe_keys': ['BASELINE v1'], 'min_trades': 2,
+                   'timeframes': ['H1'], 'start': '2026-01-01', 'holdout': '2026-01-05', 'end': '2026-01-10'}
+        preview = self.ok(self.alice.post(self.root_api + '/preflight', json=request))
+        self.assertEqual(preview, {'cases': 2, 'eligible': 2, 'reasons': {}})
+        self.ok(self.alice.post(self.root_api + '/preflight', json={**request, 'recipe_keys': ['unknown']}), 422)
+        self.assertEqual(self.ok(self.alice.get(self.root_api))['items'], [])
+        run = self.ok(self.alice.post(self.root_api, json=request), 201)
         url = f"{self.root_api}/{run['id']}"
         self.assertEqual(run['cases'], 2)
         self.ok(self.alice.post(url + '/control/pause'))

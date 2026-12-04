@@ -13,6 +13,7 @@ import { api, Choice, Field } from './Configuration';
 import { useViewVisible } from './visibility';
 import FloatingWindow from './FloatingWindow';
 import StageShell, { DeploymentFilter, ago, key, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
+import { useRecordField } from './workspaceLinks';
 import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, watchTicketScope, useScanEvidence } from './nav';
 import GraphWorkbench from './calc/GraphWorkbench';
 import { AlgoBlotter, AlgoTicket } from './ExecutionAlgos';
@@ -254,13 +255,15 @@ function Backtest({ ctx }: { ctx: Ctx }) {
     range_from: monthAgo.toISOString().slice(0, 10), range_to: today.toISOString().slice(0, 10), quantity: '1', spread_ticks: 0, commission_per_lot: '0', starting_capital: '100000' });
   const [result, setResult] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const evidence = useScanEvidence('backtest');
-  const evidenceStrategyId = strategies.find((row: Row) => row.code === evidence?.strategy_code)?.id;
+  const code = useRecordField('Strategies', 'backtest', 'strategy');
+  const version = useRecordField('Strategies', 'backtest', 'strategy_version');
+  const evidenceStrategyId = strategies.find((row: Row) => row.code === code)?.id;
   useEffect(() => {
-    if (!evidence || !evidenceStrategyId || !evidence.strategy_version_id) return;
+    if (!evidenceStrategyId || !version) return;
     setStrategyId(String(evidenceStrategyId));
-    setF(value => ({ ...value, use: 'VERSION', strategy_version_id: evidence.strategy_version_id,
-      source: evidence.account_id + '|' + evidence.broker_symbol }));
-  }, [evidence, evidenceStrategyId]);
+    setF(value => ({ ...value, use: 'VERSION', strategy_version_id: version,
+      source: evidence ? evidence.account_id + '|' + evidence.broker_symbol : '' }));
+  }, [evidence, evidenceStrategyId, version]);
   useEffect(() => {
     let live = true;
     setVersions([]);
