@@ -1357,6 +1357,9 @@ def stop_follow_up(actor: str, follow: dict) -> dict:
         if o['state'] == 'UNKNOWN':
             out['unknown'].append(str(o['id']))   # resolved by querying the broker or an operator, never cancelled blind
             continue
+        if o['state'] == 'REPLACE_PENDING':   # an amendment awaits the broker's answer: looked up, not cancelled blind
+            out['unknown'].append(str(o['id']))
+            continue
         if o['state'] == 'CANCEL_PENDING':
             continue
         try:

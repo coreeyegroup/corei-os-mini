@@ -38,7 +38,7 @@ Browser (admin) ──▶ workstation (no root, read-only system)            roo
 ## What the workstation checks before it accepts a request
 - Administrator; password asked again (re-authentication); reason; typed **UPDATE**; the exact latest commit shown on screen.
 - **Blocks:** updater not installed; another update waiting or running; not checked yet / nothing newer; orders in
-  SUBMITTED, CANCEL_PENDING or UNKNOWN (a restart must not interrupt them); last check failed; checkout not fast-forwardable;
+  SUBMITTED, CANCEL_PENDING, REPLACE_PENDING or UNKNOWN (a restart must not interrupt them); last check failed; checkout not fast-forwardable;
   GitHub checks failed.
 - **Must be acknowledged:** the 1–3 minute restart (prices, collectors, order handling); LIVE order sending ON; Production mode;
   active strategy deployments; GitHub checks not passed; database changes without backups.

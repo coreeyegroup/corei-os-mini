@@ -342,7 +342,7 @@ def _working_orders(db, account_id, book: dict, adapter: str, started: datetime,
     orders = db.execute("""SELECT id, instrument_id, broker_symbol, broker_tag, broker_order_id, side, quantity, filled_qty, adapter,
                                   state, created_at, submitted_at, updated_at
                              FROM oms_orders o WHERE account_id=%s AND mode='BROKER' AND (adapter=%s OR adapter IS NULL)
-                              AND (state IN ('SUBMITTED','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING')
+                              AND (state IN ('SUBMITTED','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING','REPLACE_PENDING')
                                OR broker_order_id = ANY(%s) OR broker_tag = ANY(%s)
                                OR EXISTS (SELECT 1 FROM pt_breaks b WHERE b.account_id=o.account_id AND b.kind='ORDER_STATE'
                                 AND b.state='OPEN' AND b.key='working:' || o.id::text))""",
@@ -626,7 +626,7 @@ def act_on_break(actor: str, break_id: UUID, data: BreakAction) -> dict:
                 raise HTTPException(409, 'The deal price or quantity is invalid for the remaining order. Review the broker evidence.')
             if o['state'] == 'SUBMITTED':
                 o = oms._move(db, o, 'UNKNOWN', actor, {'reason': 'a broker deal exists for this order'})
-            if o['state'] not in ('UNKNOWN', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING'):
+            if o['state'] not in ('UNKNOWN', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING'):
                 raise HTTPException(409, f"The order is {o['state'].lower()}: the deal cannot be applied to it; resolve the break by hand.")
             result = store.clean(oms._fill(db, o, qty, price, None, actor, _now(),
                                            deal_id=d['ticket'], detail={'applied_from_reconciliation': True, 'broker_at': d['at'].isoformat()}, copy_to_followers=False))

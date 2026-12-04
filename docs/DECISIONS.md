@@ -1290,3 +1290,33 @@ Owner decisions kept open (no option narrowed):
 - Daily preparation (08:45 IST) now downloads contracts for every index an Options desk trades or picks an expiry for
   (saved or staged config), as well as the scheduled reads' indices, for each Upstox account.
 
+## DEC-148 · Amendments pending at the broker; a defined trading day; two approvers to loosen a LIVE limit (release 1.4.0, 4 Dec 2026)
+- Owner asked to start building the solution blueprint (claude/solution-blueprint-2026-12-04). This release is Phase 0
+  plus the Phase 1 items that need no owner decision: C-05/PS-4 (pending replace), C-25 (trading day) and R6 (second
+  approver for LIVE limit changes). Later phases follow in their own releases; owner decisions stay open (section 4 of
+  the blueprint).
+- **REPLACE_PENDING (FIX OrdStatus E).** Amending a real order records REPLACE_PENDING, with the requested terms in
+  `pending_replace`, before the broker is asked. The broker call runs outside any database transaction: the Upstox
+  path previously held the order's row lock during the HTTP call. The order keeps its original terms until the broker
+  accepts. A refusal, or a request that was never sent, returns it to working on the old terms. With no answer it stays
+  REPLACE_PENDING. The background look-up applies the amendment when the broker shows the new price working. Otherwise
+  it alerts, and a Risk approver resolves it (`/orders/{id}/resolve-replace`: APPLIED or NOT_APPLIED, with a reason,
+  audited). While an amendment is pending, the order cannot be amended or cancelled again. Fills arriving meanwhile
+  use the original terms and keep it pending. An order that closes ends the pending amendment. Every working-order
+  list (risk, reconciliation, F&O baskets, the updater's in-flight guard, workspace stop) counts the new state.
+- **Trading day.** Daily loss counts from a trading-day start chosen in Risk › Trading day (an IANA time zone and a
+  local time; default UTC 00:00, as before). For example: Asia/Kolkata 09:15, America/New_York 17:00 for the FX
+  rollover, UTC for crypto. Open positions count only their change since that start: unrealised now minus unrealised
+  at the start, read from the minute equity record. If no record is usable (none in the last four days, or a fill
+  between the record and the start), the old basis applies: all open unrealised. The risk check records which basis
+  it used. Strategy and run daily loss use the same day boundary. Runs have no day-start record yet, which is a
+  documented shortcut.
+- **Four-eyes on loosening a LIVE limit.** While four-eyes on LIVE changes is on, raising, disabling or removing a
+  limit that governs a LIVE account becomes a change request for a second Risk approver. That covers firm, strategy and
+  instrument limits whenever a LIVE account exists, and account or deployment limits on a LIVE account. Adding or
+  tightening a limit applies at once. The single-approver rule of DEC-31 applies unchanged.
+- Phase 0: a pull-request template asks for gap IDs, test evidence, the guardrail checklist and "verified / not
+  verified".
+- Dependency cap: opentelemetry-api 1.46.0, pulled in by FastAPI's built-in telemetry, makes every request fail
+  (`get_logger()` signature). CI hit it on this release, and so would any fresh install, including the next server
+  update. `opentelemetry-api<1.46` is pinned in backend/pyproject.toml until FastAPI and OpenTelemetry agree again.

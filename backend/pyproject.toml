@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "corei-os-mini"
-version = "1.4.0"
+version = "1.4.1"
 description = "COREI-OS-MINI trading workstation backend"
 requires-python = ">=3.13,<3.15"
 dependencies = [
   "cryptography>=46,<47",
   "duckdb>=1.4,<3",
   "fastapi>=0.115,<1.0",
+  # FastAPI's built-in telemetry calls opentelemetry's get_logger with arguments 1.46.0 no longer accepts: every
+  # request fails (CI, 4 Dec 2026). Lift the cap when FastAPI and opentelemetry agree again.
+  "opentelemetry-api<1.46",
   "psycopg[binary]>=3.2,<4.0",
   "uvicorn[standard]>=0.34,<1.0",
 ]

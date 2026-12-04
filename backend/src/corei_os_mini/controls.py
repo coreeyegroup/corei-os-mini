@@ -154,6 +154,13 @@ def _apply(row: dict, secret: dict, actor: str, reason: str) -> Any:
     if action == 'UPDATE_CONNECTION':
         return store.update(actor, 'connections', row['entity_id'], ConnectionIn.model_validate(payload['record']),
                             row['base_version'], approved=True, reason=reason)
+    if action == 'LOOSEN_RISK_LIMIT':
+        from .trading import risk
+        limit = risk.LimitIn.model_validate({**payload['record'], 'reason': reason[:500]})
+        return risk.save_limit(actor, limit, row['entity_id'], row['base_version'], approved=True)
+    if action == 'DELETE_RISK_LIMIT':
+        from .trading import risk
+        return risk.delete_limit(actor, row['entity_id'], reason[:500], approved=True)
     if action.startswith('REPLACE_'):
         envelope = CredentialEnvelope.model_validate({'credential': {'kind': payload['kind'], **secret,
                                                                      **({'access_level': payload['access_level']} if payload['kind'] == 'MT5_LOGIN' else {})}})
