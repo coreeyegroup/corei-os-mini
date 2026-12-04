@@ -165,7 +165,8 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
        order_sending:{enabled:false,platform_blocked:false},
        broker_comparisons:[{code:'UPSTOX_AL3696',status:'MATCHED',at:'2026-12-02T01:00:00Z',open_breaks:0,unknown_orders:1,
          coverage:{positions:'FULL',deals:'PARTIAL',working_orders:'UNAVAILABLE',cash:'UNAVAILABLE'}}],
-       external_signoffs:[{id:'SANDBOX',name:'Provider qualification',state:'UNVERIFIED',required:'Independent sign-off required.'}]
+       external_signoffs:[{id:'SANDBOX',name:'Provider qualification',state:'UNVERIFIED',evidence_id:'SIGNOFF-SANDBOX',evidence:[],required:'Independent sign-off required.'},
+         {id:'OPERATIONS',name:'Operations qualification',state:'VERIFIED',evidence_id:'SIGNOFF-OPERATIONS',evidence:[{id:'ev9',verified_by:'auditor',observed_on:'2026-12-01',valid_until:'2027-03-01',claim:'Ops review of the Mumbai host'}],required:'Independent ops sign-off.'}]
      }});}
    if(url.endsWith('/trading/settings')){if(method==='PUT'){const b=JSON.parse(options.body);goLiveCalls.push(['settings',b]);goLive.hold=b.live_four_eyes==='ALL';}return ok({version:3,live_four_eyes:goLive.hold?'ALL':'MANUAL'});}
    if(url.endsWith('/trading/risk/limits')){if(method==='POST'){const b=JSON.parse(options.body);goLiveCalls.push(['limit',b]);if(goLiveCalls.filter(c=>c[0]==='limit').length>=3)goLive.limits=true;return ok(b,201);}
@@ -808,6 +809,8 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.match(localLive.textContent,/Local LIVE order policy · met/);
  assert.match(localLive.textContent,/working orders · unavailable/);
  assert.match(localLive.textContent,/Provider qualification · unverified/);
+ assert.match(localLive.textContent,/Record a Review with gap ID SIGNOFF-SANDBOX/,'how to verify it');
+ assert.match(localLive.textContent,/Operations qualification · verified.*Signed off by auditor on 2026-12-01, valid until 2027-03-01: Ops review of the Mumbai host/,'1.6.0: sign-off read from the evidence register');
  console.log('PASS: Go LIVE: refusals list each fix; limits and the second-person check are set in place; LIVE stays a person\'s switch.');
 
  // Order sending: confirmation required

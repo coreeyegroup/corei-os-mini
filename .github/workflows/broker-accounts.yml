@@ -17,6 +17,11 @@ jobs:
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the release check compares with the base branch
+      # Collaboration rules (AGENTS.md): one version, above the base branch, CHANGELOG entry naming the agent,
+      # unique migration / DEC / MW numbers. On a pull request it compares with the target branch.
+      - run: python scripts/release_check.py ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

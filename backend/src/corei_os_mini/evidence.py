@@ -10,7 +10,7 @@ exists — the input for readiness that is computed rather than asserted.
 Must never: edit or delete a record (the table is insert-only at the database), count an expired or withdrawn record
 as current, or store a secret (artifacts are references, not contents).
 Dependencies: config_store (transactions, audit), operator_auth (roles). Consumers: the workstation's Evidence
-screen; readiness checks (later phases).
+screen; trading.readiness (release sign-offs read from SIGNOFF-* records, 1.6.0).
 Architectural position: governance, beside approvals and the audit log.
 """
 from __future__ import annotations
@@ -27,7 +27,8 @@ from .operator_auth import Principal, require_operator, require_role
 
 router = APIRouter(prefix='/api/governance', tags=['governance'])
 _record = require_role('RISK_APPROVER', 'ADMIN')
-GapId = Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9]{0,5}(-[A-Z0-9]{1,6}){1,3}$')]
+# Gap IDs (C-05, PS-4, MW-42) and sign-off IDs (SIGNOFF-SANDBOX, SIGNOFF-OPERATIONS).
+GapId = Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9]{0,11}(-[A-Z0-9]{1,12}){1,3}$')]
 
 
 class EvidenceIn(BaseModel):
@@ -128,3 +129,19 @@ def summary(response: Response, _: str = Depends(require_operator)):
                               FROM ({_SELECT}) x, unnest(x.gap_ids) AS g
                               WHERE status <> 'WITHDRAWAL' GROUP BY g ORDER BY g""").fetchall()
     return {'items': [{**dict(r), 'latest': r['latest'].isoformat() if r['latest'] else None} for r in rows]}
+
+
+def signoff(db, code: str) -> dict:
+    """A release sign-off (SIGNOFF-<code>) from the register: VERIFIED by a current REVIEW record, EXPIRED when the
+    latest review has run out, otherwise UNVERIFIED. Other kinds of proof (a test run, a drill) are not a sign-off."""
+    rows = db.execute(_SELECT + " WHERE %s = ANY(e.gap_ids) AND e.kind='REVIEW' AND e.withdraws IS NULL ORDER BY e.observed_on DESC, e.recorded_at DESC",
+                      (f'SIGNOFF-{code}',)).fetchall()
+    current = [_plain(r) for r in rows if r['status'] == 'CURRENT']
+    if current:
+        state = 'VERIFIED'
+    elif any(r['status'] == 'EXPIRED' for r in rows):
+        state = 'EXPIRED'
+    else:
+        state = 'UNVERIFIED'
+    keep = ('id', 'claim', 'verified_by', 'observed_on', 'valid_until', 'environment', 'artifact')
+    return {'state': state, 'evidence': [{k: r[k] for k in keep} for r in current]}

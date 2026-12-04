@@ -49,3 +49,31 @@ class EvidenceRegister(tmd.MarketData):
             acts = [r['action'] for r in db.execute("SELECT action FROM cfg_audit_log WHERE entity='evidence' ORDER BY id").fetchall()]
         self.assertEqual(acts.count('RECORD_EVIDENCE'), 2)
         self.assertIn('WITHDRAW_EVIDENCE', acts)
+
+    def test_release_signoffs_follow_the_evidence(self):
+        """1.6.0: the release checklist's provider and operations sign-offs are read from the register: a current
+        REVIEW record for SIGNOFF-SANDBOX / SIGNOFF-OPERATIONS verifies it; an expired one says so; none stays
+        unverified. Other kinds of proof do not count as a sign-off."""
+        from corei_os_mini import config_store as store
+        from corei_os_mini.trading import readiness
+        today = date.today()
+
+        def signoffs():
+            with store.transaction('read') as db:
+                return {s['id']: s for s in readiness.release_coverage(db)['external_signoffs']}
+        self.assertEqual(signoffs()['SANDBOX']['state'], 'UNVERIFIED')
+        base = {'claim': 'Provider qualification signed off for VT Markets DEMO', 'kind': 'REVIEW', 'environment': 'DEMO',
+                'observed_on': today.isoformat(), 'valid_until': (today + timedelta(days=30)).isoformat()}
+        self.ok(self.alice.post('/api/governance/evidence', json={**base, 'kind': 'TEST', 'gap_ids': ['SIGNOFF-SANDBOX']}), 201)
+        self.assertEqual(signoffs()['SANDBOX']['state'], 'UNVERIFIED', 'a test run is not a sign-off')
+        rec = self.ok(self.alice.post('/api/governance/evidence', json={**base, 'gap_ids': ['SIGNOFF-SANDBOX']}), 201)
+        s = signoffs()
+        self.assertEqual((s['SANDBOX']['state'], s['SANDBOX']['evidence'][0]['id'], s['SANDBOX']['evidence'][0]['verified_by']),
+                         ('VERIFIED', rec['id'], 'alice'))
+        self.assertEqual(s['OPERATIONS']['state'], 'UNVERIFIED')
+        self.ok(self.alice.post('/api/governance/evidence', json={**base, 'claim': 'Operations sign-off last quarter', 'gap_ids': ['SIGNOFF-OPERATIONS'],
+                                                                   'observed_on': (today - timedelta(days=120)).isoformat(),
+                                                                   'valid_until': (today - timedelta(days=30)).isoformat()}), 201)
+        self.assertEqual(signoffs()['OPERATIONS']['state'], 'EXPIRED')
+        self.ok(self.alice.post(f"/api/governance/evidence/{rec['id']}/withdraw", json={'reason': 'signed for the wrong host'}), 201)
+        self.assertEqual(signoffs()['SANDBOX']['state'], 'UNVERIFIED', 'a withdrawn sign-off no longer counts')

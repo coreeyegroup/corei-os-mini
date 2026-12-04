@@ -1,5 +1,7 @@
 # COREI-OS-MINI
 
+> Changing this repository (any AI agent or person): read [AGENTS.md](AGENTS.md) first — versions, numbering, CHANGELOG, tests and guardrails. Release history: [CHANGELOG.md](CHANGELOG.md).
+
 COREI-OS-MINI is a production trading platform built to the lifecycle in the project documents:
 
 **Connect → collect → validate/select data → analyse → evaluate strategy → signal/intent → resolve account children → final child risk → execute → reconcile → monitor.**
