@@ -1,0 +1,28 @@
+.research-panel { display:grid; gap:12px; padding:12px; min-width:0; }
+.research-panel h3,.research-panel h4,.research-panel p { margin:0; }
+.research-panel small { color:var(--muted); }
+.research-overview,.research-toolbar,.research-statuses { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.research-overview { padding:10px; border:1px solid var(--line); background:var(--surface); border-radius:5px; }
+.research-overview > div { margin-right:auto; }
+.research-panel progress { width:100%; height:9px; accent-color:var(--accent); }
+.research-form { display:grid; gap:12px; border:1px solid var(--line); border-radius:5px; padding:12px; background:var(--surface); }
+.research-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 180px),1fr)); gap:10px; }
+.research-panel input:not([type=checkbox]),.research-panel select,.research-panel textarea {
+  min-width:0; max-width:100%; padding:5px 7px; border:1px solid var(--line); border-radius:4px; background:var(--input); color:var(--text); font:inherit;
+}
+.research-panel button { padding:4px 9px; }
+.research-select { min-width:0; display:flex; flex-wrap:wrap; gap:10px; border:1px solid var(--line); border-radius:4px; }
+.research-select label,.research-pick { display:inline-flex; align-items:center; gap:5px; }
+.research-universe { width:100%; }
+.research-symbols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:4px 8px; overflow:auto; max-height:150px; margin-top:7px; }
+.research-symbols small { display:block; overflow-wrap:anywhere; }
+.research-statuses [aria-pressed=true] { background:var(--selection); }
+.research-table { max-width:100%; overflow:auto; }
+.research-table th { white-space:nowrap; text-align:left; }
+.research-table input { width:7ch; }
+.research-table summary { cursor:pointer; overflow-wrap:anywhere; }
+.research-table td > button,.research-pick { margin-top:5px; margin-right:6px; }
+.research-panel :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.research-journal { display:grid; gap:8px; }
+.research-journal article { display:grid; gap:3px; padding:9px; border:1px solid var(--line); border-radius:4px; background:var(--surface); overflow-wrap:anywhere; }
+.research-provenance { overflow-wrap:anywhere; }

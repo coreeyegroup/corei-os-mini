@@ -514,7 +514,7 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
                                 accounts=[before['account_id']], instruments=[before['instrument_id']], strategies=[before['strategy_id']])
             if current['environment'] == 'LIVE' and before['mode'] == 'BROKER':
                 from .trading import governance
-                gap = governance.live_evidence_gap(db, before['strategy_version_id'])
+                gap = governance.live_evidence_gap(db, before['strategy_version_id'], before['instrument_id'])
                 if gap:
                     raise HTTPException(422, gap + '. Run it on Paper first.')
         after = db.execute('UPDATE cfg_deployments SET status=%s, version=version+1, updated_at=now()'

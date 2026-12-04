@@ -28,6 +28,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const calls=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
  const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;
+ let campaignCreated=false,campaignReviewed=false,campaignDrafted=false;
+ const campaignKey={instrument:'EURUSD',timeframe:'H1',recipe:'EMA_TREND'};
+ const campaignMetrics={net_pnl:'100',currency:'USD',trades:40,max_drawdown_pct:'5',return_pct:'1'};
  let govProfile='PROFESSIONAL',presetApplied=false,draftApproved=false;
  const deskPipe={profile:'PROFESSIONAL',min_history_days:90,require_costs:true,environment:'OBSERVE',source:{account_id:'a1',broker_symbol:'EURUSD'},
   items:[{strategy_id:'lib-SUPERTREND',code:'LIB_SUPERTREND_M5',version_id:'lv1',number:1,version:1,state:'DRAFT',stage:'DRAFT',timeframe:'M5',next:'BACKTEST',
@@ -217,6 +220,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      schema:{properties:{timeframe:{enum:['M5','H1'],default:'H1'},direction:{default:'BOTH'},fast:{type:'integer',default:9},slow:{type:'integer',default:21}}}},
      {id:'SIGNAL_BLEND',label:'Signal blend',description:'Weighted Stage 3 signals',equation:'combined = Σ wᵢ · scoreᵢ ÷ Σ |wᵢ|',strength_equation:'strength = clamp(|combined|, 10, 100)',
      schema:{properties:{timeframe:{enum:['M5','H1'],default:'H1'},direction:{default:'BOTH'},components:{type:'array'},entry:{type:'number',default:40},exit:{type:'number',default:10}}}}]});
+   if(url.endsWith('/trading/research-campaigns/options'))return ok({instruments:[{symbol:'EURUSD',asset_class:'FX',account_code:'VTM_A'}],
+     accounts:[{id:'a1',code:'VTM_A'}],catalogue_count:100,cost_profiles:{FX:['Near zero','Low','Typical','High','Extreme'].map((label,i)=>({label,spread_bps:String(i),fee_bps:'0',slippage_bps:'0'}))}});
+   if(url.endsWith('/trading/research-campaigns')){
+     if(method==='POST'){campaignCreated=true;return ok({id:'rc1',cases:100},201);}
+     return ok({items:campaignCreated?[{id:'rc1',name:'Catalogue qualification',status:'COMPLETED',created_at:now}]:[]});
+   }
+   if(url.endsWith('/trading/research-campaigns/rc1'))return ok({id:'rc1',status:'COMPLETED',revision_matches:true,
+     request:{name:'Catalogue qualification',start:'2025-01-01',end:'2026-01-01',holdout:'2025-09-01'},cases:100,counts:[{status:'CANDIDATE',count:1},{status:'HOLD',count:99}],jobs:{done:1,total:1},
+     reviews:campaignDrafted?[{kind:'PAPER_DRAFT',actor:'risk',created_at:now,detail:{candidate:campaignKey,strategy_code:'RC_123'}}]:[]});
+   if(url.includes('/trading/research-campaigns/rc1/results'))return ok({items:[{...campaignKey,status:'CANDIDATE',paper_decision:campaignReviewed?'PAPER_CANDIDATE':null,paper_draft:campaignDrafted,
+     detail:{reason:'Passed both periods',screening:{Typical:campaignMetrics},holdout:{Typical:campaignMetrics}}}],more:false});
+   if(url.endsWith('/trading/research-campaigns/rc1/review')){campaignReviewed=true;return ok({id:'review'},201);}
+   if(url.endsWith('/trading/research-campaigns/rc1/paper-draft')){campaignDrafted=true;return ok({strategy_code:'RC_123'},201);}
    if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now}]});
    if(url.endsWith('/trading/backtests')&&method==='POST')return ok({id:'b1',metrics:{net_pnl:'812.40',return_pct:'0.81',trades:14,win_rate_pct:57.1,profit_factor:1.6,max_drawdown_pct:'0.42',sharpe:1.3,exposure_pct:48,currency:'USD'},
      equity:[{t:now,equity:'100000'},{t:now,equity:'100812.4'}],trades:[{side:'LONG',entry_time:now,entry:'1.08',exit_time:now,exit:'1.081',pnl:'100.00',reason:'EMA cross'}]},201);
@@ -1298,6 +1314,27 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  fill($('[aria-label="TCA mode"]'),'BROKER');await settle(4);
  assert.match($('.intel a').getAttribute('href'),/mode=BROKER/);
  console.log('PASS: post-trade: per-account comparison coverage, scoped breaks, audited decisions and mode-aware TCA export.');
+
+ // Research campaigns: start from the catalogue and preserve the exact candidate through Paper handoff.
+ await go('Strategies');
+ nav('Research campaigns').click();await settle(6);
+ button('New campaign').click();await settle(4);
+ const research=$('[aria-label="Research campaigns"]');
+ research.querySelector('summary').click();await settle(2);
+ fill(research.querySelector('[aria-label="Typical Spread"]'),'2.5');
+ await submit(research.querySelector('form'));await settle(6);
+ const campaign=calls.find(c=>c.url.endsWith('/trading/research-campaigns')&&c.method==='POST').body;
+ assert.deepEqual(campaign.timeframes,['H1']);
+ assert.deepEqual(campaign.instruments,[]);
+ assert.equal(campaign.cost_overrides.FX[2].spread_bps,'2.5');
+ assert.match(research.textContent,/100 \/ 100 cases/);
+ button('Review').click();await settle(2);
+ fill(research.querySelector('textarea'),'Reviewed holdout and costs');
+ await submit(research.querySelector('form'));await settle(5);
+ button('Create Paper draft').click();await settle(7);
+ assert.match(research.textContent,/RC_123.*Draft ready for version approval/i);
+ assert.deepEqual(calls.find(c=>c.url.endsWith('/research-campaigns/rc1/paper-draft')).body,campaignKey);
+ console.log('PASS: research campaign launch, cost overrides, progress, scoped risk review and Paper draft.');
 
  // Strategies: a backtest of an idea, with metrics and an equity curve.
  await go('Strategies');

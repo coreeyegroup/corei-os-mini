@@ -12,7 +12,7 @@ from .routes_api import router as routes_router
 from .bridge_api import enrol_router as bridge_enrol_router, router as bridge_router
 from .trading_api import router as trading_router
 from .strategy_studio import router as strategy_studio_router
-from . import strategy_scan_runs
+from . import research_campaigns, strategy_scan_runs
 from .intel_api import router as intel_router
 from .calc_api import router as calc_router
 from .strategy_registry import router as strategy_router
@@ -63,6 +63,8 @@ async def lifespan(_: FastAPI):
         execution.start()  # Stage 7 dispatcher and broker look-ups, Stage 8 periodic reconciliation
     if settings.database_url:
         tasks.append(asyncio.create_task(strategy_scan_runs.run_forever()))
+    if settings.database_url and os.getenv('COREI_RESEARCH', 'on') != 'off':
+        tasks.append(asyncio.create_task(research_campaigns.run_forever()))
     if os.getenv('COREI_INTEGRATION_WEBHOOKS', 'on') != 'off' and settings.database_url:
         from .integration import webhooks as int_webhooks
         tasks.append(asyncio.create_task(int_webhooks.run_forever()))
@@ -116,6 +118,7 @@ app.include_router(intel_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)
+app.include_router(research_campaigns.router)
 app.include_router(config_router)
 
 # Integration gateway (0.65.0): /api/v1/automation for external applications, /api/config/integrations for administrators.
