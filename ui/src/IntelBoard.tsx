@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './Configuration';
 import { useData } from './StageShell';
+import { utcShort } from './userSettings';
 
 type Row = Record<string, any>;
 const TFS = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
@@ -64,7 +65,7 @@ const COLS: Col[] = [
   { id: 'fresh', label: 'Fresh', group: 'Data', title: 'Is the bar the latest the market has closed, and is its price feed healthy?', sort: r => r.freshness, cell: freshPill },
   { id: 'bars', label: 'Bars', group: 'Data', title: 'Bars used and where from: the broker\'s own, built from M1, or the broker\'s history continued from M1',
     sort: r => r.bars, cell: r => <small>{r.bars} · {SOURCE[r.bars_source] ?? r.bars_source}</small> },
-  { id: 'bar', label: 'Bar (UTC)', group: 'Data', sort: r => r.bar_time, cell: r => <small>{new Date(r.bar_time).toISOString().slice(5, 16).replace('T', ' ')}</small> },
+  { id: 'bar', label: 'Bar (UTC)', group: 'Data', sort: r => r.bar_time, cell: r => <small>{utcShort(r.bar_time)}</small> },
 ];
 const PRESETS: Record<string, string[]> = {
   Standard: ['source', 'last', 'spread', 'quality', 'regime', 'vol', 'f:adx14', 'f:rsi14', 'f:atr_pct', 'trend', 'f:ret_20_pct', 'f:rel_volume20', 'attention', 'align', 'event', 'fresh', 'bars', 'bar'],
@@ -194,7 +195,7 @@ export function InstrumentView({ pick, items, setPick }: { pick: Row | null; ite
           <td><strong>{s.timeframe}</strong></td><td>{pill(s.regime)} <small className="cfg-note">{s.regime !== 'WARMING_UP' ? `${Math.round(100 * s.confidence)}%` : ''}</small></td>
           <td>{s.volatility?.toLowerCase() ?? '–'}</td><td>{num(f.adx14, 1)}</td><td>{num(f.rsi14, 1)}</td><td>{num(f.atr_pct, 3)}</td><td>{trend(f)}</td><td>{num(f.bb_width_pct, 3)}</td>
           <td>{num(f.ret_20_pct, 2)}</td><td><small>{s.session}</small></td><td><small>{s.bars} · {s.bars_source === 'BROKER' ? 'broker' : 'from M1'}</small></td>
-          <td><small>{new Date(s.bar_time).toISOString().slice(5, 16).replace('T', ' ')}</small></td><td><small className="cfg-note">{(s.reasons ?? []).join(' · ')}</small></td></tr>; })}
+          <td><small>{utcShort(s.bar_time)}</small></td><td><small className="cfg-note">{(s.reasons ?? []).join(' · ')}</small></td></tr>; })}
       </tbody></table></div>
       <FeatureChart history={data.history} tf={tf} />
       {latest && <><h4>Every feature on {tf} (last closed bar)</h4><FeatureGrid f={latest} /></>}

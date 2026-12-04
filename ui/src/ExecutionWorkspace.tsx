@@ -266,7 +266,7 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
           onClose={() => setExec(false)} preset={{ instrument_id: w.instrument, account_id: account, side: result.plan.side,
             order_type: String(result.plan.entry_from).startsWith('level') ? 'LIMIT' : 'MARKET', limit_price: result.plan.entry, stop_loss: result.plan.stop,
             take_profit: result.plan.target1, origin: { kind: 'EI_EVALUATION', evaluation_id: result.evaluation_id },
-            reason: `Execution intelligence ${result.decision} · score ${result.score} · ${result.timeframe} ${new Date(result.bar_time).toISOString().slice(0, 16)}` }} />}
+            reason: `Execution intelligence ${result.decision} · score ${result.score} · ${result.timeframe} ${result.bar_time && !isNaN(new Date(result.bar_time).getTime()) ? new Date(result.bar_time).toISOString().slice(0, 16) : 'no bar'}` }} />}
         <small className="cfg-note">Inputs fingerprint {result.input_fingerprint} · {result.bars} closed bars.</small>
       </div>}
     </section>

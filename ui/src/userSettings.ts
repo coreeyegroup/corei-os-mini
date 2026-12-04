@@ -154,3 +154,10 @@ export function fmtNum(v?: string | number | null, decimals?: number): string {
   return `${s.startsWith('-') ? '-' : ''}${grouped}${f ? '.' + f : ''}`;
 }
 export const fmtMoney = (v?: string | number | null, ccy?: string) => v === null || v === undefined || v === '' ? '—' : `${fmtNum(v, 2)}${ccy ? ' ' + ccy : ''}`;
+
+/** 1.1.0: 'MM-DD HH:MM' in UTC for a bar time, or '—' when the value is missing or not a date (a timeframe with no bars
+ *  passed null and `toISOString` threw "Invalid time value", taking a whole panel down). */
+export function utcShort(v: unknown): string {
+  const d = v == null || v === '' ? null : new Date(v as string);
+  return d && !isNaN(d.getTime()) ? d.toISOString().slice(5, 16).replace('T', ' ') : '—';
+}

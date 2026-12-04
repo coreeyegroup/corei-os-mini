@@ -1227,3 +1227,34 @@ was merged from outside this session and is kept unchanged.
 - Not in 1.0.0 (owner decisions in the plan): Upstox V3 stream (protobuf), historical options data for training, ML
   library models, alert channel, LLM explanations, events calendar (the EVENT input is reported missing), more brokers.
 
+## DEC-145 · Live corrections and every owner option kept open: trading time, monthly-only expiries, events, enforced exits, models, history import (release 1.1.0, 4 Dec 2026)
+Found on the live 1.0.0 desk (read-only check, 4 Dec 12:15 IST):
+- **Volatility in the wrong time unit.** Intraday realised vol was annualised over calendar minutes from 30-second reads:
+  NIFTY showed 47.6% realised against 14.9% implied, the regime said VOL_EXPANSION and the optimiser liked long puts. Now:
+  realised vol from reads ≥ 5 min apart, annualised over trading minutes (252 × 375); σ of a session horizon and the
+  options' time decay over it in the same trading time, so a neutral forecast on a fair chain has no edge (test).
+- **"Option chain not showing".** NEXT_WEEK on NIFTYNXT50 (monthly only) picked the January monthly, where nothing
+  trades (OI 0, LTP 0, no IV). NEXT_WEEK on a monthly-only index is now the first expiry ≥ 7 days away; a desk can set
+  a rule per underlying (`expiry_overrides`); coverage says ILLIQUID when a read has no ATM IV and quality < 50; the
+  chain says so instead of a table of zeros.
+- The intraday chart drew a flat line from 05:28 IST (reads before the open): only the session is drawn now.
+- The "Invalid time value" error (1.0.0 "not checked"): a timeframe with no bar passed null to `toISOString` inside a
+  table and took the panel down; all six such places use `utcShort`, which shows "—".
+Owner decisions kept open (no option narrowed):
+- **Events calendar** (migration 071 `fno_events`, audited): manual rows or CSV from any source; the forecast reads the
+  next event; a high/medium event inside the holding horizon gives the EVENT regime and holds new trades unless "trade
+  through events" is on.
+- **Enforced exits** (`fno/exits.py`, `fno_basket_exits` insert-only): stop, target, trailing (% of the best value)
+  and time on a basket's net value (debit: value; credit: cost to close), checked after every chain read from stored
+  reads (market time, replayable), all open legs closed once through flatten and risk, a TRADING alert on the existing
+  e-mail / Telegram / webhook channels. Paper baskets by default; broker baskets only with enforce_at_broker. Manual
+  "Close now"; cancel and re-price working orders from the desk (order engine, reason required).
+- **Models** (`fno/models.py`): prior-v1 always; logit-v1 (pure Python, L2) once trained on the desk's minimum labels;
+  sklearn-gbm when scikit-learn is installed (reported, not required). Every model scores every signal; the report
+  compares them on the same signals; the desk picks one or "auto" (best holdout Brier that beats a coin flip).
+- **History** (`fno/history_import.py`): any vendor's per-strike CSV becomes stored reads (never overwriting), with
+  shadow signals and labels at once; recording from the scheduler continues. Both paths stay open.
+- **Upstox V3 stream**: protobuf stays optional; the provider list says whether it is installed. The stream adapter is
+  the next build (not in 1.1.0). **More brokers**: Zerodha, Angel One, Dhan, Fyers, ICICI, Kotak stay declared in the
+  provider registry with their capabilities; adapters are later builds behind the same interface.
+

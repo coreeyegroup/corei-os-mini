@@ -33,6 +33,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from .exits import ExitPlanIn
 from .. import config_store as store
 
 TICKS = Decimal('0.05')
@@ -59,6 +60,7 @@ class BasketIn(BaseModel):
     plan_id: UUID | None = None
     ticket_key: str = Field(min_length=8, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
     reason: str = Field(default='', max_length=500)
+    exit_plan: ExitPlanIn | None = None   # 1.1.0: stop / target / trailing / time exit on the basket's net value, enforced by fno.exits
 
 
 def _n(x: Decimal) -> str:
@@ -212,6 +214,12 @@ def _build(db, data: BasketIn, now: datetime) -> dict:
             problems.append(f'The stop must be {"above" if short else "below"} the entry.')
         if data.take_profit and (data.take_profit >= px if short else data.take_profit <= px):
             problems.append(f'The target must be {"below" if short else "above"} the entry.')
+    xp = data.exit_plan   # 1.1.0: the basket's exit plan must agree with what it is (bought or sold) and its levels with each other
+    if xp:
+        if xp.debit != (premium >= 0):
+            problems.append(f'The exit plan says {"debit" if xp.debit else "credit"} but this basket is a {"debit" if premium >= 0 else "credit"}.')
+        if xp.stop_value is not None and xp.target_value is not None and (xp.stop_value >= xp.target_value if xp.debit else xp.stop_value <= xp.target_value):
+            problems.append('The exit plan\'s stop must be ' + ('below the target (value of a debit).' if xp.debit else 'above the target (cost to close a credit).'))
     return {'snapshot_id': str(snap['id']), 'taken_at': snap['taken_at'], 'read_age_s': int(age), 'quote_age_limit_s': limit_s, 'legs': out,
             'net_premium': str(premium), 'premium_side': 'DEBIT' if premium >= 0 else 'CREDIT', 'problems': problems, 'snap': snap,
             'orders': sum(len(x['slices']) for x in out)}
@@ -298,11 +306,11 @@ def place(actor: str, data: BasketIn, now: datetime | None = None, margin_fetch=
             # all or nothing at admission: a risk refusal of any slice rolls the whole basket back (nothing was sent)
             raise _Rollback(rejected)
         req = {**_public(built), 'request': json.loads(data.model_dump_json())}
-        db.execute("""INSERT INTO fno_baskets(id, ticket_key, account_id, mode, underlying, expiry, plan_id, snapshot_id, request, order_ids, created_by)
-                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        db.execute("""INSERT INTO fno_baskets(id, ticket_key, account_id, mode, underlying, expiry, plan_id, snapshot_id, request, order_ids, created_by, exit_plan)
+                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                    (bid, data.ticket_key, str(data.account_id), data.mode, data.underlying, data.expiry,
                     str(data.plan_id) if data.plan_id else None, built['snapshot_id'], store.Jsonb(json.loads(json.dumps(req, default=str))),
-                    [UUID(str(x)) for x in ids], actor))
+                    [UUID(str(x)) for x in ids], actor, store.Jsonb(json.loads(data.exit_plan.model_dump_json())) if data.exit_plan else None))
         store.audit(db, actor, 'PLACE_FNO_BASKET', 'fno_basket', bid, None, {'orders': len(ids), 'mode': data.mode, 'legs': len(data.legs)}, data.reason)
         out = status_of(db, dict(db.execute('SELECT * FROM fno_baskets WHERE id=%s', (bid,)).fetchone()))
     if data.mode == 'BROKER':
@@ -340,7 +348,20 @@ def status_of(db, b: dict) -> dict:
     return {'id': str(b['id']), 'mode': b['mode'], 'account_id': str(b['account_id']), 'underlying': b['underlying'], 'expiry': b['expiry'],
             'plan_id': str(b['plan_id']) if b.get('plan_id') else None, 'created_at': b['created_at'], 'created_by': b['created_by'], 'state': state,
             'request': b['request'], 'orders': [{**o, 'id': str(o['id']), 'instrument_id': str(o['instrument_id'])} for o in orders],
-            'short_legs': [str(o['id']) for o in short], 'can_unwind': state == 'INCOMPLETE'}
+            'short_legs': [str(o['id']) for o in short], 'can_unwind': state == 'INCOMPLETE', **_exit_view(db, b)}
+
+
+def _exit_view(db, b: dict) -> dict:
+    """1.1.0: the basket's exit plan, whether it fired, and its net value on the newest read (the level the plan watches)."""
+    from . import exits
+    x = db.execute('SELECT why, net_value, peak_value, created_at, order_ids FROM fno_basket_exits WHERE basket_id=%s', (str(b['id']),)).fetchone()
+    out = {'exit_plan': b.get('exit_plan'), 'exit': None if not x else {**dict(x), 'order_ids': [str(i) for i in x['order_ids']]}, 'value_now': None}
+    if b.get('exit_plan') and not x:
+        snap = db.execute('SELECT taken_at, rows FROM oc_snapshots WHERE underlying=%s AND expiry=%s ORDER BY taken_at DESC LIMIT 1', (b['underlying'], b['expiry'])).fetchone()
+        legs = exits._legs(b)
+        v = exits.value_of(legs, snap['rows'] or []) if snap and legs else None
+        out['value_now'] = None if v is None else str((v if b['exit_plan'].get('debit') else -v).quantize(Decimal('0.05')))
+    return out
 
 
 def baskets(limit: int = 30) -> list[dict]:

@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import costs as fc
 from . import option_math as om
+from .features import TRADING_MIN_PER_YEAR
 
 MIN_PER_YEAR = 365 * 24 * 60
 GRID = [i / 5 for i in range(-20, 21)]   # z from −4 to +4 in 0.2 steps
@@ -55,6 +56,8 @@ class IntelSettings(BaseModel):
     use_calibration: bool = True
     min_samples: int = Field(200, ge=30, le=100000)      # labelled signals before calibration replaces the prior
     record_shadow: bool = True                           # the scheduler stores a shadow signal on every read (the learning data)
+    trade_through_events: bool = False                  # 1.1.0: off: no new trade while a high/medium event is inside the horizon
+    model: str = Field('prior-v1', pattern=r'^(prior-v1|logit-v1|sklearn-gbm|auto)$')   # 1.1.0: which model drives decisions (fno.models)
 
 
 def _f(v) -> float | None:
@@ -175,7 +178,9 @@ def rank(snap: dict, spec: dict, fc_out: dict, s, on: date, held: list[str] | No
     ks = sorted({k for _, k in quotes})
     atm_i = min(range(len(ks)), key=lambda j: abs(ks[j] - spot))
     t = om.year_fraction(snap['taken_at'], snap['expiry'])
-    h = it.horizon_min / MIN_PER_YEAR
+    # 1.1.0: one time scale for the index and the options — a session hour consumes the variance of 1/94,500 of a year (trading
+    # time), the same σ the forecast spreads the index over, so a fair price under a neutral forecast has no edge
+    h = it.horizon_min / TRADING_MIN_PER_YEAR
     t_exit = max(t - h, 0.0)
     sig, mu = dist['sigma'], dist['mean']
     dv = (fc_out.get('iv_change_expected') or 0.0) / 100

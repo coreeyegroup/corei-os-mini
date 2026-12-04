@@ -307,7 +307,7 @@ function Desk({ desk, cat, reloadCat, changed, removed }: { desk: Row; cat: Row 
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [isOpt]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ulq = opt.underlyings.join(',');
   const [fnoSession] = useData<Row>(isOpt && ulq ? `oc/session?underlyings=${ulq}` : null, 60_000, [ulq, fnoTick]);
-  const [fnoCov, , reloadCov] = useData<Row>(isOpt && ulq ? `oc/coverage?underlyings=${ulq}&rule=${encodeURIComponent(opt.expiry_rule)}` : null, 30_000, [ulq, opt.expiry_rule, fnoTick]);
+  const [fnoCov, , reloadCov] = useData<Row>(isOpt && ulq ? `oc/coverage?underlyings=${ulq}&rule=${encodeURIComponent(opt.expiry_rule)}${Object.keys(opt.expiry_overrides ?? {}).length ? `&overrides=${encodeURIComponent(Object.entries(opt.expiry_overrides).map(([u, r]) => `${u}:${r}`).join(','))}` : ''}` : null, 30_000, [ulq, opt.expiry_rule, JSON.stringify(opt.expiry_overrides ?? {}), fnoTick]);
   const focusU = opt.underlyings.includes(fnoFocus) ? fnoFocus : (opt.underlyings[0] ?? fnoFocus);
   const fintel = useFnoIntel(isOpt && fnoView === 'cockpit' ? opt : { ...opt, underlyings: [] }, desk.id, fnoTick, fnoEngine);   // 1.0.0 the intelligence
   const [ckSet, setCkSet] = useState(false);

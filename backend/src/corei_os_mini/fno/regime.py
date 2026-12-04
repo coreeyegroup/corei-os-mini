@@ -21,6 +21,7 @@ PLAYBOOK = {
     'VOL_EXPANSION': 'volatility rising: prefer long premium (debit spreads, straddles); avoid new short premium',
     'PIN': 'expiry pin: price drawn to the high-OI strike; short premium around it near the close, small size',
     'MIXED': 'no clear regime: wait, or trade only the strongest signal small',
+    'EVENT': 'a scheduled event falls inside the holding horizon: no new directional trade before it; long premium only if IV is not already rich',
 }
 
 
@@ -38,6 +39,10 @@ def classify(f: dict) -> dict:
     def out(reg: str, conf: float) -> dict:
         return {'regime': reg, 'confidence': int(max(0, min(100, round(conf)))), 'playbook': PLAYBOOK[reg], 'why': why, 'missing': need}
 
+    # 0 event (1.1.0): a high- or medium-impact event from the calendar inside the holding horizon
+    if f.get('event_in_horizon') and f.get('event_impact') in ('HIGH', 'MEDIUM'):
+        why.append(f"{f['event']} in {f['event_minutes']:.0f} min")
+        return out('EVENT', 80 if f['event_impact'] == 'HIGH' else 65)
     # 1 expiry pin: expiry day, afternoon, price within 0.4σ(60) of the pin strike
     if f.get('expiry_day') and f.get('pin') and f.get('spot') and f.get('sigma_60') and (f.get('min_to_close') or 999) <= 210:
         d = abs(f['spot'] - f['pin']) / f['sigma_60']

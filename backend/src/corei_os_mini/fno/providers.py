@@ -131,6 +131,13 @@ def code_for(api_base: str | None) -> str | None:
 
 def catalogue() -> list[dict]:
     out = [{'code': c, 'label': p.label, 'status': p.status, 'capabilities': p.capabilities, 'note': p.note} for c, p in BUILT.items()]
+    import importlib.util   # 1.1.0: optional pieces are reported, never assumed — the V3 stream decodes protobuf frames
+    pb = importlib.util.find_spec('google.protobuf') is not None
+    for x in out:
+        if x['code'] == 'UPSTOX':
+            x['optional'] = {'stream_v3': {'ready': False, 'protobuf_installed': pb,
+                                           'note': ('protobuf is installed; the V3 stream adapter is the next build' if pb
+                                                    else 'needs the optional protobuf package on the server (pip install protobuf); until then reads use REST polling')}}
     out += [{'code': c, 'status': 'PLANNED', **v} for c, v in PLANNED.items()]
     return out
 

@@ -21,8 +21,10 @@ from datetime import datetime
 from fastapi import HTTPException
 
 from . import calendar as fcal
+from . import events as fev
 from . import chain, ev, regime, rules
 from . import features as ft
+from . import models as fm
 from . import forecast as ff
 from . import options_engine as oe
 from . import signals
@@ -32,21 +34,31 @@ def run(db, snap: dict, s: oe.Settings, now: datetime, engine_score: float | Non
     """The pipeline on one stored read (with rows and intel)."""
     hist = chain.history(db, snap['underlying'], snap['expiry'], limit=400, with_intel=False)
     spec = rules.contract_spec(db, snap['underlying'], snap['expiry'], snap['taken_at'].astimezone(fcal.IST).date())
-    fx = ft.compute(snap, hist)
+    ev_near = fev.near(db, snap['underlying'], snap['taken_at'], s.intel.horizon_min)
+    fx = ft.compute(snap, hist, ev_near)
     reg = regime.classify(fx['features'])
     cal = signals.calibration(db, snap['underlying'], s.intel.horizon_min, ff.MODEL, s.intel.min_samples) if s.intel.use_calibration else None
     fc = ff.forecast(fx['features'], reg, s.intel.horizon_min, engine_score, cal)
+    scores = fm.score_all(db, snap['underlying'], s.intel.horizon_min, s.intel.min_samples, fc['contributions'], fc['p_up_raw'])
+    use = fm.pick(db, snap['underlying'], s.intel.horizon_min, s.intel.min_samples, s.intel.model)
+    if use != 'prior-v1':   # a trained model drives the decision; the prior's view stays in `models` for the report
+        n = fm.train(db, snap['underlying'], s.intel.horizon_min, s.intel.min_samples)['n']
+        fc = ff.forecast(fx['features'], reg, s.intel.horizon_min, engine_score, cal, (use, scores[use], n))
+    fc['models'] = scores
+    fc['model_used'] = use
     held = oe.gates(snap, snap.get('intel') or {}, s, now, snap['expiry'])
+    if reg['regime'] == 'EVENT' and not s.intel.trade_through_events:
+        held = held + [f"EVENT: {fx['features']['event']} in {fx['features']['event_minutes']:.0f} min (trade through events is off)"]
     trade = ev.rank(snap, spec, fc, s, snap['taken_at'].astimezone(fcal.IST).date(), held)
     trade['evidence'] = fc['calibration']['state']   # PRIOR: the value rests on an unmeasured forecast — paper until the report shows an edge
     return {'underlying': snap['underlying'], 'expiry': snap['expiry'], 'snapshot_id': str(snap['id']), 'taken_at': snap['taken_at'],
             'read_age_s': round((now - snap['taken_at']).total_seconds()), 'features': fx['features'], 'missing': fx['missing'],
             'regime': reg, 'forecast': fc, 'trade': trade, 'decision': trade['decision'],
-            'levels': (snap.get('intel') or {}).get('levels') or {}}
+            'levels': (snap.get('intel') or {}).get('levels') or {}, 'events': ev_near}
 
 
 def evaluate(db, underlying: str, s: oe.Settings, now: datetime, engine_score: float | None = None) -> dict:
-    exp = fcal.resolve(db, underlying, s.expiry_rule, now.astimezone(fcal.IST).date())
+    exp = fcal.resolve(db, underlying, s.rule_for(underlying), now.astimezone(fcal.IST).date())
     if not exp.get('expiry'):
         raise HTTPException(409, exp.get('reason') or 'No expiry.')
     snap = chain.latest(db, underlying, exp['expiry'])

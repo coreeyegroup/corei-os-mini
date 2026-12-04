@@ -42,7 +42,7 @@ def record(db, source: str, snap: dict, out: dict, actor: str, desk_id=None) -> 
                       p_up_raw, p_up, p_momentum, regime, features, forecast, chosen, decision, actor)
                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
                    (sid, source, str(desk_id) if desk_id else None, snap['underlying'], snap['expiry'], snap['id'], snap['taken_at'], fc['horizon_min'],
-                    Decimal(str(out['features']['spot'])), fc['model'], fc['p_up_raw'], fc['p_up'], fc['p_momentum'], out['regime']['regime'],
+                    Decimal(str(out['features']['spot'])), fc.get('model_used', fc['model']), fc['p_up_raw'], fc['p_up'], fc['p_momentum'], out['regime']['regime'],
                     _js(out['features']), _js({k: v for k, v in fc.items() if k != 'contributions'} | {'contributions': fc['contributions']}),
                     _js(ev.get('chosen')) if ev.get('chosen') else None, ev['decision'], actor)).fetchone()
     return str(r['id']) if r else None
@@ -80,7 +80,10 @@ def label_due(db, limit: int = 500) -> int:
     (same IST day). Signals with no such read stay unlabelled and are counted in the report."""
     rs = db.execute("""SELECT s.id, s.underlying, s.expiry, s.taken_at, s.horizon_min, s.spot, s.chosen, (s.features->>'reads') AS reads
                        FROM fno_signals s LEFT JOIN fno_signal_labels l ON l.signal_id=s.id
-                       WHERE l.signal_id IS NULL AND s.taken_at > (SELECT max(taken_at) FROM oc_snapshots) - interval '10 days' ORDER BY s.taken_at LIMIT %s""", (limit,)).fetchall()
+                       WHERE l.signal_id IS NULL AND EXISTS (SELECT 1 FROM oc_snapshots o WHERE o.underlying=s.underlying
+                             AND o.taken_at >= s.taken_at + make_interval(mins => s.horizon_min)
+                             AND o.taken_at <= s.taken_at + make_interval(mins => s.horizon_min + %s))
+                       ORDER BY s.taken_at LIMIT %s""", (LABEL_WINDOW_MIN, limit)).fetchall()
     n = 0
     for s in rs:
         due = s['taken_at'] + timedelta(minutes=s['horizon_min'])
@@ -103,7 +106,7 @@ def label_due(db, limit: int = 500) -> int:
 def _labelled(db, underlying: str | None, horizon: int | None, days: int, model: str | None = None, source: str | None = None) -> list[dict]:
     return [dict(r) for r in db.execute(
         """SELECT s.source, s.underlying, s.horizon_min, s.model, s.regime, s.p_up_raw::float AS p_raw, s.p_up::float AS p, s.p_momentum::float AS p_mom,
-                  s.decision, s.chosen IS NOT NULL AS has_trade, l.up, l.move_pct::float AS move_pct, l.chosen_pnl_lot::float AS pnl
+                  s.decision, s.chosen IS NOT NULL AS has_trade, s.forecast->'models' AS models, l.up, l.move_pct::float AS move_pct, l.chosen_pnl_lot::float AS pnl
            FROM fno_signals s JOIN fno_signal_labels l ON l.signal_id=s.id
            WHERE (%s::text IS NULL OR s.underlying=%s) AND (%s::int IS NULL OR s.horizon_min=%s) AND (%s::text IS NULL OR s.model=%s)
              AND (%s::text IS NULL OR s.source=%s) AND s.taken_at > (SELECT max(taken_at) FROM fno_signals) - make_interval(days => %s)""",
@@ -149,13 +152,18 @@ def report(db, underlying: str | None, horizon: int | None, days: int = 30, sour
                    'hit_rate': (lambda c: round(100 * sum(1 for x in c if (x['p'] >= 0.55) == x['up']) / len(c), 1) if c else None)(
                        [x for x in v if x['p'] >= 0.55 or x['p'] <= 0.45])} for k, v in sorted(regimes.items(), key=lambda kv: -len(kv[1]))]
     trades = [r['pnl'] for r in rows if r['pnl'] is not None and r['decision'] == 'PLAN']
+    per_model = {}   # 1.1.0: every model scored every signal: compared on identical data
+    for r in rows:
+        for mid, pm in (r.get('models') or {}).items():
+            per_model.setdefault(mid, []).append((float(pm) - int(r['up'])) ** 2)
+    models = sorted(({'model': k, 'n': len(v), 'brier': round(sum(v) / len(v), 4)} for k, v in per_model.items()), key=lambda m: m['brier'])
     if n < 100:
         verdict = f'NOT_ENOUGH: {n} labelled signal(s); at least 100 are needed before any conclusion (the prior stays capped at 0.35–0.65).'
     elif b_model is not None and b_mom is not None and b_model < min(b_coin, b_mom):
         verdict = f'EDGE: the model (Brier {b_model}) beats momentum ({b_mom}) and a coin flip (0.25) over {n} signals — still paper only until the owner approves.'
     else:
         verdict = f'NO_EDGE: the model (Brier {b_model}) does not beat momentum ({b_mom}) and a coin flip (0.25) over {n} signals — treat its direction as noise.'
-    return {'n': n, 'pending': pending, 'days': days, 'brier': {'model': b_model, 'prior_raw': b_raw, 'momentum': b_mom, 'coin_flip': b_coin},
+    return {'n': n, 'pending': pending, 'days': days, 'models': models, 'brier': {'model': b_model, 'prior_raw': b_raw, 'momentum': b_mom, 'coin_flip': b_coin},
             'hit_rate': hit, 'called': len(called), 'bins': bins, 'regimes': per_regime,
             'trades': {'n': len(trades), 'avg_pnl_lot': round(sum(trades) / len(trades), 2) if trades else None,
                        'win_rate': round(100 * sum(1 for x in trades if x > 0) / len(trades), 1) if trades else None,

@@ -12,6 +12,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, Field } from './Configuration';
 import { DeploymentFilter, Kpis, Msg, Reasons, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 import { goto, openOrder, useDeploymentFocus } from './nav';
+import { utcShort } from './userSettings';
 
 const OUT_CLS: Record<string, string> = { PENDING: 'warn', ORDERED: 'ok', NO_CHANGE: 'demo', REFUSED: 'live', DECLINED: 'off', EXPIRED: 'off', SUPERSEDED: 'off', RECORDED: 'demo' };
 const OUT_LABEL: Record<string, string> = { PENDING: 'waiting for execution', ORDERED: 'ordered', NO_CHANGE: 'no change needed', REFUSED: 'refused', DECLINED: 'declined',
@@ -139,7 +140,7 @@ export function DecisionQueue({ ctx }: { ctx: Ctx }) {
         <header><b>{r.strategy_code}</b> <small className="cfg-note">v{r.version_number} · {r.algorithm}</small><span className="ex-timer">closes in {left(r.expires_at)}</span></header>
         <p className="ex-big">{sideB(r.side)} {num(r.quantity, 2)} <span>{r.symbol}</span> <small>{r.account_code} · {(r.mode ?? 'PAPER') === 'BROKER' ? pill('real', 'live') : pill('paper', 'demo')}</small></p>
         <p><small>Target {r.target?.toLowerCase()} · held {num(r.current_qty, 2)} → {num(r.target_qty, 2)} · {terms(r)}{r.stop_loss ? ` · stop ${num(r.stop_loss, 5)}` : ''}{r.take_profit ? ` · target ${num(r.take_profit, 5)}` : ''}</small></p>
-        <p><small className="cfg-note">Signal strength {r.strength} on the {r.timeframe} bar {r.bar_time ? new Date(r.bar_time).toISOString().slice(5, 16).replace('T', ' ') : ''} · {r.explanation?.[0]}</small></p>
+        <p><small className="cfg-note">Signal strength {r.strength} on the {r.timeframe} bar {r.bar_time ? utcShort(r.bar_time) : ''} · {r.explanation?.[0]}</small></p>
         {(ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" onClick={() => setAct(r)}>Execute…</button><button onClick={() => setAct({ ...r, declining: true })}>Decline…</button></div>}
       </div>)}</div>}
     {act && (!focus || act.deployment_id === focus.id) && <ActDialog r={act} done={() => { setAct(null); reload(); }} />}

@@ -19,7 +19,11 @@ from datetime import datetime, time, timedelta
 
 from . import option_math as om
 
-MIN_PER_YEAR = 365 * 24 * 60
+# 1.1.0: intraday moves are measured in trading time. An annual vol spread over calendar minutes (525,600) understates a
+# session hour's σ by √(525,600 / 94,500) ≈ 2.36×, and realised vol annualised over calendar minutes overstates it by the
+# same factor — the live 1.0.0 desk showed NIFTY realised 47.6% against an implied 14.9% for that reason.
+TRADING_MIN_PER_YEAR = 252 * 375
+RV_STEP_MIN = 5   # realised vol from returns ≥ 5 min apart: 30-second index reads carry bid/ask noise of the constituents
 SESSION_OPEN, SESSION_CLOSE = time(9, 15), time(15, 30)
 
 
@@ -46,8 +50,9 @@ def _m(h: dict | None, k: str) -> float | None:
     return None if h is None else _f((h.get('metrics') or {}).get(k))
 
 
-def compute(snap: dict, hist: list[dict]) -> dict:
-    """Features of `snap` from the same-day reads of its expiry (`hist`, oldest first, metrics only; later reads are ignored)."""
+def compute(snap: dict, hist: list[dict], ev: dict | None = None) -> dict:
+    """Features of `snap` from the same-day reads of its expiry (`hist`, oldest first, metrics only; later reads are ignored)
+    and, from 1.1.0, the events calendar's view at the read time (`ev`, fno.events.near; None: the calendar was not read)."""
     t0: datetime = snap['taken_at']
     day = t0.astimezone(om.IST).date()
     hist = [h for h in hist if h['taken_at'] <= t0 and h['taken_at'].astimezone(om.IST).date() == day and _f(h.get('spot'))]
@@ -60,7 +65,7 @@ def compute(snap: dict, hist: list[dict]) -> dict:
     f['atm_iv'] = atm_iv
     vol = (atm_iv or 0) / 100
     # σ of the index over 60 min from the ATM IV: the unit every distance is measured in
-    sig60 = spot * vol * math.sqrt(60 / MIN_PER_YEAR) if spot and vol else None
+    sig60 = spot * vol * math.sqrt(60 / TRADING_MIN_PER_YEAR) if spot and vol else None
     f['sigma_60'] = None if sig60 is None else round(sig60, 2)
     # price: returns over 15 / 30 / 60 min in σ(60) units, least-squares slope, intraday realised vol
     for w in (15, 30, 60):
@@ -84,18 +89,22 @@ def compute(snap: dict, hist: list[dict]) -> dict:
     else:
         f['slope_pct_h'] = f['trend_r2'] = None
         missing.append('slope: fewer than 4 reads in 90 min')
+    grid = []   # reads at least RV_STEP_MIN apart
+    for h in hist:
+        if not grid or (h['taken_at'] - grid[-1]['taken_at']).total_seconds() >= RV_STEP_MIN * 60:
+            grid.append(h)
     rets, mins = [], 0.0
-    for a, b in zip(hist, hist[1:]):
+    for a, b in zip(grid, grid[1:]):
         dt = (b['taken_at'] - a['taken_at']).total_seconds() / 60
         if 0 < dt <= 30:
             rets.append(math.log(float(b['spot']) / float(a['spot'])))
             mins += dt
     if len(rets) >= 5 and mins:   # demeaned: a steady trend is drift, not volatility (the trend is measured by the slope)
         mr = sum(rets) / len(rets)
-        f['rv_intraday'] = round(100 * math.sqrt(sum((r - mr) ** 2 for r in rets) / (len(rets) - 1) * len(rets) / (mins / MIN_PER_YEAR)), 2)
+        f['rv_intraday'] = round(100 * math.sqrt(sum((r - mr) ** 2 for r in rets) / (len(rets) - 1) * len(rets) / (mins / TRADING_MIN_PER_YEAR)), 2)
     else:
         f['rv_intraday'] = None
-        missing.append('rv_intraday: fewer than 6 reads today')
+        missing.append(f'rv_intraday: fewer than 6 reads {RV_STEP_MIN} min apart today')
     f['iv_vs_rv'] = None if f['rv_intraday'] is None or atm_iv is None else round(atm_iv - f['rv_intraday'], 2)
     # volatility and positioning changes over 30 min
     h30 = _at(hist, t0 - timedelta(minutes=30))
@@ -137,6 +146,15 @@ def compute(snap: dict, hist: list[dict]) -> dict:
     f['days_to_expiry'] = (snap['expiry'] - ti.date()).days
     f['expiry_day'] = f['days_to_expiry'] == 0
     f['hours_to_expiry'] = round(om.year_fraction(t0, snap['expiry']) * 365 * 24, 2)
-    f['event'] = None
-    missing.append('event: no events calendar yet (RBI, budget, CPI, results)')
+    if ev is None:
+        f['event'] = f['event_minutes'] = f['event_in_horizon'] = None
+        missing.append('event: the events calendar was not read')
+    else:
+        nx = ev.get('next')
+        f['event'] = None if not nx else f"{nx['name']} ({nx['impact'].lower()})"
+        f['event_impact'] = None if not nx else nx['impact']
+        f['event_minutes'] = None if not nx else nx['minutes']
+        f['event_in_horizon'] = ev.get('in_horizon', False)
+        f['events_today'] = len(ev.get('today') or [])
+        f['high_event_today'] = ev.get('high_today', False)
     return {'features': f, 'missing': missing, 'as_of': t0}
