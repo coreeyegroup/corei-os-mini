@@ -24,6 +24,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import payoff as po
+from .ev import IntelSettings
 from .selector import SelectorSettings
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -70,6 +71,7 @@ class Settings(BaseModel):
     min_days: int = Field(0, ge=0, le=60)            # 0: expiry-day trading allowed
     min_report_rate: float = Field(0, ge=0, le=100)  # 0: off; else the score-direction hit rate must reach this (≥ 10 checks)
     selector: SelectorSettings = Field(default_factory=SelectorSettings)   # 0.93.0: which call or put to buy (fno.selector)
+    intel: IntelSettings = Field(default_factory=IntelSettings)   # 1.0.0: forecast, regime and expected-value trade choice (fno.ev)
 
 
 def _f(v):

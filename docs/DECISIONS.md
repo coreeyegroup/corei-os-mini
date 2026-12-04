@@ -1192,3 +1192,38 @@ other brokers like Zerodha, Angel One … our current build must be flexible, ad
 - Workspace tabs Overview · Option chain · Contract selector · Orders & positions · Journal · Full desk (Alt+1…6), the ribbon and
   coverage alert on every tab; the chain falls back to the desk's expiry and says why it is empty.
 
+## DEC-144 · Options intelligence and the Options cockpit (release 1.0.0, 4 Dec 2026)
+Context: the owner judged the desk "very basic": analytics copied from broker tools, no intelligence that decides or learns
+(plan: project doc claude/options-intelligence-and-cockpit-plan-2026-12-04.md). 0.99.0 (research campaigns, migration 069)
+was merged from outside this session and is kept unchanged.
+- Pipeline (`fno/intelligence.py`), same code for the desk, the scheduler's shadow signals and tests:
+  `features` (point in time from the day's stored reads: moves in σ units, slope and R², demeaned intraday realised vol,
+  ATM IV / PCR changes, wall migration and distances, gamma, calendar; missing inputs listed) → `regime` (TREND_UP/DOWN,
+  RANGE, BREAKOUT_PENDING, VOL_EXPANSION, PIN, MIXED, with confidence, the rule that fired and the playbook) → `forecast`
+  (p(up) over the holding horizon, a normal move distribution whose drift matches p and whose width blends implied and
+  realised vol by regime, IV direction; each input's contribution) → `ev` (every allowed structure — calls, puts, debit and
+  credit spreads, straddle, strangles, condor; naked sells only with "defined risk only" off — valued over a 41-point grid at
+  the horizon, entry at the ask/bid, exit at the model less half the spread and slippage ticks, each leg at the IV its own
+  mid implies so a no-move scenario returns the market price; EV, probability of profit, exact max loss for defined risk,
+  a stress loss for naked legs, position greeks; best EV per rupee at risk, sized to the budget; WAIT with the reason when
+  no trade has an edge after costs).
+- Costs (`fno/costs.py`): Indian option charges by date — STT on sold premium 0.0625% → 0.1% (1 Oct 2024) → 0.15% (1 Apr
+  2026), NSE 0.03503% + IPFT, BSE index ₹3,250/crore, SEBI ₹10/crore, stamp 0.003% buy, GST 18% on brokerage + exchange + SEBI
+  + IPFT; brokerage per order is the desk's setting. Decimal throughout.
+- Honesty: the forecast is a stated prior (`prior-v1`) capped at 0.35–0.65 until calibrated; the ticket says the values
+  rest on the prior and should be traded on paper until the report shows an edge.
+- Learning (`fno/signals.py`, migration 070, insert-only): every desk "Record signal" and a SHADOW signal on every scheduled
+  read store features, regime, forecast, model and the chosen trade; the first read after the horizon (same IST day, within
+  30 min) labels it (up/down, move, the chosen trade's mark). Report: Brier score vs momentum and a coin flip, calibration
+  buckets, per regime, hit rate, verdict (NOT_ENOUGH under 100 labels). Isotonic calibration replaces the prior after
+  `min_samples` labels (default 200) when "use calibration" is on. Windows use read times, not the machine clock.
+- UI: an Options desk opens on the **Cockpit** (Alt+1; the six earlier views stay, Alt+2…7): bar (spot, session, login,
+  settings), coverage alert, watchlist (regime, p(up), decision per underlying), chart + chain, signal card (regime and
+  playbook, p(up) gauge with the edge lines, calibration state, index range, IV view, reasons, missing inputs, Record
+  signal), trade ticket (best three by EV after costs, costs and greeks, size, exit rule, every structure with why not, the
+  basket through risk — paper by default), dock (positions, orders, journal, signal report, signal inputs). One settings
+  drawer: seven sections, four presets (Intraday buyer, Premium seller, Hedged spreads, Expiry day), modified markers, a
+  diff against the saved desk, revert per section; the desk's Save keeps them.
+- Not in 1.0.0 (owner decisions in the plan): Upstox V3 stream (protobuf), historical options data for training, ML
+  library models, alert channel, LLM explanations, events calendar (the EVENT input is reported missing), more brokers.
+

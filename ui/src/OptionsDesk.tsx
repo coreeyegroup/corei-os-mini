@@ -42,6 +42,9 @@ export const OPTIONS_DEFAULT: S = {
   selector: { enabled: true, mode: 'BUY', sell_delta_min: 0.15, sell_delta_max: 0.35, sell_stop_pct: 60, strikes_around: 6, min_premium: '10', max_premium: '1000', max_spread_pct: 3, min_volume: 1000, min_oi: 10000,
     delta_min: 0.3, delta_max: 0.65, hold_minutes: 60, target_sigma: 1.5, stop_sigma: 0.75, use_walls: true, max_sl_pct: 35, min_rr: 1.5, lookback_reads: 10,
     avoid_rich_iv: true, size_on: 'PREMIUM', weights: { edge: 30, flow: 20, trend: 20, iv: 10, liquidity: 15, theta: 5 } },
+  // 1.0.0: forecast, regime and the expected-value trade choice (fno.ev.IntelSettings)
+  intel: { enabled: true, horizon_min: 60, strikes_around: 8, brokerage_per_order: '20', slippage_ticks: 1, min_ev: '0', min_prob_edge: 0.55, top_n: 3,
+    use_calibration: true, min_samples: 200, record_shadow: true },
 };
 const fmt = (v: any, d = 2) => { const x = v === null || v === undefined || v === '' ? NaN : Number(v); return isFinite(x) ? x.toLocaleString('en-IN', { maximumFractionDigits: d }) : '—'; };
 const age = (t?: string) => t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000)) : null;
@@ -53,7 +56,7 @@ export const useFnoSelect = (opt: S, deskId: string, tick: number, engine: Recor
 
 /** The plan per underlying, recomputed when the settings change, on each update and when the desk engine moves. `engine` holds the
  *  desk engine's confirmed score per underlying (from the desk flow), used when direction comes from the engine or both. */
-export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record<string, number | null>, path: 'oc/plan' | 'oc/select' = 'oc/plan') {
+export function useFnoPlans(opt: S, deskId: string, tick: number, engine: Record<string, number | null>, path: 'oc/plan' | 'oc/select' | 'oc/intel' = 'oc/plan') {
   const [plans, setPlans] = useState<Record<string, Row>>({}), [errs, setErrs] = useState<Record<string, string>>({});
   const key = JSON.stringify(opt) + JSON.stringify(engine);
   useEffect(() => {
