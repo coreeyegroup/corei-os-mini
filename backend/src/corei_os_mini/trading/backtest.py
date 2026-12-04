@@ -201,11 +201,13 @@ def run(actor: str, data: BacktestIn) -> dict:
     return {'id': str(run_id), 'algorithm': algo, 'parameters': params, 'timeframe': tf, **result}
 
 
-def listing(db, limit: int = 100) -> list[dict]:
+def listing(db, limit: int = 100, strategy_version_id=None) -> list[dict]:
     rows = db.execute("""SELECT b.id, b.algorithm, b.parameters, b.broker_symbol, b.timeframe, b.range_from, b.range_to, b.metrics, b.created_by, b.created_at,
                                 s.code AS strategy_code, v.number AS version_number, a.code AS account_code
                          FROM tr_backtests b LEFT JOIN cfg_strategy_versions v ON v.id=b.strategy_version_id LEFT JOIN cfg_strategies s ON s.id=v.strategy_id
-                         JOIN cfg_accounts a ON a.id=b.account_id ORDER BY b.created_at DESC LIMIT %s""", (limit,)).fetchall()
+                         JOIN cfg_accounts a ON a.id=b.account_id
+                         WHERE (%s::uuid IS NULL OR b.strategy_version_id=%s::uuid)
+                         ORDER BY b.created_at DESC, b.id DESC LIMIT %s""", (strategy_version_id, strategy_version_id, limit)).fetchall()
     return [store.clean(r) for r in rows]
 
 

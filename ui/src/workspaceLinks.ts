@@ -19,7 +19,7 @@ const routeFields: Partial<Record<View, Record<string, readonly RecordField[]>>>
   'Market data': { plans: ['plan'] },
   Intelligence: { instrument: evidenceFields },
   Configuration: { strategies: ['strategy', 'strategy_version'], deployments: ['strategy', 'strategy_version', 'instrument'] },
-  Strategies: { registry: ['strategy', 'strategy_version'], deployments: ['strategy', 'strategy_version', 'instrument'], research: ['run'], runtime: ['deployment'], signals: ['deployment'], intents: ['deployment'], backtest: evidenceFields },
+  Strategies: { workflow: ['strategy', 'strategy_version'], registry: ['strategy', 'strategy_version'], deployments: ['strategy', 'strategy_version', 'instrument'], research: ['run', 'strategy', 'strategy_version'], runtime: ['deployment'], signals: ['deployment'], intents: ['deployment'], backtest: [...evidenceFields, 'run'] },
   'Strategy Studio': { results: ['run'] },
   Risk: { decisions: ['order'] },
   Portfolio: { positions: ['account'], broker: ['account'] },

@@ -24,10 +24,10 @@ export function goto(view: View, section?: string) {
   window.dispatchEvent(new CustomEvent('corei-goto', { detail: { view, section } }));
 }
 
-export function openStrategyVersion(target: 'review' | 'backtest' | 'deploy', strategy: string, version: string, instrument?: string) {
+export function openStrategyVersion(target: 'review' | 'backtest' | 'deploy' | 'research', strategy: string, version: string, instrument?: string, run?: string) {
   const view = 'Strategies';
-  const section = target === 'review' ? 'registry' : target === 'deploy' ? 'deployments' : 'backtest';
-  writeRecordContext(view, section, { strategy, strategy_version: version, instrument });
+  const section = target === 'review' ? 'registry' : target === 'deploy' ? 'deployments' : target;
+  writeRecordContext(view, section, { strategy, strategy_version: version, instrument, run });
   goto(view, section);
 }
 

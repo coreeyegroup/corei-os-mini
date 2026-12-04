@@ -391,12 +391,13 @@ def _with_readiness(db, rows: list[dict]) -> list[dict]:
 
 @router.get('/deployments')
 def list_deployments(response: Response, strategy_id: UUID | None = None, instrument_id: UUID | None = None,
+                     strategy_version_id: UUID | None = None,
                      account_id: UUID | None = None, provider_id: UUID | None = None, connection_id: UUID | None = None,
                      status: Literal['PROPOSED', 'ACTIVE', 'PAUSED', 'ENDED'] | None = None,
                      _: Principal = Depends(current_user)):
     """The same matrix from any starting point: provider, account, instrument or strategy."""
     _no_store(response)
-    filters = {'d.strategy_id': strategy_id, 'd.instrument_id': instrument_id, 'd.account_id': account_id,
+    filters = {'d.strategy_id': strategy_id, 'd.strategy_version_id': strategy_version_id, 'd.instrument_id': instrument_id, 'd.account_id': account_id,
                'c.provider_id': provider_id, 'a.connection_id': connection_id, 'd.status': status}
     clauses = [f'{column}=%s' for column, value in filters.items() if value is not None]
     params = [value for value in filters.values() if value is not None]

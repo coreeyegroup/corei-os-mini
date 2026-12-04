@@ -225,7 +225,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      {id:'SIGNAL_BLEND',label:'Signal blend',description:'Weighted Stage 3 signals',equation:'combined = Σ wᵢ · scoreᵢ ÷ Σ |wᵢ|',strength_equation:'strength = clamp(|combined|, 10, 100)',
      schema:{properties:{timeframe:{enum:['M5','H1'],default:'H1'},direction:{default:'BOTH'},components:{type:'array'},entry:{type:'number',default:40},exit:{type:'number',default:10}}}}]});
    if(url.endsWith('/trading/research-campaigns/options'))return ok({instruments:[{symbol:'EURUSD',asset_class:'FX',account_code:'VTM_A'}],
-     accounts:[{id:'a1',code:'VTM_A'}],catalogue_count:100,cost_profiles:{FX:['Near zero','Low','Typical','High','Extreme'].map((label,i)=>({label,spread_bps:String(i),fee_bps:'0',slippage_bps:'0'}))}});
+     rules:[{key:'EMA_EXISTING v3',label:'EMA_EXISTING',saved:true,version_id:'draft-version',timeframe:'M5'}], accounts:[{id:'a1',code:'VTM_A'}],catalogue_count:100,cost_profiles:{FX:['Near zero','Low','Typical','High','Extreme'].map((label,i)=>({label,spread_bps:String(i),fee_bps:'0',slippage_bps:'0'}))}});
+   if(url.includes('/trading/research-campaigns?strategy_version_id='))return ok({items:[]});
    if(url.endsWith('/trading/research-campaigns')){
      if(method==='POST'){campaignCreated=true;return ok({id:'rc1',cases:100},201);}
      return ok({items:campaignCreated?[{id:'rc1',name:'Catalogue qualification',status:'COMPLETED',created_at:now}]:[]});
@@ -650,10 +651,21 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  // Stage 4 owns what a strategy decides: its signals, their checks and the decisions; the desk shows every strategy at once.
  await go('Strategies');
  assert.match($('.stage-head').textContent,/4 · Strategy intelligence/);
- assert.match($('.stage-head').textContent,/Strategies & evidence/);
- assert.deepEqual(subTabs(),[['Strategies & evidence','Strategy library','Research campaigns','Deployments','Dashboard']]);
- assert.ok(button('Open Studio to build or scan'));
- assert.equal($('[aria-label="Strategy workflow"]'),null);
+ assert.match($('.stage-head').textContent,/Strategy workflow/);
+ assert.deepEqual(subTabs(),[['Strategy workflow','Strategies & evidence','Strategy library','Research campaigns','Deployments']]);
+ assert.ok(button('Build in Studio'));
+ assert.ok(button('Scan by instrument'));
+ assert.ok(button('Scan by strategy'));
+ fill($('[aria-label="Workflow strategy"]'),'EMA_EXISTING');await settle(6);
+ fill($('[aria-label="Workflow version"]'),'draft-version');await settle(6);
+ assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'draft-version');
+ assert.ok(calls.some(c=>c.url.endsWith('/trading/backtests?strategy_version_id=draft-version')));
+ assert.ok(calls.some(c=>c.url.endsWith('/config/deployments?strategy_version_id=draft-version')));
+ assert.match($('[aria-label="Strategy workflow"]').textContent,/Approval required/);
+ button('Research this version').click();await settle(8);
+ assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'draft-version');
+ assert.match($('[aria-label="Research campaigns"] form').textContent,/EMA_EXISTING v3/);
+ button('Return to version workflow').click();await settle(6);
  nav('Dashboard').click(); await settle(6);
  assert.match($('.sd-card').textContent,/EMA_FAST.*running.*paper.*automatic.*long 0\.10.*\+12\.50.*BUY.*70.*acted/);
  promptAnswer='review the levels';$('.sd-card footer button').click();await settle(4);
@@ -664,7 +676,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  console.log('PASS: strategies: the desk shows each strategy with position, P&L, last signal and decision; pause and handoff change from the card.');
  // 0.71.0 Strategy library: search and filter the numbered formulas, read one, and create a draft strategy from it.
  nav('Strategy library').click();await settle(6);
- assert.equal($('[aria-label="Strategy workflow"]'),null);
+ assert.equal($('[aria-label="Strategy workflow"]').closest('.sw-item').hidden,true);
  assert.equal($$('[aria-label="Strategy library"] tbody tr').length,5);
  fill($('[aria-label="Data status"]'),'NEEDS_DATA');await settle(2);
  assert.match($('[aria-label="Strategy library"]').textContent,/91Put-call ratio.*needs options/);
@@ -766,6 +778,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.ok(versionCopy.window.document.querySelector('.fw button[aria-expanded="true"]'));
  assert.equal(new URL(versionCopy.window.location.href).searchParams.get('section'),'registry');
  versionCopy.window.close();
+ const workflowCopy = await reopen('https://corei-os-mini.coreeye.in/?view=Strategies&section=workflow&strategy=EMA_EXISTING&strategy_version=draft-version');
+ const workflowDoc = workflowCopy.window.document;
+ assert.equal(workflowDoc.querySelector('[aria-label="Workflow strategy"]').value,'EMA_EXISTING');
+ assert.equal(workflowDoc.querySelector('[aria-label="Workflow version"]').value,'draft-version');
+ assert.match(workflowDoc.querySelector('[aria-label="Strategy workflow"]').textContent,/no backtest.*Approval required/);
+ workflowCopy.window.close();
  const orderCopy = await reopen(detachedOrder);
  assert.match(orderCopy.window.document.querySelector('.fw').textContent,/Order · EURUSD/);
  orderCopy.window.close();
