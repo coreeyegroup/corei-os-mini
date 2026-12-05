@@ -1504,3 +1504,37 @@ Owner decisions kept open (no option narrowed):
   - MT5 depth is not streamed by the MT5 Python API (it needs the COREI MQL5 EA).
   - A second collector needs a second machine.
   - The framework for all three is in place and tested.
+
+## DEC-156 · Three-way reconciliation of cash, fees and fills; performance net of costs (release 1.12.0, 5 Dec 2026)
+- Phase 3a of the solution blueprint (S-7.1, S-7.2).
+- **Cash (S-7.1).** The broker's balance is compared with a ledger COREI can explain:
+  - `pt_cash_anchors`: the first broker read sets the anchor from the broker balance; a person can re-anchor on a
+    verified balance (statement) with a reason, audited with before and after.
+  - expected balance = anchor + every broker deal since (profit + commission + swap + fee, trades and money rows) +
+    `pt_cash_movements` recorded since (deposits, withdrawals, corrections the broker history does not show; a person
+    records them with a reason, audited).
+  - difference above `recon_cash_tolerance` (default 0.05) → CASH_MISMATCH. Like every break, it clears only when a
+    later run compares the cash and finds it matched.
+  - Upstox reports segment margin, not a ledger balance: coverage says NOT_COMPARABLE_MARGIN_ONLY rather than claiming
+    a comparison.
+- **Fees.** Each COREI fill linked to a broker deal: the broker's commission + fee against `costs.fill_cost` under the
+  schedule in force on the deal's day (DEC-154). Outside max(0.05, `recon_fee_tolerance_pct`% of the schedule cost)
+  → FEE_MISMATCH. No schedule, or a schedule in another currency than the account's → not compared (coverage
+  NO_FEE_SCHEDULE); no FX choice is made silently.
+- **Fill confirmation.** A BROKER fill older than `recon_confirm_minutes` (default 10) inside the window the run read,
+  with no broker deal carrying its deal ID → FILL_UNCONFIRMED.
+- **Money rows are not trades.** MT5 deal types other than buy and sell (balance, credit, charge, correction, bonus,
+  commission, interest, dividend, tax) are reported by bridge 0.44.0 with `kind` and no side;
+  `pt_broker_deals.kind` stores it. Only TRADE rows can be EXTERNAL_TRADE or broker exits. Earlier bridges dropped
+  these rows from the book, which made the balance unexplainable.
+- **Performance net of costs (S-7.2).** `portfolio.performance` adds commission, the broker's charges and swap (from
+  its deals, in the account's currency, converted to the fill's currency; without a rate the net is withheld with
+  the reason), slippage in money (inside realised already: shown, not subtracted again), and net.
+  `portfolio.returns` gives the time-weighted return from the equity series: deposits and withdrawals (recorded, or
+  broker BALANCE/CREDIT/BONUS rows) are flows, not return.
+- **Screens.** Post-trade › Cash ledger (anchor, broker money rows, recorded movements, record a movement, re-anchor);
+  coverage now names cash, fees and fill confirmation; Strategies › Performance shows the costs, net and TWR.
+- **Settings.** `recon_cash_tolerance`, `recon_fee_tolerance_pct`, `recon_confirm_minutes` in Trading settings.
+- **Constraints, not ignored.** The bridge must be updated on the terminal host by the owner; DEMO evidence of a
+  reconciled run (Gate C) needs the owner's accounts.
+

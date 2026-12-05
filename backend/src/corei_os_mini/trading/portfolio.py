@@ -10,7 +10,9 @@ book (`mode`); `mode=None` is the account-wide consolidated view and is labelled
 for a decision about one book.
 Valuation: a holding with no live mark has unknown unrealised P&L (None, 'NO_MARK'), not zero; a holding whose
 currency cannot be converted is 'NO_FX'. Figures list such holdings in `unvalued` and say `complete=False`.
-Responsibilities: pf_positions (written in the fill's transaction), pf_accounts, pf_equity; reads of all three.
+Responsibilities: pf_positions (written in the fill's transaction), pf_accounts, pf_equity; reads of all three;
+performance net of costs (reads the broker's deals, pt_broker_deals) and the time-weighted return with deposits and
+withdrawals as flows (pt_cash_movements, broker money rows) — S-7.2, 1.12.0.
 Must never: create fills or orders (execution does), use floating point for an amount (all Decimal), mix the paper
 and broker books in a figure meant for one of them, or treat an unknown value as zero.
 Dependencies: trading.common, config_store. Consumers: trading.oms (apply_fill), trading.risk (exposure, loss,
@@ -364,14 +366,23 @@ def set_capital(actor: str, account_id, amount: Decimal, reason: str) -> dict:
 
 
 def performance(db, since: datetime | None = None) -> list[dict]:
-    """Per deployment (and manual trading per account): fills, realised P&L, open quantity, unrealised, win rate."""
+    """Per deployment (and manual trading per account): fills, realised P&L, open quantity, unrealised, win rate, and
+    (S-7.2) the costs: paper commission, the broker's commission and fees and swap (from its deals, in the account's
+    currency, converted to the fill's), slippage in money (already inside realised: shown, not subtracted again),
+    and net = realised − commission + broker charges (signed as the broker reports them) + swap."""
     since = since or datetime.now(timezone.utc) - timedelta(days=3650)
     rows = db.execute("""SELECT f.deployment_id, f.account_id, f.instrument_id, f.currency, f.mode, count(*) AS fills,
                                 sum(f.realised_pnl) AS realised, count(*) FILTER (WHERE f.realised_pnl > 0) AS wins,
                                 count(*) FILTER (WHERE f.realised_pnl < 0) AS losses,
                                 sum(f.realised_pnl) FILTER (WHERE f.realised_pnl > 0) AS gross_win,
-                                sum(f.realised_pnl) FILTER (WHERE f.realised_pnl < 0) AS gross_loss
-                         FROM oms_fills f WHERE f.at >= %s GROUP BY 1, 2, 3, 4, 5 ORDER BY 2, 3, 1, 5, 4""", (since,)).fetchall()
+                                sum(f.realised_pnl) FILTER (WHERE f.realised_pnl < 0) AS gross_loss,
+                                sum(COALESCE(f.commission, 0)) AS commission,
+                                sum(COALESCE(bd.commission, 0) + COALESCE(bd.fee, 0)) AS broker_charges, sum(COALESCE(bd.swap, 0)) AS swap,
+                                sum(COALESCE(f.slippage, 0) * f.quantity * COALESCE(i.contract_size, 1)) AS slippage_cost,
+                                max(a.base_currency) AS account_currency
+                         FROM oms_fills f JOIN cfg_instruments i ON i.id=f.instrument_id JOIN cfg_accounts a ON a.id=f.account_id
+                         LEFT JOIN pt_broker_deals bd ON bd.account_id=f.account_id AND bd.ticket=f.broker_deal_id
+                         WHERE f.at >= %s GROUP BY 1, 2, 3, 4, 5 ORDER BY 2, 3, 1, 5, 4""", (since,)).fetchall()
     open_pos = {(str(p['deployment_id']) if p['deployment_id'] else None, str(p['account_id']), str(p['instrument_id']), p['mode']): p for p in positions(db)}
     names = {str(r['id']): r for r in db.execute('SELECT d.id, s.code AS strategy, v.number AS version FROM cfg_deployments d '
                                                  'JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id').fetchall()}
@@ -383,12 +394,48 @@ def performance(db, since: datetime | None = None) -> list[dict]:
         p = open_pos.get((dep, str(r['account_id']), str(r['instrument_id']), r['mode']))
         closed = (r['wins'] or 0) + (r['losses'] or 0)
         gw, gl = D(r['gross_win']) or ZERO, D(r['gross_loss']) or ZERO
+        realised, commission = D(r['realised']) or ZERO, D(r['commission']) or ZERO
+        charges, swap = D(r['broker_charges']) or ZERO, D(r['swap']) or ZERO
+        rate = Decimal(1) if not (charges or swap) or (r['account_currency'] or r['currency']) == r['currency'] else \
+            fx_rate(db, r['account_currency'], r['currency'])
+        net = (realised - commission + (charges + swap) * rate).quantize(Decimal('0.01')) if rate is not None else None
         out.append({'deployment_id': dep, 'strategy': names.get(dep, {}).get('strategy') if dep else 'Manual', 'version': names.get(dep, {}).get('version') if dep else None,
                     'mode': r['mode'], 'account_id': str(r['account_id']), 'account_code': accts.get(str(r['account_id'])),
                     'instrument_id': str(r['instrument_id']), 'symbol': syms.get(str(r['instrument_id'])), 'currency': r['currency'],
-                    'fills': r['fills'], 'realised': D(r['realised']) or ZERO, 'closing_fills': closed,
+                    'fills': r['fills'], 'realised': realised, 'closing_fills': closed,
+                    'commission': commission, 'broker_costs': (-charges).quantize(Decimal('0.01')), 'swap': swap.quantize(Decimal('0.01')),
+                    'costs_currency': r['account_currency'] or r['currency'], 'slippage_cost': (D(r['slippage_cost']) or ZERO).quantize(Decimal('0.01')),
+                    'net': net, 'net_note': None if net is not None else f"no {r['account_currency']}→{r['currency']} rate: broker costs not converted",
                     'win_rate_pct': round(100 * (r['wins'] or 0) / closed, 1) if closed else None,
                     'profit_factor': round(float(gw / -gl), 2) if gl < 0 else None,
                     'open_qty': D(p['quantity']) if p else ZERO, 'unrealised': p['unrealised_pnl'] if p else ZERO,
                     'valuation': p['valuation'] if p else 'OK'})
     return out
+
+
+# Money that enters or leaves the account from outside: a flow, not performance (charges, commission and interest are performance).
+FLOW_KINDS = ('BALANCE', 'CREDIT', 'BONUS')
+
+
+def returns(db, account_id, since: datetime) -> dict:
+    """S-7.2 time-weighted return of one account from its equity series (pf_equity, book ALL): each period between two
+    marks is (equity end − flows in the period) / equity start; the periods are chained. Flows are the owner-recorded
+    cash movements of deposit/withdrawal kinds and the broker's money rows of BALANCE, CREDIT and BONUS — a deposit is
+    never return. Assumes the equity series includes those flows once they happen."""
+    marks = db.execute("SELECT at, equity FROM pf_equity WHERE account_id=%s AND book='ALL' AND at >= %s ORDER BY at",
+                       (str(account_id), since)).fetchall()
+    flows = db.execute("""SELECT at, amount FROM pt_cash_movements WHERE account_id=%s AND kind IN ('DEPOSIT', 'WITHDRAWAL') AND at >= %s
+                          UNION ALL SELECT at, profit AS amount FROM pt_broker_deals WHERE account_id=%s AND kind = ANY(%s) AND at >= %s""",
+                       (str(account_id), since, str(account_id), list(FLOW_KINDS), since)).fetchall()
+    growth, periods, total_flows = Decimal(1), [], ZERO
+    for prev, cur in zip(marks, marks[1:]):
+        f = sum((D(x['amount']) for x in flows if prev['at'] < x['at'] <= cur['at']), ZERO)
+        start = D(prev['equity'])
+        if start <= 0:
+            continue   # a period with no capital has no return; skipped, and counted
+        r = (D(cur['equity']) - f) / start - 1
+        growth *= 1 + r
+        total_flows += f
+        periods.append({'from': prev['at'], 'to': cur['at'], 'start': start, 'end': D(cur['equity']), 'flows': f, 'return': r})
+    return {'account_id': str(account_id), 'twr': growth - 1, 'flows': total_flows, 'periods': periods, 'marks': len(marks),
+            'skipped_periods': max(0, len(marks) - 1 - len(periods))}

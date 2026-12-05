@@ -150,6 +150,11 @@ STAGE7 = [
 
 STAGE8 = [
     F(name='Position reconciliation', equation='break if |Σ COREI real position − broker net position (COREI magic)| > tolerance, per broker symbol', code='trading/posttrade.py: reconcile'),
+    F(name='Cash reconciliation', equation='expected = anchor + Σ broker deals since (profit + commission + swap + fee) + Σ recorded cash movements since; break if |expected − broker balance| > cash tolerance', code='trading/posttrade.py: _cash_fees_confirmations'),
+    F(name='Fee reconciliation', equation='break if |broker commission + fee − schedule cost of the fill| > max(0.05, fee tolerance % × schedule cost)', code='trading/posttrade.py: _cash_fees_confirmations'),
+    F(name='Fill confirmation', equation='break if a BROKER fill older than the confirmation window has no broker deal with its deal ID', code='trading/posttrade.py: _cash_fees_confirmations'),
+    F(name='Performance net of costs', equation='net = realised − commission + broker commission and fees (signed, converted to the fill currency) + swap', code='trading/portfolio.py: performance'),
+    F(name='Time-weighted return', equation='TWR = Π ((equityᵢ − flowsᵢ) ÷ equityᵢ₋₁) − 1; flows = deposits, withdrawals, broker BALANCE/CREDIT/BONUS rows', code='trading/portfolio.py: returns'),
     F(name='Internal reconciliation', equation='break if position row ≠ Σ signed fills of the same account, instrument, deployment and mode', code='trading/posttrade.py: _internal'),
     F(name='TCA slippage', equation='bp = 10 000 × slippage ÷ arrival price;  cost = slippage × qty × contract size × FX', code='trading/posttrade.py: tca'),
     F(name='Fill rate, refusal rate, latency', equation='fill rate = Σ filled ÷ Σ ordered;  refusal = rejected orders ÷ orders;  p95 = 95th percentile of latency', code='trading/posttrade.py: tca'),

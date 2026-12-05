@@ -358,6 +358,7 @@ const breakLabels: Record<string, string> = {
   INTERNAL_POSITION: 'Position differs from fills', POSITION_MISMATCH: 'Position quantity differs',
   MISSING_AT_BROKER: 'Position missing at broker', NOT_IN_COREI: 'Position missing in COREI',
   FILL_MISSING: 'Missing fill', EXTERNAL_TRADE: 'External trade or position', ORDER_STATE: 'Order state differs', CASH: 'Cash differs',
+  CASH_MISMATCH: 'Balance differs', FEE_MISMATCH: 'Broker charges differ from schedule', FILL_UNCONFIRMED: 'Fill not confirmed by broker',
 };
 
 function reconResult(r: Row) {
@@ -376,11 +377,14 @@ function reconCoverage(r: Row) {
   if (d.broker_read === 'NOT_REQUESTED') return internal;
   const c = r.coverage ?? {};
   const orderLabels: Record<string, string> = {COMPARED_CURRENT_SET: 'current set', PARTIAL_TODAY_ONLY: 'current IST day only', PARTIAL: 'partial', UNAVAILABLE: 'unavailable', NOT_COMPARED: 'unverified'};
-  const cash = c.cash === 'NO_COMPARABLE_LEDGER' ? 'unverified (no equivalent ledger)' : c.cash === 'UNAVAILABLE' ? 'unavailable' : 'unverified';
+  const cash = c.cash === 'COMPARED' ? 'compared with the broker balance' : c.cash === 'NOT_COMPARABLE_MARGIN_ONLY' ? 'not comparable (broker reports margin only)'
+    : c.cash === 'NO_COMPARABLE_LEDGER' ? 'unverified (no equivalent ledger)' : c.cash === 'UNAVAILABLE' ? 'unavailable' : 'unverified';
+  const fees = c.fees === 'COMPARED' ? 'compared with the fee schedule' : c.fees === 'NO_FEE_SCHEDULE' ? 'no fee schedule' : 'unverified';
+  const confirm = c.fill_confirmation === 'COMPARED' ? 'confirmed against broker deals' : 'unverified';
   const orders = d.working_orders;
   const orderCounts = orders?.checked != null ? ` (${orders.checked} checked${orders.skipped ? `, ${orders.skipped} skipped` : ''})` : '';
   const dealWindow = c.deals === 'PARTIAL_TODAY_ONLY' ? ', current IST day read' : c.deals === 'PARTIAL_DAY_ROLLOVER' ? ', day-boundary read' : '';
-  return `${internal} · ${d.broker_positions} broker position rows · ${d.cached_deals_checked} cached deals checked${dealWindow} · working orders ${orderLabels[c.working_orders] ?? 'unrecorded'}${orderCounts} · cash ${cash}`;
+  return `${internal} · ${d.broker_positions} broker position rows · ${d.cached_deals_checked} cached deals checked${dealWindow} · working orders ${orderLabels[c.working_orders] ?? 'unrecorded'}${orderCounts} · cash ${cash} · fees ${fees} · fills ${confirm}`;
 }
 
 function PtOverview({ ctx }: { ctx: Ctx }) {
@@ -417,7 +421,8 @@ function PtOverview({ ctx }: { ctx: Ctx }) {
       ['Open breaks now', r => <button onClick={() => openAccountView('breaks', r.account_id)}>{r.breaks} · Review</button>],
       ['Actions', r => <>{(ctx.canOps || ctx.canRisk) && <button disabled={!!busy} onClick={() => void run(r)}>{busy === r.account_id ? 'Checking…' : 'Reconcile now'}</button>}</>]]}
       rows={ov?.accounts ?? []} empty={error ? 'Account comparison status is unavailable.' : ov ? 'No accounts configured.' : 'Loading reconciliation status…'} rowKey={r => r.account_id} />
-    <p className="cfg-note">Broker runs compare net positions, link deals to COREI fills, and compare matched working orders by presence, side, symbol and remaining quantity. Cash and fees require separate statement evidence.</p>
+    <p className="cfg-note">Broker runs compare net positions, link deals to COREI fills, compare matched working orders by presence, side, symbol and remaining quantity,
+      check the broker balance against the cash ledger (anchor + every broker deal + recorded movements), the broker's charges against the fee schedule, and that every COREI fill has a broker deal.</p>
   </section>;
 }
 
@@ -461,7 +466,52 @@ function Breaks({ ctx }: { ctx: Ctx }) {
         <button disabled={!!busy} onClick={() => void act(b, 'RESOLVE', 'Close this break with an operator note')}>Mark resolved</button></>]]}
       rows={data?.items ?? []} empty={error ? 'Breaks could not be loaded.' : !data ? 'Loading breaks…' : state === 'OPEN' ? 'No open breaks. The latest run shows the coverage for each account.' : 'No breaks match this view.'} />
     <p className="cfg-note"><b>Position mismatch / missing at broker / not in COREI</b>: net positions differ (COREI's magic number on MT5). <b>Fill missing</b>: the broker has a deal for a COREI order that COREI has not applied.
-      <b> External trade</b>: a deal or position placed outside COREI. <b>Internal</b>: a COREI position differs from its own fills. Review the broker deal or position before applying a correction. Accepting a known discrepancy records your decision and suppresses repeat alerts for the same values.</p></section>;
+      <b> External trade</b>: a deal or position placed outside COREI. <b>Internal</b>: a COREI position differs from its own fills.
+      <b> Balance differs</b>: the broker's balance is not explained by the cash ledger — find the movement on the broker statement and record it under Cash ledger.
+      <b> Broker charges differ</b>: commission and fees on a fill differ from the fee schedule in force. <b>Fill not confirmed</b>: a COREI fill has no broker deal after the confirmation window. Review the broker deal or position before applying a correction. Accepting a known discrepancy records your decision and suppresses repeat alerts for the same values.</p></section>;
+}
+
+function CashLedger({ ctx }: { ctx: Ctx }) {
+  const [account, setAccount] = useAccountView('cash');
+  const [data, error, reload] = useData<Row>(account ? `trading/posttrade/cash/${account}` : null, 30_000, [account]);
+  const blank = { kind: 'DEPOSIT', amount: '', currency: 'USD', at: '', reason: '' };
+  const [f, setF] = useState<Row>(blank), [anchor, setAnchor] = useState<Row>({ balance: '', reason: '' });
+  const [err, setErr] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
+  const send = async (e: FormEvent, path: string, body: Row, done: string, reset: () => void) => {
+    e.preventDefault(); setErr(''); setNotice(''); setBusy(true);
+    try { await api(path, 'POST', body); setNotice(done); reset(); reload(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  const a = data?.anchor;
+  return <section className="intel">
+    <div className="intel-bar"><AccountPick value={account} change={setAccount} label="Cash account" /></div>
+    <Msg error={error || err} notice={notice} />
+    {account && data && <>
+      <p className="cfg-note">{a ? <>Anchor {money(a.balance, a.currency ?? '')} at {when(a.at)} · set by {a.set_by}{a.reason ? ` · ${a.reason}` : ''}</>
+        : 'No anchor yet: the next broker reconciliation sets it from the broker balance.'}</p>
+      <h4>Broker deals since the anchor</h4>
+      <Table cols={[['Kind', r => r.kind], ['Deals', r => r.n], ['Amount', r => num(r.amount, 2)]]} rows={data.deals_since_anchor ?? []} empty="No broker deals since the anchor." rowKey={r => r.kind} />
+      <h4>Recorded cash movements</h4>
+      <Table cols={[['When', r => <small>{when(r.at)}</small>], ['Kind', r => r.kind], ['Amount', r => money(r.amount, r.currency)], ['Recorded by', r => r.recorded_by], ['Reason', r => <small>{r.reason}</small>]]}
+        rows={data.movements ?? []} empty="No cash movements recorded." rowKey={r => r.id} />
+      {ctx.canRisk && <>
+        <form className="cfg-form" onSubmit={e => void send(e, 'trading/posttrade/cash-movements', { account_id: account, ...f, at: f.at ? new Date(f.at).toISOString() : new Date().toISOString() },
+          'Cash movement recorded.', () => setF(blank))}>
+          <h4>Record a cash movement</h4>
+          <div className="cfg-pair"><Field label="Kind"><select aria-label="Cash kind" value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>
+            {['DEPOSIT', 'WITHDRAWAL', 'CORRECTION', 'CHARGE', 'CREDIT', 'INTEREST', 'TAX', 'OTHER'].map(k => <option key={k}>{k}</option>)}</select></Field>
+            <Field label="Amount" hint="Positive adds to the balance, negative takes from it"><input aria-label="Cash amount" required value={f.amount} onChange={e => setF({ ...f, amount: e.target.value })} /></Field></div>
+          <div className="cfg-pair"><Field label="Currency"><input aria-label="Cash currency" required value={f.currency} onChange={e => setF({ ...f, currency: e.target.value.toUpperCase() })} /></Field>
+            <Field label="When" hint="As on the broker statement; empty = now"><input aria-label="Cash at" type="datetime-local" value={f.at} onChange={e => setF({ ...f, at: e.target.value })} /></Field></div>
+          <Field label="Reason (audit log)"><input aria-label="Cash reason" required minLength={5} value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
+          <button className="primary" disabled={busy}>Record movement</button></form>
+        <form className="cfg-form" onSubmit={e => void send(e, `trading/posttrade/cash-anchor/${account}`, anchor, 'Cash check re-anchored.', () => setAnchor({ balance: '', reason: '' }))}>
+          <h4>Re-anchor on a verified balance</h4>
+          <div className="cfg-pair"><Field label="Balance" hint="From a broker statement you have checked"><input aria-label="Anchor balance" required value={anchor.balance} onChange={e => setAnchor({ ...anchor, balance: e.target.value })} /></Field>
+            <Field label="Reason (audit log)"><input aria-label="Anchor reason" required minLength={5} value={anchor.reason} onChange={e => setAnchor({ ...anchor, reason: e.target.value })} /></Field></div>
+          <button disabled={busy}>Re-anchor</button></form></>}
+    </>}
+    <p className="cfg-note">Expected balance = anchor + every broker deal since (trades, deposits, charges, corrections) + movements recorded here. A difference above the cash tolerance is a Balance differs break.</p>
+  </section>;
 }
 
 function Runs() {
@@ -564,6 +614,7 @@ export function PostTradeView() {
     { id: 'journal', label: 'Trade journal', group: 'Work', hint: 'Round trips with entry, exit, P&L, costs and how far the price went for and against.', render: () => <Journal /> },
     { id: 'statements', label: 'Statements', group: 'Work', hint: 'Per account and day: fills, turnover, P&L, costs, COREI and broker equity.', render: () => <Statements /> },
     { id: 'tca', label: 'Execution quality', group: 'Monitor', hint: 'Slippage against the arrival price, latency, fill and refusal rates, commission — by any dimension.', render: () => <Tca /> },
+    { id: 'cash', label: 'Cash ledger', group: 'Work', hint: 'The cash check: anchor, broker money rows, movements you record, and re-anchoring on a verified balance.', render: ctx => <CashLedger ctx={ctx} /> },
     { id: 'broker', label: 'Broker book', group: 'Monitor', hint: 'What the broker holds: money, positions, working orders and deals.', render: ctx => <BrokerBook ctx={ctx} /> },
     { id: 'runs', label: 'Reconciliation runs', group: 'Monitor', hint: 'Every run, what it checked and what it found.', render: () => <Runs /> },
     { id: 'audit', label: 'Order audit trail', group: 'Monitor', hint: 'Every order event, searchable by order, tag, state, person or account.', render: () => <AuditTrail /> },

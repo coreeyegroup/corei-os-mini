@@ -683,6 +683,9 @@ class SettingsIn(BaseModel):
     live_four_eyes: Literal['OFF', 'MANUAL', 'ALL'] | None = None
     recon_interval_minutes: int | None = Field(default=None, ge=1, le=1440)
     recon_qty_tolerance: Decimal | None = Field(default=None, ge=0, max_digits=38, decimal_places=12)
+    recon_cash_tolerance: Decimal | None = Field(default=None, ge=0, max_digits=38, decimal_places=12)
+    recon_fee_tolerance_pct: Decimal | None = Field(default=None, ge=0, le=1000, max_digits=10, decimal_places=4)
+    recon_confirm_minutes: int | None = Field(default=None, ge=1, le=1440)
     recon_kill_on_break: bool | None = None
     drift_min_trades: int | None = Field(default=None, ge=5, le=10000)
     drift_tolerance_pct: Decimal | None = Field(default=None, gt=0, le=1000)
@@ -1084,6 +1087,14 @@ def performance(response: Response, days: int = Query(3650, ge=1, le=3650), _: s
     _no_store(response)
     with store.transaction('read') as db:
         return {'items': _j(portfolio.performance(db, datetime.now(timezone.utc) - timedelta(days=days)))}
+
+
+@router.get('/performance/returns/{account_id}')
+def performance_returns(account_id: UUID, response: Response, days: int = Query(365, ge=1, le=3650), _: str = Depends(require_operator)):
+    """S-7.2: the account's time-weighted return; deposits and withdrawals are flows, not performance."""
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(portfolio.returns(db, account_id, datetime.now(timezone.utc) - timedelta(days=days)))
 
 
 # ----- Workspace chart (0.70.0): bars, studies and trading events of one instrument -----
@@ -1729,6 +1740,25 @@ def pt_overview(response: Response, _: str = Depends(require_operator)):
 @router.post('/posttrade/reconcile/{account_id}')
 def pt_reconcile(account_id: UUID, broker: bool | None = None, user: Principal = Depends(_ops_or_risk)):
     return _j(posttrade.reconcile(account_id, user.username, broker))
+
+
+@router.get('/posttrade/cash/{account_id}')
+def pt_cash(account_id: UUID, response: Response, _: str = Depends(require_operator)):
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(posttrade.cash_view(db, account_id))
+
+
+@router.post('/posttrade/cash-movements', status_code=201)
+def pt_cash_movement(payload: dict, user: Principal = Depends(_risk)):
+    """Money the broker moved without a deal in its history (S-7.1): explains a CASH_MISMATCH, with a reason."""
+    return _j(posttrade.record_cash_movement(user.username, parse(posttrade.CashMovementIn, payload)))
+
+
+@router.post('/posttrade/cash-anchor/{account_id}')
+def pt_cash_anchor(account_id: UUID, payload: dict, user: Principal = Depends(_risk)):
+    """Restart the cash check from a balance the owner verified (e.g. a broker statement), with a reason."""
+    return _j(posttrade.set_cash_anchor(user.username, account_id, parse(posttrade.CashAnchorIn, payload)))
 
 
 @router.get('/posttrade/breaks')

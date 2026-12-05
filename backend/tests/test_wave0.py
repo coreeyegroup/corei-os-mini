@@ -68,7 +68,7 @@ class Wave0(te.Execution):
         self.assertIn('FILL_MISSING', {b['kind'] for b in self.breaks()}, run)
         self.assertEqual(self.book_days[-1], posttrade.BOOK_DAYS_FIRST)
         self.assertEqual(run['coverage']['working_orders'], 'PARTIAL', 'the scripted order row has no remaining quantity')
-        self.assertEqual(run['coverage']['cash'], 'NO_COMPARABLE_LEDGER')
+        self.assertEqual(run['coverage']['cash'], 'COMPARED', '1.12.0: the MT5 balance is compared with the anchored cash ledger')
 
         # An external deal raised today, then aged out of what a run reads: the break stays open.
         self.broker.deals.append({'ticket': 99001, 'order': 1, 'symbol': 'GBPUSD', 'side': 'SELL', 'entry': 'IN', 'volume': '0.2', 'price': '1.27',

@@ -54,6 +54,9 @@ const SETTING_LABEL: Record<string, [string, string]> = {
   upstox_product: ['Upstox product', 'D delivery, I intraday, MTF margin trading'],
   recon_interval_minutes: ['Reconcile every (minutes)', 'Broker positions and deals against COREI\'s, per account with real orders or positions'],
   recon_qty_tolerance: ['Position tolerance', 'Differences up to this quantity are not a break'],
+  recon_cash_tolerance: ['Cash tolerance', 'A balance difference up to this amount (account currency) is not a break'],
+  recon_fee_tolerance_pct: ['Fee tolerance %', 'Broker charges within this % of the fee schedule (and at least 0.05) are not a break'],
+  recon_confirm_minutes: ['Fill confirmation window (minutes)', 'A broker fill with no broker deal after this long is a break'],
   recon_kill_on_break: ['Stop the account on a position break', 'Engage the account kill switch when a position differs from the broker'],
   drift_min_trades: ['Drift: minimum trades', 'Closed trades before live results are compared with the backtest'],
   drift_tolerance_pct: ['Drift: tolerance %', 'Live worse than the backtest by more than this → DRIFT'],
@@ -342,13 +345,25 @@ function Backtest({ ctx }: { ctx: Ctx }) {
 
 function Performance() {
   const [data, error] = useData<Row>('trading/performance', 30_000);
-  return <section className="intel"><Msg error={error} />
-    <table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Mode</th><th>Instrument</th><th>Account</th><th>Fills</th><th>Realised</th><th>Open</th><th>Unrealised</th><th>Win rate</th><th>Profit factor</th></tr></thead><tbody>
+  const [account, setAccount] = useState(''), [ret, setRet] = useState<Row | null>(null), [retErr, setRetErr] = useState('');
+  const accounts: [string, string][] = [...new Map((data?.items ?? []).map((r: Row) => [r.account_id, r.account_code])).entries()] as [string, string][];
+  const showReturns = (id: string) => { setAccount(id); setRet(null); setRetErr(''); if (id) void api(`trading/performance/returns/${id}?days=365`).then(setRet).catch(e => setRetErr((e as Error).message)); };
+  return <section className="intel"><Msg error={error || retErr} />
+    <table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Mode</th><th>Instrument</th><th>Account</th><th>Fills</th><th>Realised</th><th>Commission</th><th>Broker charges</th><th>Swap</th><th>Net</th><th>Slippage</th><th>Open</th><th>Unrealised</th><th>Win rate</th><th>Profit factor</th></tr></thead><tbody>
       {(data?.items ?? []).map((r: Row, i: number) => <tr key={i}><td>{r.strategy}{r.version ? ` v${r.version}` : ''}</td><td>{(r.mode ?? '—').toLowerCase()}</td><td>{r.symbol}</td><td>{r.account_code}</td><td>{r.fills}</td>
-        <td className={Number(r.realised) >= 0 ? 'up' : 'down'}>{money(r.realised, r.currency)}</td><td>{num(r.open_qty, 2)}</td><td className={Number(r.unrealised) >= 0 ? 'up' : 'down'}>{money(r.unrealised, r.currency)}</td>
+        <td className={Number(r.realised) >= 0 ? 'up' : 'down'}>{money(r.realised, r.currency)}</td><td>{money(r.commission ?? 0, r.currency)}</td>
+        <td>{money(r.broker_costs ?? 0, r.costs_currency ?? r.currency)}</td><td>{money(r.swap ?? 0, r.costs_currency ?? r.currency)}</td>
+        <td className={r.net == null ? '' : Number(r.net) >= 0 ? 'up' : 'down'}>{r.net == null ? <small className="cfg-note">{r.net_note ?? '–'}</small> : money(r.net, r.currency)}</td>
+        <td>{money(r.slippage_cost ?? 0, r.currency)}</td><td>{num(r.open_qty, 2)}</td><td className={Number(r.unrealised) >= 0 ? 'up' : 'down'}>{money(r.unrealised, r.currency)}</td>
         <td>{r.win_rate_pct == null ? '–' : `${r.win_rate_pct}%`}</td><td>{r.profit_factor ?? '–'}</td></tr>)}
-      {data && !(data.items ?? []).length && <tr><td colSpan={10} className="cfg-note">No fills yet.</td></tr>}</tbody></table>
-    <p className="cfg-note">P&L in the instrument's quote currency (EURUSD in USD, NIFTY in INR). Win rate and profit factor count closing fills.</p></section>;
+      {data && !(data.items ?? []).length && <tr><td colSpan={15} className="cfg-note">No fills yet.</td></tr>}</tbody></table>
+    <p className="cfg-note">P&L in the instrument's quote currency (EURUSD in USD, NIFTY in INR); broker charges and swap as the broker reports them, in the account's currency.
+      Net = realised − commission − broker charges + swap. Slippage (against the arrival price) is already inside realised and shown for reference. Win rate and profit factor count closing fills.</p>
+    <h4>Time-weighted return</h4>
+    <div className="intel-bar"><select aria-label="Return account" value={account} onChange={e => showReturns(e.target.value)}><option value="">Choose an account…</option>
+      {accounts.map(([id, code]) => <option key={id} value={id}>{code}</option>)}</select></div>
+    {ret && <p className="cfg-note">Last 365 days: <b>{(Number(ret.twr) * 100).toFixed(2)}%</b> over {ret.periods.length} periods · deposits and withdrawals {num(ret.flows, 2)} (not counted as return){ret.skipped_periods ? ` · ${ret.skipped_periods} periods with no capital skipped` : ''}</p>}
+  </section>;
 }
 
 export function StrategiesView() {
@@ -1047,7 +1062,7 @@ function OrdersOverview({ ctx }: { ctx: Ctx }) {
 function ExecutionSettings({ ctx }: { ctx: Ctx }) {
   return <section className="intel">
     <SettingsForm canEdit={ctx.canRisk} fields={['paper_slippage_ticks', 'pre_check_orders', 'live_four_eyes', 'broker_timeout_seconds', 'unknown_check_seconds', 'max_deviation_points',
-      'broker_magic', 'upstox_product', 'realign_max_attempts', 'recon_interval_minutes', 'recon_qty_tolerance', 'recon_kill_on_break']} />
+      'broker_magic', 'upstox_product', 'realign_max_attempts', 'recon_interval_minutes', 'recon_qty_tolerance', 'recon_cash_tolerance', 'recon_fee_tolerance_pct', 'recon_confirm_minutes', 'recon_kill_on_break']} />
     <h4>Paper and real</h4>
     <p className="cfg-note">A deployment's mode is set in Strategies › Deployments; a ticket chooses its own. <b>Paper</b>: COREI fills at the live bid/ask plus the slippage above. <b>Real (broker)</b>: demo or live
       accounts — MT5 through the COREI terminal bridge (master password), Upstox through its order API — only when Setup › Order sending is on for that environment. A real order is recorded as
