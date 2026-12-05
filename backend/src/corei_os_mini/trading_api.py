@@ -1310,6 +1310,13 @@ def resolve_order(order_id: UUID, payload: dict, user: Principal = Depends(_risk
     return _j(oms.resolve(user.username, order_id, parse(oms.ResolveIn, payload)))
 
 
+@router.get('/adapters')
+def adapter_capabilities(_: str = Depends(require_operator)):
+    """What each broker adapter declares it supports (S-1.1): the provider capability matrix."""
+    from .trading import adapters
+    return {'items': [a.capabilities().model_dump() for a in adapters.ALL]}
+
+
 @router.post('/orders/{order_id}/resolve-replace')
 def resolve_replace(order_id: UUID, payload: dict, user: Principal = Depends(_risk)):
     """An amendment left REPLACE_PENDING: a Risk approver states whether the broker holds the new terms (after checking)."""

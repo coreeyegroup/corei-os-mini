@@ -34,7 +34,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from .. import config_store as store
-from . import brokers, oms, risk
+from . import adapters, brokers, oms, risk
 from .common import D, ZERO, settings
 
 log = logging.getLogger('corei.execution')
@@ -175,17 +175,8 @@ def send_one(order_id) -> dict | None:
         o = oms._move(db, dict(locked), 'SUBMITTED', 'execution', {'adapter': adapter, 'tag': o['broker_tag'], 'symbol': o['broker_symbol']},
                       submitted_at=_now(), adapter=adapter)
     try:
-        if adapter == 'MT5_BRIDGE':
-            reply = brokers.mt5_call(o['account_id'], 'dispatcher', 'trade', {'action': 'send', 'order': payload}, 'Send an order to the broker',
-                                     int(cfg['broker_timeout_seconds']))
-            return apply_mt5(order_id, reply)
-        up = brokers.Upstox(o['account_id'], 'dispatcher', 'Send an order to Upstox')
-        data = up.place(o, o['broker_symbol'], cfg.get('upstox_product') or 'D')
-        with store.transaction('write') as db:
-            cur = _lock(db, order_id)
-            cur = oms._move(db, cur, 'ACKNOWLEDGED', 'broker', {'broker_order_id': data.get('order_id')}, broker_order_id=str(data.get('order_id') or ''),
-                            acknowledged_at=_now())
-        return check_one(order_id, 'dispatcher') or cur
+        ad = adapters.get(adapter)   # the adapter contract (S-1.1): every provider is called the same way
+        return ad.settle(order_id, ad.place(o, payload, cfg, 'dispatcher'))
     except brokers.NotSent as exc:
         return _settle(order_id, 'REJECTED', {'not_sent': True, 'reason': str(exc)}, reasons=[f'NOT_SENT: {exc}'])
     except brokers.Refused as exc:
@@ -318,16 +309,7 @@ def check_one(order_id, actor: str = 'execution') -> dict | None:
     o = dict(o)
     now = _now()
     try:
-        if o['adapter'] == 'UPSTOX' or (o['adapter'] is None and brokers_adapter(o['account_id']) == 'UPSTOX'):
-            found = _upstox_found(o, actor)
-        else:
-            reply = brokers.mt5_call(o['account_id'], actor, 'book', {'tag': o['broker_tag'], 'days': 7}, 'Look an order up at the broker', 30)
-            found = reply.get('tagged') or {}
-            try:
-                from . import posttrade
-                posttrade.store_book(o['account_id'], reply)
-            except Exception:  # noqa: BLE001 - the look-up result stands on its own
-                log.warning('book snapshot not stored', exc_info=True)
+        found = adapters.get(o['adapter'] or brokers_adapter(o['account_id']) or 'MT5_BRIDGE').lookup(o, actor)
     except (brokers.NotSent, brokers.Lost, brokers.Refused) as exc:
         with store.transaction('write') as db:
             db.execute('UPDATE oms_orders SET last_check_at=%s, last_check=%s, checks=checks+1 WHERE id=%s',
@@ -361,7 +343,16 @@ def brokers_adapter(account_id) -> str | None:
         return brokers.capability(db, account_id).get('wanted')
 
 
-def _upstox_found(o: dict, actor: str) -> dict:
+def acknowledged(order_id, broker_order_id) -> dict:
+    """A send the broker accepted with an order ID (API brokers): ACKNOWLEDGED, then looked up for fills."""
+    with store.transaction('write') as db:
+        cur = _lock(db, order_id)
+        cur = oms._move(db, cur, 'ACKNOWLEDGED', 'broker', {'broker_order_id': broker_order_id}, broker_order_id=str(broker_order_id or ''),
+                        acknowledged_at=_now())
+    return check_one(order_id, 'dispatcher') or cur
+
+
+def upstox_found(o: dict, actor: str) -> dict:
     """Upstox order history and trades in the bridge's 'tagged' shape."""
     up = brokers.Upstox(o['account_id'], actor, 'Look an order up at Upstox')
     hist = up.history(order_id=o['broker_order_id']) if o.get('broker_order_id') else up.history(tag=o['broker_tag'])
@@ -414,11 +405,7 @@ def cancel_at_broker(actor: str, order_id) -> dict:
         o = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s', (str(order_id),)).fetchone())
     try:
         brokers.throttle(o['account_id'], wait_up_to=3.0, exchange=brokers.exchange_of(o), action='CANCEL')  # a cancel removes risk: it waits for a slot rather than failing
-        if o['adapter'] == 'UPSTOX':
-            brokers.Upstox(o['account_id'], actor, 'Cancel an order at Upstox').cancel(o['broker_order_id'])
-        else:
-            brokers.mt5_call(o['account_id'], actor, 'trade', {'action': 'cancel', 'order': {'tag': o['broker_tag'], 'ticket': o.get('broker_order_id') or None}},
-                             'Cancel an order at the broker', 30)
+        adapters.get(o['adapter'] or 'MT5_BRIDGE').cancel(o, actor)
     except (brokers.NotSent, brokers.Refused) as exc:
         with store.transaction('write') as db:
             cur = _lock(db, order_id)

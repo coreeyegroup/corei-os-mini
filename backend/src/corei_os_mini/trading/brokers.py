@@ -145,6 +145,7 @@ def mt5_targets(account: dict) -> list[dict]:
 def capability(db, account_id) -> dict:
     """{adapter, reasons}: which adapter would carry real orders for this account, or why none can."""
     row = db.execute("""SELECT a.id, a.code, a.trading_permission, c.platform, c.adapter, c.purpose, c.environment, c.settings->>'api_base_url' AS api_base,
+                               c.registered_egress_ip,
                                (SELECT count(*) FROM cfg_account_routes r WHERE r.account_id=a.id AND r.enabled AND r.method='TERMINAL_BRIDGE') AS bridges,
                                c.settings->'bridge' AS bridge
                         FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s""", (str(account_id),)).fetchone()
@@ -166,6 +167,17 @@ def capability(db, account_id) -> dict:
         adapter = 'UPSTOX'
         if row['environment'] not in ORDER_ENVIRONMENTS['UPSTOX']:
             reasons.append('UPSTOX_LIVE_ACCOUNT_REQUIRED: use Paper for practice; the connected Upstox order route is live')
+        # S-1.5: India's framework accepts API orders only from the static IP registered with the broker.
+        if row['environment'] == 'LIVE':
+            from ..network import egress_ip
+            if not row['registered_egress_ip']:
+                reasons.append('STATIC_IP_NOT_RECORDED: record the static IP registered with the broker on the connection (Setup › connection)')
+            else:
+                here = egress_ip()
+                if here is None:
+                    reasons.append("STATIC_IP_UNKNOWN: this server's outgoing IP could not be determined; orders wait until it can be checked")
+                elif here != str(row['registered_egress_ip']):
+                    reasons.append(f"STATIC_IP_MISMATCH: this server sends from {here}, the broker expects {row['registered_egress_ip']}")
     else:
         reasons.append(f"ORDER_ADAPTER_NOT_AVAILABLE: no order adapter for {row['platform']}")
     return {'adapter': adapter if not reasons else None, 'wanted': adapter, 'reasons': reasons}

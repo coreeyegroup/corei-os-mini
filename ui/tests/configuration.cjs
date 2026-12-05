@@ -140,6 +140,8 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.endsWith('/config/policies'))return ok({items:[{key:'four_eyes_live_changes',value:true,version:1,kind:'bool',description:'LIVE changes need a second person.',updated_by:'system',updated_at:new Date().toISOString()}]});
    if(url.includes('/credential-use'))return ok({items:[]});
    if(url.includes('/symbol-specs'))return ok({items:[]});
+   if(url.endsWith('/trading/adapters'))return ok({items:[{name:'MT5_BRIDGE',description:'MT5 brokers',orders:'BROKER',market_data:true,environments:['DEMO','LIVE'],asset_classes:['FX'],order_types:['MARKET','LIMIT'],time_in_force:['GTC'],native_modify:true,modify_fields:['limit_price'],partial_fills:true,attached_stops:true,position_model:'HEDGING',depth_levels:0,status_by_client_id:true,client_id:'order comment',statements:'90 days',order_rate:'per connection',exchange_rate:'none',regulatory:[]},
+     {name:'FIX_READER',description:'FIX market data',orders:'NONE',market_data:true,environments:['LIVE'],asset_classes:['FX'],order_types:[],time_in_force:[],native_modify:false,modify_fields:[],partial_fills:false,attached_stops:false,position_model:'NONE',depth_levels:0,status_by_client_id:false,client_id:'none',statements:'none',order_rate:'none',exchange_rate:'none',regulatory:[]}]});
    if(url.endsWith('/admin/user-account-options'))return ok({items:[{id:'acc-live',code:'UPSTOX_AL3696'},{id:'acc-demo',code:'VTM_DEMO'}]});
    if(url.includes('/governance/evidence')){
      if(method==='POST'&&url.endsWith('/withdraw')){const id=url.split('/evidence/')[1].split('/')[0];const r=evidence.find(e=>e.id===id);r.status='WITHDRAWN';
@@ -883,6 +885,11 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.deepEqual(evidenceCalls.at(-1).slice(0,1),['withdraw']);assert.equal(evidenceCalls.at(-1)[2].reason,'wrong account used');
  assert.match($('[aria-label="Evidence records"]').textContent,/Withdrawal of: Amendment drill/);
  console.log('PASS: evidence register: proof recorded per gap ID, withdrawn by a new record, summarised per gap.');
+ nav('Provider capabilities').click();await tick();await tick();
+ const capT=$('[aria-label="Provider capabilities"]');assert.ok(capT,'the capability matrix');
+ assert.match(capT.textContent,/MT5_BRIDGE.*FIX_READER/);assert.match(capT.textContent,/Amend at the brokerlimit pricen?o?/);
+ assert.match(capT.textContent,/Found by client ID after a lost answerorder commentno/,'read-only FIX cannot recover orders: says no');
+ console.log('PASS: provider capabilities: every adapter\'s declared support side by side.');
  // Integrations: a connection per application, a key shown once, a real Bearer test without the session, an explorer with permissions.
  w.confirm=()=>true;if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
  nav('Integrations').click();for(let i=0;i<4;i++)await tick();

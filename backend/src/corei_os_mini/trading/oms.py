@@ -531,19 +531,11 @@ def _replace_at_broker(actor: str, order_id, o: dict, changes: dict) -> dict:
     from . import brokers
     try:
         brokers.throttle(o['account_id'], wait_up_to=2.0, exchange=brokers.exchange_of(o), action='MODIFY')
-        if o.get('adapter') == 'UPSTOX':
-            brokers.Upstox(o['account_id'], actor, 'Amend Upstox order price').modify_price(o, changes)
-            at_broker: dict = {'adapter': 'UPSTOX'}
-        else:   # MT5 through the terminal bridge
-            payload = {'action': 'modify', 'order': {
-                'ticket': o['broker_order_id'], 'tag': o['broker_tag'], 'symbol': o['broker_symbol'],
-                'price': str(changes.get('limit_price', changes.get('stop_price', o.get('limit_price') or o.get('stop_price') or 0))),
-                'sl': str(changes.get('stop_loss', o.get('stop_loss')) or 0), 'tp': str(changes.get('take_profit', o.get('take_profit')) or 0)}}
-            reply = brokers.mt5_call(o['account_id'], actor, 'trade', payload, 'Amend an order at the broker', 30)
-            res = (reply.get('results') or [{}])[0]
-            if not res.get('ok'):
-                raise brokers.Refused(str(res.get('text') or res.get('retcode') or 'refused'))
-            at_broker = {'retcode': res.get('retcode'), 'text': res.get('text')}
+        from . import adapters
+        try:
+            at_broker: dict = adapters.get(o.get('adapter') or 'MT5_BRIDGE').modify(o, changes, actor)   # the adapter contract (S-1.1)
+        except adapters.Unsupported as exc:
+            raise brokers.Refused(str(exc)) from None
     except (brokers.NotSent, brokers.Refused) as exc:
         with store.transaction('write') as db:
             cur = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(order_id),)).fetchone())
