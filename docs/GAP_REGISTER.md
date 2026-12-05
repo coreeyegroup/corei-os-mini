@@ -568,6 +568,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-42 | 1.4.0 (DEC-148): REPLACE_PENDING for broker amendments (look-up + operator resolve), trading-day setting and day-start mark for daily loss, four-eyes on loosening LIVE limits, PR template | TESTED (backend: scripted MT5 amend paths, Upstox amend unit, LIVE limit approvals, trading-day boundary and basis; UI: pending amendment dialog) |
 | MW-43 | 1.5.0 (DEC-149): trading accounts per user (C-24) enforced in the order engine; evidence register (insert-only, withdrawal, expiry, per-gap summary, Setup screen); C-02 confirmed built | TESTED (backend: place/ticket/cancel/modify refused outside assigned accounts, admin validation; evidence record/withdraw/expire/summary/insert-only/audit. UI: user form trading accounts, evidence screen) |
 | MW-44 | 1.7.0 (DEC-150): AGENTS.md / CLAUDE.md rulebook, CHANGELOG (backfilled from 1.0.0), release check in CI (version identity and order, changelog agent, migration / DEC / MW uniqueness), release tags, PR template; LIVE sign-offs read from the evidence register | TESTED (scripts: release check rules; backend: sign-off states VERIFIED / EXPIRED / withdrawn; UI: sign-off shown with its evidence) |
+| MW-45 | 1.7.1 (DEC-151): atomic Studio and Library strategy authoring with exact version and preview-source handoffs | Code and regression tests in PR. Production broker execution qualification tracked separately. |
 
 
 

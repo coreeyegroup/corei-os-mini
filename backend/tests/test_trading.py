@@ -32,6 +32,19 @@ class Trading(tmd.MarketData):
     test_collector_end_to_end = None
     test_refused_login_reported_once_and_on_overview = None
 
+    def test_strategy_and_first_draft_are_created_together(self):
+        url = '/api/config/strategies'
+        payload = {'code': 'ONE_STEP', 'name': 'One-step strategy'}
+        first = {'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'H1', 'fast': 3, 'slow': 5}}
+        self.ok(self.alice.post(url, json={**payload, 'first_version': {**first, 'algorithm': 'INVALID'}}), 422)
+        self.assertEqual(self.ok(self.alice.get(url, params={'q': 'ONE_STEP'}))['items'], [])
+        strategy = self.ok(self.alice.post(url, json={**payload, 'first_version': first}), 201)
+        self.assertEqual(strategy['version_count'], 1)
+        draft = strategy['draft_version']
+        self.assertEqual((draft['state'], draft['number'], draft['strategy_id']), ('DRAFT', 1, strategy['id']))
+        rows = self.ok(self.alice.get(f"{url}/{strategy['id']}/versions"))['items']
+        self.assertEqual([row['id'] for row in rows], [draft['id']])
+
     def bars(self, account_id, closes, start):
         with self.connect() as db:
             with db.cursor() as cur:

@@ -1873,7 +1873,7 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   }
   function open(row: Row | null) {
     setError(''); setNotice(''); setForm(null);
-    setDraft(row ? { ...row, applies_text: (row.applies_to ?? []).join(', ') } : { code: '', name: rule?.name ?? '', description: '', status: 'ACTIVE', applies_text: '' });
+    setDraft(row ? { ...row, applies_text: (row.applies_to ?? []).join(', ') } : { code: '', name: rule?.name ?? '', description: '', status: 'ACTIVE', applies_text: '', rule_timeframe: 'H1' });
     setVersions([]); if (row) void (async () => setVersions((await api(`config/strategies/${row.id}/versions`)).items))();
   }
   function newVersion() {
@@ -1885,13 +1885,19 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
     if (!draft) return;
     const { id, code, name, description, status, version } = draft;
     const applies_to = String(draft.applies_text ?? '').split(/[\s,]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
+    const first = !id && rule ? {
+      algorithm: 'GRAPH',
+      parameters: { graph_code: rule.code, graph_version: rule.version, timeframe: draft.rule_timeframe },
+      notes: `From approved graph ${rule.code} v${rule.version}.`,
+    } : undefined;
     const saved = await run(() => id
       ? api(`config/strategies/${id}`, 'PUT', { code, name, description, status, version, applies_to: applies_to.length ? applies_to : null })
-      : api('config/strategies', 'POST', { code, name, description, applies_to: applies_to.length ? applies_to : null }),
-    id ? 'Strategy saved.' : rule ? 'Strategy created. Review its first version below.' : 'Strategy created. Add a version with its rules next.');
-    if (saved?.id && !id && rule) {
-      setDraft(saved);
-      newVersion();
+      : api('config/strategies', 'POST', { code, name, description, applies_to: applies_to.length ? applies_to : null, first_version: first }),
+    id ? 'Strategy saved.' : first ? 'Strategy and its first draft saved.' : 'Strategy created. Add a version with its rules next.');
+    if (saved?.draft_version && first) {
+      setRule(null);
+      setDraft(null);
+      openWorkflow(saved.code, saved.draft_version.id);
     }
   }
   const algo = algos.find(a => a.id === form?.algorithm);
@@ -1930,10 +1936,16 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
           <Field label="Description"><textarea aria-label="Description" maxLength={2000} rows={3} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></Field>
           <Field label="Runs only on" hint="Registered instrument symbols, comma-separated. Blank: any instrument. Enforced: scans mark others not applicable, desks leave them out, deployments elsewhere are held.">
             <input aria-label="Runs only on" placeholder="Any instrument" value={draft.applies_text ?? ''} onChange={e => setDraft({ ...draft, applies_text: e.target.value })} /></Field>
+          {!draft.id && rule && <>
+            <p className="cfg-note">First draft uses {rule.name} · graph v{rule.version}. The strategy version needs its own evidence and approval.</p>
+            <Field label="Timeframe"><Choice label="Draft timeframe" value={draft.rule_timeframe}
+              options={['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(tf => [tf, tf])}
+              onChange={tf => setDraft({ ...draft, rule_timeframe: tf })} /></Field>
+          </>}
           {draft.id && <Field label="Status"><Choice label="Status" value={draft.status} options={[['ACTIVE', 'Active'], ['RETIRED', 'Retired']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>}
         </fieldset>
         {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
-        {canEdit && <div className="cfg-actions"><button className="primary" disabled={busy}>{draft.id ? 'Save strategy' : 'Create strategy'}</button></div>}
+        {canEdit && <div className="cfg-actions"><button className="primary" disabled={busy}>{draft.id ? 'Save strategy' : rule ? 'Create strategy and draft' : 'Create strategy'}</button></div>}
       </form>
       {draft.id && <section className="cfg-versions" aria-label="Versions">
         <div className="cfg-points-head"><strong>Versions</strong>{canEdit && draft.status === 'ACTIVE' && !form && <button type="button" onClick={newVersion}>New version</button>}</div>
