@@ -394,6 +394,47 @@ class Execution(tt.Trading):
             inputs = db.execute('SELECT inputs FROM risk_decisions WHERE order_id=%s', (o['id'],)).fetchone()['inputs']
         self.assertEqual(inputs['estimated_costs']['total'], '0.30', '0.10 lot at the 3 per lot promo')
 
+    def test_market_data_freeze_lease_and_gap_scan(self):
+        """Phase 2c with the database: a frozen instrument (no healthy source) refuses new risk but not a closing order,
+        and every check records which source priced it; one collector holds the lease, a second waits until it expires;
+        the nightly gap scan finds open minutes without bars and queues their backfill — closed minutes do not count."""
+        from corei_os_mini.md import gaps, lease
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+        plan = self.plan(a, ins, 'EU_GAP')
+        with self.connect() as db:
+            db.execute("INSERT INTO md_feed_state(instrument_id, active_plan_id, reason, frozen, frozen_since) VALUES (%s,%s,'no healthy price source',true,now())",
+                       (ins['id'], plan['id'] if plan else None))
+        o = self.place(a, ins, 'frz-1')
+        self.assertTrue(any(r.startswith('PRICE_FEED_FROZEN') for r in o['reasons']), o['reasons'])
+        with self.connect() as db:
+            inputs = db.execute('SELECT inputs FROM risk_decisions WHERE order_id=%s', (o['id'],)).fetchone()['inputs']
+            db.execute('UPDATE md_feed_state SET frozen=false WHERE instrument_id=%s', (ins['id'],))
+        self.assertTrue(inputs['feed']['frozen'])
+        # Lease: the first collector holds it; a second waits; after expiry the second takes over.
+        self.assertTrue(lease.acquire('collector-test', 'host-a', 30))
+        self.assertTrue(lease.acquire('collector-test', 'host-a', 30), 'the holder renews')
+        self.assertFalse(lease.acquire('collector-test', 'host-b', 30), 'standby while host-a renews')
+        with self.connect() as db:
+            db.execute("UPDATE md_leases SET expires_at = now() - interval '1 second' WHERE name='collector-test'")
+        self.assertTrue(lease.acquire('collector-test', 'host-b', 30), 'host-a stopped renewing: host-b takes over')
+        self.assertFalse(lease.acquire('collector-test', 'host-a', 30))
+        # Gap scan: Wednesday 2026-12-02, FX open all day; bars stored except 10:00–10:19 UTC.
+        day = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        with self.connect() as db:
+            rows = [(a['id'], 'EURUSD', day + timedelta(minutes=m)) for m in range(24 * 60) if not 600 <= m < 620]
+            db.cursor().executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close) "
+                                    "VALUES (%s,%s,'M1',%s,1.08,1.08,1.08,1.08) ON CONFLICT DO NOTHING", rows)
+            db.execute("UPDATE md_collection_plans SET status='ACTIVE' WHERE id=%s", (plan['id'],))
+        out = gaps.scan(days=1, now=datetime(2026, 12, 3, 0, 10, tzinfo=timezone.utc))
+        with self.connect() as db:
+            g = db.execute('SELECT * FROM md_gaps WHERE plan_id=%s AND day=%s', (plan['id'], day.date())).fetchone()
+            job = db.execute("SELECT range_from, range_to FROM md_jobs WHERE plan_id=%s AND timeframe='M1'", (plan['id'],)).fetchone()
+        self.assertEqual(g['missing'], [[(day + timedelta(minutes=600)).isoformat(), (day + timedelta(minutes=619)).isoformat()]], out)
+        self.assertEqual((g['expected_minutes'], g['backfill_queued']), (24 * 60, True))
+        self.assertLessEqual(job['range_from'], day + timedelta(minutes=600))
+        self.assertIn(day.date().isoformat(), [str(i['day'])[:10] for i in self.ok(self.alice.get('/api/md/gaps'))['items']])
+
     def test_exchange_order_rate_counts_every_process(self):
         """S-5.7: places, amends and cancels per exchange in any rolling second are capped (Indian broker APIs: 10 by
         default, a connection setting overrides). Sends recorded by another process count; another exchange does not."""

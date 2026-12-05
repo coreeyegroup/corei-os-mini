@@ -365,10 +365,16 @@ def _oc_prune() -> dict:
     return scheduler.prune(30)
 
 
+def _gap_scan() -> dict:
+    """S-2.5: missing stretches of the last days against each market's calendar, queued for backfill."""
+    from . import gaps
+    return gaps.scan()
+
+
 def nightly() -> dict:
     out = {}
     for name, job in (('archive', archive), ('journals', journals), ('verify', verify), ('backup', backup), ('catalogues', catalogues),
-                      ('option_chain_rows', _oc_prune)):
+                      ('option_chain_rows', _oc_prune), ('gaps', _gap_scan)):
         try:
             out[name] = job()
         except Exception as exc:  # noqa: BLE001 - later jobs still run

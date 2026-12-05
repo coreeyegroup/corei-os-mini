@@ -203,12 +203,24 @@ def feed_state() -> dict[str, dict]:
         return {str(r['instrument_id']): dict(r) for r in db.execute('SELECT * FROM md_feed_state').fetchall()}
 
 
-def switch_feed(instrument_id: Any, plan_id: Any, kind: str, reason: str, detail: dict) -> None:
+def switch_feed(instrument_id: Any, plan_id: Any, kind: str, reason: str, detail: dict, frozen: bool = False) -> None:
     with store.transaction('write') as db:
-        db.execute('INSERT INTO md_feed_state(instrument_id, active_plan_id, switched_at, reason) VALUES (%s,%s,now(),%s) '
-                   'ON CONFLICT (instrument_id) DO UPDATE SET active_plan_id=EXCLUDED.active_plan_id, switched_at=now(), reason=EXCLUDED.reason',
-                   (instrument_id, plan_id, reason))
+        db.execute('INSERT INTO md_feed_state(instrument_id, active_plan_id, switched_at, reason, frozen, frozen_since) VALUES (%s,%s,now(),%s,%s,NULL) '
+                   'ON CONFLICT (instrument_id) DO UPDATE SET active_plan_id=EXCLUDED.active_plan_id, switched_at=now(), reason=EXCLUDED.reason, '
+                   'frozen=EXCLUDED.frozen, frozen_since=NULL',
+                   (instrument_id, plan_id, reason, frozen))
         record_event(db, kind, 'CRITICAL' if kind == 'FEED_SWITCH' else 'WARNING', {**detail, 'reason': reason}, plan_id=plan_id)
+
+
+def freeze_feed(instrument_id: Any, plan_id: Any, reason: str, detail: dict) -> None:
+    """No healthy price source for the instrument (S-2.1): the pre-trade check refuses new risk on it until one recovers."""
+    with store.transaction('write') as db:
+        db.execute('INSERT INTO md_feed_state(instrument_id, active_plan_id, switched_at, reason, frozen, frozen_since) VALUES (%s,%s,now(),%s,true,now()) '
+                   'ON CONFLICT (instrument_id) DO UPDATE SET reason=EXCLUDED.reason, frozen=true, frozen_since=now()',
+                   (instrument_id, plan_id, reason))
+        record_event(db, 'FEED_FROZEN', 'CRITICAL', {**detail, 'reason': reason,
+                                                     'next_step': 'No source has a healthy price: new orders on this instrument are refused until one recovers.'},
+                     plan_id=plan_id)
 
 
 # ---------- disk guard ----------
@@ -277,8 +289,9 @@ def backfill_hold(db, plan_id: Any, timeframe: str, now: datetime | None = None)
     return None
 
 
-def queue_gap_backfill(plan_id: Any, timeframe: str, start: datetime, end: datetime) -> None:
-    """After an outage, fetch the missing bars from the broker (marked BROKER), unless repeated failures say wait."""
+def queue_gap_backfill(plan_id: Any, timeframe: str, start: datetime, end: datetime) -> bool:
+    """After an outage, fetch the missing bars from the broker (marked BROKER), unless repeated failures say wait.
+    True when a job was queued (False: held after failures, or one is already queued or running for the plan)."""
     from uuid import uuid4
     with store.transaction('write') as db:
         hold = backfill_hold(db, plan_id, timeframe)
@@ -287,10 +300,12 @@ def queue_gap_backfill(plan_id: Any, timeframe: str, start: datetime, end: datet
                               (plan_id,)).fetchone():
                 record_event(db, 'BACKFILL_HELD', 'WARNING', {'timeframe': timeframe, 'reason': hold,
                              'next_step': 'Fix the cause (often the symbol), then run Market data › Backfill by hand.'}, plan_id=plan_id)
-            return
+            return False
         if not db.execute("SELECT 1 FROM md_jobs WHERE plan_id=%s AND timeframe=%s AND status IN ('QUEUED','RUNNING')", (plan_id, timeframe)).fetchone():
             db.execute('INSERT INTO md_jobs(id, plan_id, timeframe, range_from, range_to, reason, requested_by) VALUES (%s,%s,%s,%s,%s,%s,%s)',
                        (uuid4(), plan_id, timeframe, start, end, 'Fill the outage from broker history', 'collector'))
+            return True
+        return False
 
 
 # ---------- screens ----------

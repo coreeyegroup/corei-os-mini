@@ -18,7 +18,7 @@ import './infrastructure.css';
 import './marketdata.css';
 
 type Row = Record<string, any>;
-type Tab = 'workspace' | 'dashboard' | 'live' | 'plans' | 'quality' | 'events' | 'backfill' | 'controls' | 'archive' | 'formulas';
+type Tab = 'workspace' | 'dashboard' | 'live' | 'plans' | 'quality' | 'gaps' | 'events' | 'backfill' | 'controls' | 'archive' | 'formulas';
 const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: 'workspace', label: 'All panels', hint: 'Every item of market data on one page — sources, live table, plans, quality, events, backfill, controls, archive — each opens and closes.' },
   { id: 'dashboard', label: 'Dashboard', hint: 'Stage 1 · collect and watch: workspaces › sources › instruments. Add instruments per source, pause, backfill, details. Comparing and charting across sources is Stage 2 · Market intelligence.' },
@@ -26,6 +26,7 @@ const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: 'plans', label: 'Collection plans', hint: 'What is collected, from which account, when, and how long it is kept.' },
   { id: 'backfill', label: 'Backfill', hint: 'Fetch bars from the broker’s history. Live bars are never overwritten.' },
   { id: 'quality', label: 'Quality', hint: 'Latency, gaps, frozen prices, spreads, spikes and deviation from other sources — compare brokers.' },
+  { id: 'gaps', label: 'Gaps & collector', hint: 'Nightly scan: minutes the market was open with no stored bar, and their backfill. Which collector holds the lease.' },
   { id: 'events', label: 'Events', hint: 'Outages, gaps, feed switches, backfills, archive, fingerprint checks, backups and disk.' },
   { id: 'formulas', label: 'Calculations & formulas', hint: 'How bars, latency, the feed quality score, spikes and deviation are calculated.' },
   { id: 'controls', label: 'Controls', hint: 'Pause collection for everything or one account. Separate from order sending.' },
@@ -38,7 +39,24 @@ const ago = (v?: number | string | null) => { const s = v == null || v === '' ? 
 const num = (v: any, d: any = 5) => v == null || v === '' || !Number.isFinite(Number(v)) ? '—' : Number(v).toFixed(Number(d) || 0);
 const scoreClass = (v?: number | string | null) => { const s = v == null ? null : Number(v); return s == null || !Number.isFinite(s) ? '' : s >= 80 ? 'ok' : s >= 50 ? 'warn' : 'bad'; };
 
-const groupOf = (id: string) => id === 'workspace' ? 'All' : ['dashboard', 'live'].includes(id) ? 'Watch' : ['plans', 'backfill'].includes(id) ? 'Collect' : ['quality', 'events', 'formulas'].includes(id) ? 'Check' : 'Control';
+const groupOf = (id: string) => id === 'workspace' ? 'All' : ['dashboard', 'live'].includes(id) ? 'Watch' : ['plans', 'backfill'].includes(id) ? 'Collect' : ['quality', 'gaps', 'events', 'formulas'].includes(id) ? 'Check' : 'Control';
+
+/** S-2.5 / S-2.2: what the nightly gap scan found, and which collector collects now (a second one waits on standby). */
+function Gaps() {
+  const [rows, setRows] = useState<Row[] | null>(null), [held, setHeld] = useState<Row | null>(null), [err, setErr] = useState('');
+  useEffect(() => { Promise.all([api('md/gaps'), api('md/leases')]).then(([g, l]) => { setRows(g.items); setHeld(l.items[0] ?? null); })
+    .catch(e => setErr((e as Error).message)); }, []);
+  if (err) return <p role="alert" className="cfg-error">{err}</p>;
+  if (!rows) return <p className="cfg-note">Loading…</p>;
+  return <div className="cfg-pane">
+    <p className="cfg-note" aria-label="Collector lease">{held ? <>Collecting: <b>{held.holder}</b> (lease renewed {when(held.renewed_at)}, {held.live ? 'live' : 'expired — a standby collector may take over'}).</>
+      : 'No collector holds the lease yet.'} A second collector on another machine waits on standby and takes over if this one stops renewing.</p>
+    {rows.length === 0 ? <p className="cfg-empty">The nightly scan found no missing stretches.</p> :
+      <table className="cfg-table" aria-label="Gaps"><thead><tr><th>Day</th><th>Plan</th><th>Open minutes</th><th>Stored bars</th><th>Missing stretches (UTC)</th><th>Backfill</th></tr></thead>
+        <tbody>{rows.map(g => <tr key={g.plan_id + g.day}><td>{String(g.day).slice(0, 10)}</td><td>{g.code} · {g.broker_symbol}</td><td>{g.expected_minutes}</td><td>{g.stored_minutes}</td>
+          <td>{(g.missing ?? []).map(([a, b]: string[]) => `${a.slice(11, 16)}–${b.slice(11, 16)}`).join(', ')}</td><td>{g.backfill_queued ? 'queued' : 'waits for the next night'}</td></tr>)}</tbody></table>}
+  </div>;
+}
 
 export default function MarketData() {
   useEffect(() => { publishSections('Market data', TABS.map(t => ({ id: t.id, label: t.label, group: groupOf(t.id) }))); }, []);
@@ -54,7 +72,7 @@ export default function MarketData() {
   const canEdit = (user.roles ?? []).includes('TRADING_OPS');
   const current = TABS.find(t => t.id === tab)!;
   const panel = (t: Tab) => t === 'dashboard' ? <SourceBoard canEdit={canEdit} /> : t === 'live' ? <Live /> : t === 'plans' ? <Plans canEdit={canEdit} /> : t === 'quality' ? <Quality />
-    : t === 'events' ? <Events /> : t === 'backfill' ? <Backfill canEdit={canEdit} /> : t === 'controls' ? <Controls canEdit={canEdit} /> : t === 'formulas' ? <Formulas stage="Market data" /> : <Archive />;
+    : t === 'gaps' ? <Gaps /> : t === 'events' ? <Events /> : t === 'backfill' ? <Backfill canEdit={canEdit} /> : t === 'controls' ? <Controls canEdit={canEdit} /> : t === 'formulas' ? <Formulas stage="Market data" /> : <Archive />;
   return <div className="cfg md">
     <div className="cfg-topbar"><span className="eyebrow">MARKET DATA</span>
       <nav className="cfg-nav" aria-label="Market data sections">{TABS.map(t =>

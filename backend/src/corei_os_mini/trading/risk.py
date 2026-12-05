@@ -591,6 +591,12 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                             else:
                                 inputs['var_after'] = str(v['var'])
                                 over('MAX_VAR_PCT', v['var'] / equity_now * 100, f"VaR {v['confidence']}% %")
+    feed = db.execute('SELECT active_plan_id, switched_at, frozen, reason FROM md_feed_state WHERE instrument_id=%s', (str(order['instrument_id']),)).fetchone()
+    if feed:   # S-2.1: which source prices this instrument now (lineage), and whether every source has failed
+        inputs['feed'] = {'active_plan_id': str(feed['active_plan_id']) if feed['active_plan_id'] else None, 'switched_at': feed['switched_at'],
+                          'frozen': feed['frozen']}
+        if feed['frozen'] and not reducing:
+            reasons.append(f"PRICE_FEED_FROZEN: no price source for this instrument is healthy ({feed['reason']}); new risk waits until one recovers")
     price_for_cost = D(order.get('limit_price') or order.get('stop_price') or (quote['mid'] if quote else 0) or 0)
     if price_for_cost > 0:   # S-3.2: what this fill is expected to cost, from the schedule in force (recorded, not a limit)
         from . import costs

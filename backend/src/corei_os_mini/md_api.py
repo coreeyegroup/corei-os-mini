@@ -179,6 +179,24 @@ def bars(account_id: UUID, broker_symbol: str, response: Response, timeframe: st
     return {'items': store.bars(account_id, broker_symbol, timeframe, limit)}
 
 
+@router.get('/gaps')
+def gap_report(response: Response, _: str = Depends(require_operator)):
+    """S-2.5: the nightly gap scan — per plan and day, minutes the market was open with no stored bar, and whether
+    a backfill was queued."""
+    from .md import gaps
+    response.headers['Cache-Control'] = 'no-store'
+    return {'items': gaps.recent()}
+
+
+@router.get('/leases')
+def leases(response: Response, _: str = Depends(require_operator)):
+    """S-2.2: which collector holds the collection lease (a second collector waits on standby)."""
+    from .md import lease
+    response.headers['Cache-Control'] = 'no-store'
+    held = lease.holder('collector')
+    return {'items': [held] if held else []}
+
+
 @router.get('/events')
 def events(response: Response, kind: str | None = Query(None, max_length=20), limit: int = Query(200, ge=1, le=2000),
            _: str = Depends(require_operator)):
