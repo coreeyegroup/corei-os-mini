@@ -10,6 +10,8 @@ journals Fingerprint closed journal days; retire journals older than md_journal_
 verify   Re-hash every file; a missing or changed file is a CRITICAL event and alert.
 backup   pg_dump of the database (custom format) and a copy of the archive and journal
          files to COREI_BACKUP_DIR; old dumps beyond md_backup_keep are removed.
+offsite  (nightly, 1.14.0) the newest dump encrypted and handed to COREI_OFFSITE_COMMAND (ops.offsite).
+retention (nightly, 1.14.0) operational noise older than ops_retention_days removed (ops.retention).
 
 Run: python -m corei_os_mini.md.jobs nightly|archive|journals|verify|backup
 """
@@ -371,10 +373,22 @@ def _gap_scan() -> dict:
     return gaps.scan()
 
 
+def _offsite() -> dict:
+    """S-8.1: the newest dump, encrypted, copied off the server (after the backup job made it)."""
+    from .. import ops
+    return ops.offsite()
+
+
+def _retention() -> dict:
+    """S-8.5: operational noise older than ops_retention_days is removed (never orders, fills, risk or the audit log)."""
+    from .. import ops
+    return ops.retention()
+
+
 def nightly() -> dict:
     out = {}
     for name, job in (('archive', archive), ('journals', journals), ('verify', verify), ('backup', backup), ('catalogues', catalogues),
-                      ('option_chain_rows', _oc_prune), ('gaps', _gap_scan)):
+                      ('option_chain_rows', _oc_prune), ('gaps', _gap_scan), ('offsite', _offsite), ('retention', _retention)):
         try:
             out[name] = job()
         except Exception as exc:  # noqa: BLE001 - later jobs still run

@@ -1573,3 +1573,35 @@ Owner decisions kept open (no option narrowed):
 - **Found and fixed.** An `if __name__ == '__main__':` block in the middle of `tests/test_users.py` hid two older
   tests from collection. Both now run and pass.
 
+## DEC-159 · Operations: encrypted off-site copies, restore drills, point-in-time recovery, dead-man, escalation, retention (release 1.14.0, 6 Dec 2026)
+- Phase 3c of the solution blueprint (S-8.1, S-8.4, S-8.5). The runbook is `docs/BACKUP_RESTORE.md`.
+- **Off-site copy.**
+  - The nightly job encrypts the newest dump with AES-256-GCM in 4 MiB chunks. Each chunk is authenticated with its
+    position and a final flag, so a flipped bit, a reordered chunk or a truncated file is refused.
+  - The key is separate from the credential key (`COREI_BACKUP_KEY_FILE`, made by `scripts/backup-crypt.py
+    new-key`), so a stolen credential key does not open backups and the reverse.
+  - The encrypted file is handed to `COREI_OFFSITE_COMMAND` (no shell; rclone, scp, aws are all fine). COREI does
+    not choose a storage provider: no lock-in, no new dependency.
+  - Recorded as `md_backups` kind OFFSITE. A failure is a CRITICAL event; "not configured" is a warning.
+- **Restore drills.** `scripts/restore-rehearsal.py` also records into `ops_restore_drills`, through psql variables
+  so no value is spliced into SQL. Health shows the last good drill with its RPO and RTO, and warns after 35 days.
+- **Point-in-time recovery.** `scripts/enable-wal-archiving.sh` (owner, once):
+  - sets archive_mode, an archive_command that never overwrites a segment, and archive_timeout of 5 minutes;
+  - takes a base backup.
+  Health reads `pg_stat_archiver`: archiving off is a warning, a failing archiver is a failure.
+- **Dead-man check.** The alert loop pings `COREI_DEADMAN_URL` every 5 minutes and `<url>/fail` when a cycle fails.
+  An outside service alarms when the pings stop, which covers the case where COREI itself cannot send an alert.
+- **Escalation.** A CRITICAL alert that exhausted its retries is queued once to every active channel (`escalated_at`).
+- **Retention.** Policy `ops_retention_days` (default 180, at least 30) covers a fixed list of operational-noise
+  tables. Economic and evidence records are never purged.
+- **Partitioning (decision).** The one high-volume table, `md_ticks`, is already partitioned by day, archived to
+  verified Parquet and dropped after verification (DEC-44). Other tables are either bounded by retention or are
+  economic records kept forever. Converting them to monthly partitions would rewrite live tables with foreign keys
+  for no measured gain. `scripts/load-test.py` measures ingest and read speed on the real server; partition a further
+  table when its numbers or size call for it.
+- **Owner (Gate C):**
+  - choose the off-site remote, make and store the backup key;
+  - set the dead-man URL;
+  - run the WAL script and the first restore drill;
+  - complete a 10-day DEMO run reconciled.
+

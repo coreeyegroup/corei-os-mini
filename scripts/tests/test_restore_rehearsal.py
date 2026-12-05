@@ -28,6 +28,15 @@ class RestoreRehearsal(unittest.TestCase):
             self.assertEqual(rr.dump_time(newest), datetime(2026, 11, 30, 2, tzinfo=timezone.utc))
             self.assertIsNone(rr.newest_dump(Path(d) / 'nowhere'))
 
+    def test_the_drill_is_recorded_for_health_with_values_quoted_by_psql(self):
+        sql, values = rr.drill_record({'result': 'PASSED', 'dump': '/b/db/corei-20261205T010000Z.dump', 'backup_age_hours': 5.5,
+                                       'restore_seconds': 42.1, 'tables': [{'table': 'oms_orders', 'live': 3, 'restored': 3}]}, "o'neil")
+        self.assertIn("INSERT INTO ops_restore_drills", sql)
+        self.assertNotIn("o'neil", sql, 'values travel as psql variables, never inside the SQL text')
+        self.assertEqual((values['ok'], values['dump'], values['age'], values['actor']), ('true', 'corei-20261205T010000Z.dump', '330.0', "o'neil"))
+        self.assertEqual(json.loads(values['tables']), {'oms_orders': [3, 3]})
+        self.assertEqual(rr.drill_record({'result': 'FAILED', 'error': 'pg_restore: x'}, 'root')[1]['ok'], 'false')
+
     def test_compare_judges_each_table(self):
         live = {t: 10 for t in rr.TABLES}
         restored = {**live, 'oms_orders': 8, 'oms_fills': 11}
@@ -89,6 +98,22 @@ class RestoreRehearsal(unittest.TestCase):
                     self.assertEqual([call for call in invocations if call[0] == 'dropdb'],
                                      [] if failure == 'createdb' else [['dropdb', scratch]])
                     self.assertEqual(report['scratch_cleanup'], cleanup)
+
+
+
+class BackupKey(unittest.TestCase):
+    def test_new_key_is_private_and_never_overwritten(self):
+        import os
+        spec2 = importlib.util.spec_from_file_location('backup_crypt', Path(__file__).resolve().parents[1] / 'backup-crypt.py')
+        bc = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(bc)
+        with tempfile.TemporaryDirectory() as d:
+            key = Path(d) / 'backup.key'
+            self.assertIn('Store a copy', bc.new_key(key, None))
+            first = key.read_bytes()
+            self.assertEqual((len(first), oct(key.stat().st_mode & 0o777)), (32, '0o600'))
+            self.assertIn('already exists', bc.new_key(key, None))
+            self.assertEqual(key.read_bytes(), first, 'an existing key is never replaced')
 
 
 if __name__ == '__main__':

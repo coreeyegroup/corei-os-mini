@@ -6,7 +6,8 @@ restore rehearsal: restore into a separate database, compare the economic and op
 age (how much would be lost: RPO) and the restore time (how long recovery takes: RTO).
 Purpose: restore the newest `corei-*.dump` from COREI_BACKUP_DIR/db (or --dump) into a scratch database, compare row
 counts of the key tables with the live database, append the result to COREI_BACKUP_DIR/restore-rehearsals.jsonl, drop
-the scratch database and exit non-zero when the restore or the comparison fails.
+the scratch database and exit non-zero when the restore or the comparison fails. 1.14.0: the result is also recorded in
+the live database (ops_restore_drills) so Health shows the last drill, its RPO and RTO, and when the next is due.
 Must never: write to the live database, print or store the database password, keep the scratch copy unless --keep is
 given, or delete a backup.
 Dependencies: PostgreSQL client tools (pg_restore, createdb, dropdb, psql) run as the postgres OS user via sudo;
@@ -94,6 +95,27 @@ def counts(db: str) -> dict:
     return {k: int(v) for k, v in (line.split('|') for line in _psql(db, sql))}
 
 
+def drill_record(report: dict, actor: str) -> tuple[str, dict]:
+    """SQL (psql variables, quoted by psql) and values that record this rehearsal in ops_restore_drills."""
+    values = {'ok': 'true' if report.get('result') == 'PASSED' else 'false', 'dump': Path(report.get('dump') or '').name,
+              'age': str(round(float(report.get('backup_age_hours') or 0) * 60, 2)), 'secs': str(report.get('restore_seconds') or 0),
+              'tables': json.dumps({t['table']: [t['live'], t['restored']] for t in report.get('tables', [])}),
+              'actor': actor, 'error': report.get('error') or ''}
+    sql = ("INSERT INTO ops_restore_drills(ok, dump, backup_age_minutes, restore_seconds, tables, actor, error) "
+           "VALUES (:'ok'::boolean, :'dump', :'age'::numeric, :'secs'::numeric, :'tables'::jsonb, :'actor', NULLIF(:'error', ''));")
+    return sql, values
+
+
+def record_drill(live_db: str, report: dict) -> str:
+    import os
+    sql, values = drill_record(report, os.environ.get('SUDO_USER') or 'root')
+    args = [_bin('psql'), '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', live_db]
+    for k, v in values.items():
+        args += ['-v', f'{k}={v}']
+    r = subprocess.run(['sudo', '-u', 'postgres', *args, '-f', '-'], input=sql, capture_output=True, text=True)
+    return 'recorded' if r.returncode == 0 else f"not recorded ({r.stderr.strip()[:200]})"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description='Restore the newest backup into a scratch database and compare it with the live one.')
     ap.add_argument('--env', type=Path, default=ENV_FILE)
@@ -158,6 +180,10 @@ def main() -> int:
     if backup_dir and backup_dir.is_dir():
         with (backup_dir / 'restore-rehearsals.jsonl').open('a') as f:
             f.write(json.dumps(report) + '\n')
+    try:
+        print(f"Health: {record_drill(live_db, report)}")
+    except OSError as exc:
+        print(f'Health: not recorded ({exc})', file=sys.stderr)
     print(f"Restore rehearsal {report['result']} · backup {report['backup_age_hours']} h old (RPO) · restored in "
           f"{report.get('restore_seconds')} s (RTO) · {dump.name}")
     for t in report.get('tables', []):

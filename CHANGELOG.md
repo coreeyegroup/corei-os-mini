@@ -4,6 +4,25 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.14.0] · 2026-12-06 · Agent: Claude
+- Phase 3c of the solution blueprint (operations). The runbook is `docs/BACKUP_RESTORE.md`.
+  - **Off-site backups (S-8.1).** The nightly dump is encrypted with a separate backup key and sent off-site by any
+    command you choose (`COREI_OFFSITE_COMMAND`: rclone, scp, aws). A wrong key, tampering or truncation is refused
+    on restore.
+  - **Restore drills.** Recorded with backup age (RPO) and restore time (RTO); Health warns when one is due (35 days).
+  - **Point-in-time recovery.** `scripts/enable-wal-archiving.sh`; Health shows whether archiving works.
+  - **Monitoring (S-8.4).** External dead-man ping (`COREI_DEADMAN_URL`). A CRITICAL alert that could not be
+    delivered is escalated to every channel.
+  - **Retention and load (S-8.5).** Operational noise is removed after `ops_retention_days`; orders, fills, risk and
+    the audit log are never removed. `scripts/load-test.py` measures this server.
+- Migration 080. DEC-159, MW-53. Gaps: G-X-04, A-04, A-14, G15.
+- Needs the owner (Gate C):
+  - remote, backup key and dead-man URL;
+  - the WAL script;
+  - the first restore drill;
+  - a 10-day DEMO run reconciled.
+- Next: Phase 4 (learning spine).
+
 ## [1.13.0] · 2026-12-05 · Agent: Claude
 - Phase 3b of the solution blueprint (security).
   - **Two-factor sign-in (S-8.3).** Authenticator-app codes at sign-in and when confirming a sensitive action.
