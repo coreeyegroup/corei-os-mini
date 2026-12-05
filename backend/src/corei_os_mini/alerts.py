@@ -6,6 +6,9 @@ for a change that rolled back), and delivering queued alerts with retries.
 0.76.0: an alert keeps the ids it is about (refs: order, deployment, scan run, plan, account, symbol) so the history
 and its webhook open the exact record; with no channel it is still recorded (SKIPPED) for the history.
 
+1.14.0 (S-8.4): a CRITICAL alert whose delivery failed is escalated once to every active channel; the loop pings
+COREI_DEADMAN_URL every 5 minutes (an outside service alarms when the pings stop) and its /fail address on a failure.
+
 Delivery settings: e-mail uses COREI_SMTP_HOST, COREI_SMTP_PORT (587), COREI_SMTP_USER,
 COREI_SMTP_PASSWORD, COREI_SMTP_FROM, COREI_SMTP_STARTTLS (true). Telegram uses the bot
 token stored on the channel. Webhooks are POSTed JSON, signed with HMAC-SHA256 of the
@@ -187,21 +190,59 @@ def daily_checks(transaction) -> int:
 
 
 heartbeat: dict[str, float | None] = {'at': None, 'failed_at': None}
+DEADMAN_SECONDS = 300
+
+
+def deadman(ok: bool) -> None:
+    """S-8.4 external dead-man check: ping COREI_DEADMAN_URL (e.g. a healthchecks.io check) while the alert loop runs;
+    /fail when a cycle failed. If COREI stops, the pings stop and the outside service raises the alarm."""
+    url = os.getenv('COREI_DEADMAN_URL', '').strip()
+    if not url:
+        return
+    try:
+        _post(url if ok else url.rstrip('/') + '/fail', b'', {})
+    except Exception:  # noqa: BLE001 - a missed ping is what the outside service watches for
+        log.warning('Dead-man ping failed', exc_info=True)
+
+
+def escalate(db) -> int:
+    """S-8.4: a CRITICAL alert that could not be delivered (all retries failed) goes once to every active channel."""
+    rows = db.execute("SELECT o.id, o.event, o.title, o.body, o.last_error, c.name AS channel FROM cfg_alert_outbox o "
+                      "LEFT JOIN cfg_alert_channels c ON c.id=o.channel_id WHERE o.severity='CRITICAL' AND o.status='FAILED' "
+                      "AND o.escalated_at IS NULL AND o.event <> 'ESCALATION' FOR UPDATE OF o SKIP LOCKED").fetchall()
+    queued = 0
+    for r in rows:
+        for ch in db.execute("SELECT id FROM cfg_alert_channels WHERE status='ACTIVE'").fetchall():
+            db.execute("INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id) VALUES ('ESCALATION','CRITICAL',%s,%s,%s)",
+                       (f"Not delivered: {r['title']}", f"Channel {r['channel'] or '—'} failed ({r['last_error'] or 'no reason'}).\n\n{r['body']}", ch['id']))
+            queued += 1
+        db.execute('UPDATE cfg_alert_outbox SET escalated_at=now() WHERE id=%s', (r['id'],))
+    return queued
 
 
 async def run_forever(transaction, interval: float = 15.0) -> None:
-    last_daily = 0.0
+    last_daily, last_ping = 0.0, -DEADMAN_SECONDS
     loop = asyncio.get_running_loop()
     while True:
+        ok = True
         try:
             await loop.run_in_executor(None, send_pending, transaction)
+
+            def _escalate() -> int:
+                with transaction('update') as db:
+                    return escalate(db)
+            await loop.run_in_executor(None, _escalate)
             if loop.time() - last_daily > 3600:
                 await loop.run_in_executor(None, daily_checks, transaction)
                 last_daily = loop.time()
             heartbeat['at'] = time.time()
         except Exception:  # noqa: BLE001 - the loop must survive a database restart
+            ok = False
             heartbeat['failed_at'] = time.time()
             log.warning('Alert delivery cycle failed', exc_info=True)
+        if not ok or loop.time() - last_ping >= DEADMAN_SECONDS:
+            await loop.run_in_executor(None, deadman, ok)
+            last_ping = loop.time()
         await asyncio.sleep(interval)
 
 

@@ -549,6 +549,7 @@ def _market_data_health(add) -> None:
         age = _age(b['finished_at'] or b['started_at'])
         add('Backups', label, 'FAIL' if not b['ok'] else 'WARN' if age > 30 * 3600 else 'OK',
             (f"{int(age // 3600)} h ago · {b['path'] or ''}" if b['ok'] else (b['error'] or 'failed')))
+    _operations_checks(add, backups)
     try:
         usage = shutil.disk_usage(md_root() if md_root().exists() else '/')
         per_day = growth / 7 if growth else 0
@@ -557,6 +558,38 @@ def _market_data_health(add) -> None:
             f"{usage.free / 1e9:.1f} GB free" + (f", about {int(days)} days at the last week's archive growth" if days else ', no archive growth yet'))
     except OSError:
         pass
+
+
+def _operations_checks(add, backups: dict) -> None:
+    """1.14.0: off-site copy, restore drill (RPO/RTO evidence) and point-in-time recovery (WAL archiving)."""
+    b = backups.get('OFFSITE')
+    if not b:
+        add('Backups', 'Off-site copy', 'WARN', 'Not set up: COREI_OFFSITE_COMMAND and a backup key (scripts/backup-crypt.py new-key)')
+    else:
+        age = _age(b['finished_at'] or b['started_at'])
+        add('Backups', 'Off-site copy', 'FAIL' if not b['ok'] and 'not configured' not in (b['error'] or '') else 'WARN' if not b['ok'] or age > 30 * 3600 else 'OK',
+            f"{int(age // 3600)} h ago · {b['path'] or ''} (encrypted)" if b['ok'] else (b['error'] or 'failed'))
+    with store.transaction('read') as db:
+        drill = db.execute('SELECT * FROM ops_restore_drills ORDER BY at DESC LIMIT 1').fetchone()
+        good = db.execute('SELECT * FROM ops_restore_drills WHERE ok ORDER BY at DESC LIMIT 1').fetchone()
+        mode = db.execute("SELECT current_setting('archive_mode') AS m").fetchone()['m']
+        archiver = db.execute('SELECT archived_count, last_archived_time, failed_count, last_failed_time FROM pg_stat_archiver').fetchone()
+    if not good:
+        add('Backups', 'Restore drill', 'WARN', 'No successful restore drill recorded: run bash scripts/restore-rehearsal.sh'
+            + (f" (last attempt failed: {drill['error'] or 'see the rehearsal log'})" if drill else ''))
+    else:
+        days = _age(good['at']) / 86400
+        add('Backups', 'Restore drill', 'WARN' if days > 35 else 'OK',
+            f"{int(days)} days ago · restore {good['restore_seconds']} s (RTO), backup {good['backup_age_minutes']} min old (RPO)"
+            + (' — due again (monthly): bash scripts/restore-rehearsal.sh' if days > 35 else ''))
+    if mode != 'on':
+        add('Backups', 'Point-in-time recovery', 'WARN', 'Off: a restore returns to the last nightly dump. Turn on with sudo bash scripts/enable-wal-archiving.sh')
+    else:
+        failed_last = archiver['last_failed_time'] and (not archiver['last_archived_time'] or archiver['last_failed_time'] > archiver['last_archived_time'])
+        age = _age(archiver['last_archived_time']) if archiver['last_archived_time'] else None
+        add('Backups', 'Point-in-time recovery', 'FAIL' if failed_last else 'OK',
+            f"WAL archiving on · {archiver['archived_count']} segments" + (f", last {int(age // 60)} min ago" if age is not None else '')
+            + (f" · archiving is failing ({archiver['failed_count']} failures)" if failed_last else ''))
 
 
 # ---------- history (Parquet) ----------
