@@ -1679,3 +1679,29 @@ Owner decisions kept open (no option narrowed):
   range that crosses zero, a deflated Sharpe below 95 %, or a PBO of 50 % or more means "could be luck".
 - **Not changed.** Results stay advice: no automatic promotion. The promotion ladder and drift come in 4b.
 
+## DEC-163 · LIVE pilot, drift sequential test and auto-pause, sizing graphs executed (release 1.16.0, 6 Dec 2026)
+- Phase 4b of the solution blueprint (S-4.3, S-4.4, S-4.5).
+- **LIVE pilot (S-4.3).** A risk approver sets it per deployment with a reason; it is audited and can be ended.
+  - Largest order: every quantity the sizing step produces is capped at it.
+  - Loss cap: the deployment is paused (demoted) when its realised result falls more than the cap below the result
+    when the pilot was set (a stored baseline, so no clock is involved). Quote currency.
+  - Demotion on a limit breach or a reconciliation break already exists: kill switches and `recon_kill_on_break`.
+  - The ladder BACKTEST → PAPER → DEMO → LIVE stays the existing evidence gate (DEC-149); the pilot is the step
+    before full LIVE.
+- **Drift (S-4.4).** A one-sided CUSUM runs over each closed trade's result per lot, against the latest backtest's
+  per-lot trades (mean and standard deviation): allowance k = 0.5σ, alarm h = 4σ, both settings. Its alarm is one
+  more DRIFT reason, beside the existing comparison of averages.
+  - `drift_action` ALERT (the default, as before) or PAUSE. With PAUSE the risk engine pauses the deployment, audited
+    as actor `risk-engine` with the reasons and alerted as CRITICAL. Only a person resumes it.
+  - The drift view now lists paused deployments too.
+- **Sizing graphs (S-4.5, C-06).** SIZING bindings are live:
+  - target: a deployment id, or a strategy code (all its deployments); the deployment binding wins;
+  - the approved graph runs with the instrument, the latest quote and the account. The broker book supplies balance,
+    equity and free margin from a fresh snapshot; the paper book supplies its equity for all three (stated);
+  - its quantity × the deployment weight is the size, and the graph and version are named in the reason;
+  - a graph that cannot run refuses the order (`SIZING_GRAPH_FAILED`) instead of guessing;
+  - risk limits and the pilot cap still apply afterwards.
+  Risk-check graphs remain recorded only.
+- **Moved to 4c:** multi-timeframe deployments (S-4.6, WS-10). They change the deployment key and the runtime, so they
+  get their own release.
+

@@ -239,6 +239,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/trading/research-campaigns/rc1/review')){campaignReviewed=true;return ok({id:'review'},201);}
    if(url.endsWith('/trading/research-campaigns/rc1/paper-draft')){campaignDrafted=true;return ok({strategy_code:'RC_123'},201);}
    if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now}]});
+   if(url.includes('/trading/deployments/dp1/pilot')&&method==='PUT')return ok({id:'dp1'});
+   if(url.endsWith('/trading/drift'))return ok({items:[{deployment_id:'dp1',strategy:'EMA_EU',version:2,symbol:'EURUSD',account_code:'VTM_A',mode:'BROKER',status:'PAUSED',pilot:{max_quantity:'0.02',max_loss:'50'},
+     drift:{status:'DRIFT',live:{trades:12,win_rate_pct:25,profit_factor:0.4,avg_trade:'-3.10'},backtest:{win_rate_pct:60,profit_factor:2,avg_trade:'10'},cusum:{statistic_sd:6.2,threshold_sd:4,alarm:true},
+     reasons:['sequential test: results per lot fell 6.2 standard deviations below the backtest (alarm at 4, from trade 5)']}}]});
    if(url.endsWith('/trading/optimisations')&&method==='POST')return ok({id:'o1',timeframe:'H1',bars:600,combinations:6,objective:'SHARPE',overfit:{pbo:0.62,splits:70},robustness:null,folds:[],
      results:[{parameters:{fast:5},metrics:{net_pnl:'10',trades:4,win_rate_pct:50,profit_factor:1.1,max_drawdown_pct:'1',sharpe:0.4},score:0.4}],best:null},201);
    if(url.includes('/trading/optimisations'))return ok({items:[]});
@@ -1486,6 +1490,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual([op.fill_model,op.latency_bars],['RECORDED_SPREAD',2]);
  assert.match($('[aria-label="Probability of overfitting"]').textContent,/lucky pick \(PBO\): 62% over 70 splits.*no better than chance/);
  console.log('PASS: optimisation sends the fill realism and warns when its winner is likely a lucky pick (PBO).');
+ nav('Drift').click();await settle(6);
+ const driftT=$('[aria-label="Pilot max quantity"]')?null:$('.intel').textContent;
+ assert.match(driftT,/EMA_EU v2 · EURUSD · VTM_A.*paused.*drift.*6\.2σ of 4σ.*max 0\.02 per order · loss cap 50.*sequential test/);
+ button('Pilot…').click();await settle(2);
+ fill($('[aria-label="Pilot max quantity"]'),'0.01');fill($('[aria-label="Pilot reason"]'),'smaller pilot after drift');
+ await submit($('[aria-label="Pilot"]'));await settle(4);
+ assert.deepEqual(calls.filter(c=>c.url.includes('/deployments/dp1/pilot')&&c.method==='PUT').pop().body,{max_quantity:'0.01',max_loss:'50',reason:'smaller pilot after drift'});
+ console.log('PASS: drift view shows paused strategies, the sequential test and the pilot; a risk approver sets a pilot with a reason.');
  nav('Backtest').click();await settle(6);fill($('[aria-label="Backtest rules"]'),'IDEA');await settle(4);fill($('[aria-label="Backtest source"]'),'a1|EURUSD');await settle();
  console.log('PASS: strategies: a backtest runs an algorithm on a collected source and shows metrics, trades and equity.');
  // Stage 4 combines Stage 3 signals: the SIGNAL_BLEND recipe with weights, and the combined score worked out on the last bar.

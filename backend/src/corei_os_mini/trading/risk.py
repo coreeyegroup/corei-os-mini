@@ -261,7 +261,62 @@ def applicable(db, scopes: dict[str, str | None]) -> dict[str, dict]:
 
 def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decimal | None = None) -> tuple[Decimal | None, str]:
     """Order quantity for a new position of a deployment, before rounding to the lot step; (None, reason) if not possible.
-    stop_distance (0.73.0): a trade idea's own entry-to-stop distance, used by RISK_PCT instead of ATR × multiple."""
+    stop_distance (0.73.0): a trade idea's own entry-to-stop distance, used by RISK_PCT instead of ATR × multiple.
+    1.16.0: an approved SIZING graph bound to the deployment (or its strategy code) decides instead (C-06); a LIVE pilot
+    caps the result at its max_quantity (S-4.3)."""
+    qty, why = _size(db, dep, price, atr, stop_distance)
+    cap = D((dep.get('pilot') or {}).get('max_quantity'))
+    if qty is not None and cap is not None and qty > cap:
+        return cap, f'{why} · capped by the pilot at {cap.normalize()}'
+    return qty, why
+
+
+def _sizing_graph(db, dep: dict, price: Decimal) -> tuple[Decimal | None, str] | None:
+    """S-4.5: the active SIZING binding for this deployment (its id) or its strategy (code), run with the values a
+    sizing decision has: the instrument, the latest quote and the account (broker book: its balance, equity and free
+    margin from a fresh book; paper book: its equity for all three). A graph that needs anything else refuses."""
+    code = db.execute('SELECT code FROM cfg_strategies WHERE id=%s', (str(dep['strategy_id']),)).fetchone() if dep.get('strategy_id') else None
+    targets = ([str(dep['id'])] if dep.get('id') else []) + ([code['code']] if code else [])
+    if not targets:
+        return None   # a sizing preview without a deployment or strategy: nothing can be bound to it
+    b = db.execute("""SELECT b.parameters, v.definition, v.hash, v.version, g.code FROM calc_bindings b JOIN calc_graph_versions v ON v.id=b.graph_version_id
+                      JOIN calc_graphs g ON g.id=v.graph_id WHERE b.kind='SIZING' AND b.active AND b.target = ANY(%s)
+                      ORDER BY (b.target = %s) DESC LIMIT 1""", (targets, str(dep.get('id') or ''))).fetchone()
+    if not b:
+        return None
+    from ..calc.engine import plan_for
+    from ..calc.nodes import Ctx
+    from ..calc.run import execute
+    ins = instrument(db, dep['instrument_id'])
+    scalars = {'instrument': {k: D(ins.get(k)) for k in ('tick_size', 'contract_size', 'min_quantity', 'quantity_step') if ins.get(k) is not None}}
+    q = db.execute('SELECT bid, ask FROM md_latest WHERE account_id=%s AND broker_symbol=(SELECT broker_symbol FROM cfg_symbol_mappings WHERE id=%s)',
+                   (str(dep['account_id']), str(dep.get('data_mapping_id')))).fetchone() if dep.get('data_mapping_id') else None
+    if q and q['bid'] is not None and q['ask'] is not None:
+        bid, ask = D(q['bid']), D(q['ask'])
+        scalars['quote'] = {'bid': bid, 'ask': ask, 'mid': (bid + ask) / 2, 'spread': ask - bid}
+    eq = portfolio.sizing_equity(db, dep)
+    if eq.get('equity') is not None:
+        if eq.get('kind') == 'BROKER_EQUITY':
+            row = db.execute('SELECT money FROM pt_broker_snapshots WHERE account_id=%s AND ok ORDER BY at DESC LIMIT 1', (str(dep['account_id']),)).fetchone()
+            m = (row['money'] or {}) if row else {}
+            if all(m.get(k) not in (None, '') for k in ('balance', 'margin_free')):
+                scalars['account'] = {'equity': eq['equity'], 'balance': D(m['balance']), 'free_margin': D(m['margin_free']), 'currency': eq['currency']}
+        else:
+            scalars['account'] = {'equity': eq['equity'], 'balance': eq['equity'], 'free_margin': eq['equity'], 'currency': eq['currency']}
+    label = f"{b['code']} v{b['version']}"
+    try:
+        res = execute(plan_for(b['definition'], b['hash'], b['parameters'] or {}), Ctx([], 'H1', scalars))
+    except Exception as exc:  # noqa: BLE001 - a graph that cannot run refuses the order, it never guesses
+        return None, f'SIZING_GRAPH_FAILED: {label}: {exc}'
+    if not res.ok or not isinstance(res.outputs.get('quantity'), Decimal):
+        first = next(iter(res.errors.items()), ('graph', 'no quantity')) if not res.ok else ('graph', 'no quantity')
+        return None, f'SIZING_GRAPH_FAILED: {label}: node {first[0]}: {first[1]}'
+    weight = D(dep.get('weight')) if dep.get('weight') is not None else Decimal(1)
+    note = res.outputs.get('note') or ''
+    return res.outputs['quantity'] * weight, f"graph {label}{' (' + note + ')' if note else ''}" + (f' × weight {weight.normalize()}' if weight != 1 else '')
+
+
+def _size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decimal | None = None) -> tuple[Decimal | None, str]:
     s = dep.get('sizing') or {'method': 'FIXED_QTY', 'quantity': '1'}
     ins = instrument(db, dep['instrument_id'])
     contract = D(ins.get('contract_size')) or Decimal(1)
@@ -269,6 +324,9 @@ def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decima
     weight = D(dep.get('weight')) if dep.get('weight') is not None else Decimal(1)
     if weight == 0:
         return None, 'WEIGHT_ZERO: the deployment weight is 0 (Portfolio › Allocation)'
+    graph = _sizing_graph(db, dep, price)
+    if graph is not None:
+        return graph
     if method == 'FIXED_QTY':
         qty = (D(s.get('quantity')) or Decimal(1)) * weight
         return qty, f"fixed {s.get('quantity')}" + (f' × weight {weight.normalize()}' if weight != 1 else '')
