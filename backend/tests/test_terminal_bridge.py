@@ -172,6 +172,13 @@ class TerminalBridge(unittest.TestCase):
         self.assertEqual((money[7002]['kind'], money[7002]['side']), ('CHARGE', None))
         self.assertNotIn('secret', json.dumps(book))
 
+    def test_an_empty_connection_is_closed_quietly(self):
+        """The pool's readiness probe opens a worker's port and closes it at once (no request): nothing to log in."""
+        import socket
+        server, client = socket.socketpair()
+        client.close()
+        self.bridge.serve_client(server, '', None)   # a worker (token ''): 0.44.0 raised KeyError('login') here
+
     def test_book_distinguishes_unavailable_positions_from_empty_book(self):
         mt5 = self.bridge.mt5
         original = mt5.positions_get

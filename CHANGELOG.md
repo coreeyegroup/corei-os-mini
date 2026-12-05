@@ -4,6 +4,14 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.12.1] · 2026-12-05 · Agent: Claude
+- Fix: tunnel-mode bridge nodes behind a site on Cloudflare. The installer opened SSH to the site's name, which
+  resolves to Cloudflare and cannot carry SSH. New server setting `COREI_TUNNEL_HOST` (public IP or a DNS-only name)
+  is the tunnel's SSH address.
+- Bridge 0.44.1: the terminal pool's readiness probe no longer logs `KeyError: 'login'` (it was harmless).
+- DEC-157, MW-51.
+- Not verified: the laptop's tunnel end to end (owner: set the env, check port 22 from the laptop, re-enrol as Tunnel).
+
 ## [1.12.0] · 2026-12-05 · Agent: Claude
 - Phase 3a of the solution blueprint (ledger and reconciliation).
   - **S-7.1 cash.** The broker balance is reconciled against an anchored ledger: the anchor (first broker read, or

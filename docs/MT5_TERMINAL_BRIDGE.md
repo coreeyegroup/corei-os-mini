@@ -19,7 +19,10 @@
 
 Update a node: the node shows *Update steps* when a newer bridge is out (one line, keeps certificate and token).
 Tunnel mode needs, once, on the COREI server: `sudo bash scripts/enable-bridge-tunnels.sh` (a no-shell user whose keys
-COREI manages; each key may only open its own 127.0.0.1 port).
+COREI manages; each key may only open its own 127.0.0.1 port). The machine opens SSH (port 22) to the COREI server: if
+the site's name goes through Cloudflare (it resolves to 104.16–104.31, 172.64–172.71 or 162.158–162.159), SSH cannot
+pass, so set `COREI_TUNNEL_HOST` (the server's public IP or a DNS-only name) in `/etc/corei-os-mini/workstation.env`
+and redeploy before making the enrolment code (1.12.1).
 
 The manual procedure below still works (and is what the installer runs).
 
@@ -202,3 +205,6 @@ could not explain the account balance; COREI 1.12.0 uses them for the cash recon
 trades. Install the 0.44.0 bridge on the terminal host (the update script, as for 0.43) — the Bridge nodes screen
 shows an older bridge as out of date. With an older bridge the cash check still runs but every deposit or charge
 appears as a balance difference until it is recorded under Post-trade › Cash ledger.
+
+Bridge 0.44.1: a connection opened and closed with no request (the terminal pool's readiness probe of a new worker)
+is closed quietly; 0.44.0 logged it as `KeyError: 'login'`, which was harmless.

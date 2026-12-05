@@ -121,6 +121,9 @@ class BridgeNodes(tmd.MarketData):
         code = node['instructions']['code']
         info = self.ok(self.public.get(f'/api/bridge-enroll/{code}'))
         self.assertEqual((info['ssh_target'].split('@')[0], info['tunnel_port']), ('corei-tunnel', 9450))
+        # Behind Cloudflare the site's name cannot carry SSH: COREI_TUNNEL_HOST names the server's own address.
+        with patch.dict(os.environ, {'COREI_TUNNEL_HOST': '198.51.100.9'}):
+            self.assertEqual(self.ok(self.public.get(f'/api/bridge-enroll/{code}'))['ssh_target'], 'corei-tunnel@198.51.100.9')
         body = {'fingerprint': LiveBridge.fingerprint, 'token': LiveBridge.token, 'port': 9443, 'bridge_version': '0.43.2', 'machine': 'PC'}
         self.ok(self.public.post(f'/api/bridge-enroll/{code}', json=body), 422)  # tunnel mode needs the key
         key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB' + 'x' * 43 + ' corei-tunnel-office-pc'

@@ -1538,3 +1538,11 @@ Owner decisions kept open (no option narrowed):
 - **Constraints, not ignored.** The bridge must be updated on the terminal host by the owner; DEMO evidence of a
   reconciled run (Gate C) needs the owner's accounts.
 
+## DEC-157 · Tunnel SSH address separate from the site's name; quiet empty connections (release 1.12.1, 5 Dec 2026)
+- The tunnel installer was told to SSH to the site's name. Behind Cloudflare that name resolves to Cloudflare, which
+  does not carry SSH, so a tunnel-mode node could never connect. `COREI_TUNNEL_HOST` (server env) names the server's
+  own address for the tunnel; without it the site's name is used as before. A setting, not a guess: COREI cannot
+  tell from inside which of its addresses accepts SSH from outside.
+- Bridge 0.44.1: the terminal pool's readiness probe (open and close a new worker's port) reached the login path with
+  no request and logged `KeyError: 'login'`. An empty connection is now closed without a log line.
+
