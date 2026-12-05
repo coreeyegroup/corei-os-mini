@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import config_store as store
 from . import credentials
 
-LATEST_BRIDGE = '0.44.0'           # the bridge in this release (connectors/mt5-bridge/corei_mt5_bridge.py)
+LATEST_BRIDGE = '0.44.1'           # the bridge in this release (connectors/mt5-bridge/corei_mt5_bridge.py)
 CODE_MINUTES = 60
 FIRST_TUNNEL_PORT = 9450
 _FP = re.compile(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$')
@@ -262,8 +262,11 @@ def enrol_info(code: str) -> dict:
     with store.transaction('read') as db:
         row = _pending(db, code)
     host = corei_url().split('://', 1)[-1].split('/')[0]
+    # Behind Cloudflare the site's name resolves to Cloudflare, which does not carry SSH: COREI_TUNNEL_HOST names the
+    # server's own address (a DNS-only name or its public IP) for the tunnel.
+    ssh_host = os.getenv('COREI_TUNNEL_HOST', '').strip() or host
     return {'name': row['name'], 'mode': row['mode'], 'port': row['port'], 'max_terminals': row['max_terminals'],
-            'corei_ip': network.egress_ip() or '', 'corei_host': host, 'ssh_target': f'{tunnel_user()}@{host}' if row['mode'] == 'TUNNEL' else '',
+            'corei_ip': network.egress_ip() or '', 'corei_host': host, 'ssh_target': f'{tunnel_user()}@{ssh_host}' if row['mode'] == 'TUNNEL' else '',
             'tunnel_port': row['tunnel_port'], 'latest_bridge': LATEST_BRIDGE}
 
 

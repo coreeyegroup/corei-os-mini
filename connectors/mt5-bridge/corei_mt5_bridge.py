@@ -18,7 +18,7 @@ per session (never stored here), and then speaks the same line protocol as COREI
            commands from COREI {"cmd":"subscribe"|"unsubscribe"|"history"|"stop"}
   trade  : one reply {"t":"trade", action, results:[{retcode, ok, deal, order, volume, price, ...}]} for
            action check | send | cancel | modify | sltp | close (0.43); needs the master password
-  book   : one reply {"t":"book", account, money, positions, orders, deals, tagged} (0.43; 0.44: every deal with its kind — TRADE or a money row such as BALANCE, CHARGE; side only on trades)
+  book   : one reply {"t":"book", account, money, positions, orders, deals, tagged} (0.43; 0.44: every deal with its kind — TRADE or a money row such as BALANCE, CHARGE; side only on trades; 0.44.1: an empty connection is closed quietly)
 
 One terminal holds one login at a time. With --terminals-root the bridge serves any number of accounts on one
 machine: for each login it makes a portable copy of the installed terminal (once) and runs a worker for it, so
@@ -60,7 +60,7 @@ def field(tick, name: str):
     return getattr(tick, name) if hasattr(tick, name) else tick[name]
 
 
-BRIDGE_VERSION = '0.44.0'  # shown by --version and in the log at start
+BRIDGE_VERSION = '0.44.1'  # shown by --version and in the log at start
 PORTABLE = False  # the worker's terminal is a portable copy (several accounts on one machine)
 
 
@@ -791,8 +791,11 @@ def serve_client(conn: socket.socket, token: str, terminal: str | None) -> None:
                 gone.set()  # COREI closed the connection; the stream loop ends on the next check
 
     try:
+        first = reader.readline()
+        if not first.strip():
+            return   # opened and closed with no request (the terminal pool's readiness probe): nothing to do, nothing to log
         try:
-            request = json.loads(reader.readline() or '')
+            request = json.loads(first)
         except ValueError:
             request = {}
         # A worker (token '') serves the supervisor on 127.0.0.1 only; the supervisor has already checked the token.
