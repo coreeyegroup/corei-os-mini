@@ -56,7 +56,11 @@ KINDS = {
     'MAX_LEVERAGE': 'Largest gross exposure ÷ equity after the order (times)',
     'MAX_VAR_PCT': 'Largest 1-day Value at Risk after the order, as % of equity',
     'MAX_PRICE_DEVIATION_PCT': 'Limit or stop price at most this % from the live price (fat-finger check)',
+    # G16 (1.8.0): firm-wide, every account together, in the firm's reporting currency (Risk › Trading day & firm).
+    'MAX_FIRM_GROSS_EXPOSURE': 'Largest total position value of all accounts together, with working orders (firm currency)',
+    'MAX_FIRM_NET_EXPOSURE': 'Largest net position value in one instrument across all accounts, with working orders (firm currency)',
 }
+FIRM_KINDS = ('MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE')
 
 # The unit each limit's value is in (0.69.4); shown beside the value. "account currency" = the account's own currency.
 UNITS = {
@@ -64,6 +68,7 @@ UNITS = {
     'MAX_ORDERS_PER_MINUTE': 'orders / minute', 'MAX_DAILY_LOSS': 'account currency', 'MAX_DRAWDOWN_PCT': '% from equity peak',
     'MAX_GROSS_EXPOSURE': 'account currency', 'MAX_INSTRUMENT_EXPOSURE': 'account currency', 'MAX_ORDER_NOTIONAL': 'account currency',
     'MAX_MARGIN_PCT': '% of equity', 'MAX_LEVERAGE': '× equity', 'MAX_VAR_PCT': '% of equity', 'MAX_PRICE_DEVIATION_PCT': '% from live price',
+    'MAX_FIRM_GROSS_EXPOSURE': 'firm currency', 'MAX_FIRM_NET_EXPOSURE': 'firm currency',
 }
 assert UNITS.keys() == KINDS.keys()
 # 0.77.0: the words a trader sees for each limit (codes stay in the audit log and the API).
@@ -72,6 +77,7 @@ PLAIN = {
     'MAX_ORDERS_PER_MINUTE': 'most orders per minute', 'MAX_DAILY_LOSS': 'daily loss stop', 'MAX_DRAWDOWN_PCT': 'drawdown stop',
     'MAX_GROSS_EXPOSURE': 'total exposure cap', 'MAX_INSTRUMENT_EXPOSURE': 'exposure cap per instrument', 'MAX_ORDER_NOTIONAL': 'largest order value',
     'MAX_MARGIN_PCT': 'margin cap', 'MAX_LEVERAGE': 'leverage cap', 'MAX_VAR_PCT': 'value-at-risk cap', 'MAX_PRICE_DEVIATION_PCT': 'price-distance check',
+    'MAX_FIRM_GROSS_EXPOSURE': 'firm-wide exposure cap', 'MAX_FIRM_NET_EXPOSURE': 'firm-wide net cap per instrument',
 }
 assert PLAIN.keys() == KINDS.keys()
 
@@ -154,7 +160,7 @@ class LimitIn(BaseModel):
     target_id: UUID | None = None
     kind: Literal['MAX_ORDER_QTY', 'MAX_POSITION_QTY', 'MAX_OPEN_ORDERS', 'MAX_ORDERS_PER_MINUTE', 'MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT',
                   'MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT',
-                  'MAX_PRICE_DEVIATION_PCT']
+                  'MAX_PRICE_DEVIATION_PCT', 'MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE']
     value: Decimal = Field(ge=0, max_digits=38, decimal_places=12)
     enabled: bool = True
     note: str = Field(default='', max_length=500)
@@ -184,7 +190,11 @@ def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version:
         raise HTTPException(422, 'A firm-wide limit has no target; every other scope needs one.')
     if data.kind in ('MAX_DRAWDOWN_PCT', 'MAX_VAR_PCT') and data.value > 100:
         raise HTTPException(422, 'This limit is a percentage (0–100).')
+    if data.kind in FIRM_KINDS and data.scope != 'FIRM':
+        raise HTTPException(422, 'Firm-wide limits apply to the whole firm: choose the Firm scope.')
     with store.transaction('write') as db:
+        if data.kind in FIRM_KINDS and not (db.execute('SELECT firm_currency FROM tr_settings WHERE id').fetchone() or {}).get('firm_currency'):
+            raise HTTPException(422, 'Set the firm reporting currency first (Risk › Trading day & firm): firm-wide limits are counted in it.')
         if limit_id is None:
             row = db.execute('INSERT INTO risk_limits(id, scope, target_id, kind, value, enabled, note, created_by, updated_by) '
                              'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
@@ -400,6 +410,11 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
             from .. import platform_mode
             if platform_mode.live_blocked(db):
                 reasons.append(platform_mode.LIVE_BLOCKED_REASON)
+        if env == 'LIVE':   # S-1.6: the broker's own, current word that this account may trade this segment
+            from . import permissions
+            refused = permissions.problem(db, order['account_id'], order)
+            if refused:
+                reasons.append(refused)
         from . import brokers
         cap = brokers.capability(db, order['account_id'])
         reasons += cap['reasons']
@@ -571,6 +586,13 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                             else:
                                 inputs['var_after'] = str(v['var'])
                                 over('MAX_VAR_PCT', v['var'] / equity_now * 100, f"VaR {v['confidence']}% %")
+    if not reducing and any(k in lim for k in FIRM_KINDS):
+        firm = firm_exposure(db, order, mode, qty)
+        reasons += firm['problems']
+        inputs['firm'] = {k: str(v) if isinstance(v, Decimal) else v for k, v in firm.items() if k != 'problems'}
+        if not firm['problems']:
+            over('MAX_FIRM_GROSS_EXPOSURE', firm['gross_after'], f"firm-wide gross exposure ({firm['currency']})")
+            over('MAX_FIRM_NET_EXPOSURE', firm['net_after'], f"firm-wide net exposure in this instrument ({firm['currency']})")
     approved = not reasons
     if phase != 'MATCH' or approved:
         db.execute('INSERT INTO risk_decisions(id, order_id, intent_id, deployment_id, account_id, instrument_id, side, requested_qty, approved_qty, approved, reasons, inputs, at, '
@@ -579,6 +601,74 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                 qty, qty if approved else None, approved, json.dumps(reasons), json.dumps(inputs, default=str), now, mode,
                 json.dumps(valuation, default=str) if valuation is not None else None))
     return {'approved': approved, 'quantity': qty, 'reasons': reasons, 'inputs': inputs}
+
+
+def firm_exposure(db, order: dict, mode: str, qty: Decimal) -> dict:
+    """G16: every account of one book (BROKER or PAPER) together, in the firm's reporting currency, with this order.
+    Serialised firm-wide by an advisory lock held to the end of the transaction, after the account's own lock (one
+    lock order, no deadlock), so two orders in different accounts cannot both use the last of a firm-wide limit;
+    working orders count as reserved until they fill, are cancelled or expire.
+      gross_after: Σ|position value| + the growth every working order (and this one) could add if it filled;
+      net_after:   the worst net value in this instrument across accounts: max(|N + buys|, |N − sells|).
+    Anything that cannot be valued (no price, no FX rate to the firm currency) is a problem: the order is refused."""
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f'risk:firm:{mode}',))
+    ccy = (db.execute('SELECT firm_currency FROM tr_settings WHERE id').fetchone() or {}).get('firm_currency')
+    problems: list[str] = []
+    if not ccy:
+        return {'currency': None, 'gross_after': ZERO, 'net_after': ZERO,
+                'problems': ['FIRM_CURRENCY_MISSING: set the firm reporting currency (Risk › Trading day & firm)']}
+    accounts = [r['account_id'] for r in db.execute(
+        'SELECT account_id FROM pf_positions WHERE mode=%s AND quantity <> 0 UNION SELECT account_id FROM oms_orders '
+        'WHERE mode=%s AND state = ANY(%s) UNION SELECT %s::uuid', (mode, mode, list(WORKING_STATES), str(order['account_id']))).fetchall()]
+    iid_order = str(order['instrument_id'])
+    gross = ZERO
+    held: dict[tuple, Decimal] = {}
+    net_qty = ZERO
+    for aid in accounts:
+        for p in portfolio.positions(db, aid, mode=mode):
+            q = D(p['quantity'])
+            held[(str(aid), str(p['instrument_id']))] = held.get((str(aid), str(p['instrument_id'])), ZERO) + q
+            if str(p['instrument_id']) == iid_order:
+                net_qty += q
+            if q == 0:
+                continue
+            rate = fx_rate(db, p['account_currency'], ccy)
+            if p['notional_account'] is None or rate is None:
+                problems.append(f"FX_RATE_MISSING: {p['symbol']} in {p['account_code']} cannot be valued in {ccy}")
+                continue
+            gross += abs(D(p['notional_account'])) * rate
+    rows = [dict(r) for r in db.execute(
+        'SELECT account_id, instrument_id, side, sum(quantity - filled_qty) AS rem, max(COALESCE(limit_price, stop_price)) AS level FROM oms_orders '
+        'WHERE mode=%s AND state = ANY(%s) AND id IS DISTINCT FROM %s GROUP BY account_id, instrument_id, side',
+        (mode, list(WORKING_STATES), order.get('id'))).fetchall()]
+    rows.append({'account_id': order['account_id'], 'instrument_id': order['instrument_id'], 'side': order['side'], 'rem': qty,
+                 'level': order.get('limit_price') or order.get('stop_price')})
+    work: dict[tuple, dict] = {}
+    for r in rows:
+        w = work.setdefault((str(r['account_id']), str(r['instrument_id'])), {'BUY': ZERO, 'SELL': ZERO, 'level': None})
+        w[r['side']] += D(r['rem'])
+        w['level'] = w['level'] or r['level']
+    buys = sells = ZERO
+    unit_order = None
+    for (aid, iid), w in work.items():
+        ins = instrument(db, iid)
+        q = live_quote(db, aid, iid)
+        px = q['mid'] if q else (D(w['level']) if w['level'] is not None else None)
+        rate = fx_rate(db, ins.get('quote_currency'), ccy)
+        if px is None or rate is None:
+            problems.append(f"FX_RATE_MISSING: a working order in {ins.get('symbol')} cannot be valued in {ccy}" if rate is None
+                            else f"VALUATION_INCOMPLETE: a working order in {ins.get('symbol')} has no price")
+            continue
+        unit = px * (D(ins.get('contract_size')) or Decimal(1)) * rate
+        cur = held.get((aid, iid), ZERO)
+        grow = max(abs(cur + w['BUY']), abs(cur - w['SELL'])) - abs(cur)
+        if grow > 0:
+            gross += grow * unit
+        if iid == iid_order:
+            buys += w['BUY']; sells += w['SELL']; unit_order = unit
+    net_after = max(abs(net_qty + buys), abs(net_qty - sells)) * unit_order if unit_order is not None else ZERO
+    return {'currency': ccy, 'accounts': len(accounts), 'gross_after': gross.quantize(Decimal('0.01')),
+            'net_after': net_after.quantize(Decimal('0.01')), 'problems': problems}
 
 
 def margin(db, account_id, extra: tuple | None = None, mode: str | None = None) -> dict:

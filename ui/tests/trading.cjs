@@ -218,7 +218,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/risk/limits')&&method!=='GET')return ok({});
    if(url.includes('/trading/risk/limits'))return ok({items:[{id:'L1',scope:'ACCOUNT',target_id:'a1',target_name:'VTM_A',kind:'MAX_DAILY_LOSS',value:'100',enabled:true,note:'',version:3,updated_at:now,updated_by:'risk-ops'},
      {id:'L2',scope:'FIRM',target_id:null,target_name:null,kind:'MAX_POSITION_QTY',value:'10',enabled:true,note:'',version:1,updated_at:now,updated_by:'risk-ops'}],
-     kinds:{MAX_DAILY_LOSS:'Largest loss today (account currency); breach stops new orders',MAX_POSITION_QTY:'Largest net position per instrument (contracts / lots)'},
+     kinds:{MAX_DAILY_LOSS:'Largest loss today (account currency); breach stops new orders',MAX_POSITION_QTY:'Largest net position per instrument (contracts / lots)',MAX_FIRM_GROSS_EXPOSURE:'Largest total position value of all accounts together (firm currency)'},
      units:{MAX_DAILY_LOSS:'account currency',MAX_POSITION_QTY:'lots / contracts'}});
    if(url.includes('/trading/algorithms'))return ok({items:[{id:'EMA_CROSSOVER',label:'EMA crossover',description:'Long when the fast EMA crosses above the slow EMA',equation:'LONG when EMA(fast) crosses above EMA(slow)',strength_equation:'strength = 100 × |gap| ÷ ATR',
      schema:{properties:{timeframe:{enum:['M5','H1'],default:'H1'},direction:{default:'BOTH'},fast:{type:'integer',default:9},slow:{type:'integer',default:21}}}},
@@ -900,6 +900,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(grid.textContent,/Largest net position.*10/,'firm value shown');
  assert.match(grid.textContent,/MAX_DAILY_LOSSLargest loss today/,'standard code shown with its description (0.69.3)');
  assert.match(grid.textContent,/MAX_DAILY_LOSS.*USD.*MAX_POSITION_QTY.*lots \/ contracts/,'each limit shows its unit; account currency becomes the account\'s currency (0.69.4)');
+ assert.doesNotMatch(grid.textContent,/MAX_FIRM_GROSS_EXPOSURE/,'1.8.0: firm-wide totals are not offered on an account');
  const save=()=>[...grid.querySelectorAll('button')].find(b=>/^Save/.test(b.textContent));
  fill(grid.querySelector('[aria-label^="Largest loss today"][inputmode]'),'250');fill(grid.querySelector('[aria-label^="Largest net position"][inputmode]'),'5');await settle();
  assert.ok(save().disabled,'a reason is needed');

@@ -91,6 +91,8 @@ def _deal_time(value, source: str) -> datetime:
 def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
     """Keep a book reply: one snapshot row, and each deal once (matched to the COREI order by its tag)."""
     with store.transaction('write') as db:
+        from . import permissions
+        permissions.from_mt5_account(db, account_id, reply.get('account'))
         db.execute('INSERT INTO pt_broker_snapshots(account_id, ok, money, positions, orders, source, evidence) VALUES (%s,true,%s,%s,%s,%s,%s)',
                    (str(account_id), Jsonb(reply.get('money') or {}), Jsonb(reply.get('positions') or []), Jsonb(reply.get('orders') or []), source,
                     Jsonb(reply.get('evidence') or _book_evidence(reply, source))))

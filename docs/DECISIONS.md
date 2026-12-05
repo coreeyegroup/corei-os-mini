@@ -1373,3 +1373,38 @@ Owner decisions kept open (no option narrowed):
 - The LIVE checklist's provider and operations sign-offs are now read from the evidence register (DEC-149). A
   current REVIEW record for `SIGNOFF-SANDBOX` or `SIGNOFF-OPERATIONS` verifies them, and an expired one shows EXPIRED.
   Test runs and drills do not count as a sign-off.
+
+## DEC-151 · Phase 1 completed: firm-wide limits, per-exchange order rate, unknown-outcome drills, broker permission (release 1.8.0, 5 Dec 2026)
+- Owner: "complete phase 1, do not ignore anything, no partial work." The Phase 1 items left after 1.4.0–1.5.0 were
+  G16, S-5.7, S-6.2, S-1.6 (the broker-permission half) and Gate A.
+- **G16 firm-wide limits.**
+  - The owner decisions the register named (reporting currency, netting policy) stay the owner's. The reporting
+    currency is a setting (`tr_settings.firm_currency`, empty until chosen), and firm-wide limits cannot be created
+    before it is set.
+  - Both netting views are offered as separate limit kinds, so no policy is imposed:
+    - `MAX_FIRM_GROSS_EXPOSURE`: Σ|position value| plus the growth working orders could add;
+    - `MAX_FIRM_NET_EXPOSURE`: the worst net value per instrument across accounts, max(|N + buys|, |N − sells|).
+  - Both are Firm scope only (enforced in the database too).
+  - Concurrency: a firm-wide transaction lock (`risk:firm:<book>`) is taken after the account's lock, a single lock
+    order, so two orders in different accounts cannot both use the last of a limit. Working orders count as
+    reserved until filled, cancelled or expired.
+  - The proof is a two-thread race that passes with the lock and fails without it (checked by removing it).
+  - A value that cannot be converted to the reporting currency blocks the order.
+- **S-5.7 per-exchange order rate.** India's framework counts every place, modify and cancel per exchange in any
+  rolling second, with 10 per second as the threshold for separate registration. Each send is recorded in
+  `tr_exchange_sends` under a per-(connection, exchange) lock. The limit is the connection's
+  `exchange_orders_per_second`, otherwise the adapter's regulatory default (10 for Indian broker APIs, none for
+  others). The exchange comes from the broker symbol ('NSE_FO|…' → NSE). The per-connection limiter is unchanged.
+  The Upstox `X-Algo-Name` header was already sent (connection setting), and the static-IP rules were already
+  enforced (`registered_egress_ip`, DEC-118).
+- **S-6.2 drills.** The MT5 bridge's unknown-outcome paths were already covered end to end. Upstox now has the same
+  three drills against the real order engine. They exposed a defect: an order found by its tag did not record the
+  broker's order ID. The look-up now records it for every adapter.
+- **S-1.6 broker permission.** `cfg_account_permissions` holds the broker's latest statement: MT5 book reads give
+  TradeAllowed; the Upstox login gives is_active and exchanges. The LIVE pre-trade check refuses an order when the
+  statement is missing (UNKNOWN), older than `permission_max_age_hours` (STALE, default 24), negative
+  (NOT_TRADING), or lacks the order's segment (SEGMENT). Existing LIVE test fixtures now record a broker
+  confirmation; the new rule is what changed, not the tests' intent.
+- **Gate A.** The simulator evidence is the automated drills above. The DEMO evidence (10 trading days on the MT5
+  DEMO account, an amendment drill on it) needs the owner's terminal and stays open (A-21); record it in the
+  evidence register when done.

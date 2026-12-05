@@ -266,6 +266,9 @@ class ConnectionIn(_Strict):
     clock_source: Literal['UNKNOWN', 'MANUAL', 'SERVER_FILE', 'BROKER_LOGIN'] = 'UNKNOWN'
     max_orders_per_second: Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)] | None = None
     max_order_burst: Annotated[int, Field(ge=1, le=1000)] | None = None
+    # Places + amends + cancels per exchange in any rolling second (1.8.0). Empty: the regulatory default of the
+    # adapter (Indian broker APIs: 10), none otherwise.
+    exchange_orders_per_second: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)] | None = None
     # API apps that require IP whitelisting (SEBI framework): the IP registered with the broker.
     registered_egress_ip: str | None = None
     maintenance: Annotated[list[MaintenanceWindow], Field(max_length=50)] = Field(default_factory=list)

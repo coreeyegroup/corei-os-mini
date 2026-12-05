@@ -48,25 +48,67 @@ class Throttled(NotSent):
     """The connection's order rate is used up: nothing was sent; try again shortly."""
 
 
-def throttle(account_id, wait_up_to: float = 0.0, clock=None) -> None:
-    """Take one slot of the account's connection order rate before an outbound send, amend or cancel; raises
-    Throttled (nothing sent) when none frees within `wait_up_to` seconds. Cancels pass a wait (they remove risk)."""
+# Indian broker APIs: the exchange counts every place, modify and cancel per exchange in any rolling second; above 10
+# a strategy needs its own exchange registration (SEBI retail algo framework, in force 1 April 2026).
+INDIA_API_ADAPTERS = {'UPSTOX'}
+INDIA_EXCHANGE_OPS = Decimal(10)
+
+
+def exchange_limit(conn: dict) -> Decimal | None:
+    """Orders per second per exchange for a connection: its own setting, else the regulatory default of its adapter."""
+    if conn.get('exchange_orders_per_second'):
+        return Decimal(conn['exchange_orders_per_second'])
+    return INDIA_EXCHANGE_OPS if conn.get('adapter') in INDIA_API_ADAPTERS else None
+
+
+def exchange_of(order: dict) -> str | None:
+    """The exchange an order goes to, from its broker symbol ('NSE_FO|35003' → 'NSE'); None when the symbol names none."""
+    sym = str(order.get('broker_symbol') or '')
+    return sym.split('|', 1)[0].split('_', 1)[0] or None if '|' in sym else None
+
+
+def throttle(account_id, wait_up_to: float = 0.0, clock=None, exchange: str | None = None, action: str = 'PLACE') -> None:
+    """Take one slot of the account's connection order rate — and, when the order names an exchange with a limit,
+    one slot of that exchange's rolling-second count — before an outbound send, amend or cancel; raises Throttled
+    (nothing sent) when none frees within `wait_up_to` seconds. Cancels pass a wait (they remove risk).
+    The exchange count lives in PostgreSQL (tr_exchange_sends), so it holds across processes and restarts."""
     import time as _time
     from .. import rate_limit
     with store.transaction('read') as db:
-        row = db.execute('SELECT c.id, c.max_orders_per_second, c.max_order_burst FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id '
-                         'WHERE a.id=%s', (str(account_id),)).fetchone()
+        row = db.execute('SELECT c.id, c.adapter, c.platform, c.settings, c.max_orders_per_second, c.max_order_burst, c.exchange_orders_per_second '
+                         'FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s', (str(account_id),)).fetchone()
     if not row:
         raise NotSent('ACCOUNT_NOT_FOUND')
+    row = dict(row)
+    if row['platform'] == 'REST_API' and upstox_host((row.get('settings') or {}).get('api_base_url')):
+        row['adapter'] = 'UPSTOX'   # the order adapter, as capability() names it
+    now = clock or _time.monotonic
     limiter = rate_limit.order_limiter(str(row['id']), row['max_orders_per_second'], row['max_order_burst'])
-    deadline = (clock or _time.monotonic)() + wait_up_to
+    deadline = now() + wait_up_to
     while True:
         wait = limiter.try_acquire()
         if wait <= 0:
-            return
-        if (clock or _time.monotonic)() + wait > deadline:
+            break
+        if now() + wait > deadline:
             raise Throttled(f'RATE_LIMITED: {limiter.limit} orders per second for this connection are in use; nothing was sent')
         _time.sleep(min(wait, 0.25))
+    cap = exchange_limit(row) if exchange else None
+    if cap is None:
+        return
+    while True:
+        with store.transaction('write') as db:
+            db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (f"exchange-rate:{row['id']}:{exchange}",))
+            db.execute("DELETE FROM tr_exchange_sends WHERE at < clock_timestamp() - interval '10 seconds'")
+            used = db.execute("SELECT count(*) AS n, min(at) AS first FROM tr_exchange_sends WHERE connection_id=%s AND exchange=%s "
+                              "AND at > clock_timestamp() - interval '1 second'", (str(row['id']), exchange)).fetchone()
+            if used['n'] < cap:
+                db.execute('INSERT INTO tr_exchange_sends(connection_id, exchange, action) VALUES (%s,%s,%s)', (str(row['id']), exchange, action))
+                return
+            free_in = max(0.01, 1.0 - float(db.execute('SELECT extract(epoch FROM clock_timestamp() - %s::timestamptz) AS s', (used['first'],)).fetchone()['s']))  # operational timing, not money
+        if now() + float(free_in) > deadline:
+            raise Throttled(f'EXCHANGE_RATE_LIMITED: {cap.normalize()} orders per second on {exchange} for this connection are in use '
+                            '(places, amends and cancels count); nothing was sent')
+        _time.sleep(min(float(free_in), 0.25))
 
 
 class Refused(Exception):

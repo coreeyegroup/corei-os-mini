@@ -4,6 +4,31 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.8.0] · 2026-12-05 · Agent: Claude
+- Phase 1 of the solution blueprint completed (order and risk spine).
+  - **G16 firm-wide limits.** `MAX_FIRM_GROSS_EXPOSURE` and `MAX_FIRM_NET_EXPOSURE` (Firm scope) add up every
+    account of a book, including working orders. Values are in the firm reporting currency, set under Risk ›
+    Trading day & firm; these limits cannot be created until it is set. A firm-wide lock serialises the check:
+    under concurrent orders only one gets the last of the limit, and the test proves this, failing without the
+    lock. Missing FX rates block the order.
+  - **S-5.7 per-exchange order rate.** Places, amends and cancels are counted per exchange per rolling second in
+    PostgreSQL, so the count holds across processes and restarts. Indian broker APIs default to 10 (SEBI); each
+    connection can override it. The Upstox X-Algo-Name header was already sent.
+  - **S-6.2 Upstox unknown-outcome drills:**
+    - no answer after sending → UNKNOWN, never re-sent, then found filled by tag;
+    - never reached Upstox → stays UNKNOWN until an operator resolves it;
+    - a restart after SUBMITTED → found working.
+
+    The drills found and fixed a defect: an order found by its tag now records the broker's order ID (Upstox and
+    MT5).
+  - **S-1.6 broker permission.** The broker's own word on trading is kept per account: TradeAllowed from MT5 book
+    reads, and active status plus exchange segments from the Upstox login. A LIVE order is refused when that
+    record is missing, older than the set age (default 24 hours), says trading is off, or lacks the order's
+    segment.
+- Migration 075. DEC-151, MW-45.
+- Not verified: Gate A DEMO evidence (a 10-day MT5 DEMO run and an amendment drill on the real DEMO account). These
+  need the owner's terminal; record them in the evidence register when done.
+
 ## [1.7.0] · 2026-12-05 · Agent: Claude
 - Several agents can work on the repository safely. `AGENTS.md` is the shared rulebook, and `CLAUDE.md` points to it.
   This changelog is backfilled from 1.0.0. `scripts/release_check.py` runs in CI on every pull request and checks:

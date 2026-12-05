@@ -157,7 +157,7 @@ def send_one(order_id) -> dict | None:
     # The connection's order rate: when it is used up the order stays APPROVED (nothing sent) and the next dispatch
     # checks it again from the gate.
     try:
-        brokers.throttle(o['account_id'])
+        brokers.throttle(o['account_id'], exchange=brokers.exchange_of(o), action='PLACE')
     except brokers.Throttled:
         STATUS['throttled'] = STATUS.get('throttled', 0) + 1
         return None
@@ -265,8 +265,16 @@ def apply_mt5(order_id, reply: dict) -> dict:
 
 
 def _apply_found(db, o: dict, found: dict, actor: str) -> dict:
-    """What the broker holds under this order's tag → the order's state. Deals become fills (once each)."""
+    """What the broker holds under this order's tag → the order's state. Deals become fills (once each). An order
+    found by its tag (after an unanswered send) gets the broker's order ID on record, so later cancels, amendments,
+    look-ups and reconciliation use it."""
     now = _now()
+    seen_id = found.get('broker_order_id') or next((str(x['ticket']) for x in (found.get('orders') or []) + (found.get('history_orders') or [])
+                                                    if x.get('ticket')), None)
+    if seen_id and not o.get('broker_order_id'):
+        o = dict(db.execute('UPDATE oms_orders SET broker_order_id=%s, updated_at=now() WHERE id=%s RETURNING *', (seen_id, str(o['id']))).fetchone())
+        db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
+                   (str(o['id']), o['state'], o['state'], json.dumps({'found_broker_order_id': seen_id}), actor))
     for d in sorted(found.get('deals') or [], key=lambda x: str(x.get('time'))):
         vol, price = _dec(d.get('volume')) or ZERO, _dec(d.get('price')) or ZERO
         if vol <= 0 or price <= 0 or d.get('side') != o['side']:
@@ -364,6 +372,7 @@ def _upstox_found(o: dict, actor: str) -> dict:
         return found
     state = brokers.UPSTOX_STATE.get(str(last.get('status') or '').lower(), 'ACKNOWLEDGED')
     ticket = last.get('order_id')
+    found['broker_order_id'] = str(ticket) if ticket else None
     if state in ('ACKNOWLEDGED', 'SUBMITTED', 'CANCEL_PENDING'):
         row = {'ticket': ticket, 'state': 'PLACED'}
         if 'pending' not in str(last.get('status') or '').lower():   # a settled working order shows its current price
@@ -404,7 +413,7 @@ def cancel_at_broker(actor: str, order_id) -> dict:
     with store.transaction('read') as db:
         o = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s', (str(order_id),)).fetchone())
     try:
-        brokers.throttle(o['account_id'], wait_up_to=3.0)  # a cancel removes risk: it waits for a slot rather than failing
+        brokers.throttle(o['account_id'], wait_up_to=3.0, exchange=brokers.exchange_of(o), action='CANCEL')  # a cancel removes risk: it waits for a slot rather than failing
         if o['adapter'] == 'UPSTOX':
             brokers.Upstox(o['account_id'], actor, 'Cancel an order at Upstox').cancel(o['broker_order_id'])
         else:
