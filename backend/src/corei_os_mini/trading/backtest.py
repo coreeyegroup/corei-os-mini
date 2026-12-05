@@ -8,6 +8,9 @@ filled at the NEXT bar's open (no look-ahead); buys pay the spread (bars are bid
 trades, an equity curve and metrics (net P&L, trades, win rate, profit factor, average trade, largest drawdown,
 Sharpe and exposure), and stores the run.
 Responsibilities: tr_backtests.
+1.15.0 (S-4.1, S-4.2): fill models (recorded spread, latency in bars, slippage fixed or calibrated from our own fills,
+volume participation cap); every run records the exact data (fingerprint), the release and the number of earlier tries,
+with the probabilistic and deflated Sharpe ratios; runs compare side by side with a confidence interval.
 Must never: read the clock for a decision, use a bar after the decision bar for the decision, or touch orders,
 positions or risk (a backtest is a separate, simulated book).
 Dependencies: intel.engine, trading.algorithms, trading.common. Consumers: trading_api.
@@ -50,6 +53,13 @@ class BacktestIn(BaseModel):
     cost_model: Literal['FLAT', 'SCHEDULE'] = 'FLAT'
     starting_capital: Decimal = Field(Decimal(100000), gt=0, max_digits=20, decimal_places=2)
     direction: Literal['AS_STRATEGY', 'BOTH', 'LONG_ONLY', 'SHORT_ONLY'] = 'AS_STRATEGY'
+    # S-4.1 realism (1.15.0): the spread recorded on each bar, a delay in bars, slippage (fixed or from our own fills),
+    # and a cap on an entry's share of the bar's volume.
+    fill_model: Literal['NEXT_OPEN', 'RECORDED_SPREAD'] = 'NEXT_OPEN'
+    latency_bars: int = Field(0, ge=0, le=50)
+    slippage_model: Literal['NONE', 'BPS', 'TCA'] = 'NONE'
+    slippage_bps: Decimal = Field(Decimal(0), ge=0, le=1000, max_digits=10, decimal_places=4)
+    max_participation_pct: Decimal | None = Field(None, gt=0, le=100, max_digits=7, decimal_places=4)
 
     @model_validator(mode='after')
     def _what(self) -> 'BacktestIn':
@@ -61,6 +71,36 @@ class BacktestIn(BaseModel):
 
 
 MAX_BARS = 200_000
+TCA_DAYS = 180
+
+
+def tca_slippage_bps(db, instrument_id) -> Decimal:
+    """S-4.1: the median slippage of our own broker fills on this instrument (last TCA_DAYS days), in basis points."""
+    row = db.execute("""SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY abs(slippage) / NULLIF(price, 0) * 10000) AS bps, count(*) AS n
+                         FROM oms_fills WHERE instrument_id=%s AND mode='BROKER' AND slippage IS NOT NULL AND at > now() - make_interval(days => %s)""",
+                      (str(instrument_id), TCA_DAYS)).fetchone()
+    if not row or not row['n'] or row['bps'] is None:
+        raise HTTPException(422, f'No own fills on this instrument in the last {TCA_DAYS} days to calibrate slippage from (TCA): '
+                                 'choose a fixed slippage in basis points, or trade it first (DEMO counts).')
+    return Decimal(str(row['bps'])).quantize(Decimal('0.0001'))
+
+
+def trials(db, account_id, symbol: str, tf: str, algo: str) -> tuple[int, list[float]]:
+    """S-4.2: how many tries on this account, symbol, timeframe and algorithm already exist (backtests plus every
+    combination of every optimisation), and their per-bar Sharpe ratios."""
+    rows = db.execute("""SELECT metrics->>'sharpe_bar' AS s FROM tr_backtests WHERE account_id=%s AND broker_symbol=%s AND timeframe=%s AND algorithm=%s""",
+                      (str(account_id), symbol, tf, algo)).fetchall()
+    combos = db.execute("""SELECT COALESCE(sum(jsonb_array_length(results)), 0) AS n FROM tr_optimisations
+                           WHERE account_id=%s AND broker_symbol=%s AND timeframe=%s AND algorithm=%s""", (str(account_id), symbol, tf, algo)).fetchone()['n']
+    return len(rows) + int(combos), [float(r['s']) for r in rows if r['s'] is not None]
+
+
+def release() -> str:
+    from pathlib import Path
+    try:
+        return (Path(__file__).resolve().parents[4] / 'VERSION').read_text().strip()
+    except OSError:
+        return 'unknown'
 
 
 def load_bars(db, account_id, symbol: str, tf: str, start: datetime, end: datetime) -> tuple[list[dict], str]:
@@ -80,8 +120,16 @@ def load_bars(db, account_id, symbol: str, tf: str, start: datetime, end: dateti
 
 def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread_ticks: int, commission: Decimal, capital: Decimal,
              tf: str, *, spread_bps: Decimal = ZERO, fee_bps: Decimal = ZERO, slippage_bps: Decimal = ZERO,
-             daily: bool = False, cash_limit: bool = False, fee_fn=None, hold_fn=None) -> dict:
-    """Trade the target changes: decided on bar i's close, filled at bar i+1's open."""
+             daily: bool = False, cash_limit: bool = False, fee_fn=None, hold_fn=None,
+             fill_model: str = 'NEXT_OPEN', latency_bars: int = 0, max_participation_pct: Decimal | None = None,
+             lot_step: Decimal | None = None) -> dict:
+    """Trade the target changes: decided on bar i's close, filled at bar i+1+latency_bars's open (S-4.1).
+    fill_model NEXT_OPEN pays spread_ticks; RECORDED_SPREAD pays the spread the collector recorded on the fill bar
+    (spread_ticks where a bar has none). max_participation_pct caps an entry at that share of the fill bar's volume
+    (in the units the source reports; exits are filled whole)."""
+    if latency_bars:   # decisions reach the market latency_bars later: the walk is shifted, nothing is decided early
+        walk = [{'target': 'FLAT', 'reason': 'latency', 'change': False}] * latency_bars + walk[:len(walk) - latency_bars]
+    step_lot = lot_step or Decimal('0.01')
     tick = D(ins.get('tick_size')) or Decimal('0.00001')
     contract = D(ins.get('contract_size')) or Decimal(1)
     pos, entry, entry_time = ZERO, None, None
@@ -90,12 +138,17 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
     daily_equity = {}
     peak, max_dd = capital, ZERO
     rets, prev_eq = [], capital
-    bars_in_market = unaffordable = 0
+    bars_in_market = unaffordable = partial = limited = fallback = 0
+    current = 'FLAT'
 
     def px(i: int, side: int) -> Decimal:
         # Bars are bid prices (MT5 convention): a buy pays the spread (ask = bid + spread), a sell gets the bid.
+        nonlocal fallback
         o = quantize(D(bars[i]['open']), tick)
-        spread = tick * spread_ticks + quantize(o * spread_bps / 10000, tick)
+        recorded = D(bars[i].get('spread_avg')) if fill_model == 'RECORDED_SPREAD' and bars[i].get('spread_avg') is not None else None
+        if fill_model == 'RECORDED_SPREAD' and recorded is None:
+            fallback += 1
+        spread = (quantize(recorded, tick) if recorded is not None else tick * spread_ticks) + quantize(o * spread_bps / 10000, tick)
         slippage = quantize(o * slippage_bps / 10000, tick)
         return o + (spread + slippage if side > 0 else -slippage)
 
@@ -106,8 +159,10 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
         return (commission + abs(price) * contract * fee_bps / 10000) * abs(size)
 
     for i in range(len(bars) - 1):
-        want = {'LONG': qty, 'SHORT': -qty, 'FLAT': ZERO}[walk[i]['target']]
-        if want != pos:
+        target = walk[i]['target']
+        if target != current:
+            current = target
+            want = {'LONG': qty, 'SHORT': -qty, 'FLAT': ZERO}[target]
             j = i + 1
             if pos != 0:  # close
                 exit_px = px(j, -1 if pos > 0 else 1)
@@ -120,6 +175,12 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
                                'exit_time': bars[j]['bar_time'].isoformat(), 'exit': str(exit_px), 'quantity': str(abs(pos)),
                                'pnl': str(pnl.quantize(Decimal('0.01'))), 'reason': walk[i]['reason']})
             pos = want
+            if pos != 0 and max_participation_pct and bars[j].get('volume') is not None:
+                cap = (D(bars[j]['volume']) * max_participation_pct / 100 / step_lot).to_integral_value(rounding='ROUND_FLOOR') * step_lot
+                if cap <= 0:
+                    pos, limited = ZERO, limited + 1
+                elif cap < abs(pos):
+                    pos, partial = (cap if pos > 0 else -cap), partial + 1
             if pos != 0:
                 price = px(j, 1 if pos > 0 else -1)
                 cost = fee(price, pos, bars[j]['bar_time'])
@@ -159,8 +220,10 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
                         'sharpe': round(mean / sd * math.sqrt(per_year), 2) if sd else None,
                         'exposure_pct': round(100 * bars_in_market / max(1, len(bars) - 1), 1),
                         'open_position_at_end': str(pos), 'unaffordable_entries': unaffordable,
+                        'fill_model': fill_model, 'latency_bars': latency_bars, 'partial_entries': partial, 'volume_limited_entries': limited,
+                        **({'spread_fallback_bars': fallback} if fill_model == 'RECORDED_SPREAD' else {}),
                         'currency': ins.get('quote_currency') or ''},
-            'trades': trades[-1000:], 'equity': [{'t': t.isoformat(), 'equity': str(e.quantize(Decimal('0.01')))} for t, e in equity[::step]]}
+            'returns': rets, 'trades': trades[-1000:], 'equity': [{'t': t.isoformat(), 'equity': str(e.quantize(Decimal('0.01')))} for t, e in equity[::step]]}
 
 
 def run(actor: str, data: BacktestIn) -> dict:
@@ -187,6 +250,14 @@ def run(actor: str, data: BacktestIn) -> dict:
         ins = instrument(db, plan['instrument_id']) if plan and plan['instrument_id'] else {}
         bars, source = load_bars(db, data.account_id, data.broker_symbol, tf, data.range_from, data.range_to)
         market = engine.market_of(db, data.account_id, data.broker_symbol)
+        slippage = data.slippage_bps if data.slippage_model == 'BPS' else ZERO
+        if data.slippage_model == 'TCA':
+            if not ins.get('id'):
+                raise HTTPException(422, 'TCA slippage needs a COREI instrument linked to this symbol (no own fills can be matched).')
+            slippage = tca_slippage_bps(db, ins['id'])
+        before, sharpes = trials(db, data.account_id, data.broker_symbol, tf, algo)
+    realism = dict(slippage_bps=slippage, fill_model=data.fill_model, latency_bars=data.latency_bars,
+                   max_participation_pct=data.max_participation_pct, lot_step=D(ins.get('quantity_step')) or None)
     need = algorithms.warmup(algo, params) + 3
     if len(bars) < need:
         raise HTTPException(422, f'Only {len(bars)} closed {tf} bars of {data.broker_symbol} in that period; at least {need} are needed. '
@@ -202,11 +273,24 @@ def run(actor: str, data: BacktestIn) -> dict:
                                                                                when.date())['total'],
                               hold_fn=lambda size, entry, start, end: costs.holding_cost(
                                   costs.schedule_for(cdb, data.account_id, ins['id'], start.date()), 'BUY' if size > 0 else 'SELL', abs(size), start, end,
-                                  abs(size) * entry * (D(ins.get('contract_size')) or Decimal(1))))
+                                  abs(size) * entry * (D(ins.get('contract_size')) or Decimal(1))), **realism)
         result['metrics']['cost_model'] = 'SCHEDULE'
     else:
-        result = simulate(bars, walk, ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf)
+        result = simulate(bars, walk, ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf, **realism)
         result['metrics']['cost_model'] = 'FLAT'
+    # S-4.2 registry: the exact data, the release, how many tries preceded this one, and how much the Sharpe can be trusted.
+    from . import overfit
+    returns = result.pop('returns')
+    n_trials = before + 1
+    var = None
+    if len(sharpes) >= 2:
+        mean_s = sum(sharpes) / len(sharpes)
+        var = sum((x - mean_s) ** 2 for x in sharpes) / (len(sharpes) - 1)
+    result['metrics']['slippage_model'] = data.slippage_model
+    result['metrics']['slippage_bps'] = str(slippage)
+    result['metrics']['sharpe_bar'] = overfit.sharpe(returns)
+    result['metrics']['overfit'] = overfit.deflated_sharpe(returns, n_trials, var)
+    registry = {'data_hash': overfit.fingerprint(bars), 'release': release(), 'trials': n_trials}
     result['metrics']['bars_source'] = source
     if not ins:
         result['metrics']['note'] = 'No COREI instrument is linked to this symbol: contract size 1 and tick 0.00001 were assumed.'
@@ -214,11 +298,11 @@ def run(actor: str, data: BacktestIn) -> dict:
     settings = data.model_dump(mode='json', exclude={'strategy_version_id', 'algorithm', 'parameters', 'account_id', 'broker_symbol', 'range_from', 'range_to'})
     with store.transaction('write') as db:
         db.execute('INSERT INTO tr_backtests(id, strategy_version_id, algorithm, parameters, account_id, broker_symbol, instrument_id, timeframe, range_from, range_to, '
-                   'settings, metrics, trades, equity, created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                   'settings, metrics, trades, equity, created_by, data_hash, release) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                    (run_id, str(data.strategy_version_id) if data.strategy_version_id else None, algo, json.dumps(params), str(data.account_id), data.broker_symbol,
                     ins.get('id'), tf, data.range_from, data.range_to, json.dumps(settings), json.dumps(result['metrics']), json.dumps(result['trades']),
-                    json.dumps(result['equity']), actor))
-    return {'id': str(run_id), 'algorithm': algo, 'parameters': params, 'timeframe': tf, **result}
+                    json.dumps(result['equity']), actor, registry['data_hash'], registry['release']))
+    return {'id': str(run_id), 'algorithm': algo, 'parameters': params, 'timeframe': tf, 'registry': registry, **result}
 
 
 def listing(db, limit: int = 100, strategy_version_id=None) -> list[dict]:
@@ -229,6 +313,20 @@ def listing(db, limit: int = 100, strategy_version_id=None) -> list[dict]:
                          WHERE (%s::uuid IS NULL OR b.strategy_version_id=%s::uuid)
                          ORDER BY b.created_at DESC, b.id DESC LIMIT %s""", (strategy_version_id, strategy_version_id, limit)).fetchall()
     return [store.clean(r) for r in rows]
+
+
+def compare(db, ids: list[UUID]) -> list[dict]:
+    """S-4.2: runs side by side — settings, metrics, overfitting measures, data fingerprint and a 95 % interval of the
+    mean trade (a wide interval means the result could easily be luck)."""
+    from . import overfit
+    out = []
+    for run_id in ids:
+        r = detail(db, run_id)
+        pnl = [D(t['pnl']) for t in (r.get('trades') or [])]
+        out.append({'id': str(r['id']), 'algorithm': r['algorithm'], 'parameters': r['parameters'], 'broker_symbol': r['broker_symbol'],
+                    'timeframe': r['timeframe'], 'range_from': r['range_from'], 'range_to': r['range_to'], 'settings': r['settings'],
+                    'metrics': r['metrics'], 'data_hash': r.get('data_hash'), 'release': r.get('release'), 'trade_ci': overfit.mean_ci(pnl)})
+    return out
 
 
 def detail(db, run_id: UUID) -> dict:
