@@ -160,7 +160,16 @@ class TerminalBridge(unittest.TestCase):
         book = self.ask({'mode': 'book', 'tag': 'CABC123'})
         self.assertEqual(len(book['tagged']['deals']), 2)
         self.assertEqual(book['deals'][0]['side'], 'BUY')
+        self.assertEqual(book['deals'][0]['kind'], 'TRADE')
         self.assertEqual(len(book['orders']), 1)
+        # Money rows (deposit, charge) come with their kind and no side: the cash check needs them, positions must not see them.
+        mt5.book['deals'].append({'ticket': 7001, 'order': 0, 'symbol': '', 'type': 2, 'entry': 0, 'volume': 0, 'price': 0, 'profit': 500.0,
+                                  'commission': 0, 'swap': 0, 'fee': 0, 'time': 1764600000, 'comment': 'Deposit', 'magic': 0, 'reason': 0})
+        mt5.book['deals'].append({'ticket': 7002, 'order': 0, 'symbol': '', 'type': 4, 'entry': 0, 'volume': 0, 'price': 0, 'profit': -2.5,
+                                  'commission': 0, 'swap': 0, 'fee': 0, 'time': 1764600001, 'comment': 'Fee', 'magic': 0, 'reason': 0})
+        money = {d['ticket']: d for d in self.ask({'mode': 'book'})['deals'] if d['ticket'] in (7001, 7002)}
+        self.assertEqual((money[7001]['kind'], money[7001]['side'], money[7001]['profit']), ('BALANCE', None, '500.0'))
+        self.assertEqual((money[7002]['kind'], money[7002]['side']), ('CHARGE', None))
         self.assertNotIn('secret', json.dumps(book))
 
     def test_book_distinguishes_unavailable_positions_from_empty_book(self):

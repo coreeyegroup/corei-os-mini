@@ -31,8 +31,8 @@ export function openStrategyVersion(target: 'review' | 'backtest' | 'deploy' | '
   goto(view, section);
 }
 
-type AccountDestination = 'positions' | 'broker' | 'breaks';
-const accountView = (destination: AccountDestination): View => destination === 'breaks' ? 'Post-trade' : 'Portfolio';
+type AccountDestination = 'positions' | 'broker' | 'breaks' | 'cash';
+const accountView = (destination: AccountDestination): View => destination === 'breaks' || destination === 'cash' ? 'Post-trade' : 'Portfolio';
 
 export function openAccountView(destination: AccountDestination, accountId: string) {
   const view = accountView(destination);

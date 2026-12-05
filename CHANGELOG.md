@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.12.0] · 2026-12-05 · Agent: Claude
+- Phase 3a of the solution blueprint (ledger and reconciliation).
+  - **S-7.1 cash.** The broker balance is reconciled against an anchored ledger: the anchor (first broker read, or
+    re-anchored by a person with a reason) plus every broker deal since plus cash movements a person records. An
+    unexplained difference is a CASH_MISMATCH break. Upstox reports margin only, so its cash is shown as not
+    comparable.
+  - **Fees.** The broker's commission and fees on each fill are compared with the fee schedule in force
+    (FEE_MISMATCH).
+  - **Fill confirmation.** A broker fill with no broker deal after the confirmation window is a FILL_UNCONFIRMED
+    break.
+  - **Bridge 0.44.0.** Money rows (deposits, charges, corrections, …) are sent with their kind; COREI never treats
+    them as trades.
+  - **S-7.2 performance net of costs.** Commission, broker charges, swap, slippage and net per strategy and account;
+    time-weighted return per account (deposits are not return).
+  - Screens: Post-trade › Cash ledger; Strategies › Performance; three new reconciliation settings.
+- Migration 078. DEC-156, MW-50. Gaps: PA-9, A-35, G-P4-04, G-P4-05, G02.
+- Not verified, needs the owner:
+  - installing bridge 0.44.0 on the terminal host (until then deposits and charges appear as balance differences);
+  - a DEMO run reconciled end to end (Gate C).
+- Next: Phase 3b (operator MFA, credential key provider), then 3c (off-site backups, monitoring, partitioning).
+
 ## [1.11.0] · 2026-12-05 · Agent: Claude
 - Phase 2c of the solution blueprint (market-data resilience). Phase 2 is complete apart from the owner-dependent
   items listed under "not verified".

@@ -192,3 +192,13 @@ Two one-shot modes beside *session* and *stream* (same TLS, token and login line
 - Refusals before sending (`failed`, `sent: false`): token, login, `TRADING_NOT_ALLOWED`, `TERMINAL_ALGO_TRADING_OFF`,
   `SYMBOL_UNKNOWN`. COREI treats these as *not sent*; a connection that drops after the request was written is *unknown*
   and is looked up by tag, never re-sent.
+
+## Money rows in the book (0.44.0)
+
+The *book* reply now carries every deal of the period, each with `kind`: `TRADE` for buys and sells, or the money row
+it is — `BALANCE` (deposit or withdrawal), `CREDIT`, `CHARGE`, `CORRECTION`, `BONUS`, `COMMISSION`, `INTEREST`,
+`DIVIDEND`, `TAX`, `CANCELED`, `OTHER`. `side` is set only on trades. Earlier bridges dropped the money rows, so COREI
+could not explain the account balance; COREI 1.12.0 uses them for the cash reconciliation and never treats them as
+trades. Install the 0.44.0 bridge on the terminal host (the update script, as for 0.43) — the Bridge nodes screen
+shows an older bridge as out of date. With an older bridge the cash check still runs but every deposit or charge
+appears as a balance difference until it is recorded under Post-trade › Cash ledger.

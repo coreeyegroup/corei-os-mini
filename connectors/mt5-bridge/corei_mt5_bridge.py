@@ -18,7 +18,7 @@ per session (never stored here), and then speaks the same line protocol as COREI
            commands from COREI {"cmd":"subscribe"|"unsubscribe"|"history"|"stop"}
   trade  : one reply {"t":"trade", action, results:[{retcode, ok, deal, order, volume, price, ...}]} for
            action check | send | cancel | modify | sltp | close (0.43); needs the master password
-  book   : one reply {"t":"book", account, money, positions, orders, deals, tagged} (0.43)
+  book   : one reply {"t":"book", account, money, positions, orders, deals, tagged} (0.43; 0.44: every deal with its kind — TRADE or a money row such as BALANCE, CHARGE; side only on trades)
 
 One terminal holds one login at a time. With --terminals-root the bridge serves any number of accounts on one
 machine: for each login it makes a portable copy of the installed terminal (once) and runs a worker for it, so
@@ -60,7 +60,7 @@ def field(tick, name: str):
     return getattr(tick, name) if hasattr(tick, name) else tick[name]
 
 
-BRIDGE_VERSION = '0.43.3'  # shown by --version and in the log at start
+BRIDGE_VERSION = '0.44.0'  # shown by --version and in the log at start
 PORTABLE = False  # the worker's terminal is a portable copy (several accounts on one machine)
 
 
@@ -268,9 +268,17 @@ def _tagged(tag: str, since_days: int = 7) -> dict:
                 'history_orders': pick(mt5.history_orders_get(start, end)), 'deals': pick(mt5.history_deals_get(start, end))}
 
 
+# MT5 DEAL_TYPE: 0 buy and 1 sell are trades; everything else moves money (the cash reconciliation needs every one).
+DEAL_KINDS = {0: 'TRADE', 1: 'TRADE', 2: 'BALANCE', 3: 'CREDIT', 4: 'CHARGE', 5: 'CORRECTION', 6: 'BONUS', 7: 'COMMISSION',
+              8: 'COMMISSION', 9: 'COMMISSION', 10: 'COMMISSION', 11: 'COMMISSION', 12: 'INTEREST', 13: 'CANCELED', 14: 'CANCELED',
+              15: 'DIVIDEND', 16: 'DIVIDEND', 17: 'TAX'}
+
+
 def _deal(d: dict) -> dict:
+    kind = int(d.get('type', 0))
     return {'ticket': d.get('ticket'), 'order': d.get('order'), 'position_id': d.get('position_id'), 'symbol': d.get('symbol'),
-            'side': 'BUY' if int(d.get('type', 0)) == 0 else 'SELL', 'entry': {0: 'IN', 1: 'OUT', 2: 'INOUT', 3: 'OUT_BY'}.get(int(d.get('entry', 0)), '?'),
+            'kind': DEAL_KINDS.get(kind, 'OTHER'),
+            'side': {0: 'BUY', 1: 'SELL'}.get(kind), 'entry': {0: 'IN', 1: 'OUT', 2: 'INOUT', 3: 'OUT_BY'}.get(int(d.get('entry', 0)), '?'),
             'volume': repr(float(d.get('volume') or 0)), 'price': repr(float(d.get('price') or 0)), 'commission': repr(float(d.get('commission') or 0)),
             'swap': repr(float(d.get('swap') or 0)), 'fee': repr(float(d.get('fee') or 0)), 'profit': repr(float(d.get('profit') or 0)),
             'time': _ts(d.get('time_msc') or int(d.get('time') or 0) * 1000), 'comment': d.get('comment'), 'magic': d.get('magic'),
@@ -458,8 +466,7 @@ def book(request: dict) -> dict:
         out = {'t': 'book', 'utc_now': now_iso(), 'server_time': server_time(), 'account': account_dict(),
                'positions': [_position(_d(p)) for p in positions],
                'orders': [_order(_d(o)) for o in orders],
-               'deals': [_deal(_d(d)) for d in deals
-                         if int(_d(d).get('type', 0)) in (0, 1)]}  # buys and sells; balance and credit rows are not trades
+               'deals': [_deal(_d(d)) for d in deals]}  # trades and money rows (kind says which); side only on trades
         a = _d(acc)
         out['money'] = {k: repr(float(a.get(k) or 0)) for k in ('balance', 'equity', 'margin', 'margin_free', 'margin_level', 'profit', 'credit')}
     if request.get('tag'):

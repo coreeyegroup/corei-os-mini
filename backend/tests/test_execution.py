@@ -40,6 +40,7 @@ class FakeBroker:
         self.external: list[dict] = []
         self.ticket = 5000
         self.price = '1.08012'
+        self.balance = '10000'
 
     def _deal(self, o: dict, volume: str, price: str) -> dict:
         self.ticket += 1
@@ -62,7 +63,7 @@ class FakeBroker:
         if mode == 'book':
             tag = payload.get('tag')
             pick = (lambda rows: [r for r in rows if str(r.get('comment') or '').startswith(tag)]) if tag else (lambda rows: [])
-            return {'t': 'book', 'money': {'balance': '10000', 'equity': '10050', 'margin': '100', 'margin_free': '9950'}, 'positions': self.positions(),
+            return {'t': 'book', 'money': {'balance': self.balance, 'equity': '10050', 'margin': '100', 'margin_free': '9950'}, 'positions': self.positions(),
                     'orders': self.open, 'deals': self.deals,
                     'tagged': {'orders': pick(self.open), 'positions': [], 'history_orders': pick(self.history), 'deals': pick(self.deals)}}
         action, o = payload['action'], payload.get('order') or {}
@@ -434,6 +435,108 @@ class Execution(tt.Trading):
         self.assertEqual((g['expected_minutes'], g['backfill_queued']), (24 * 60, True))
         self.assertLessEqual(job['range_from'], day + timedelta(minutes=600))
         self.assertIn(day.date().isoformat(), [str(i['day'])[:10] for i in self.ok(self.alice.get('/api/md/gaps'))['items']])
+
+    def test_performance_is_net_of_costs_and_returns_are_time_weighted(self):
+        """S-7.2: per strategy and account, gross realised less the broker's commission and fees plus swap is the net;
+        slippage is shown in money. The account's return is time-weighted: a deposit is not performance."""
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+        self.place(a, ins, 'perf-1')
+        execution.dispatch()
+        from corei_os_mini.trading import posttrade
+        posttrade.reconcile(a['id'], 'test', broker=True)   # the broker's charges are known once its book is read
+        rows = [r for r in self.ok(self.alice.get('/api/trading/performance'))['items'] if r['account_id'] == a['id'] and r['mode'] == 'BROKER']
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(Decimal(r['realised']), Decimal('0'))
+        self.assertEqual(Decimal(r['broker_costs']), Decimal('0.70'), 'the broker deal\'s commission, as a cost')
+        self.assertEqual(Decimal(r['net']), Decimal('-0.70'))
+        self.assertIn('slippage_cost', r)
+        # Equity 10000 → 11000 with a 500 deposit in between, then → 11500: TWR = (10500/10000)·(11500/11000) − 1.
+        t0 = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        with self.connect() as db:
+            db.execute('DELETE FROM pf_equity WHERE account_id=%s', (a['id'],))
+            for i, eq in enumerate(('10000', '11000', '11500')):
+                db.execute("INSERT INTO pf_equity(account_id, book, at, equity, realised, unrealised, currency) VALUES (%s,'ALL',%s,%s,0,0,'USD')",
+                           (a['id'], t0 + timedelta(days=i), eq))
+        self.ok(self.alice.post('/api/trading/posttrade/cash-movements', json={'account_id': a['id'], 'kind': 'DEPOSIT', 'amount': '500', 'currency': 'USD',
+                                                                                'at': (t0 + timedelta(hours=12)).isoformat(), 'reason': 'owner deposit'}), 201)
+        ret = self.ok(self.alice.get(f"/api/trading/performance/returns/{a['id']}?days=3650"))
+        expected = (Decimal('10500') / Decimal('10000')) * (Decimal('11500') / Decimal('11000')) - 1
+        self.assertAlmostEqual(Decimal(ret['twr']), expected, places=8)
+        self.assertEqual(Decimal(ret['flows']), Decimal('500'))
+        self.assertEqual(len(ret['periods']), 2)
+
+    def test_reconciliation_covers_cash_fees_and_unconfirmed_fills(self):
+        """S-7.1 three-way reconciliation: the broker's balance against the anchored balance plus every broker deal
+        since (trades, deposits, charges) and recorded cash movements; the broker's commission and fees against the
+        fee schedule in force; every COREI fill confirmed by a broker deal. Breaks clear only on evidence."""
+        from corei_os_mini.trading import posttrade
+        c, a, _b, ins = self.real_account()
+        self.sending()
+
+        def run():
+            out = posttrade.reconcile(a['id'], 'test', broker=True)
+            with self.connect() as db:
+                open_ = {(r['kind'], r['key']): r for r in db.execute("SELECT * FROM pt_breaks WHERE account_id=%s AND state='OPEN'", (a['id'],)).fetchall()}
+            return out, open_
+        out, open_ = run()
+        self.assertEqual(out['coverage']['cash'], 'COMPARED', out['coverage'])
+        self.assertFalse([k for k in open_ if k[0] == 'CASH_MISMATCH'], 'first read anchors the balance')
+        # A deposit appears as a BALANCE deal and in the balance: explained.
+        later = (datetime.now(timezone.utc) + timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%S.000')
+        self.broker.deals.append({'ticket': 9001, 'order': 0, 'symbol': '', 'side': None, 'kind': 'BALANCE', 'entry': '?', 'volume': '0', 'price': '0',
+                                  'commission': '0', 'swap': '0', 'fee': '0', 'profit': '500', 'time': later, 'comment': 'Deposit', 'magic': 0,
+                                  'position_id': 0, 'reason': 'CLIENT'})
+        self.broker.balance = '10500'
+        out, open_ = run()
+        self.assertFalse([k for k in open_ if k[0] in ('CASH_MISMATCH', 'EXTERNAL_TRADE')], open_.keys())
+        # 100 more at the broker with no deal behind it: a cash break.
+        self.broker.balance = '10600'
+        out, open_ = run()
+        cash = [v for k, v in open_.items() if k[0] == 'CASH_MISMATCH']
+        self.assertEqual(len(cash), 1)
+        self.assertEqual(Decimal(str(cash[0]['difference'])), Decimal('-100.00'))
+        # The tolerance is the owner's setting: within it, no break (and the open one stays until evidence clears it).
+        from corei_os_mini.trading_api import SettingsIn
+        cur = self.ok(self.alice.get('/api/trading/settings'))
+        body = {k: v for k, v in cur.items() if k in SettingsIn.model_fields and v is not None}
+        self.ok(self.alice.put('/api/trading/settings', json={**body, 'recon_cash_tolerance': '150', 'reason': 'statement rounding'}))
+        out, open_ = run()
+        self.assertFalse([k for k in open_ if k[0] == 'CASH_MISMATCH'], 'matched within tolerance: cleared on evidence')
+        cur = self.ok(self.alice.get('/api/trading/settings'))
+        self.ok(self.alice.put('/api/trading/settings', json={**{k: v for k, v in cur.items() if k in SettingsIn.model_fields and v is not None},
+                                                              'recon_cash_tolerance': '0.05', 'reason': 'back to default'}))
+        out, open_ = run()
+        self.assertTrue([k for k in open_ if k[0] == 'CASH_MISMATCH'])
+        # The owner records the broker's correction: explained, the break clears.
+        self.ok(self.alice.post('/api/trading/posttrade/cash-movements', json={'account_id': a['id'], 'kind': 'CORRECTION', 'amount': '100',
+                                                                                    'currency': 'USD', 'at': later, 'reason': 'broker correction per statement'}), 201)
+        out, open_ = run()
+        self.assertFalse([k for k in open_ if k[0] == 'CASH_MISMATCH'])
+        # Fees: the fill's broker commission (0.70 for 0.10 lot) against the schedule in force.
+        o = self.place(a, ins, 'recon-fee')
+        execution.dispatch()
+        self.ok(self.alice.post('/api/trading/reference/fee-schedules', json={'name': 'VTM 7/lot', 'connection_id': c['id'], 'valid_from': '2026-01-01',
+                                                                               'currency': 'USD', 'commission_per_lot': '7', 'reason': 'broker terms'}), 201)
+        out, open_ = run()
+        self.assertEqual(out['coverage']['fees'], 'COMPARED')
+        self.assertFalse([k for k in open_ if k[0] == 'FEE_MISMATCH'], 'matches the schedule')
+        self.ok(self.alice.post('/api/trading/reference/fee-schedules', json={'name': 'VTM 10/lot', 'connection_id': c['id'], 'valid_from': '2026-11-01',
+                                                                               'currency': 'USD', 'commission_per_lot': '10', 'reason': 'new terms'}), 201)
+        out, open_ = run()
+        fee = [v for k, v in open_.items() if k[0] == 'FEE_MISMATCH']
+        self.assertEqual(len(fee), 1, open_.keys())
+        self.assertEqual((Decimal(str(fee[0]['corei_value'])), Decimal(str(fee[0]['broker_value']))), (Decimal('1.00'), Decimal('0.70')))
+        # A COREI fill with no broker deal behind it after the confirmation window: unconfirmed.
+        with self.connect() as db:
+            f = db.execute('SELECT * FROM oms_fills WHERE order_id=%s', (o['id'],)).fetchone()
+            db.execute("INSERT INTO oms_fills(id, order_id, account_id, instrument_id, side, quantity, price, currency, mode, at, broker_deal_id) "
+                       "VALUES (%s,%s,%s,%s,'BUY',0.1,1.08,'USD','BROKER', now() - interval '30 minutes', 'NEVER-SEEN')",
+                       (uuid4(), f['order_id'], a['id'], ins['id']))
+        out, open_ = run()
+        self.assertTrue([k for k in open_ if k[0] == 'FILL_UNCONFIRMED'], open_.keys())
+        self.assertEqual(out['coverage']['fill_confirmation'], 'COMPARED')
 
     def test_exchange_order_rate_counts_every_process(self):
         """S-5.7: places, amends and cancels per exchange in any rolling second are capped (Indian broker APIs: 10 by

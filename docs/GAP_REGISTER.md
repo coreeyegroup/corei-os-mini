@@ -94,8 +94,8 @@ No order can be sent: no provider adapter or order lifecycle exists yet.
 | G-P4-01 | Orders table and state machine | OPEN |
 | G-P4-02 | Idempotent submission and dispatch worker | OPEN |
 | G-P4-03 | UNKNOWN-outcome handling | OPEN |
-| G-P4-04 | Fill/fee ledger, positions, P&L | OPEN |
-| G-P4-05 | Reconciliation and break workflow | OPEN |
+| G-P4-04 | Fill/fee ledger, positions, P&L | DONE 1.12.0 (DEC-156): cash ledger (anchor + broker deals + recorded movements), fee check against schedules, P&L net of costs |
+| G-P4-05 | Reconciliation and break workflow | DONE (0.53.0 breaks; 1.12.0 cash, fees, fill confirmation — DEC-156) |
 
 ## E. Audit 12 Nov 2026 (release 0.18.0)
 
@@ -137,7 +137,7 @@ Full report: Claude Doc "COREI-OS-MINI — Full Audit and Completion Plan". Stat
 | A-32 | Medium | Order adapters (MT5, FIX, Upstox) not built | OPEN — next stage (OMS) |
 | A-33 | High | Set-up organised by record type, not by how a firm thinks (technology › who › accounts) | DONE 0.25.0 (Connectivity tree) |
 | A-34 | High | Strategy, allocation and risk run only in the paper workflow on synthetic prices; not fed by collected prices | OPEN — next build step |
-| A-35 | High | Fills, positions and P&L reconciliation | OPEN — after order adapters |
+| A-35 | High | Fills, positions and P&L reconciliation | DONE 1.12.0 (DEC-156): positions, deals and working orders (earlier releases) plus cash balance, broker charges and fill confirmation; DEMO evidence is the owner's Gate C |
 | A-36 | Medium | One collector node: no standby for prices | DONE 1.11.0 (DEC-155): PostgreSQL lease, standby takes over; owner runs a second node |
 | A-37 | Low | Configuration.tsx (1,750 lines) and config_store.py (1,100 lines) to split by domain | OPEN — before order adapters |
 | A-38 | Low | UI bundle 555 kB in one chunk | OPEN |
@@ -340,7 +340,7 @@ Evidence: `backend/tests/test_paper_accounts.py`, `ui/tests/configuration.cjs` (
 | PA-6 | Paper runs required a broker trading symbol | DONE 0.60.0 (a paper run needs only the data feed) | test_a_paper_account_never_reaches_a_broker |
 | PA-7 | Indian lot sizes, F&O expiries, options chains | OPEN — instruments carry contract size and step today; an Upstox instrument import with lots and expiries is a proposal | — |
 | PA-8 | Overnight financing (swap) and statutory charges itemised (STT, GST, stamp duty) | OPEN — one % of value covers them today; an itemised Indian charges model is a proposal | — |
-| PA-9 | Performance P&L net of costs in the post-trade reports | OPEN — equity and positions are net; the performance table shows gross P&L and costs separately is a proposal | — |
+| PA-9 | Performance P&L net of costs in the post-trade reports | DONE 1.12.0 (DEC-156): performance shows commission, broker charges, swap, slippage and net per strategy and account; time-weighted return per account | test_performance_is_net_of_costs_and_returns_are_time_weighted |
 | PA-10 | Margin model for paper (leverage, margin calls) | OPEN — limits (leverage, gross exposure) refuse orders; a margin-call simulation is a proposal | — |
 
 ## M. Polishing: paper account page, settings, top bar — 26 Nov 2026 (release 0.61.0)
@@ -572,6 +572,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-46 | 1.8.0 (DEC-152): Phase 1 completed — firm-wide limits (G16) with concurrency proof, per-exchange order rate in PostgreSQL (S-5.7), Upstox unknown-outcome drills and broker order ID recorded on look-up (S-6.2), broker permission per account for LIVE orders (S-1.6) | TESTED (backend: firm gross/net/FX/concurrency, exchange rate across processes, three Upstox drills, permission unknown/stale/off/segment; UI: firm kinds only at Firm scope). Open: Gate A DEMO evidence (A-21, owner) |
 | MW-47 | 1.9.0 (DEC-153): adapter contract for every provider with conformance kit and generated capability matrix (S-1.1); MT5 deal times converted from the measured server clock (S-1.4 defect); static IP checked before LIVE Indian API orders (S-1.5) | TESTED (backend: contract and kit, clock conversion, static IP; UI: capability matrix) |
 | MW-48 | 1.10.0 (DEC-154): point-in-time contracts, closed days per market (FX honours holidays; US, LSE and XETRA sessions), corporate actions, versioned fee schedules and the cost engine (risk estimate, backtest SCHEDULE model); defect: MT5 CFDs treated as always open | TESTED (backend: versions, holidays in risk, split factors, schedule precedence and validity, swap triple day, risk estimate, backtest schedule; UI: reference data, backtest cost choice) |
+| MW-50 | 1.12.0 (DEC-156): three-way reconciliation of cash (anchor + broker deals + recorded movements vs broker balance), broker charges vs fee schedule, fill confirmation; MT5 money rows kept with their kind (bridge 0.44.0) and never treated as trades; performance net of costs and time-weighted return; Cash ledger screen | TESTED (DB: deposit explained, unexplained cash break, recorded correction clears it, fee match and mismatch, unconfirmed fill, net performance, TWR with a deposit; bridge: money rows with kind and no side; UI: cash ledger, performance). Open: Upstox cash (margin only), bridge 0.44.0 install on the terminal host (owner), DEMO run (Gate C) |
 | MW-49 | 1.11.0 (DEC-155): ranked failover with outlier guard and freeze (pre-trade refuses new risk on a frozen instrument; lineage recorded), collector lease with standby takeover, nightly gap scan with backfill, sequenced book for streams and depth | TESTED (pure: failover rules, sequenced book; DB: freeze in risk, lease takeover, gap scan and backfill; existing end-to-end feed switch; UI: gaps & collector). Open: Upstox V3 / crypto WebSocket clients (new dependency, owner), MT5 depth (EA) |
 
 
@@ -583,7 +584,7 @@ Baseline audit findings G01–G20 were rechecked against 0.83.0. This register d
 | ID | Change in this release | Closure boundary |
 |---|---|---|
 | G01 | Added account assignments for read-only Observers, a dedicated account view, and deny-by-default access to global financial, configuration, mutation and export routes for those users. Session revocation follows changes to account grants. | Two differently scoped observers can be tested in an isolated database. Existing platform-wide roles remain available deliberately. Institution-wide firm/portfolio segregation for trading, approval, exports and administration still requires a wider entitlement model. |
-| G02 | Compare supported working-order identity, side, instrument and remaining quantity with comparable broker evidence. Report incomplete or ambiguous observations without clearing a break. | Cash, fees, settlement and prior-day Upstox execution need like-for-like ledger and independent statements. |
+| G02 | Compare supported working-order identity, side, instrument and remaining quantity with comparable broker evidence. Report incomplete or ambiguous observations without clearing a break. | 1.12.0 (DEC-156): MT5 cash (balance vs anchored ledger), fees (vs schedule) and fill confirmation are compared. Upstox cash stays not comparable (margin only); prior-day Upstox execution still needs statements. |
 | G03 | Carry server-resolved scan and Execution Intelligence origin, original and submitted terms, and decision quote into OMS and order evidence. | Covers the wired originating paths. A complete live broker lineage and any downstream report using a subset of fields still need acceptance. |
 | G04 | Preserve Paper SL/TP and revalidate working paper orders against effective source, market, freshness, feed and risk controls. | Paper simulator covers the verified contract. Independent broker equivalence requires provider qualification. |
 | G05 | Persist effective environment and activation result per controlled run. Resume reports held runs separately and supports retries without reactivating already-active runs. | Verify mixed-environment execution in an approved non-production desk. |

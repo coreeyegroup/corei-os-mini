@@ -10,7 +10,11 @@ Purpose:
                   positions → POSITION_MISMATCH, MISSING_AT_BROKER, NOT_IN_COREI; broker deals of COREI orders with no
                   COREI fill → FILL_MISSING (every stored deal, whatever its age); deals placed outside COREI →
                   EXTERNAL_TRADE; and, for every account, COREI's positions against the sum of its own fills, both
-                  ways (a fill with no position row, a position with no fills) → INTERNAL_POSITION. The broker's
+                  ways (a fill with no position row, a position with no fills) → INTERNAL_POSITION. Money (1.12.0):
+                  the broker's balance against the anchor + every broker deal since (trades and money rows: deposits,
+                  charges, corrections) + cash movements a person recorded → CASH_MISMATCH; each COREI fill's broker
+                  commission and fees against the fee schedule in force → FEE_MISMATCH; a COREI fill with no broker
+                  deal after the confirmation window → FILL_UNCONFIRMED. Money rows are never trades. The broker's
                   deals are read from the account's last verified point (pt_verified_intervals), which only moves
                   forward when the broker's history covering it was read. A break stays OPEN until a later run
                   examines the same item and finds it matched (cleared, recorded) or a person accepts or resolves
@@ -129,11 +133,13 @@ def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
             oid = broker_ids.get(broker_order) or next((tags[t] for t in tags if comment.startswith(t)), None)
             at = _deal_time(d.get('time'), source, offset)
             cur = db.execute("""INSERT INTO pt_broker_deals(account_id, ticket, order_ticket, position_id, symbol, side, entry, volume, price, commission, swap, fee,
-                                profit, at, comment, magic, order_id, reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                                ON CONFLICT (account_id, ticket) DO UPDATE SET order_id=COALESCE(pt_broker_deals.order_id, EXCLUDED.order_id)""",
+                                profit, at, comment, magic, order_id, reason, kind) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                                ON CONFLICT (account_id, ticket) DO UPDATE SET order_id=COALESCE(pt_broker_deals.order_id, EXCLUDED.order_id), kind=EXCLUDED.kind""",
                              (str(account_id), str(d.get('ticket')), broker_order, str(d.get('position_id') or ''), str(d.get('symbol') or ''),
                               d.get('side') or '?', d.get('entry'), _dec(d.get('volume')), _dec(d.get('price')), _dec(d.get('commission')),
-                              _dec(d.get('swap')), _dec(d.get('fee')), _dec(d.get('profit')), at, comment[:64], d.get('magic'), oid, d.get('reason')))
+                              _dec(d.get('swap')), _dec(d.get('fee')), _dec(d.get('profit')), at, comment[:64], d.get('magic'), oid, d.get('reason'),
+                              # what the deal is: a trade, or a money movement (bridge 1.12.0 sends kind; older bridges: by side)
+                              str(d.get('kind') or ('TRADE' if d.get('side') in ('BUY', 'SELL') else 'OTHER'))))
             n += cur.rowcount
         book_broker_exits(db, account_id)
         db.execute("DELETE FROM pt_broker_snapshots WHERE at < now() - interval '90 days'")
@@ -145,7 +151,7 @@ def book_broker_exits(db, account_id) -> int:
     the position's own strategy (found through the deal that opened that broker position), so COREI's position closes
     when the broker's does. Deals that cannot be traced to a COREI position stay for reconciliation."""
     magic = int(settings(db).get('broker_magic') or 0)
-    rows = db.execute("""SELECT d.* FROM pt_broker_deals d WHERE d.account_id=%s AND d.order_id IS NULL AND d.magic=%s
+    rows = db.execute("""SELECT d.* FROM pt_broker_deals d WHERE d.account_id=%s AND d.kind='TRADE' AND d.order_id IS NULL AND d.magic=%s
                            AND d.entry IN ('OUT', 'OUT_BY', 'INOUT') AND d.at > now() - interval '7 days'
                            AND NOT EXISTS (SELECT 1 FROM oms_fills f WHERE f.account_id=d.account_id AND f.broker_deal_id=d.ticket)
                          ORDER BY d.at""", (str(account_id), magic)).fetchall()
@@ -308,6 +314,132 @@ def _internal(db, account_id, seen: set, examined: set) -> tuple[int, list[str]]
                       broker_value=D(r['from_fills']), difference=held - D(r['from_fills']), detail={'note': note}):
                 new.append(f'INTERNAL_POSITION {key}')
     return checked, new
+
+
+def _cash_fees_confirmations(db, account_id, book: dict, evidence: dict, deals, since: datetime, cfg: dict, coverage: dict, seen: set,
+                             examined: set, detail: dict) -> list[str]:
+    """S-7.1: the three money checks of one broker read.
+      cash  — the broker's balance against the anchor + every broker deal since (profit, commission, swap, fee: trades
+              and money movements alike) + cash movements the owner recorded since; the first read sets the anchor;
+      fees  — each COREI fill's broker commission and fees against the fee schedule in force on its day;
+      fills — each COREI fill older than the confirmation window, inside what this read covered, has a broker deal."""
+    new: list[str] = []
+    money = book.get('money') or {}
+    balance = _known_decimal(money.get('balance'))
+    if evidence.get('money_basis') == 'MT5_ACCOUNT_BALANCE_AND_MARGIN' and balance is not None:
+        anchor = db.execute('SELECT * FROM pt_cash_anchors WHERE account_id=%s', (str(account_id),)).fetchone()
+        if anchor is None:
+            db.execute("INSERT INTO pt_cash_anchors(account_id, balance, currency, set_by, reason) VALUES (%s,%s,%s,'reconcile','first broker read')",
+                       (str(account_id), balance, money.get('currency')))
+            detail['cash'] = {'anchored': str(balance)}
+        else:
+            moved = db.execute('SELECT COALESCE(sum(profit + commission + swap + fee), 0) AS s FROM pt_broker_deals WHERE account_id=%s AND at > %s',
+                               (str(account_id), anchor['at'])).fetchone()['s']
+            recorded = db.execute('SELECT COALESCE(sum(amount), 0) AS s FROM pt_cash_movements WHERE account_id=%s AND at > %s',
+                                  (str(account_id), anchor['at'])).fetchone()['s']
+            expected = D(anchor['balance']) + D(moved) + D(recorded)
+            examined.add(('CASH_MISMATCH', 'cash'))
+            detail['cash'] = {'anchor': str(anchor['balance']), 'anchor_at': anchor['at'].isoformat(), 'deals': str(moved), 'recorded': str(recorded),
+                              'expected': str(expected), 'broker': str(balance)}
+            if abs(expected - balance) > (D(cfg.get('recon_cash_tolerance')) or ZERO) and _raise(
+                    db, account_id, 'CASH_MISMATCH', 'cash', seen, corei_value=expected.quantize(Decimal('0.01')), broker_value=balance,
+                    difference=(expected - balance).quantize(Decimal('0.01')),
+                    detail={'next_step': 'Find the money the broker moved without a deal (statement), record it as a cash movement, or re-anchor with a reason.'}):
+                new.append('CASH_MISMATCH')
+        coverage['cash'] = 'COMPARED'
+    elif evidence.get('money_basis') != 'UNAVAILABLE':
+        coverage['cash'] = 'NOT_COMPARABLE_MARGIN_ONLY'   # Upstox reports segment margin, not a ledger balance
+    from . import costs
+    compared = 0
+    pct, floor_ = D(cfg.get('recon_fee_tolerance_pct') or 5), Decimal('0.05')
+    for d in deals:
+        if d['kind'] != 'TRADE' or not d['fill_id'] or not d['fill_instrument_id']:
+            continue
+        est = costs.fill_cost(db, account_id, d['fill_instrument_id'], d['side'], D(d['volume']), D(d['price']), d['at'].date())
+        if est['basis'] != 'SCHEDULE' or (money.get('currency') and est['currency'] and est['currency'] != money.get('currency')):
+            continue   # no schedule, or one in another currency than the account's: not comparable without an FX choice
+        compared += 1
+        key = f"fee:{d['ticket']}"
+        examined.add(('FEE_MISMATCH', key))
+        charged = (abs(D(d['commission'])) + abs(D(d['fee']))).quantize(Decimal('0.01'))
+        if abs(charged - est['total']) > max(floor_, est['total'] * pct / 100) and _raise(
+                db, account_id, 'FEE_MISMATCH', key, seen, broker_symbol=d['symbol'], corei_value=est['total'], broker_value=charged,
+                difference=est['total'] - charged, detail={'schedule': est.get('schedule'), 'lines': {k: str(v) for k, v in est['lines'].items()},
+                                                           'next_step': 'Check the broker\'s terms: update the fee schedule, or raise it with the broker.'}):
+            new.append(f'FEE_MISMATCH {key}')
+    coverage['fees'] = 'COMPARED' if compared else 'NO_FEE_SCHEDULE'
+    minutes = int(cfg.get('recon_confirm_minutes') or 10)
+    fills = db.execute("""SELECT f.id, f.at, f.side, f.quantity, f.price, f.broker_deal_id FROM oms_fills f WHERE f.account_id=%s AND f.mode='BROKER'
+                          AND f.at > %s AND f.at < now() - make_interval(mins => %s)
+                          AND NOT EXISTS (SELECT 1 FROM pt_broker_deals d WHERE d.account_id=f.account_id AND d.ticket=f.broker_deal_id)""",
+                       (str(account_id), since, minutes)).fetchall()
+    for f in db.execute("SELECT id FROM oms_fills WHERE account_id=%s AND mode='BROKER' AND at > %s AND at < now() - make_interval(mins => %s)",
+                        (str(account_id), since, minutes)).fetchall():
+        examined.add(('FILL_UNCONFIRMED', f"fill:{f['id']}"))
+    for f in fills:
+        if _raise(db, account_id, 'FILL_UNCONFIRMED', f"fill:{f['id']}", seen, corei_value=f"{f['side']} {f['quantity']} @ {f['price']}",
+                  detail={'fill_id': str(f['id']), 'broker_deal_id': f['broker_deal_id'], 'at': f['at'].isoformat(),
+                          'next_step': 'The broker shows no deal for this fill: check the terminal or statement before trusting the position.'}):
+            new.append(f"FILL_UNCONFIRMED {f['id']}")
+    coverage['fill_confirmation'] = 'COMPARED'
+    return new
+
+
+class CashMovementIn(BaseModel):
+    """Money the broker moved that its deal history does not show (S-7.1), recorded by a person with a reason."""
+    model_config = ConfigDict(extra='forbid')
+    account_id: UUID
+    kind: Literal['DEPOSIT', 'WITHDRAWAL', 'CORRECTION', 'CHARGE', 'CREDIT', 'INTEREST', 'TAX', 'OTHER']
+    amount: Decimal = Field(..., description='Signed: positive adds to the balance, negative takes from it')
+    currency: str = Field(..., pattern=r'^[A-Z0-9]{2,10}$')
+    at: datetime
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+class CashAnchorIn(BaseModel):
+    """Re-anchor the cash check on a balance the owner has verified (e.g. from a broker statement)."""
+    model_config = ConfigDict(extra='forbid')
+    balance: Decimal
+    at: datetime | None = None
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+def record_cash_movement(actor: str, data: CashMovementIn) -> dict:
+    if data.amount == 0:
+        raise HTTPException(422, 'A cash movement cannot be zero.')
+    at = data.at if data.at.tzinfo else data.at.replace(tzinfo=timezone.utc)
+    with store.transaction('write') as db:
+        if not db.execute('SELECT 1 FROM cfg_accounts WHERE id=%s', (str(data.account_id),)).fetchone():
+            raise HTTPException(404, 'Account not found.')
+        row = db.execute("""INSERT INTO pt_cash_movements(id, account_id, kind, amount, currency, at, recorded_by, reason)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                         (uuid4(), str(data.account_id), data.kind, data.amount, data.currency, at, actor, data.reason)).fetchone()
+        store.audit(db, actor, 'RECORD_CASH_MOVEMENT', 'account', data.account_id, None, store.clean(dict(row)), data.reason)
+    return dict(row)
+
+
+def set_cash_anchor(actor: str, account_id, data: CashAnchorIn) -> dict:
+    at = data.at or _now()
+    at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+    with store.transaction('write') as db:
+        if not db.execute('SELECT 1 FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone():
+            raise HTTPException(404, 'Account not found.')
+        before = db.execute('SELECT * FROM pt_cash_anchors WHERE account_id=%s', (str(account_id),)).fetchone()
+        row = db.execute("""INSERT INTO pt_cash_anchors(account_id, balance, at, set_by, reason) VALUES (%s,%s,%s,%s,%s)
+                            ON CONFLICT (account_id) DO UPDATE SET balance=EXCLUDED.balance, at=EXCLUDED.at, set_by=EXCLUDED.set_by,
+                            reason=EXCLUDED.reason RETURNING *""", (str(account_id), data.balance, at, actor, data.reason)).fetchone()
+        store.audit(db, actor, 'SET_CASH_ANCHOR', 'account', account_id, store.clean(dict(before)) if before else None, store.clean(dict(row)), data.reason)
+    return dict(row)
+
+
+def cash_view(db, account_id) -> dict:
+    """The cash check's inputs: the anchor and every movement recorded since it."""
+    anchor = db.execute('SELECT * FROM pt_cash_anchors WHERE account_id=%s', (str(account_id),)).fetchone()
+    moves = db.execute('SELECT * FROM pt_cash_movements WHERE account_id=%s ORDER BY at DESC LIMIT 500', (str(account_id),)).fetchall()
+    deals = db.execute("""SELECT kind, count(*) AS n, COALESCE(sum(profit + commission + swap + fee), 0) AS amount FROM pt_broker_deals
+                          WHERE account_id=%s AND at > %s GROUP BY kind ORDER BY kind""",
+                       (str(account_id), anchor['at'] if anchor else datetime(1970, 1, 1, tzinfo=timezone.utc))).fetchall()
+    return {'anchor': dict(anchor) if anchor else None, 'movements': [dict(m) for m in moves], 'deals_since_anchor': [dict(d) for d in deals]}
 
 
 def verified_to(db, account_id) -> datetime | None:
@@ -509,7 +641,7 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
             # map 120 days of orders); deals placed outside COREI are raised for the days this run read.
             ext_since = (started.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
                          if adapter == 'UPSTOX' else started - timedelta(days=days))
-            deals = db.execute("""SELECT bd.*, f.id AS fill_id, f.order_id AS fill_order_id
+            deals = db.execute("""SELECT bd.*, f.id AS fill_id, f.order_id AS fill_order_id, f.instrument_id AS fill_instrument_id
                                    FROM pt_broker_deals bd LEFT JOIN oms_fills f
                                      ON f.account_id=bd.account_id AND f.broker_deal_id=bd.ticket
                                    WHERE bd.account_id=%s AND (bd.order_id IS NOT NULL OR bd.at > %s)""",
@@ -523,11 +655,12 @@ def reconcile(account_id, actor: str = 'reconcile', broker: bool | None = None) 
                             db, account_id, 'FILL_MISSING', key, seen, broker_symbol=d['symbol'], broker_value=f"{d['side']} {d['volume']} @ {d['price']}",
                             detail={'order_id': str(d['order_id']), 'ticket': d['ticket'], 'at': d['at'].isoformat()}):
                         new.append(f"FILL_MISSING deal {d['ticket']}")
-                elif not d['fill_id'] and (d['magic'] is None or int(d['magic'] or 0) != magic):
+                elif d['kind'] == 'TRADE' and not d['fill_id'] and (d['magic'] is None or int(d['magic'] or 0) != magic):
                     examined.add(('EXTERNAL_TRADE', key))
                     if _raise(db, account_id, 'EXTERNAL_TRADE', key, seen, broker_symbol=d['symbol'],
                               broker_value=f"{d['side']} {d['volume']} @ {d['price']}", detail={'ticket': d['ticket'], 'magic': d['magic'], 'at': d['at'].isoformat()}):
                         new.append(f"EXTERNAL_TRADE deal {d['ticket']}")
+            new += _cash_fees_confirmations(db, account_id, book, book_evidence, deals, ext_since, cfg, coverage, seen, examined, detail)
             detail.update(broker_positions=len(book.get('positions') or []), cached_deals_checked=len(deals), money=book.get('money'))
         # A break is cleared only on evidence: a deal break when its fill is now found on the right order; any other
         # break when this run examined the same item and found it matched. An item outside what the run read stays

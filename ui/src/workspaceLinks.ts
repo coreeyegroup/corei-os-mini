@@ -24,7 +24,7 @@ const routeFields: Partial<Record<View, Record<string, readonly RecordField[]>>>
   Risk: { decisions: ['order'] },
   Portfolio: { positions: ['account'], broker: ['account'] },
   Execution: { orders: ['order'], today: ['order'], waiting: ['order'], unknown: ['order'], queue: ['deployment', 'intent'], ticket: ['account', 'instrument', 'mode'] },
-  'Post-trade': { breaks: ['account'] },
+  'Post-trade': { breaks: ['account'], cash: ['account'] },
 };
 const scanFields = ['group', 'status', 'offset', 'pair'];
 const recordPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;

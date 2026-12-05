@@ -489,6 +489,13 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/posttrade/breaks/b1')&&method==='POST')return ok({break:{id:'b1',state:'ACCEPTED'},result:null});
    if(url.includes('/trading/posttrade/breaks'))return ok({items:[{id:'b1',account_id:'a1',account_code:'VTM_A',kind:'POSITION_MISMATCH',broker_symbol:'EURUSD',corei_value:'0.3',broker_value:'0.4',difference:'-0.1',
      first_seen:now,last_seen:now,state:'OPEN'}]});
+   if(url.includes('/trading/posttrade/cash-movements')&&method==='POST')return ok({id:'cm1'});
+   if(url.includes('/trading/posttrade/cash-anchor/a1')&&method==='POST')return ok({account_id:'a1'});
+   if(url.includes('/trading/posttrade/cash/a1'))return ok({anchor:{account_id:'a1',balance:'10000',currency:'USD',at:'2026-12-01T00:00:00Z',set_by:'reconcile',reason:'first broker read'},
+     deals_since_anchor:[{kind:'BALANCE',n:1,amount:'500'},{kind:'TRADE',n:4,amount:'-12.8'}],movements:[{id:'cm0',at:'2026-12-02T10:00:00Z',kind:'CORRECTION',amount:'100',currency:'USD',recorded_by:'alice',reason:'broker correction'}]});
+   if(url.includes('/trading/performance/returns/a1'))return ok({account_id:'a1',twr:'0.0454545',flows:'500',periods:[{},{}],marks:3,skipped_periods:0});
+   if(url.includes('/trading/performance'))return ok({items:[{deployment_id:null,strategy:'Manual',mode:'BROKER',account_id:'a1',account_code:'VTM_A',instrument_id:'i1',symbol:'EURUSD',currency:'USD',
+     fills:4,realised:'25',commission:'0',broker_costs:'2.80',swap:'-0.40',costs_currency:'USD',slippage_cost:'1.10',net:'21.80',net_note:null,closing_fills:2,win_rate_pct:50,profit_factor:1.5,open_qty:'0',unrealised:'0',valuation:'OK'}]});
    if(url.includes('/trading/posttrade/tca'))return ok({by:'account',currency:'USD',slippage_cost_total:'12.5',commission_total:'-2.1',rows:[{label:'VTM_A',orders:4,fill_rate_pct:'100',reject_rate_pct:0,fills:4,
      avg_slippage_bps:'0.19',slippage_cost:'12.5',price_improved:1,worse_than_arrival:3,latency_avg_ms:140,latency_p95_ms:210,latency_max_ms:230,commission:'-2.1'}],note:'Slippage = fill vs arrival.'});
    if(url.includes('/trading/risk/stress'))return ok({scenarios:[{id:'s1',name:'Everything −5%',description:'',builtin:true,shocks:[{match:'ALL',value:'',pct:'-5'}],total:'-540.20',totals:{USD:'-540.20'},by_account:[{account:'VTM_A',account_id:'a1',currency:'USD',pnl:'-540.20'}]}],missing:[]});
@@ -1401,6 +1408,28 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  fill($('[aria-label="TCA mode"]'),'BROKER');await settle(4);
  assert.match($('.intel a').getAttribute('href'),/mode=BROKER/);
  console.log('PASS: post-trade: per-account comparison coverage, scoped breaks, audited decisions and mode-aware TCA export.');
+ // 1.12.0 Cash ledger: the anchor, the broker's money rows, recorded movements; record one with a reason.
+ nav('Cash ledger').click();await settle(4);
+ fill($('[aria-label="Cash account"]'),'a1');await settle(6);
+ const ledger=()=>$('[aria-label="Cash account"]').closest('.intel').textContent;
+ assert.match(ledger(),/Anchor.*10,?000.*first broker read/);
+ assert.match(ledger(),/BALANCE1500\.00/);
+ assert.match(ledger(),/CORRECTION.*broker correction/);
+ fill($('[aria-label="Cash kind"]'),'WITHDRAWAL');fill($('[aria-label="Cash amount"]'),'-250');fill($('[aria-label="Cash reason"]'),'withdrawal per statement');
+ await submit($('[aria-label="Cash reason"]').closest('form'));await settle(4);
+ const moved=calls.filter(c=>c.url.endsWith('/trading/posttrade/cash-movements')&&c.method==='POST')[0].body;
+ assert.deepEqual([moved.account_id,moved.kind,moved.amount,moved.currency,moved.reason],['a1','WITHDRAWAL','-250','USD','withdrawal per statement']);
+ assert.ok(moved.at);
+ fill($('[aria-label="Anchor balance"]'),'10350');fill($('[aria-label="Anchor reason"]'),'statement 2026-12-04');
+ await submit($('[aria-label="Anchor reason"]').closest('form'));await settle(4);
+ assert.deepEqual(calls.filter(c=>c.url.endsWith('/trading/posttrade/cash-anchor/a1')&&c.method==='POST')[0].body,{balance:'10350',reason:'statement 2026-12-04'});
+ console.log('PASS: cash ledger: anchor, broker money rows, recorded movements; movement and re-anchor sent with reasons.');
+ await go('Strategies');
+ nav('Performance').click();await settle(6);
+ assert.match($('[aria-label="Return account"]').closest('.intel').querySelector('.intel-table').textContent,/VTM_A.*25\.00.*2\.80.*-0\.40.*21\.80.*1\.10/);
+ fill($('[aria-label="Return account"]'),'a1');await settle(6);
+ assert.match($('[aria-label="Return account"]').closest('.intel').textContent,/4\.55%.*2 periods.*500\.00 \(not counted as return\)/);
+ console.log('PASS: performance net of costs per strategy and account; time-weighted return excludes deposits.');
 
  // Research campaigns: start from the catalogue and preserve the exact candidate through Paper handoff.
  await go('Strategies');
