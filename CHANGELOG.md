@@ -4,6 +4,10 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.7.1] · 2026-12-05 · Agent: Codex
+- Save a new strategy and its first draft in one registry transaction from the Library or an approved Studio graph. A rejected draft leaves no empty strategy. Studio opens the exact saved draft in the lifecycle workbench. The Library can open that workbench or carry the preview feed into Backtest.
+- DEC-151, MW-45. Production sample-feed and broker execution qualification are outside this fix.
+
 ## [1.7.0] · 2026-12-05 · Agent: Claude
 - Several agents can work on the repository safely. `AGENTS.md` is the shared rulebook, and `CLAUDE.md` points to it.
   This changelog is backfilled from 1.0.0. `scripts/release_check.py` runs in CI on every pull request and checks:

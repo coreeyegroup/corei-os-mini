@@ -187,17 +187,36 @@ def applicable(applies_to: list[str] | None, symbol: str) -> bool:
     return not applies_to or symbol in applies_to
 
 
+def _insert_version(db, strategy_id, number, data: VersionIn, parameters, actor):
+    row = db.execute(
+        'INSERT INTO cfg_strategy_versions(id, strategy_id, number, algorithm, parameters, notes, created_by) '
+        'VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+        (uuid4(), strategy_id, number, data.algorithm, Jsonb(parameters), data.notes, actor),
+    ).fetchone()
+    store.audit(db, actor, 'CREATE', 'strategy version', row['id'], None, row)
+    return row
+
+
 @router.post('/strategies', status_code=201)
 def create_strategy(payload: dict, response: Response, user: Principal = Depends(_ops)):
     _no_store(response)
-    data = _parse(StrategyIn, payload)
+    fields = dict(payload)
+    first = _parse(VersionIn, fields.pop('first_version')) if 'first_version' in fields else None
+    data = _parse(StrategyIn, fields)
+    if first and data.status != 'ACTIVE':
+        raise HTTPException(422, 'A strategy with a first draft must be active.')
+    parameters = validate_parameters(first.algorithm, first.parameters) if first else None
     with store.transaction('create') as db:
         if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (data.code,)).fetchone():
             raise HTTPException(409, 'A strategy with this code already exists.')
         row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status, applies_to) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), data.code, data.name, data.description, data.status, _applies(db, data.applies_to))).fetchone()
         store.audit(db, user.username, 'CREATE', 'strategy', row['id'], None, row)
-        return store.clean(db.execute(STRATEGY_SELECT + ' WHERE s.id=%s', (row['id'],)).fetchone())
+        version = _insert_version(db, row['id'], 1, first, parameters, user.username) if first else None
+        result = store.clean(db.execute(STRATEGY_SELECT + ' WHERE s.id=%s', (row['id'],)).fetchone())
+        if version:
+            result['draft_version'] = store.clean(version)
+        return result
 
 
 @router.put('/strategies/{strategy_id}')
@@ -243,11 +262,7 @@ def create_version(strategy_id: UUID, payload: dict, response: Response, user: P
             raise HTTPException(422, 'This strategy is retired. Reactivate it before adding versions.')
         number = db.execute('SELECT coalesce(max(number), 0) + 1 AS n FROM cfg_strategy_versions WHERE strategy_id=%s',
                             (strategy_id,)).fetchone()['n']
-        row = db.execute('INSERT INTO cfg_strategy_versions(id, strategy_id, number, algorithm, parameters, notes, created_by) '
-                         'VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
-                         (uuid4(), strategy_id, number, data.algorithm, Jsonb(parameters), data.notes, user.username)).fetchone()
-        store.audit(db, user.username, 'CREATE', 'strategy version', row['id'], None, row)
-        return store.clean(row)
+        return store.clean(_insert_version(db, strategy_id, number, data, parameters, user.username))
 
 
 @router.put('/strategy-versions/{version_id}')

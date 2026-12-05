@@ -17,7 +17,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { api, Field } from './Configuration';
 import { Kpis, Msg, pill, useData, type Ctx, type Row } from './StageShell';
 import { MiniSpark, SourcePick, TfPick } from './SignalLibrary';
-import { openStrategyVersion } from './nav';
+import { openWorkflow } from './StrategyWorkflow';
+import { openStrategyVersion, openScanEvidence } from './nav';
 
 const ROLE_HELP: Record<string, string> = {
   SIGNAL: 'gives a direction: −100 strong short … +100 strong long; can drive a strategy',
@@ -81,7 +82,8 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
   const [src, setSrc] = useState(''), [tf, setTf] = useState('H1'), [second, setSecond] = useState(''), [third, setThird] = useState('');
   const [params, setParams] = useState<Row>({});
   const [act, setAct] = useState<'' | 'signal' | 'strategy'>(''), [form, setForm] = useState<Row>({}), [msg, setMsg] = useState(''), [err, setErr] = useState('');
-  const [created, setCreated] = useState<{code: string; version: string} | null>(null);
+  const [created, setCreated] = useState<{code: string; version: string; account: string; symbol: string; timeframe: string} | null>(null);
+  const [saving, setSaving] = useState(false);
   const [account, symbol] = src.split('|');
   const spec = useMemo(() => JSON.stringify([{ id: 'x', kind: x.kind, params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)])),
     ...(second ? { second } : {}), ...(third ? { third } : {}) }]), [x.kind, params, second, third]);
@@ -92,21 +94,23 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
   const linked = x.data.includes('second') || x.data.includes('third');
   const usable = x.status === 'READY' && x.role === 'SIGNAL';
   const add = async (e: FormEvent) => {
-    e.preventDefault(); setErr(''); setMsg('');
+    e.preventDefault(); if (saving) return; setSaving(true); setErr(''); setMsg('');
     const parameters = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)]));
     try {
       if (act === 'signal') {
         await api('trading/signal-library/definitions', 'POST', { code: form.code, name: form.name, kind: x.kind, parameters, threshold: Number(form.threshold ?? 20), reason: form.reason });
         setMsg(`${form.code} is in the signal library: it is scored on the live board for every collected instrument.`);
       } else {
-        const s = await api('config/strategies', 'POST', { code: form.code, name: form.name });
-        const v = await api(`config/strategies/${s.id}/versions`, 'POST', { algorithm: 'SIGNAL_BLEND', notes: `From the strategy library: ${x.no}. ${x.label}`,
-          parameters: { timeframe: form.timeframe ?? 'H1', components: [{ kind: x.kind, parameters, weight: 1 }], entry: Number(form.entry ?? 40), exit: Number(form.exit ?? 10) } });
-        setCreated({ code: s.code, version: v.id });
-        setMsg(`Strategy ${s.code} created with draft version${v.number ? ` ${v.number}` : ''}: backtest it (Strategies › Backtest), then approve it in Strategies › Strategies & evidence.`);
+        const timeframe = form.timeframe ?? 'H1';
+        const s = await api('config/strategies', 'POST', { code: form.code, name: form.name, first_version: {
+          algorithm: 'SIGNAL_BLEND', notes: `From the strategy library: ${x.no}. ${x.label}`,
+          parameters: { timeframe, components: [{ kind: x.kind, parameters, weight: 1 }], entry: Number(form.entry ?? 40), exit: Number(form.exit ?? 10) },
+        } });
+        setCreated({ code: s.code, version: s.draft_version.id, account, symbol, timeframe });
+        setMsg(`Strategy ${s.code} created with draft version ${s.draft_version.number}. Open its workflow or start a backtest.`);
       }
       setAct('');
-    } catch (y) { setErr((y as Error).message); }
+    } catch (y) { setErr((y as Error).message); } finally { setSaving(false); }
   };
   const start = (a: 'signal' | 'strategy') => { setAct(a); setMsg(''); setErr('');
     setForm({ code: (a === 'signal' ? x.kind : `LIB_${x.kind}`).slice(0, 40), name: x.label, threshold: 20, timeframe: tf, entry: 40, exit: 10, reason: '' }); };
@@ -145,9 +149,15 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
           <Field label="Timeframe"><TfPick value={form.timeframe} change={v => setForm({ ...form, timeframe: v })} label="Strategy timeframe" /></Field>
           <Field label="Entry ≥"><input aria-label="Strategy entry" type="number" min={1} max={100} value={form.entry} onChange={e => setForm({ ...form, entry: e.target.value })} /></Field>
           <Field label="Exit <"><input aria-label="Strategy exit" type="number" min={0} max={99} value={form.exit} onChange={e => setForm({ ...form, exit: e.target.value })} /></Field></>}
-      <div className="cfg-actions"><button className="primary">{act === 'signal' ? 'Add signal' : 'Create draft'}</button><button type="button" onClick={() => setAct('')}>Cancel</button></div>
+      <div className="cfg-actions"><button className="primary" disabled={saving}>{act === 'signal' ? 'Add signal' : 'Create draft'}</button><button type="button" onClick={() => setAct('')}>Cancel</button></div>
     </form>}
     <Msg error={err} notice={msg} />
-    {created && <button onClick={() => openStrategyVersion('backtest', created.code, created.version)}>Backtest {created.code}</button>}
+    {created && <div className="intel-bar">
+      <button onClick={() => openWorkflow(created.code, created.version)}>Open version workflow</button>
+      <button onClick={() => created.account && created.symbol
+        ? openScanEvidence('backtest', { strategy_code: created.code, strategy_version_id: created.version,
+            account_id: created.account, broker_symbol: created.symbol, instrument_symbol: '', timeframe: created.timeframe })
+        : openStrategyVersion('backtest', created.code, created.version)}>Backtest {created.code}</button>
+    </div>}
   </aside>;
 }

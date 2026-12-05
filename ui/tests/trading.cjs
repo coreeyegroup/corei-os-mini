@@ -537,13 +537,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/config/algorithms'))return ok({items:[{id:'GRAPH',label:'Calculation graph',
      schema:{properties:{timeframe:{enum:['H1']},direction:{enum:['BOTH']},graph_code:{type:'string'}}}}]});
    if(url.endsWith('/config/strategies')&&method==='POST'){
-     const strategy={...body,id:'new-strategy',status:'ACTIVE'};
+     const {first_version,...fields}=body;
+     const strategy={...fields,id:'new-strategy',status:'ACTIVE'};
      registeredStrategies.push(strategy);
-     return ok(strategy,201);
+     return ok(first_version ? {...strategy,draft_version:{id:'new-draft',number:1,state:'DRAFT',parameters:first_version.parameters}} : strategy,201);
    }
    if(url.endsWith('/config/strategies/new-strategy/versions')&&method==='POST')return ok({id:'new-version'},201);
    if(url.endsWith('/config/strategies/existing-strategy/versions'))return ok({items:[{id:'scan-version',number:2,state:'APPROVED',algorithm:'EMA_CROSSOVER'},{id:'draft-version',number:3,version:4,state:draftApproved?'APPROVED':'DRAFT',algorithm:'EMA_CROSSOVER',parameters:{timeframe:'M5'}}]});
    if(url.endsWith('/config/strategy-versions/draft-version/approve')){draftApproved=true;return ok({id:'draft-version',state:'APPROVED'});}
+   if(url.endsWith('/config/strategies/new-strategy/versions'))return ok({items:[{id:'new-draft',number:1,state:'DRAFT',algorithm:'GRAPH',parameters:{timeframe:'H1'}}]});
    if(url.includes('/config/strategies/')&&url.endsWith('/versions'))return ok({items:[]});
    if(url.includes('/config/strategies'))return ok({items:[...registeredStrategies,
      ...(largeScanCatalog?Array.from({length:100},(_,i)=>({id:'batch-strategy-'+i,code:'BATCH_STRAT_'+i,status:'ACTIVE'})):[])
@@ -688,8 +690,13 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  fill($('[aria-label="Strategy entry"]'),'35');await settle();
  const libBefore=calls.length;await submit($('[aria-label="Supertrend details"] form'));await settle(4);
  const made=calls.slice(libBefore);
- assert.deepEqual(made.find(c=>c.url.endsWith('/config/strategies')).body,{code:'LIB_SUPERTREND',name:'Supertrend'});
- assert.deepEqual(made.find(c=>c.url.endsWith('/versions')).body.parameters,{timeframe:'H1',components:[{kind:'SUPERTREND',parameters:{},weight:1}],entry:35,exit:10});
+ const librarySave=made.find(c=>c.url.endsWith('/config/strategies')).body;
+ assert.equal(librarySave.code,'LIB_SUPERTREND');
+ assert.equal(librarySave.name,'Supertrend');
+ assert.equal(librarySave.first_version.algorithm,'SIGNAL_BLEND');
+ assert.deepEqual(librarySave.first_version.parameters,{timeframe:'H1',components:[{kind:'SUPERTREND',parameters:{},weight:1}],entry:35,exit:10});
+ assert.ok(!made.some(c=>c.method==='POST'&&c.url.endsWith('/versions')));
+ assert.ok(button('Open version workflow'));
  assert.match($('[aria-label="Supertrend details"]').textContent,/LIB_SUPERTREND created with draft version/);
  registeredStrategies.splice(registeredStrategies.findIndex(x=>x.code==='LIB_SUPERTREND'),1);   // keep later checks of the strategy list independent
  console.log('PASS: strategy library: numbered formulas filtered by data status and searched; details with equation and ranges; a draft SIGNAL_BLEND strategy created in one step.');
@@ -1566,15 +1573,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  button('New strategy').click();await settle(3);
  assert.equal($('[aria-label="Name"]').value,'EMA studio rule');
  fill($('[aria-label="Strategy code"]'),'EMA_NEW');
- await submit($('.cfg-detail > .cfg-form'));await settle(5);
- assert.equal($('[aria-label="Strategy graph version"]').value,'1');
- fill($('[aria-label="Timeframe"]'),'H1');
- fill($('[aria-label="Direction"]'),'BOTH');await tick();
- await submit($('[aria-label="Version form"]'));
- const strategyVersion=calls.filter(call=>call.url.endsWith('/config/strategies/new-strategy/versions')&&call.method==='POST').at(-1);
- assert.equal(strategyVersion.body.algorithm,'GRAPH');
- assert.deepEqual(strategyVersion.body.parameters,{graph_code:'EMA_STUDIO',graph_version:1,timeframe:'H1',direction:'BOTH'});
- console.log('PASS: the Studio opens the exact graph revision, and setup carries the approved rule into existing and new strategies.');
+ await submit($('.cfg-detail > .cfg-form'));await settle(8);
+ const strategySave=calls.findLast(call=>call.url.endsWith('/config/strategies')&&call.method==='POST');
+ assert.equal(strategySave.body.first_version.algorithm,'GRAPH');
+ assert.deepEqual(strategySave.body.first_version.parameters,{graph_code:'EMA_STUDIO',graph_version:1,timeframe:'H1'});
+ assert.equal(new URL(w.location.href).searchParams.get('section'),'workflow');
+ assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'new-draft');
+ assert.match($('[aria-label="Strategy workflow"]').textContent,/EMA studio rule · v1/);
+ console.log('PASS: Studio starts the workflow on the exact saved draft after one atomic create.');
  await go('Strategy Studio');
  await clickStudio('Signal scanner');
  assert.equal(studio.querySelector('.studio-research-steps [aria-current="page"] strong').textContent,'Scan by instrument');
