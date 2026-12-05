@@ -1546,3 +1546,30 @@ Owner decisions kept open (no option narrowed):
 - Bridge 0.44.1: the terminal pool's readiness probe (open and close a new worker's port) reached the login path with
   no request and logged `KeyError: 'login'`. An empty connection is now closed without a log line.
 
+## DEC-158 · Operator two-factor sign-in, compromised-password check, credential key provider (release 1.13.0, 5 Dec 2026)
+- Phase 3b of the solution blueprint (S-8.3, S-8.2).
+- **Two-factor sign-in (TOTP, RFC 6238).** Standard library only: SHA-1, 30-second steps, 6 digits, ±1 step for
+  clock drift.
+  - Set-up: a secret is shown once (text and an `otpauth://` link) and enabled only after a matching code; 10
+    recovery codes are shown once and stored as SHA-256 hashes.
+  - The secret is encrypted with the credential key, bound to the user id. `scripts/rotate-credential-key.py`
+    re-encrypts it with every other secret.
+  - A code is accepted once (`mfa_last_step`); a recovery code once. Asking for the code is not a failed sign-in;
+    a wrong code is.
+  - Enrolled users give the code at sign-in and at step-up (`/operator/reauth`).
+  - An administrator can reset a user's set-up (lost phone) with a reason: audited, sessions end.
+- **Policy, not a fixed rule.** `mfa_required_privileged` (default OFF) makes ADMIN, TRADING_OPS and RISK_APPROVER
+  set it up before anything else. The blueprint asked for "mandatory"; the owner is building and testing, so it is a
+  switch to turn on for real trading, and anyone may enrol now.
+- **Compromised passwords.** `password_breach_check` (default OFF): new passwords are looked up with the Have I
+  Been Pwned range API (only 5 hex characters of the SHA-1 leave the server). If the service cannot be reached the
+  password is accepted: a lookup outage must not lock people out of changing passwords.
+- **Credential key provider (S-8.2).** `COREI_BROKER_KEY_COMMAND`: a command run without a shell (15 s limit) that
+  prints the 32-byte key in base64 (a Vault or cloud-KMS CLI call, or ssh to a key host). Fetched once per process
+  and kept in memory; its output is never logged. Without it, the key file works as before. Health names the source.
+  No new dependency.
+  - Limitation: the rotation script reads the key file. With the command provider, rotate in the key service: export
+    the old key to a temporary 0600 file, run the script, store the new key in the service.
+- **Found and fixed.** An `if __name__ == '__main__':` block in the middle of `tests/test_users.py` hid two older
+  tests from collection. Both now run and pass.
+

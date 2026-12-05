@@ -19,7 +19,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
 
  // ---- mock backend ----
  let signedIn=false;const session={roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],must:true};
- const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const evidence=[],evidenceCalls=[];const refCalls=[],refHol=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;
+ const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const evidence=[],evidenceCalls=[];const refCalls=[],refHol=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;const mfa={on:false,logins:[],confirm:[]};
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
@@ -98,13 +98,15 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.includes('/trading/setup/landing'))return ok({target_track:'DEMO',land_on_setup:true,done:3,total:8,overrides:0,next:null});
    if(url.includes('/trading/setup'))return ok(setupStatus());
    if(url==='/api/workstation')return ok({project_id:'corei-os-mini',contract_version:2,release:'test',database_connected:true,demo_enabled:false,capabilities:[]});
-   const me={username:'risk-ops',display_name:'risk-ops',roles:session.roles,must_change_password:session.must};
+   const me={username:'risk-ops',display_name:'risk-ops',roles:session.roles,must_change_password:session.must,mfa_enabled:mfa.on,mfa_setup_required:false};
    if(url.endsWith('/operator/session'))return signedIn?ok(me):fail(401,'Sign in');
-   if(url.endsWith('/operator/login')){signedIn=true;return ok(me);}
+   if(url.endsWith('/operator/login')){const b=JSON.parse(options.body);mfa.logins.push(b);if(!b.code&&mfa.logins.length===1)return fail(401,{code:'MFA_REQUIRED',message:'Enter the 6-digit code from your authenticator app (or a recovery code).'});signedIn=true;return ok(me);}
+   if(url.endsWith('/operator/mfa/start'))return ok({secret:'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',uri:'otpauth://totp/COREI:risk-ops?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'});
+   if(url.endsWith('/operator/mfa/confirm')){mfa.confirm.push(JSON.parse(options.body));mfa.on=true;return ok({enabled:true,recovery_codes:['aaa111-bbb222','ccc333-ddd444']});}
    if(url.endsWith('/operator/logout')){signedIn=false;return ok({signed_out:true});}
    if(url.endsWith('/operator/password')){session.must=false;return ok({changed:true});}
    if(url.includes('/operator/prefs')){if(method==='PUT'){prefs[decodeURIComponent(url.split('/prefs/')[1])]=JSON.parse(options.body).value;return ok({saved:true});}return ok(prefs);}
-   if(url.endsWith('/operator/reauth')){reauthCalls++;needReauth=false;return ok({reauthenticated:true,minutes:5});}
+   if(url.endsWith('/operator/reauth')){const b=JSON.parse(options.body);reauthCalls++;if(mfa.on&&!b.code)return fail(401,{code:'MFA_REQUIRED',message:'Enter your password and the 6-digit code from your authenticator app.'});mfa.reauth=b;needReauth=false;return ok({reauthenticated:true,minutes:5});}
    if(url.includes('/config/bridge-nodes')){const body=options.body?JSON.parse(options.body):{};bnCalls.push({url,method,body});
      if(method==='POST'&&url.endsWith('/config/bridge-nodes')){const nd={id:'bn'+(bnodes.length+1),...body,status:'PENDING',accounts:0,version:1,bridge_version:'',port:9443,tunnel_port:body.mode==='TUNNEL'?9450:null};bnodes.push(nd);
        return ok({...nd,instructions:{code:'ABCDE-FGHJK-LMNPQ-RSTUV',code_minutes:60,steps:[{title:'Open PowerShell as Administrator'},{title:'Download the installer',command:'Invoke-WebRequest https://x/api/bridge-enroll/files/install-corei-bridge.ps1 -OutFile C:\\corei-setup\\install-corei-bridge.ps1'},
@@ -278,6 +280,11 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.match(w.document.body.textContent,/Sign in/);
  const signin=$('.cfg-signin form');fill(signin.querySelector('[autocomplete="username"]'),'risk-ops');fill(signin.querySelector('[type="password"]'),'secret-pass');
  await submit(signin);
+ // 1.13.0: two-factor sign-in on: the password is right, so the form asks for the code and sends it.
+ assert.match($('.cfg-signin').textContent,/Enter the 6-digit code/);
+ fill($('.cfg-signin [aria-label="Authenticator code"]'),'123456');await tick();await submit($('.cfg-signin form'));
+ assert.deepEqual(mfa.logins.map(b=>b.code??null),[null,'123456']);
+ console.log('PASS: sign-in asks for the authenticator code only when the server needs it.');
  // A temporary password must be changed before anything else.
  assert.match($('.content h1').textContent,/Change password/);
  const pw=$('[aria-label="Change password"]');const pwInputs=pw.querySelectorAll('input');
@@ -288,6 +295,17 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.match($('.cfg-user').textContent,/risk-ops/);
  assert.match($('.cfg-nav').textContent,/Order sending/);
  assert.match($('.cfg-user').textContent,/Administrator, Observer, Risk approver, Trading operations/);
+ // Two-factor set-up from the header: key shown, code confirmed, recovery codes shown once.
+ [...w.document.querySelectorAll('.cfg-user button')].find(b=>b.textContent==='Two-factor sign-in').click();await tick();await tick();
+ [...w.document.querySelectorAll('[aria-label="Set up two-factor sign-in"] button')].find(b=>b.textContent==='Start').click();await tick();await tick();await tick();
+ assert.match($('[aria-label="Authenticator key"]').textContent,/^JBSW Y3DP/);
+ assert.match($('[aria-label="Set up two-factor sign-in"] a').getAttribute('href'),/^otpauth:\/\/totp\/COREI:risk-ops/);
+ fill($('[aria-label="Code from the app"]'),'654321');await tick();await submit($('[aria-label="Code from the app"]').closest('form'));await tick();
+ assert.deepEqual(mfa.confirm,[{code:'654321'}]);
+ assert.match($('[aria-label="Recovery codes"]').textContent,/aaa111-bbb222.*ccc333-ddd444/s);
+ [...w.document.querySelectorAll('[aria-label="Recovery codes"] button')].find(b=>b.textContent==='I saved them').click();await tick();await tick();await tick();
+ assert.match($('.cfg-user').textContent,/risk-ops/);
+ console.log('PASS: two-factor set-up: key and app link, code confirmed, recovery codes shown once.');
  const qa=sel=>[...w.document.querySelectorAll(sel)];
  assert.match($('.cfg-head h1').textContent,/Setup path/);  // opens on the guided path
  assert.match($('[aria-label="Setup path"]').textContent,/Next step · Risk: ICM_DEMO has no MAX_DAILY_LOSS/);
@@ -733,7 +751,12 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.ok($('[aria-label="Confirm with your password"]'),'password re-entry dialog shown');
  fill(byLabel('Your password'),'My-own-pass-993');await tick();
  await submit($('.cfg-modal form'));await tick();await tick();
- assert.equal(reauthCalls,1);assert.equal($('.cfg-modal'),null);
+ // Two-factor is on (set up above): the dialog asks for the code too, then retries the action.
+ assert.match($('.cfg-modal').textContent,/6-digit code/);
+ fill($('.cfg-modal [aria-label="Authenticator code"]'),'112233');await tick();
+ await submit($('.cfg-modal form'));await tick();await tick();
+ assert.deepEqual(mfa.reauth,{password:'My-own-pass-993',code:'112233'});
+ assert.equal(reauthCalls,2);assert.equal($('.cfg-modal'),null);
  assert.equal(JSON.parse(requests.filter(r=>r.url.endsWith('/credential')).at(-1).body).credential.password,'rotated-secret');
  assert.match($('.cfg-credential').textContent,/Saved and encrypted/);
  console.log('PASS: re-authentication dialog appears on 428 and the action is retried.');

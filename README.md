@@ -605,6 +605,8 @@ From the provider/connection/account audit of 11 Nov 2026 (DEC-29..37). Migratio
 - **Alerts:** e-mail (set `COREI_SMTP_HOST`, `COREI_SMTP_PORT`, `COREI_SMTP_USER`, `COREI_SMTP_PASSWORD`, `COREI_SMTP_FROM` in `/etc/corei-os-mini/workstation.env`), Telegram (bot token on the channel) or webhook.
 - **Upstox daily login** from the account window (OAuth redirect `/api/oauth/upstox/callback` or authenticator code + PIN).
 - Outbound IP is discovered automatically; set `COREI_EGRESS_IP` in the env file if the server sits behind a fixed NAT.
+- Two-factor sign-in (1.13.0): account menu › Two-factor sign-in. Policies `mfa_required_privileged` and `password_breach_check` (Order sending › Policies) are off by default.
+- Credential key from an external key service (1.13.0): set `COREI_BROKER_KEY_COMMAND="<command that prints the 32-byte key in base64>"` in the env file and redeploy; Health › Credential key shows the source.
 - Tunnel-mode bridge nodes: when the site's name goes through Cloudflare (or any proxy), set `COREI_TUNNEL_HOST=<server public IP or DNS-only name>` in the env file and redeploy; the installer then opens its SSH tunnel to that address instead of the site's name.
 - Key rotation: `scripts/rotate-credential-key.py` (see its header).
 

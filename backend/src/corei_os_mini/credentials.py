@@ -6,8 +6,12 @@ Does not own: which record a credential belongs to (config_store) or any HTTP
 route that returns secrets. There is deliberately no API that reads a secret back;
 decrypt() exists only for provider adapters running inside this process.
 
-Key file: COREI_BROKER_KEY_FILE (default /etc/corei-os-mini/broker-credentials.key),
-32 random bytes, mode 0600, created by scripts/configure-broker-storage.py.
+Key providers (S-8.2, 1.13.0):
+  FILE (default): COREI_BROKER_KEY_FILE (default /etc/corei-os-mini/broker-credentials.key), 32 random bytes, mode
+    0600, created by scripts/configure-broker-storage.py.
+  COMMAND: COREI_BROKER_KEY_COMMAND, a command (run without a shell, 15 s limit) that prints the 32-byte key in
+    base64 — e.g. a Vault or cloud-KMS CLI call, or ssh to a key host — so the key need not sit on this server's disk.
+    Fetched once per process and kept in memory; a new key takes effect on restart. Its output is never logged.
 """
 from __future__ import annotations
 
@@ -26,7 +30,40 @@ class CredentialStorageUnavailable(RuntimeError):
     pass
 
 
+_cached: dict[str, bytes] = {}
+
+
+def key_source() -> str:
+    return 'COMMAND' if os.getenv('COREI_BROKER_KEY_COMMAND', '').strip() else 'FILE'
+
+
+def _command_key(command: str) -> bytes:
+    import base64
+    import binascii
+    import shlex
+    import subprocess
+    if command in _cached:
+        return _cached[command]
+    try:
+        done = subprocess.run(shlex.split(command), capture_output=True, timeout=15, check=False)  # noqa: S603 - operator-set command
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        raise CredentialStorageUnavailable(f'Credential key command could not run ({type(exc).__name__})') from None
+    if done.returncode != 0:
+        raise CredentialStorageUnavailable(f'Credential key command failed (exit {done.returncode})')
+    try:
+        key = base64.b64decode(done.stdout.strip(), validate=True)
+    except (binascii.Error, ValueError):
+        raise CredentialStorageUnavailable('Credential key command must print the key in base64') from None
+    if len(key) != 32:
+        raise CredentialStorageUnavailable('Credential key command must print exactly 32 bytes (base64)')
+    _cached[command] = key
+    return key
+
+
 def _key() -> bytes:
+    command = os.getenv('COREI_BROKER_KEY_COMMAND', '').strip()
+    if command:
+        return _command_key(command)
     path = Path(os.getenv('COREI_BROKER_KEY_FILE', '/etc/corei-os-mini/broker-credentials.key'))
     try:
         with path.open('rb') as file:

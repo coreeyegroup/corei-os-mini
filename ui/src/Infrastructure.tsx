@@ -3,7 +3,7 @@
  * Every change asks for a reason and (within the policy window) the password again, and is
  * logged before and after. Secret columns are never shown or editable. */
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { api, Field } from './Configuration';
+import { api, Field, needsCode } from './Configuration';
 import { publishSections, takeTable, useSection } from './nav';
 import { SubWorkspace } from './SubWorkspace';
 import { Info } from './Info';
@@ -58,13 +58,16 @@ export default function Infrastructure() {
 
 export function SignIn({ done, title = "INFRASTRUCTURE" }: { done: (s: Session) => void; title?: string }) {
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState('');
+  const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault(); setError('');
-    try { done(await api('operator/login', 'POST', { username, password })); } catch (err) { setError((err as Error).message); }
+    try { done(await api('operator/login', 'POST', { username, password, ...(askCode ? { code } : {}) })); }
+    catch (err) { if (needsCode(err)) setAskCode(true); setError((err as Error).message); }
   }
   return <div className="content cfg-signin"><div className="eyebrow">{title}</div><h1>Sign in</h1>
     <form className="cfg-form" onSubmit={submit}><Field label="Username"><input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
       <Field label="Password"><input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
+      {askCode && <Field label="Authenticator code" hint="6 digits from the app, or a recovery code"><input aria-label="Authenticator code" required autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
       {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button></div></form></div>;
 }
 

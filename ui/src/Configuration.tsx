@@ -33,7 +33,11 @@ export type Row = Record<string, any>;
 type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
 type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'alerts' | 'database' | 'bridges'>;
 export type Navigate = (section: string, id?: string) => void;
-export type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string; account_scoped?: boolean };
+export type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string; account_scoped?: boolean;
+  mfa_enabled?: boolean; mfa_setup_required?: boolean };
+
+/** 1.13.0: the server answers MFA_REQUIRED when the password was right and an authenticator code is needed. */
+export const needsCode = (err: unknown) => (err as any)?.detail?.code === 'MFA_REQUIRED';
 const ROLE_LABEL: Record<string, string> = { ADMIN: 'Administrator', TRADING_OPS: 'Trading operations', RISK_APPROVER: 'Risk approver', OBSERVER: 'Observer' };
 const ROLE_HINT: Record<string, string> = { ADMIN: 'Manage users and roles', TRADING_OPS: 'Change configuration and credentials; turn order sending off',
   RISK_APPROVER: 'Turn order sending on or off', OBSERVER: 'Read configuration and audit log' };
@@ -2149,9 +2153,39 @@ export function ChangePassword({ session, done, cancel }: { session: Session; do
   </form>;
 }
 
+/** 1.13.0 (S-8.3): set up or turn off two-factor sign-in (an authenticator app: Google Authenticator, Microsoft
+ *  Authenticator, 1Password, …). The secret is shown once as text and as a link the phone's app can open. */
+export function TwoFactor({ session, done, cancel }: { session: Session; done: () => void; cancel?: () => void }) {
+  const [setup, setSetup] = useState<Row | null>(null), [code, setCode] = useState(''), [password, setPassword] = useState('');
+  const [recovery, setRecovery] = useState<string[] | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const run = async (f: () => Promise<void>) => { setBusy(true); setError(''); try { await f(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  if (recovery) return <div className="cfg-form" aria-label="Recovery codes"><h3>Two-factor sign-in is on</h3>
+    <p className="cfg-note">Save these recovery codes somewhere safe (a password manager or printed). Each signs you in once if you lose the phone. They are not shown again.</p>
+    <pre className="cfg-codes">{recovery.join('\n')}</pre>
+    <div className="cfg-actions"><button className="primary" onClick={done}>I saved them</button></div></div>;
+  if (session.mfa_enabled) return <form className="cfg-form" aria-label="Turn off two-factor sign-in" onSubmit={e => { e.preventDefault(); void run(async () => { await api('operator/mfa/disable', 'POST', { password, code }); done(); }); }}>
+    <h3>Two-factor sign-in is on</h3><p className="cfg-note">To move it to another phone, turn it off here and set it up again.</p>
+    <Field label="Your password"><input aria-label="Your password" type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
+    <Field label="Authenticator code"><input aria-label="Authenticator code" required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>
+    {error && <p role="alert" className="cfg-error">{error}</p>}
+    <div className="cfg-actions"><button disabled={busy}>Turn off</button>{cancel && <button type="button" onClick={cancel}>Cancel</button>}</div></form>;
+  return <div className="cfg-form" aria-label="Set up two-factor sign-in"><h3>Set up two-factor sign-in</h3>
+    {session.mfa_setup_required && <p className="cfg-note">Your role needs two-factor sign-in (an administrator turned this on). Set it up to continue.</p>}
+    {!setup ? <><p className="cfg-note">You need an authenticator app on your phone. COREI then asks for its 6-digit code when you sign in and when you confirm a sensitive action.</p>
+      {error && <p role="alert" className="cfg-error">{error}</p>}
+      <div className="cfg-actions"><button className="primary" disabled={busy} onClick={() => void run(async () => setSetup(await api('operator/mfa/start', 'POST')))}>Start</button>{cancel && <button type="button" onClick={cancel}>Cancel</button>}</div></>
+    : <form onSubmit={e => { e.preventDefault(); void run(async () => setRecovery((await api('operator/mfa/confirm', 'POST', { code })).recovery_codes)); }}>
+      <p className="cfg-note">In the app, add an account with this key (or open the link on the phone):</p>
+      <p><code className="cfg-secret" aria-label="Authenticator key">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</code> · <a href={setup.uri}>Open in authenticator app</a></p>
+      <Field label="Code from the app"><input aria-label="Code from the app" required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>
+      {error && <p role="alert" className="cfg-error">{error}</p>}
+      <div className="cfg-actions"><button className="primary" disabled={busy}>Turn on</button>{cancel && <button type="button" onClick={cancel}>Cancel</button>}</div></form>}
+  </div>;
+}
+
 function Users({ me }: { me: Session }) {
   const [rows, setRows] = useState<Row[] | null>(null), [draft, setDraft] = useState<Row | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
-  const [reset, setReset] = useState('');
+  const [reset, setReset] = useState(''), [mfaReason, setMfaReason] = useState('');
   const [accountOptions, setAccountOptions] = useState<Row[] | null>(null);
   const [accountError, setAccountError] = useState('');
   const load = async (keep?: string) => {
@@ -2262,6 +2296,12 @@ function Users({ me }: { me: Session }) {
         <h3>Reset password</h3><p className="cfg-note">Sets a temporary password, unlocks the account and ends the user's sessions.</p>
         <Field label="New temporary password"><input aria-label="New temporary password" required minLength={me.password_min ?? 15} type="password" autoComplete="new-password" value={reset} onChange={e => setReset(e.target.value)} /></Field>
         <div className="cfg-actions"><button disabled={busy}>Reset password</button></div></form>}
+      {draft.id && !self && draft.mfa_enabled_at && <form className="cfg-credential" onSubmit={async e => { e.preventDefault(); setError(''); setNotice('');
+        try { await api(`admin/users/${draft.id}/mfa-reset`, 'POST', { reason: mfaReason }); setMfaReason(''); setNotice('Two-factor sign-in removed. The user sets it up again; their sessions have ended.'); await load(draft.id); }
+        catch (x) { setError((x as Error).message); } }}>
+        <h3>Reset two-factor sign-in</h3><p className="cfg-note">For a lost or replaced phone. Ends the user's sessions.</p>
+        <Field label="Reason (audit log)"><input aria-label="Two-factor reset reason" required minLength={5} value={mfaReason} onChange={e => setMfaReason(e.target.value)} /></Field>
+        <div className="cfg-actions"><button disabled={busy}>Reset two-factor</button></div></form>}
     </FloatingWindow>}
   </div>;
 }
@@ -2299,6 +2339,11 @@ export default function Configuration() {
     take(); window.addEventListener('corei-change-password', take); return () => window.removeEventListener('corei-change-password', take);
   }, []);
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState('');
+  const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false), [twoFactor, setTwoFactor] = useState(false);
+  useEffect(() => {
+    const take = () => { try { if (sessionStorage.getItem('corei-os-mini.two-factor')) { sessionStorage.removeItem('corei-os-mini.two-factor'); setTwoFactor(true); } } catch { /* ignore */ } };
+    take(); window.addEventListener('corei-two-factor', take); return () => window.removeEventListener('corei-two-factor', take);
+  }, []);
   // Software update moved to the main Settings (0.67.1): old links (?view=Configuration&section=update) arrive there.
   useEffect(() => { if (new URLSearchParams(window.location.search).get('section') === 'update') goto('Settings', 'software-update'); }, []);
   const [section, setSection] = useSection<Section>('Configuration', 'guide', SECTIONS.map(x => x.id)), [refs, setRefs] = useState<Record<string, Row[]>>({ providers: [], connections: [], instruments: [], groups: [], accounts: [] });
@@ -2338,7 +2383,8 @@ export default function Configuration() {
   useEffect(() => { if (user && !user.must_change_password) void loadRefs(); }, [user]);
   async function signIn(e: FormEvent) {
     e.preventDefault(); setError('');
-    try { const s = asSession(await api('operator/login', 'POST', { username, password })); if (!s) throw new Error('The server did not return a valid session. Update the backend.'); setUser(s); setPassword(''); } catch (err) { setError((err as Error).message); }
+    try { const s = asSession(await api('operator/login', 'POST', { username, password, ...(askCode ? { code } : {}) })); if (!s) throw new Error('The server did not return a valid session. Update the backend.'); setUser(s); setPassword(''); setCode(''); setAskCode(false); }
+    catch (err) { if (needsCode(err)) setAskCode(true); setError((err as Error).message); }
   }
   async function signOut() { try { await api('operator/logout', 'POST'); } finally { setUser(null); } }
 
@@ -2346,7 +2392,12 @@ export default function Configuration() {
   if (!user) return <div className="content cfg-signin"><div className="eyebrow">CONFIGURATION</div><h1>Sign in</h1>
     <form className="cfg-form" onSubmit={signIn}><Field label="Username"><input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
       <Field label="Password"><input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
+      {askCode && <Field label="Authenticator code" hint="6 digits from the app, or a recovery code"><input aria-label="Authenticator code" required autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
       {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button></div></form></div>;
+
+  if (user.mfa_setup_required || twoFactor) return <div className="content cfg-signin"><div className="eyebrow">CONFIGURATION</div><h1>Two-factor sign-in</h1>
+    <TwoFactor session={user} cancel={user.mfa_setup_required ? undefined : () => setTwoFactor(false)}
+      done={() => { setTwoFactor(false); window.dispatchEvent(new Event('corei-session')); }} /></div>;
 
   if (user.must_change_password || changing) return <div className="content cfg-signin"><div className="eyebrow">CONFIGURATION</div><h1>Change password</h1>
     <ChangePassword session={user} cancel={user.must_change_password ? undefined : () => setChanging(false)}
@@ -2371,7 +2422,7 @@ export default function Configuration() {
       <header className="cfg-head page-head"><h1>{current.label}</h1><Info label={`About ${current.label}`}>{current.hint}</Info><span className="push" />
         <div className="cfg-user" title={`${user.display_name || user.username} · ${user.roles.map(r => ROLE_LABEL[r]).join(', ')}`}>
           <span className="sr-only">{user.display_name || user.username} · {user.roles.map(r => ROLE_LABEL[r]).join(', ')}</span>
-          <button className="link" onClick={() => setChanging(true)}>Change password</button> · <button className="link" onClick={() => void signOut()}>Sign out</button></div></header>
+          <button className="link" onClick={() => setChanging(true)}>Change password</button> · <button className="link" onClick={() => setTwoFactor(true)}>Two-factor sign-in</button> · <button className="link" onClick={() => void signOut()}>Sign out</button></div></header>
       {summary && !summary.credential_storage_ready && <p role="alert" className="cfg-error">Credential encryption is not set up on the server. Run scripts/setup-broker-accounts.sh.</p>}
       {summary && summary.four_eyes_live_changes === false && <p role="alert" className="cfg-error">Four-eyes on LIVE changes is OFF: one person can change LIVE addresses and passwords. Turn it on under Order sending › Policies.</p>}
       {brokerLogin && !loginShown && <p role="status" className={brokerLogin === 'ok' ? 'cfg-ok' : 'cfg-error'}>{brokerLogin === 'ok' ? 'Broker login completed; today’s access token is stored.'
