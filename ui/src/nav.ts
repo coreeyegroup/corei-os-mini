@@ -238,6 +238,7 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Strategies', section: 'registry', label: 'Strategies & evidence', group: 'Strategies' },
   { view: 'Strategies', section: 'deployments', label: 'Deployments', group: 'Strategies' },
   { view: 'Configuration', section: 'approvals', label: 'Approvals', group: 'Controls', keywords: 'four eyes review' },
+  { view: 'Configuration', section: 'reference', label: 'Reference data', group: 'Setup', keywords: 'holiday calendar corporate action split dividend fee schedule commission swap cost market session' },
   { view: 'Configuration', section: 'capabilities', label: 'Provider capabilities', group: 'Setup', keywords: 'adapter broker capability matrix contract' },
   { view: 'Configuration', section: 'evidence', label: 'Evidence register', group: 'Controls', keywords: 'readiness proof drill test run gap' },
   { view: 'Configuration', section: 'controls', label: 'Order sending & policies', group: 'Controls', keywords: 'kill switch trading on off' },
@@ -312,7 +313,7 @@ export const ago = (v?: number | string | null) => { const s = v == null || v ==
  * "@View:section" opens that stage's own page (one home per object; Setup links to it rather than copying it). */
 export const SETUP_GROUPS: [string, [string, string][]][] = [
   ['1 · Setup', [['guide', 'Setup path'], ['health', 'Readiness per account'], ['gates', 'Gates & overrides']]],
-  ['2 · Connect', [['@Portfolio:paper', 'Paper accounts ↗'], ['brokers', 'Connectivity map'], ['providers', 'Providers'], ['connections', 'Servers'], ['accounts', 'Accounts'], ['bridges', 'Bridge nodes'], ['groups', 'Account groups'], ['capabilities', 'Provider capabilities']]],
+  ['2 · Connect', [['@Portfolio:paper', 'Paper accounts ↗'], ['brokers', 'Connectivity map'], ['providers', 'Providers'], ['connections', 'Servers'], ['accounts', 'Accounts'], ['bridges', 'Bridge nodes'], ['groups', 'Account groups'], ['capabilities', 'Provider capabilities'], ['reference', 'Reference data']]],
   ['3 · Markets', [['instruments', 'Instruments'], ['mappings', 'Symbol mappings'], ['fx', 'FX rates'], ['@Market data:plans', 'Market data plans ↗']]],
   ['4 · Risk', [['@Risk:limits', 'Profiles & limits ↗'], ['@Risk:kill', 'Kill switches ↗']]],
   ['5 · Strategies', [['@Strategies:registry', 'Strategy workspace ↗']]],

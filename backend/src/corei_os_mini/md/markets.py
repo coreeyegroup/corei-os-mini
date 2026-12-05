@@ -49,6 +49,10 @@ MARKETS: dict[str, Market] = {m.code: m for m in (
     Market('MCX', 'MCX commodities', 'Asia/Kolkata', time(9, 0), time(23, 30), (1, 2, 3, 4, 5), None, 'INR', 'Closes 23:55 IST while New York is on standard time'),
     Market('FX', 'FX and CFDs (24×5)', 'America/New_York', None, None, (1, 2, 3, 4, 5, 7), None, '', 'Sunday 17:00 to Friday 17:00 New York'),
     Market('CRYPTO', 'Crypto (24×7)', 'UTC', None, None, (1, 2, 3, 4, 5, 6, 7)),
+    # 1.10.0: exchanges outside India (sessions; closed days come from the reference holidays, Reference › Holidays).
+    Market('US', 'US equities (NYSE, Nasdaq)', 'America/New_York', time(9, 30), time(16, 0), (1, 2, 3, 4, 5), time(4, 0), 'USD', 'Pre-market from 04:00'),
+    Market('LSE', 'London Stock Exchange', 'Europe/London', time(8, 0), time(16, 30), (1, 2, 3, 4, 5), None, 'GBP'),
+    Market('XETRA', 'Deutsche Börse Xetra', 'Europe/Berlin', time(9, 0), time(17, 30), (1, 2, 3, 4, 5), None, 'EUR'),
 )}
 LABELS = {code: m.name for code, m in MARKETS.items()}
 
@@ -95,6 +99,8 @@ def is_open(market: str | None, t: datetime, holidays: set[date] | frozenset = f
     local = t.astimezone(ZoneInfo(m.zone))
     if m.code == 'FX':
         wd, hm = local.isoweekday(), local.time()
+        if local.date() in holidays:   # a closed day recorded for FX (reference holidays)
+            return False
         if wd == 6:
             return False
         if wd == 7:

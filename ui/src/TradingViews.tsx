@@ -257,7 +257,7 @@ function Backtest({ ctx }: { ctx: Ctx }) {
   const [versions, setVersions] = useState<Row[]>([]), [strategyId, setStrategyId] = useState('');
   const today = new Date(), monthAgo = new Date(Date.now() - 30 * 86400_000);
   const [f, setF] = useState<Row>({ use: 'VERSION', strategy_version_id: '', algorithm: 'EMA_CROSSOVER', parameters: { timeframe: 'H1', fast: 9, slow: 21 }, source: '',
-    range_from: monthAgo.toISOString().slice(0, 10), range_to: today.toISOString().slice(0, 10), quantity: '1', spread_ticks: 0, commission_per_lot: '0', starting_capital: '100000' });
+    range_from: monthAgo.toISOString().slice(0, 10), range_to: today.toISOString().slice(0, 10), quantity: '1', spread_ticks: 0, commission_per_lot: '0', starting_capital: '100000', cost_model: 'FLAT' });
   const [result, setResult] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const evidence = useScanEvidence('backtest');
   const code = useRecordField('Strategies', 'backtest', 'strategy');
@@ -289,7 +289,7 @@ function Backtest({ ctx }: { ctx: Ctx }) {
     const account_id = source.slice(0, separator), broker_symbol = source.slice(separator + 1);
     try {
       const body: Row = { account_id, broker_symbol, range_from: new Date(f.range_from).toISOString(), range_to: new Date(f.range_to + 'T23:59:59Z').toISOString(),
-        quantity: String(f.quantity), spread_ticks: Number(f.spread_ticks), commission_per_lot: String(f.commission_per_lot), starting_capital: String(f.starting_capital) };
+        quantity: String(f.quantity), spread_ticks: Number(f.spread_ticks), commission_per_lot: String(f.commission_per_lot), starting_capital: String(f.starting_capital), cost_model: f.cost_model };
       if (f.use === 'VERSION') body.strategy_version_id = f.strategy_version_id; else { body.algorithm = f.algorithm; body.parameters = f.parameters; }
       setResult(await api('trading/backtests', 'POST', body)); reloadRuns();
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
@@ -314,7 +314,9 @@ function Backtest({ ctx }: { ctx: Ctx }) {
         <Field label="To"><input aria-label="Backtest to" type="date" value={f.range_to} onChange={e => setF({ ...f, range_to: e.target.value })} /></Field></div>
       <div className="cfg-pair"><Field label="Quantity (lots)"><input aria-label="Backtest quantity" value={f.quantity} onChange={e => setF({ ...f, quantity: e.target.value })} /></Field>
         <Field label="Spread paid on buys (ticks)" hint="Bars are bid prices"><input aria-label="Backtest spread" type="number" min={0} value={f.spread_ticks} onChange={e => setF({ ...f, spread_ticks: e.target.value })} /></Field></div>
-      <div className="cfg-pair"><Field label="Commission per lot"><input aria-label="Backtest commission" value={f.commission_per_lot} onChange={e => setF({ ...f, commission_per_lot: e.target.value })} /></Field>
+      <Field label="Costs" hint="Schedule: the fee schedule in force on each fill's day (Setup › Reference data), Indian option charges and overnight swap">
+        <Choice label="Backtest cost model" value={f.cost_model} options={[['FLAT', 'Flat commission per lot'], ['SCHEDULE', 'Fee schedule in force (cost engine)']]} onChange={v => setF({ ...f, cost_model: v })} /></Field>
+      <div className="cfg-pair">{f.cost_model === 'FLAT' && <Field label="Commission per lot"><input aria-label="Backtest commission" value={f.commission_per_lot} onChange={e => setF({ ...f, commission_per_lot: e.target.value })} /></Field>}
         <Field label="Starting capital"><input aria-label="Backtest capital" value={f.starting_capital} onChange={e => setF({ ...f, starting_capital: e.target.value })} /></Field></div>
       {(ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" disabled={busy}>{busy ? 'Running…' : 'Run backtest'}</button></div>}
       <p className="cfg-note">Point in time: a decision on a bar's close is filled at the next bar's open. Same code as the live runtime.</p>

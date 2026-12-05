@@ -19,7 +19,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
 
  // ---- mock backend ----
  let signedIn=false;const session={roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],must:true};
- const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const evidence=[],evidenceCalls=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;
+ const users=[{id:'u1',username:'risk-ops',display_name:'risk-ops',roles:['ADMIN','OBSERVER','RISK_APPROVER','TRADING_OPS'],status:'ACTIVE',must_change_password:false,version:1,active_sessions:1}];const db={providers:[],connections:[],accounts:[],instruments:[],mappings:[],groups:[]};const prefs={};const approvals=[];const evidence=[],evidenceCalls=[];const refCalls=[],refHol=[];const importCalls=[];const goLive={limits:false,hold:false},goLiveCalls=[];let needReauth=false,reauthCalls=0;
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
@@ -140,6 +140,10 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.endsWith('/config/policies'))return ok({items:[{key:'four_eyes_live_changes',value:true,version:1,kind:'bool',description:'LIVE changes need a second person.',updated_by:'system',updated_at:new Date().toISOString()}]});
    if(url.includes('/credential-use'))return ok({items:[]});
    if(url.includes('/symbol-specs'))return ok({items:[]});
+   if(url.includes('/trading/reference/')){
+     if(url.endsWith('/markets'))return ok({items:[{code:'FX',name:'FX and CFDs (24×5)',time_zone:'America/New_York',open:null,close:null,days:[1,2,3,4,5,7],currency:'',note:'Sunday 17:00 to Friday 17:00 New York'},{code:'NSE',name:'NSE equities and indices',time_zone:'Asia/Kolkata',open:'09:15:00',close:'15:30:00',days:[1,2,3,4,5],currency:'INR',note:''}]});
+     if(method==='POST'){const b=JSON.parse(options.body);refCalls.push([url.split('/reference/')[1],b]);if(url.endsWith('/holidays'))refHol.push({...b,recorded_by:'risk-ops'});return ok(b,201);}
+     if(url.endsWith('/holidays'))return ok({items:refHol});return ok({items:[]});}
    if(url.endsWith('/trading/adapters'))return ok({items:[{name:'MT5_BRIDGE',description:'MT5 brokers',orders:'BROKER',market_data:true,environments:['DEMO','LIVE'],asset_classes:['FX'],order_types:['MARKET','LIMIT'],time_in_force:['GTC'],native_modify:true,modify_fields:['limit_price'],partial_fills:true,attached_stops:true,position_model:'HEDGING',depth_levels:0,status_by_client_id:true,client_id:'order comment',statements:'90 days',order_rate:'per connection',exchange_rate:'none',regulatory:[]},
      {name:'FIX_READER',description:'FIX market data',orders:'NONE',market_data:true,environments:['LIVE'],asset_classes:['FX'],order_types:[],time_in_force:[],native_modify:false,modify_fields:[],partial_fills:false,attached_stops:false,position_model:'NONE',depth_levels:0,status_by_client_id:false,client_id:'none',statements:'none',order_rate:'none',exchange_rate:'none',regulatory:[]}]});
    if(url.endsWith('/admin/user-account-options'))return ok({items:[{id:'acc-live',code:'UPSTOX_AL3696'},{id:'acc-demo',code:'VTM_DEMO'}]});
@@ -890,6 +894,15 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.match(capT.textContent,/MT5_BRIDGE.*FIX_READER/);assert.match(capT.textContent,/Amend at the brokerlimit pricen?o?/);
  assert.match(capT.textContent,/Found by client ID after a lost answerorder commentno/,'read-only FIX cannot recover orders: says no');
  console.log('PASS: provider capabilities: every adapter\'s declared support side by side.');
+ nav('Reference data').click();await tick();await tick();
+ assert.match($('[aria-label="Markets"]').textContent,/FXFX and CFDs.*round the clock.*NSE.*09:15–15:30/);
+ button('Holidays').click();await tick();
+ const hf=$('[aria-label="Add holiday"]');fill(hf.querySelector('[aria-label="Holiday market"]'),'NSE');fill(hf.querySelector('[aria-label="Day"]'),'2026-12-25');
+ fill(hf.querySelector('[aria-label="Holiday name"]'),'Christmas');fill(hf.querySelector('[aria-label="Source (circular, notice)"]'),'NSE circular');
+ fill(hf.querySelector('[aria-label="Reference reason"]'),'annual calendar');await tick();await submit(hf);await tick();await tick();
+ assert.deepEqual(refCalls.at(-1),['holidays',{market:'NSE',day:'2026-12-25',name:'Christmas',source:'NSE circular',reason:'annual calendar'}]);
+ assert.match($('[aria-label="Holidays"]').textContent,/NSE2026-12-25Christmas/);
+ console.log('PASS: reference data: markets with sessions; a closed day recorded with its source and reason.');
  // Integrations: a connection per application, a key shown once, a real Bearer test without the session, an explorer with permissions.
  w.confirm=()=>true;if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
  nav('Integrations').click();for(let i=0;i<4;i++)await tick();

@@ -12,7 +12,7 @@ import importlib
 import importlib.util
 import json
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -322,6 +322,77 @@ class Execution(tt.Trading):
             with self.connect() as db:
                 db.execute("UPDATE cfg_connections SET registered_egress_ip='203.0.113.7' WHERE id=%s", (c['id'],))
             self.assertFalse(any(r.startswith('STATIC_IP') for r in cap()['reasons']), cap())
+
+    def test_reference_data_is_point_in_time(self):
+        """S-3.1: every change to an instrument's contract is kept with the time it took effect, so research reads the
+        contract as it was; holidays per market close the market for orders; corporate actions give the factor
+        that back-adjusts prices and quantities before the ex-date."""
+        from corei_os_mini.trading import reference
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+        before = datetime.now(timezone.utc)
+        with self.connect() as db:
+            db.execute('UPDATE cfg_instruments SET contract_size=50000 WHERE id=%s', (ins['id'],))
+        with store.transaction('read') as db:
+            self.assertEqual(Decimal(reference.instrument_as_of(db, ins['id'], before)['contract_size']), Decimal('100000'))
+            self.assertEqual(Decimal(reference.instrument_as_of(db, ins['id'], datetime.now(timezone.utc))['contract_size']), Decimal('50000'))
+            versions = reference.instrument_versions(db, ins['id'])
+        self.assertEqual(len(versions), 2)
+        self.assertIsNone(versions[-1]['valid_to'])
+        with self.connect() as db:
+            db.execute('UPDATE cfg_instruments SET contract_size=100000 WHERE id=%s', (ins['id'],))
+        # A holiday closes the market for new orders.
+        from zoneinfo import ZoneInfo
+        fx_day = NOW.astimezone(ZoneInfo('America/New_York')).date()   # FX runs on New York's calendar day
+        self.ok(self.alice.post('/api/trading/reference/holidays', json={'market': 'FX', 'day': fx_day.isoformat(), 'name': 'Desk holiday',
+                                                                          'source': 'owner test', 'reason': 'test the calendar'}), 201)
+        o = self.place(a, ins, 'hol-1')
+        self.assertTrue(any(r.startswith('MARKET_CLOSED') for r in o['reasons']), o['reasons'])
+        listed = self.ok(self.alice.get('/api/trading/reference/holidays', params={'market': 'FX'}))['items']
+        self.assertEqual(listed[0]['name'], 'Desk holiday')
+        # Corporate actions: a 2-for-1 split halves prices before the ex-date.
+        self.ok(self.alice.post('/api/trading/reference/corporate-actions', json={'instrument_id': ins['id'], 'kind': 'SPLIT', 'ex_date': '2026-06-01',
+                                                                                   'ratio_new': '2', 'ratio_old': '1', 'source': 'exchange circular',
+                                                                                   'reason': 'record the split'}), 201)
+        with store.transaction('read') as db:
+            self.assertEqual(reference.price_factor(db, ins['id'], date(2026, 5, 29)), Decimal('0.5'))
+            self.assertEqual(reference.price_factor(db, ins['id'], date(2026, 6, 1)), Decimal(1))
+        self.assertIn('FX', {m['code'] for m in self.ok(self.alice.get('/api/trading/reference/markets'))['items']})
+
+    def test_cost_engine_uses_the_schedule_in_force(self):
+        """S-3.2: versioned fee schedules per connection, asset class or instrument (the most specific in force on the
+        day wins) give every cost line of a fill; holding costs accrue per rollover with the triple day; the risk check
+        records the estimate."""
+        from corei_os_mini.trading import costs
+        c, a, _b, ins = self.real_account()
+        self.sending()
+        old = self.ok(self.alice.post('/api/trading/reference/fee-schedules', json={
+            'name': 'VTM standard 2025', 'connection_id': c['id'], 'valid_from': '2025-01-01', 'valid_to': '2026-06-30', 'currency': 'USD',
+            'commission_per_lot': '7', 'exchange_fee_bps': '1', 'swap_long_per_lot': '-6.5', 'swap_short_per_lot': '1.2', 'triple_swap_weekday': 3,
+            'reason': 'broker schedule'}), 201)
+        self.ok(self.alice.post('/api/trading/reference/fee-schedules', json={
+            'name': 'VTM standard 2026H2', 'connection_id': c['id'], 'valid_from': '2026-07-01', 'currency': 'USD', 'commission_per_lot': '5',
+            'reason': 'new broker schedule'}), 201)
+        with store.transaction('read') as db:
+            spring = costs.fill_cost(db, a['id'], ins['id'], 'BUY', Decimal('1'), Decimal('1.08'), date(2026, 3, 2))
+            autumn = costs.fill_cost(db, a['id'], ins['id'], 'BUY', Decimal('1'), Decimal('1.08'), date(2026, 9, 1))
+        self.assertEqual((spring['schedule_id'], spring['lines']['commission'], spring['lines']['exchange_fee'], spring['total']),
+                         (old['id'], Decimal('7.00'), Decimal('10.80'), Decimal('17.80')))
+        self.assertEqual(autumn['total'], Decimal('5.00'))
+        # An instrument-specific schedule beats the connection's.
+        self.ok(self.alice.post('/api/trading/reference/fee-schedules', json={
+            'name': 'EURUSD promo', 'instrument_id': ins['id'], 'connection_id': c['id'], 'valid_from': '2026-01-01', 'currency': 'USD',
+            'commission_per_lot': '3', 'reason': 'promo'}), 201)
+        with store.transaction('read') as db:
+            self.assertEqual(costs.fill_cost(db, a['id'], ins['id'], 'BUY', Decimal('1'), Decimal('1.08'), date(2026, 3, 2))['total'], Decimal('3.00'))
+            sched = costs.schedule_for(db, a['id'], ins['id'], date(2025, 6, 1))
+            # Long 1 lot from Tue 22:00 to Thu 22:00 New York time crosses Tue 17:00? no — Wed 17:00 (triple) and Thu 17:00.
+            held = costs.holding_cost(sched, 'BUY', Decimal('1'), datetime(2025, 6, 3, 22, 0, tzinfo=timezone.utc), datetime(2025, 6, 5, 22, 0, tzinfo=timezone.utc))
+        self.assertEqual(held, Decimal('-26.00'), 'Wednesday rolls three nights: 3 × −6.5 + Thursday −6.5')
+        o = self.place(a, ins, 'cost-1')
+        with self.connect() as db:
+            inputs = db.execute('SELECT inputs FROM risk_decisions WHERE order_id=%s', (o['id'],)).fetchone()['inputs']
+        self.assertEqual(inputs['estimated_costs']['total'], '0.30', '0.10 lot at the 3 per lot promo')
 
     def test_exchange_order_rate_counts_every_process(self):
         """S-5.7: places, amends and cancels per exchange in any rolling second are capped (Indian broker APIs: 10 by
@@ -812,7 +883,8 @@ class Execution(tt.Trading):
         bad = self.alice.post(f"/api/config/strategies/{strat['id']}/versions", json={**ver, 'parameters': {**ver['parameters'], 'components': [{'kind': 'PUT_CALL_RATIO', 'weight': 1}]}})
         self.assertEqual(bad.status_code, 422); self.assertIn('options', bad.text)
 
-    def test_portfolio_extras(self):
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # copy and close orders use the wall clock; not about market hours
+    def test_portfolio_extras(self, _open):
         connection, a, b, ins = self.real_account()
         self.quote(b['id'], 1.07990, 1.08005, NOW)
         # Smart routing: best price to buy is account B (lower ask).

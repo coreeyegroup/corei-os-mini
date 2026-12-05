@@ -425,8 +425,13 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         if order.get('order_type') == 'STOP' and not order.get('stop_price'):
             reasons.append('STOP_PRICE_MISSING')
     # 3. Market state and price.
-    market = markets.market_for(ins.get('market'), quote['broker_symbol'] if quote else '', '', ins.get('asset_class') or '')
-    if not markets.is_open(market, now):
+    platform = (db.execute('SELECT c.platform FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
+                           (str(order['account_id']),)).fetchone() or {}).get('platform') or ''
+    # The account's platform decides an MT5 CFD's market (FX hours); before 1.10.0 it was left empty, so CFDs without an
+    # explicit market were treated as always open.
+    market = markets.market_for(ins.get('market'), quote['broker_symbol'] if quote else '', platform, ins.get('asset_class') or '')
+    from . import reference
+    if not reference.is_open(db, market, now):   # sessions and the market's closed days (S-3.1)
         reasons.append(f'MARKET_CLOSED: {market} is closed now')
     if quote is None:
         reasons.append('NO_PRICE: no live price for this instrument')
@@ -586,6 +591,12 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                             else:
                                 inputs['var_after'] = str(v['var'])
                                 over('MAX_VAR_PCT', v['var'] / equity_now * 100, f"VaR {v['confidence']}% %")
+    price_for_cost = D(order.get('limit_price') or order.get('stop_price') or (quote['mid'] if quote else 0) or 0)
+    if price_for_cost > 0:   # S-3.2: what this fill is expected to cost, from the schedule in force (recorded, not a limit)
+        from . import costs
+        est = costs.fill_cost(db, order['account_id'], order['instrument_id'], order['side'], qty, price_for_cost, now.date())
+        inputs['estimated_costs'] = {'basis': est['basis'], 'schedule_id': est['schedule_id'], 'currency': est['currency'],
+                                     'lines': {k: str(v) for k, v in est['lines'].items()}, 'total': str(est['total'])}
     if not reducing and any(k in lim for k in FIRM_KINDS):
         firm = firm_exposure(db, order, mode, qty)
         reasons += firm['problems']
