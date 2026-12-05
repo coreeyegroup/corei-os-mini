@@ -1474,3 +1474,33 @@ Owner decisions kept open (no option narrowed):
 - **Defect found and fixed.** `risk.check` called `markets.market_for(…, platform='')`, so an MT5 FX or metal CFD
   without an explicit market was treated as always open. It now passes the account's platform. Two tests whose copy
   and close orders use the wall clock now fix market hours, as other wall-clock tests already did.
+
+## DEC-155 · Market-data resilience: ranked failover with freeze, collector lease, gap scan, sequenced books (release 1.11.0, 5 Dec 2026)
+- Phase 2c of the solution blueprint, the last part of Phase 2.
+- **S-2.1.** `md/failover.decide` is a pure rule over N ranked sources.
+  - Health is the plan's own quality check minus outliers: with three or more priced sources, a source more than 50
+    bp from their median is set aside; with two that disagree, neither can be shown wrong, so the disagreement is
+    reported (FEED_DISPUTE).
+  - Timing: the active source is left after `SWITCH_AFTER` seconds unhealthy, and a better-ranked one returns only
+    after `RESTORE_AFTER` seconds healthy.
+  - No healthy source → FEED_FROZEN: `md_feed_state.frozen` is set and the pre-trade check refuses new risk (closing
+    orders pass, as with stale prices).
+  - Every check records `inputs.feed` (active plan, switch time, frozen) as lineage.
+  - It applies to instruments with two or more trading feeds and a primary set to SWITCH; single-feed instruments
+    keep the existing stale-price block.
+- **S-2.2.** `md_leases` row 'collector': `lease.acquire` takes or renews in one statement (expired-or-mine), so two
+  holders cannot hold it at once. The collector supervisor collects only while holding it, and otherwise stops its
+  workers and waits on standby. One machine behaves as before.
+- **S-2.5.** `md/gaps.scan`, run nightly, compares each active plan's M1 bars with the minutes its market was open
+  (sessions, and closed days from DEC-154) and records `md_gaps`. Stretches of 5 minutes or more are queued through
+  `queue_gap_backfill`, which now reports whether it queued: one job per plan at a time, and the hold after repeated
+  failures still applies.
+- **S-2.3 / S-2.4.** `md/stream.Book` is the one sequenced book: snapshot, deltas with sequence numbers, a duplicate
+  ignored, a gap or a crossed book marks it broken (no price) until a fresh snapshot. Depth is kept to the adapter's
+  declared levels.
+- **Constraints (owner decisions, not ignored).**
+  - The Upstox V3 market-data WebSocket and crypto WebSocket clients need a WebSocket client library, a new dependency
+    that the project rules require the owner to approve, and a live session to qualify against.
+  - MT5 depth is not streamed by the MT5 Python API (it needs the COREI MQL5 EA).
+  - A second collector needs a second machine.
+  - The framework for all three is in place and tested.

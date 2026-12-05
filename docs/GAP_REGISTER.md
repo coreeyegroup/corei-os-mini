@@ -67,7 +67,7 @@ No order can be sent: no provider adapter or order lifecycle exists yet.
 | G-MD-02 | Order-book depth from MT5 (stored when the broker publishes it) | OPEN — plans accept DEPTH; the reader does not stream it yet |
 | G-MD-03 | Upstox / other API feeds through the same plans | OPEN — plans are kept, collector reports UNSUPPORTED |
 | G-MD-04 | Per-symbol trading-session hours from the broker (SESSIONS schedule uses Mon–Fri and provider holidays until then) | OPEN |
-| G-MD-05 | Second collector on another machine (live redundancy) | OPEN — outages are recorded and filled from broker history |
+| G-MD-05 | Second collector on another machine (live redundancy) | DONE 1.11.0 (DEC-155): collector lease; owner runs the second machine |
 
 ### Phase 2 — Strategy and signal
 | ID | Gap | Status |
@@ -113,7 +113,7 @@ Full report: Claude Doc "COREI-OS-MINI — Full Audit and Completion Plan". Stat
 | A-08 | High | Unnamed refusal codes treated as transient and retried fast; not explained | DONE 0.17.1 |
 | A-09 | High | CI red on every push since 10 Nov (ran unittest; setup lives in pytest conftest) | DONE 0.18.0 — run 43127003373 green |
 | A-22 | High | On PostgreSQL 18 a blocked delete (23001 restrict) returned 503 "database unavailable" instead of 409 | DONE 0.18.0 |
-| A-10 | High | Single price source per instrument; feed switching has nothing to switch to | OPEN |
+| A-10 | High | Single price source per instrument; feed switching has nothing to switch to | DONE 1.11.0 (DEC-155): ranked N-source failover with outlier guard and freeze; owner adds backup plans |
 | A-11 | High | Credential key on the same host as the data (G-C-08) | OPEN |
 | A-12 | Medium | /api/workstation capability text stale ("no provider adapter", "no live feed") | DONE 0.18.0 |
 | A-13 | Medium | Gap register last updated at 0.9.0 | DONE 0.18.0 |
@@ -138,7 +138,7 @@ Full report: Claude Doc "COREI-OS-MINI — Full Audit and Completion Plan". Stat
 | A-33 | High | Set-up organised by record type, not by how a firm thinks (technology › who › accounts) | DONE 0.25.0 (Connectivity tree) |
 | A-34 | High | Strategy, allocation and risk run only in the paper workflow on synthetic prices; not fed by collected prices | OPEN — next build step |
 | A-35 | High | Fills, positions and P&L reconciliation | OPEN — after order adapters |
-| A-36 | Medium | One collector node: no standby for prices | OPEN |
+| A-36 | Medium | One collector node: no standby for prices | DONE 1.11.0 (DEC-155): PostgreSQL lease, standby takes over; owner runs a second node |
 | A-37 | Low | Configuration.tsx (1,750 lines) and config_store.py (1,100 lines) to split by domain | OPEN — before order adapters |
 | A-38 | Low | UI bundle 555 kB in one chunk | OPEN |
 | A-39 | High | MT5 server level in the tree; servers added by hand; latency order only on request | DONE 0.26.0 |
@@ -219,7 +219,7 @@ Source: COREI-OS-MINI Stage 1 Market Data: Deep Audit and Polish Plan (claude.ai
 | MD-C11 / MD-C12 | Exchange holiday feed; F&O roll; corporate actions | OPEN — MD-9 | — |
 | MD-C13 / C4 / C6 | Depth; Upstox WebSocket; standby collector | OPEN — MD-12 | — |
 | D-MD-1..5 | Instrument discovery in four places; explorer/tab duplication | OPEN — MD-11 (screen consolidation) | — |
-| F3 | Nightly gap scan of stored history | OPEN — MD-10 part 2 | — |
+| F3 | Nightly gap scan of stored history | DONE 1.11.0 (DEC-155): md/gaps.py, md_gaps, backfill queued | — |
 
 ## G. Stage 2 · Market intelligence — 23 Nov 2026 audit (release 0.55.0)
 
@@ -572,6 +572,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-46 | 1.8.0 (DEC-152): Phase 1 completed — firm-wide limits (G16) with concurrency proof, per-exchange order rate in PostgreSQL (S-5.7), Upstox unknown-outcome drills and broker order ID recorded on look-up (S-6.2), broker permission per account for LIVE orders (S-1.6) | TESTED (backend: firm gross/net/FX/concurrency, exchange rate across processes, three Upstox drills, permission unknown/stale/off/segment; UI: firm kinds only at Firm scope). Open: Gate A DEMO evidence (A-21, owner) |
 | MW-47 | 1.9.0 (DEC-153): adapter contract for every provider with conformance kit and generated capability matrix (S-1.1); MT5 deal times converted from the measured server clock (S-1.4 defect); static IP checked before LIVE Indian API orders (S-1.5) | TESTED (backend: contract and kit, clock conversion, static IP; UI: capability matrix) |
 | MW-48 | 1.10.0 (DEC-154): point-in-time contracts, closed days per market (FX honours holidays; US, LSE and XETRA sessions), corporate actions, versioned fee schedules and the cost engine (risk estimate, backtest SCHEDULE model); defect: MT5 CFDs treated as always open | TESTED (backend: versions, holidays in risk, split factors, schedule precedence and validity, swap triple day, risk estimate, backtest schedule; UI: reference data, backtest cost choice) |
+| MW-49 | 1.11.0 (DEC-155): ranked failover with outlier guard and freeze (pre-trade refuses new risk on a frozen instrument; lineage recorded), collector lease with standby takeover, nightly gap scan with backfill, sequenced book for streams and depth | TESTED (pure: failover rules, sequenced book; DB: freeze in risk, lease takeover, gap scan and backfill; existing end-to-end feed switch; UI: gaps & collector). Open: Upstox V3 / crypto WebSocket clients (new dependency, owner), MT5 depth (EA) |
 
 
 
