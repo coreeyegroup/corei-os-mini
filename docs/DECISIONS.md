@@ -1605,3 +1605,25 @@ Owner decisions kept open (no option narrowed):
   - run the WAL script and the first restore drill;
   - complete a 10-day DEMO run reconciled.
 
+## DEC-160 · Operations set-up in one command; restore drill on the COREI cluster's own port (release 1.14.1, 6 Dec 2026)
+- The owner found the 1.14.0 set-up too manual, and it went wrong in practice:
+  - two commands pasted on one line created a stray file;
+  - a placeholder dead-man URL was saved;
+  - the rclone remote was never created;
+  - the backup key was printed into a chat.
+- **One command.** `scripts/setup-operations.sh` (sudo, safe to re-run):
+  - tidies stray files;
+  - keeps or creates the backup folder;
+  - creates the backup key, or replaces it with `--new-backup-key` (the old key is renamed, never deleted);
+  - asks for and tests the dead-man URL (placeholders refused);
+  - sets the off-site command only when the `offsite` rclone remote works for the service user;
+  - restarts, runs the nightly job and a restore drill;
+  - prints one status table and the steps still left.
+  Settings are written through `scripts/ops_env.py`: one line per key, quoted when needed, mode kept.
+- **Defect fixed.** The restore rehearsal accepted only port 5432, and every PostgreSQL tool used the default port.
+  On this server COREI's cluster listens on 5433 next to another cluster on 5432, so the rehearsal refused to run;
+  had it run, it would have used the wrong cluster. Any local port is now accepted, and every tool and the drill
+  record use the live database's own port.
+- **Defect fixed.** `backup-crypt.py` and `load-test.py` failed under the system `python3`. They now re-run
+  themselves once with the platform's virtual environment.
+

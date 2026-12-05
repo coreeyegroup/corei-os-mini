@@ -50,7 +50,6 @@ class RestoreRehearsal(unittest.TestCase):
     def test_refuses_a_reference_url_that_can_redirect_the_comparison(self):
         invalid = (
             'postgresql://db.example.test/corei_ref',
-            'postgresql://127.0.0.1:5433/corei_ref',
             'postgresql://127.0.0.1:wrong/corei_ref',
             'postgresql:///corei_ref?host=db.example.test',
             'postgresql:///dbname=elsewhere',
@@ -64,6 +63,25 @@ class RestoreRehearsal(unittest.TestCase):
                             redirect_stderr(io.StringIO()):
                         self.assertEqual(rr.main(), 2)
                     pg.assert_not_called()
+
+    def test_a_cluster_on_another_local_port_is_used_by_every_tool(self):
+        """1.14.1: the COREI cluster listens on 5433 next to another cluster on 5432; every PostgreSQL tool must use the
+        live database's own port, or the rehearsal compares against (and creates in) the wrong cluster."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'db').mkdir()
+            (base / 'db/corei-20261130T020000Z.dump').write_bytes(b'fixture')
+            env = base / 'workstation.env'
+            env.write_text(f'COREI_DATABASE_URL=postgresql://u:p@127.0.0.1:5433/corei_os_mini\nCOREI_BACKUP_DIR={base}\n')
+            seen = []
+            with patch.object(rr, '_bin', side_effect=lambda command: command), \
+                    patch.object(rr.subprocess, 'run', side_effect=lambda args, **kw: (seen.append(args), subprocess.CompletedProcess(args, 0, 'oms_orders|1\n', ''))[1]), \
+                    patch('sys.argv', ['restore-rehearsal', '--env', str(env)]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                rr.main()
+            tools = [a for a in seen if a[:3] == ['sudo', '-u', 'postgres']]
+            self.assertTrue(tools)
+            for args in tools:
+                self.assertEqual(args[4:6], ['-p', '5433'], args)
 
     def test_only_cleans_up_databases_it_created(self):
         with tempfile.TemporaryDirectory() as directory:

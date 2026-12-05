@@ -74,8 +74,11 @@ def _bin(name: str) -> str:
     return str(versioned[-1]) if versioned else name
 
 
+PORT = '5432'   # the live database's port (1.14.1: COREI may run its own cluster beside another, e.g. on 5433)
+
+
 def _pg(args: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(['sudo', '-u', 'postgres', *args], capture_output=True, text=True, **kw)
+    return subprocess.run(['sudo', '-u', 'postgres', args[0], '-p', PORT, *args[1:]], capture_output=True, text=True, **kw)
 
 
 def _psql(db: str, sql: str) -> list[str]:
@@ -109,7 +112,7 @@ def drill_record(report: dict, actor: str) -> tuple[str, dict]:
 def record_drill(live_db: str, report: dict) -> str:
     import os
     sql, values = drill_record(report, os.environ.get('SUDO_USER') or 'root')
-    args = [_bin('psql'), '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', live_db]
+    args = [_bin('psql'), '-p', PORT, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', live_db]
     for k, v in values.items():
         args += ['-v', f'{k}={v}']
     r = subprocess.run(['sudo', '-u', 'postgres', *args, '-f', '-'], input=sql, capture_output=True, text=True)
@@ -130,7 +133,7 @@ def main() -> int:
         routing = set(parse_qs(live_url.query, keep_blank_values=True))
         valid_reference = (live_url.scheme in ('postgres', 'postgresql')
                            and live_url.hostname in (None, 'localhost', '127.0.0.1', '::1')
-                           and live_url.port in (None, 5432)
+                           and (live_url.port is None or 1 <= live_url.port <= 65535)
                            and not routing.intersection({'host', 'hostaddr', 'port', 'dbname', 'service'})
                            and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,62}', live_db))
     except ValueError:
@@ -138,6 +141,8 @@ def main() -> int:
     if not valid_reference:
         print('Use a named rehearsal reference database on the local PostgreSQL cluster and default port.', file=sys.stderr)
         return 2
+    global PORT
+    PORT = str(live_url.port or 5432)   # every tool works on the live database's own cluster
     backup_dir = Path(env.get('COREI_BACKUP_DIR', '')) if env.get('COREI_BACKUP_DIR') else None
     dump = a.dump or (newest_dump(backup_dir) if backup_dir else None)
     if not dump or not dump.is_file():
