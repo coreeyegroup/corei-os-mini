@@ -35,7 +35,8 @@ A wrong key, a changed file or a cut-off download is refused, and no partial fil
 
 ## 3. Point-in-time recovery (WAL archiving)
 
-The nightly dump alone can lose up to a day. Turn on WAL archiving once:
+The nightly dump alone can lose up to a day. `setup-operations.sh` turns WAL archiving on for you (1.14.2: on COREI's own
+cluster, found from COREI_DATABASE_URL's port; it also undoes the 1.14.0 script's change to another cluster). By hand:
 ```
 cd /home/coreeye/corei-os-mini && sudo bash scripts/enable-wal-archiving.sh
 ```

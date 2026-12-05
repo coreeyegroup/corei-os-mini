@@ -1627,3 +1627,27 @@ Owner decisions kept open (no option narrowed):
 - **Defect fixed.** `backup-crypt.py` and `load-test.py` failed under the system `python3`. They now re-run
   themselves once with the platform's virtual environment.
 
+## DEC-161 · WAL archiving and restore drills on COREI's own cluster; the backup key is never printed (release 1.14.2, 6 Dec 2026)
+- **Serious defect (1.14.0).** `enable-wal-archiving.sh` used PostgreSQL's default port, 5432. On this server
+  COREI's cluster is on 5433, so the script did three things to the other cluster on 5432:
+  - turned on its archiving into COREI's WAL folder;
+  - restarted every cluster;
+  - took the base backup of the wrong cluster.
+  COREI itself stayed without point-in-time recovery, and Health showed it ("archive_mode off").
+- **The rewrite:**
+  - finds COREI's cluster from `COREI_DATABASE_URL` (`pg_lsclusters`) and uses that version's tools;
+  - restarts only that cluster;
+  - archives one segment immediately so the check is real;
+  - takes a base backup only when none exists or archiving was just turned on.
+- **Clean-up of the other cluster.** On any other cluster whose `archive_command` points into COREI's WAL folder,
+  the script resets `archive_command`, `archive_mode` and `archive_timeout` and restarts that cluster. The WAL and
+  base files it produced are moved aside, never deleted.
+  - Limitation: if that cluster had its own archiving before 1.14.0, that setting was overwritten then and is reset
+    to the default now.
+- **`setup-operations.sh`** now runs this step itself.
+- **Defect.** The restore drill failed with "Permission denied": the dump is 0600 and owned by the service user, but
+  `pg_restore` runs as postgres. The rehearsal, running as root, now opens the dump and passes it to `pg_restore` on
+  standard input. Checked on a real cluster at port 5433 with a dump owned by another user.
+- **Key handling.** `setup-operations.sh` printed the new backup key, and its output was then shared in a chat. The
+  key is no longer printed: the status lists the command to read it on its own, to copy into a password manager.
+

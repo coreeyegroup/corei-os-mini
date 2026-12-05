@@ -4,6 +4,15 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.14.2] · 2026-12-06 · Agent: Claude
+- Serious fix: point-in-time recovery was set up on the wrong PostgreSQL cluster (port 5432) instead of COREI's
+  (5433). The script now finds COREI's cluster, and changes and restarts only that one. It undoes the change on the
+  other cluster, moving the files it made aside rather than deleting them. `setup-operations.sh` runs this step
+  for you.
+- Fix: the restore drill could not read the backup file ("Permission denied").
+- The backup key is no longer printed by the set-up script.
+- DEC-161, MW-55.
+
 ## [1.14.1] · 2026-12-06 · Agent: Claude
 - Operations set-up in one command: `sudo bash scripts/setup-operations.sh`. It sets the backup key, dead-man URL
   and off-site copy, runs a backup and a restore drill, and prints one status table. Safe to run again.

@@ -77,8 +77,9 @@ def _bin(name: str) -> str:
 PORT = '5432'   # the live database's port (1.14.1: COREI may run its own cluster beside another, e.g. on 5433)
 
 
-def _pg(args: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(['sudo', '-u', 'postgres', args[0], '-p', PORT, *args[1:]], capture_output=True, text=True, **kw)
+def _pg(args: list[str], stdin=None) -> subprocess.CompletedProcess:
+    return subprocess.run(['sudo', '-u', 'postgres', args[0], '-p', PORT, *args[1:]], capture_output=True,
+                          text=stdin is None, stdin=stdin)
 
 
 def _psql(db: str, sql: str) -> list[str]:
@@ -160,9 +161,12 @@ def main() -> int:
         if r.returncode:
             raise RuntimeError(f'createdb: {r.stderr.strip()[:300]}')
         created = True
-        r = _pg([_bin('pg_restore'), '--no-owner', '--no-privileges', '--exit-on-error', '-d', scratch, str(dump)])
+        # 1.14.2: the dump is 0600 and owned by the service user; read it here and pass it on standard input.
+        with open(dump, 'rb') as fin:
+            r = _pg([_bin('pg_restore'), '--no-owner', '--no-privileges', '--exit-on-error', '-d', scratch], stdin=fin)
         if r.returncode:
-            raise RuntimeError(f'pg_restore: {r.stderr.strip()[:300]}')
+            err = r.stderr.decode(errors='replace') if isinstance(r.stderr, bytes) else (r.stderr or '')
+            raise RuntimeError(f'pg_restore: {err.strip()[:300]}')
         report['restore_seconds'] = round(time.monotonic() - started, 1)
         report['tables'] = compare(counts(live_db), counts(scratch))
         bad = [t for t in report['tables'] if t['state'] in ('MISSING_IN_RESTORE', 'MORE_THAN_LIVE')]
