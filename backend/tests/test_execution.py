@@ -279,6 +279,50 @@ class Execution(tt.Trading):
         self.assertEqual(errors, [])
         self.assertEqual(sorted(out.values()), ['APPROVED', 'REJECTED'], out)
 
+    def test_mt5_deal_times_are_converted_from_the_server_clock(self):
+        """S-1.4: the MT5 terminal stamps deals on the trade server's clock (VT Markets: UTC+2/+3) and the bridge passes
+        them unzoned. The offset is measured from each book reply (server_time vs utc_now), recorded for the
+        connection, and used to store deals in UTC; without a reply offset the last measured one is used."""
+        from corei_os_mini.trading import posttrade
+        c, a, _b, _ins = self.real_account()
+        deal = lambda t: {'ticket': t, 'order': '', 'symbol': 'EURUSD', 'side': 'BUY', 'entry': 'IN', 'volume': '0.10', 'price': '1.08',   # noqa: E731
+                          'time': '2026-12-04T12:00:00.000', 'comment': '', 'magic': 0}
+        posttrade.store_book(a['id'], {'money': {}, 'positions': [], 'orders': [], 'deals': [deal('D-1')],
+                                       'server_time': '2026-12-04T14:00:07', 'utc_now': '2026-12-04T12:00:05'})
+        posttrade.store_book(a['id'], {'money': {}, 'positions': [], 'orders': [], 'deals': [deal('D-2')]})   # no clock in the reply
+        with self.connect() as db:
+            at = {r['ticket']: r['at'] for r in db.execute("SELECT ticket, at FROM pt_broker_deals WHERE account_id=%s", (a['id'],)).fetchall()}
+            offset = db.execute('SELECT server_time_offset_ms FROM cfg_connection_status WHERE connection_id=%s', (c['id'],)).fetchone()
+        self.assertEqual(at['D-1'], datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc), 'server 12:00 at UTC+2 is 10:00 UTC')
+        self.assertEqual(at['D-2'], datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc), 'the measured offset is kept for the next read')
+        self.assertEqual(offset['server_time_offset_ms'], 120 * 60_000)
+
+    def test_static_ip_is_checked_before_indian_api_orders(self):
+        """S-1.5: a LIVE Indian broker API connection carries orders only from the IP registered with the broker: no
+        registered IP, or this server's egress IP differs from it, and no order adapter is offered."""
+        import os
+        from unittest.mock import patch
+        from corei_os_mini.trading import brokers
+        c, a, _b, _ins = self.real_account('LIVE')
+        with self.connect() as db:
+            db.execute("UPDATE cfg_connections SET platform='REST_API', settings=settings || '{\"api_base_url\": \"https://api.upstox.com/v2\"}'::jsonb "
+                       "WHERE id=%s", (c['id'],))
+            db.execute("UPDATE cfg_accounts SET trading_permission='TRADING' WHERE id=%s", (a['id'],))
+
+        def cap():
+            with store.transaction('read') as db:
+                return brokers.capability(db, a['id'])
+        with patch.dict(os.environ, {'COREI_EGRESS_IP': '203.0.113.7'}):
+            self.assertTrue(any(r.startswith('STATIC_IP_NOT_RECORDED') for r in cap()['reasons']), cap())
+            with self.connect() as db:
+                db.execute("UPDATE cfg_connections SET registered_egress_ip='198.51.100.9' WHERE id=%s", (c['id'],))
+            out = cap()
+            self.assertIsNone(out['adapter'])
+            self.assertTrue(any(r.startswith('STATIC_IP_MISMATCH') and '203.0.113.7' in r for r in out['reasons']), out)
+            with self.connect() as db:
+                db.execute("UPDATE cfg_connections SET registered_egress_ip='203.0.113.7' WHERE id=%s", (c['id'],))
+            self.assertFalse(any(r.startswith('STATIC_IP') for r in cap()['reasons']), cap())
+
     def test_exchange_order_rate_counts_every_process(self):
         """S-5.7: places, amends and cancels per exchange in any rolling second are capped (Indian broker APIs: 10 by
         default, a connection setting overrides). Sends recorded by another process count; another exchange does not."""

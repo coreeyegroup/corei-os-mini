@@ -76,7 +76,9 @@ def _now() -> datetime:
 
 # ---------- the broker's book ----------
 
-def _deal_time(value, source: str) -> datetime:
+def _deal_time(value, source: str, offset_minutes: int | None = None) -> datetime:
+    """A broker deal time in UTC. Upstox sends IST; the MT5 terminal stamps deals on the trade server's clock, so an
+    unzoned MT5 time is shifted by the server's offset from UTC (measured per book reply, S-1.4)."""
     if not value:
         return _now()
     try:
@@ -84,8 +86,23 @@ def _deal_time(value, source: str) -> datetime:
     except ValueError:
         return _now()
     if at.tzinfo is None:
-        at = at.replace(tzinfo=ZoneInfo('Asia/Kolkata') if source == 'UPSTOX' else timezone.utc)
+        at = at.replace(tzinfo=ZoneInfo('Asia/Kolkata') if source == 'UPSTOX' else timezone(timedelta(minutes=offset_minutes or 0)))
     return at.astimezone(timezone.utc)
+
+
+def _server_offset(db, account_id, reply: dict) -> int | None:
+    """Minutes the MT5 trade server's clock is ahead of UTC: measured from this reply (server_time vs utc_now, to the
+    quarter hour) and recorded for the connection; otherwise the connection's last measured offset."""
+    from ..broker_session import _offset_minutes
+    conn = (db.execute('SELECT connection_id FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone() or {}).get('connection_id')
+    measured = _offset_minutes(reply.get('server_time'), reply.get('utc_now')) if reply.get('server_time') and reply.get('utc_now') else None
+    if conn and measured is not None:
+        db.execute("""INSERT INTO cfg_connection_status(connection_id, state, server_time_offset_ms, updated_at) VALUES (%s,'CONNECTED',%s,now())
+                      ON CONFLICT (connection_id) DO UPDATE SET server_time_offset_ms=EXCLUDED.server_time_offset_ms, updated_at=now()""",
+                   (str(conn), measured * 60_000))
+        return measured
+    row = db.execute('SELECT server_time_offset_ms FROM cfg_connection_status WHERE connection_id=%s', (str(conn),)).fetchone() if conn else None
+    return int(row['server_time_offset_ms']) // 60_000 if row and row['server_time_offset_ms'] is not None else None
 
 
 def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
@@ -93,6 +110,7 @@ def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
     with store.transaction('write') as db:
         from . import permissions
         permissions.from_mt5_account(db, account_id, reply.get('account'))
+        offset = _server_offset(db, account_id, reply) if source == 'MT5_BRIDGE' else None
         db.execute('INSERT INTO pt_broker_snapshots(account_id, ok, money, positions, orders, source, evidence) VALUES (%s,true,%s,%s,%s,%s,%s)',
                    (str(account_id), Jsonb(reply.get('money') or {}), Jsonb(reply.get('positions') or []), Jsonb(reply.get('orders') or []), source,
                     Jsonb(reply.get('evidence') or _book_evidence(reply, source))))
@@ -109,7 +127,7 @@ def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
             comment = str(d.get('comment') or '')
             broker_order = str(d.get('order') or '')
             oid = broker_ids.get(broker_order) or next((tags[t] for t in tags if comment.startswith(t)), None)
-            at = _deal_time(d.get('time'), source)
+            at = _deal_time(d.get('time'), source, offset)
             cur = db.execute("""INSERT INTO pt_broker_deals(account_id, ticket, order_ticket, position_id, symbol, side, entry, volume, price, commission, swap, fee,
                                 profit, at, comment, magic, order_id, reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                                 ON CONFLICT (account_id, ticket) DO UPDATE SET order_id=COALESCE(pt_broker_deals.order_id, EXCLUDED.order_id)""",

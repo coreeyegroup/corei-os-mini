@@ -47,7 +47,7 @@ No order can be sent: no provider adapter or order lifecycle exists yet.
 | ID | Gap | Status |
 |---|---|---|
 | G-P1-01 | No working provider adapter; MT5 connection method not chosen (licensed mtapi direct connection vs terminal bridge) | PARTIAL (0.13.0) — read-only MT5 data through the licensed SDK (account reads, price stream, history); order sending open; terminal bridge kept as an option |
-| G-P1-02 | Common adapter contract (capabilities, session, subscribe, account state, orders) | OPEN |
+| G-P1-02 | Common adapter contract (capabilities, session, subscribe, account state, orders) | DONE 1.9.0 (DEC-153): trading/adapters.py, conformance kit, generated capability matrix |
 | G-P1-03 | Connection status lifecycle and reconnect handling | PARTIAL (0.13.0) — market-data stream: status, reconnect through the account addresses, outage backfill; order sessions open |
 | G-P1-04 | Tick/quote storage | DONE (0.13.0) — DEC-41..44: journal, PostgreSQL by day, Parquet history, fingerprints, backups |
 | G-P1-05 | Feed assessment on a live stream | DONE (0.13.0) — per-minute quality on the live stream, broker comparison, feed switching, price check before orders |
@@ -130,7 +130,7 @@ Full report: Claude Doc "COREI-OS-MINI — Full Audit and Completion Plan". Stat
 | A-25 | High | Four-eyes deadlock for a single-user firm | DONE 0.20.0 (sole approver self-approves with reason) |
 | A-26 | Medium | Three set-up entry points, no stated order; plans demanded an instrument | DONE 0.20.0–0.20.1 |
 | A-27 | High | VT Markets LIVE account TRADING, never logged in; LIVE order sending ON | OPEN — owner: log in and read now; Read only; LIVE orders OFF |
-| A-28 | Medium | Server egress IP not Indian: Upstox edge may block; SEBI static IP | OPEN — owner: API check; Indian egress if blocked |
+| A-28 | Medium | Server egress IP not Indian: Upstox edge may block; SEBI static IP | PARTIAL 1.9.0 — orders refused unless egress IP = registered IP (DEC-153); owner: Indian static-IP egress |
 | A-29 | Low | Collector list kept stale rows of archived accounts | DONE 0.21.0 |
 | A-30 | High | Data model narrowed to MT5 and Upstox; no provider-agnostic adapter list, no data/execution split | DONE 0.24.0 (adapter catalogue, connection roles, FIX 4.4) |
 | A-31 | High | mtapi SDK behind the MT5 servers (1035; IndexOutOfRange after login) | OPEN — owner: current mtapi licence with update subscription; compare mt5api.dll versions |
@@ -570,6 +570,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-44 | 1.7.0 (DEC-150): AGENTS.md / CLAUDE.md rulebook, CHANGELOG (backfilled from 1.0.0), release check in CI (version identity and order, changelog agent, migration / DEC / MW uniqueness), release tags, PR template; LIVE sign-offs read from the evidence register | TESTED (scripts: release check rules; backend: sign-off states VERIFIED / EXPIRED / withdrawn; UI: sign-off shown with its evidence) |
 | MW-45 | 1.7.1 (DEC-151): atomic Studio and Library strategy authoring with exact version and preview-source handoffs | Code and regression tests in PR. Production broker execution qualification tracked separately. |
 | MW-46 | 1.8.0 (DEC-152): Phase 1 completed — firm-wide limits (G16) with concurrency proof, per-exchange order rate in PostgreSQL (S-5.7), Upstox unknown-outcome drills and broker order ID recorded on look-up (S-6.2), broker permission per account for LIVE orders (S-1.6) | TESTED (backend: firm gross/net/FX/concurrency, exchange rate across processes, three Upstox drills, permission unknown/stale/off/segment; UI: firm kinds only at Firm scope). Open: Gate A DEMO evidence (A-21, owner) |
+| MW-47 | 1.9.0 (DEC-153): adapter contract for every provider with conformance kit and generated capability matrix (S-1.1); MT5 deal times converted from the measured server clock (S-1.4 defect); static IP checked before LIVE Indian API orders (S-1.5) | TESTED (backend: contract and kit, clock conversion, static IP; UI: capability matrix) |
 
 
 

@@ -20,7 +20,7 @@ import DatabaseEditor from './DatabaseEditor';
 import FloatingWindow from './FloatingWindow';
 import { BridgeNodes } from './BridgeNodes';
 import ConnectTree from './ConnectTree';
-import { AccountRoutes, Alerts, Approvals, BrokerLogin, BrokerRead, CredentialUse, Evidence, HealthBoard, ImportAccounts, Policies, SymbolSpecs } from './ConfigControls';
+import { AccountRoutes, Alerts, Approvals, BrokerLogin, BrokerRead, Capabilities, CredentialUse, Evidence, HealthBoard, ImportAccounts, Policies, SymbolSpecs } from './ConfigControls';
 import { BlendEditor } from './SignalLibrary';
 import { SubWorkspace } from './SubWorkspace';
 import { openWorkflow } from './StrategyWorkflow';
@@ -30,8 +30,8 @@ import { useViewVisible } from './visibility';
 import { Info } from './Info';
 
 export type Row = Record<string, any>;
-type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
-type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'alerts' | 'database' | 'bridges'>;
+type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
+type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'alerts' | 'database' | 'bridges'>;
 export type Navigate = (section: string, id?: string) => void;
 export type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string; account_scoped?: boolean };
 const ROLE_LABEL: Record<string, string> = { ADMIN: 'Administrator', TRADING_OPS: 'Trading operations', RISK_APPROVER: 'Risk approver', OBSERVER: 'Observer' };
@@ -55,6 +55,7 @@ const SECTIONS: { id: Section; label: string; hint: string }[] = [
   { id: 'strategies', label: 'Strategies', hint: 'Strategy rules and their approved versions' },
   { id: 'deployments', label: 'Deployments', hint: 'Which strategy version trades which instrument on which account, and from which data source' },
   { id: 'approvals', label: 'Approvals', hint: 'LIVE changes waiting for a second person (four-eyes)' },
+  { id: 'capabilities', label: 'Provider capabilities', hint: 'What each broker adapter supports: orders, amendments, depth, rates, regulatory rules' },
   { id: 'evidence', label: 'Evidence', hint: 'What each readiness claim rests on: test runs, drills, DEMO runs and reviews per gap ID' },
   { id: 'controls', label: 'Order sending', hint: 'Firm-wide switch per environment, and control policies' },
   { id: 'alerts', label: 'Alerts', hint: 'E-mail, Telegram and webhook notifications' },
@@ -2389,6 +2390,7 @@ export default function Configuration() {
         : id === 'brokers' ? <div className="cfg-pane ct-pane"><ConnectTree navigate={navigate} canEdit={canEdit} changed={() => void loadRefs()} focus={id === section ? openId.id : undefined} /></div>
         : id === 'approvals' ? <div className="cfg-pane"><Approvals me={user.username} roles={user.roles} changed={() => void loadRefs()} /></div>
         : id === 'evidence' ? <div className="cfg-pane"><Evidence roles={user.roles} /></div>
+        : id === 'capabilities' ? <Capabilities />
         : id === 'alerts' ? <div className="cfg-pane"><Alerts canEdit={canEdit} /></div>
         : id === 'integrations' ? <Integrations isAdmin={user.roles.includes('ADMIN')} />
         : id === 'mode' ? <PlatformMode isAdmin={user.roles.includes('ADMIN')} />

@@ -114,6 +114,29 @@ export function Approvals({ me, roles, changed }: { me: string; roles: string[];
   </div>;
 }
 
+/* ---------- provider capabilities (1.9.0) ---------- */
+
+/** What each broker adapter declares it supports — the same declaration the conformance kit tests. */
+export function Capabilities() {
+  const [items, setItems] = useState<Row[] | null>(null), [error, setError] = useState('');
+  useEffect(() => { api('trading/adapters').then(r => setItems(r.items)).catch(e => setError((e as Error).message)); }, []);
+  if (error) return <p role="alert" className="cfg-error">{error}</p>;
+  if (!items) return <p className="cfg-note">Loading…</p>;
+  const yes = (b: boolean) => b ? 'yes' : 'no';
+  const rows: [string, (c: Row) => string][] = [['Orders', c => c.orders.toLowerCase()], ['Market data', c => yes(c.market_data)], ['Environments', c => c.environments.join(', ')],
+    ['Asset classes', c => c.asset_classes.join(', ')], ['Order types', c => c.order_types.join(', ') || '–'], ['Time in force', c => c.time_in_force.join(', ') || '–'],
+    ['Amend at the broker', c => c.native_modify ? c.modify_fields.map((f: string) => f.replace('_', ' ')).join(', ') : 'no'], ['Partial fills', c => yes(c.partial_fills)],
+    ['Stops attached', c => yes(c.attached_stops)], ['Position model', c => c.position_model], ['Order book depth', c => c.depth_levels ? `${c.depth_levels} levels` : 'not streamed'],
+    ['Found by client ID after a lost answer', c => c.status_by_client_id ? c.client_id : 'no'], ['Statements', c => c.statements], ['Order rate', c => c.order_rate],
+    ['Exchange rate', c => c.exchange_rate], ['Regulatory', c => c.regulatory.join('; ') || '–']];
+  return <div className="cfg-pane">
+    <p className="cfg-note">Every broker connection goes through one contract: the same operations and the same three failure kinds (not sent, refused, outcome unknown). Each adapter declares what it supports; a new provider joins by passing the conformance kit.</p>
+    <table className="cfg-table" aria-label="Provider capabilities"><thead><tr><th />{items.map(c => <th key={c.name}><code>{c.name}</code></th>)}</tr></thead>
+      <tbody>{rows.map(([label, fn]) => <tr key={label}><th scope="row">{label}</th>{items.map(c => <td key={c.name}>{fn(c)}</td>)}</tr>)}</tbody></table>
+    <ul className="cfg-note">{items.map(c => <li key={c.name}><code>{c.name}</code>: {c.description}.</li>)}</ul>
+  </div>;
+}
+
 /* ---------- evidence register (1.5.0) ---------- */
 
 const EVIDENCE_KINDS: [string, string][] = [['TEST', 'Test run'], ['DRILL', 'Failure drill'], ['DEMO_RUN', 'DEMO run'], ['LIVE_RUN', 'LIVE run'],

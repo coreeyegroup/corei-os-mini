@@ -1414,3 +1414,35 @@ Owner decisions kept open (no option narrowed):
 - **Gate A.** The simulator evidence is the automated drills above. The DEMO evidence (10 trading days on the MT5
   DEMO account, an amendment drill on it) needs the owner's terminal and stays open (A-21); record it in the
   evidence register when done.
+
+## DEC-153 · One adapter contract for every provider; MT5 server clock; static IP before orders (release 1.9.0, 5 Dec 2026)
+- Owner: complete Phase 2 of the solution blueprint, nothing left out. Phase 2 is split into three releases so each
+  merge stays reviewable while another agent works in parallel:
+  - 2a (this release): adapter contract, connection clock, static IP;
+  - 2b: reference data and the cost engine;
+  - 2c: market-data resilience.
+- **S-1.1 contract.** `trading/adapters.py` defines Capabilities and five order operations: place, settle, lookup,
+  cancel and modify. Failures are exactly brokers.NotSent, Refused or Lost, plus Unsupported for an undeclared
+  operation.
+  - MT5_BRIDGE and UPSTOX moved their existing code into adapters unchanged. PAPER (internal fills) and FIX_READER
+    (market data only) declare capabilities and refuse order operations.
+  - The dispatcher, the look-up, the cancel path and the amendment path call `adapters.get(name)`, so a new provider
+    is one class.
+  - The conformance kit checks success shapes, the three failure kinds, the normalised look-up and capability
+    honesty (an order adapter must find an order by its client tag; no amend fields without native amend).
+  - The capability matrix is generated (`python -m corei_os_mini.trading.adapters`), and a test fails if the
+    document drifts.
+  - Considered and kept out: rewriting each adapter's reply interpretation into one generic settle. MT5's
+    retcode-by-deal booking is kept in `execution.apply_mt5`, behind the MT5 adapter's settle, to keep behaviour
+    identical.
+- **S-1.4 clock.** The MT5 Python API returns times on the trade server's clock, and the bridge passed them unzoned,
+  so reconciliation stored deals hours off. `posttrade` measures the offset from each book reply (server_time
+  against utc_now, to the quarter hour, as the login reader does), records it in
+  `cfg_connection_status.server_time_offset_ms`, and converts with the last measured offset when a reply carries no
+  clock. Measurement per read follows daylight-saving changes without a rule table, so the configured offset and DST
+  rule stay as fallback information.
+  - Constraint: per-symbol session hours are not exposed by the MT5 Python API (SymbolInfoSessionTrade is MQL5 only);
+    they need the COREI EA (`md/ea`). Market sessions stay from `md/markets.py`.
+- **S-1.5 static IP.** `brokers.capability` refuses a LIVE Upstox order route when no registered static IP is
+  recorded, or when this server's egress IP (`network.egress_ip`, cached) differs from it or cannot be determined.
+  Before this release the mismatch was shown on the account screen but did not stop orders.

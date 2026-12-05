@@ -4,6 +4,23 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.9.0] · 2026-12-05 · Agent: Claude
+- Phase 2a of the solution blueprint (venue spine, part 1).
+  - **S-1.1 adapter contract.** Every broker connection is now one adapter (`trading/adapters.py`: MT5 bridge,
+    Upstox, Paper, FIX reader). Each has the same operations and passes failures to the engine as exactly one of
+    three kinds: not sent, refused, outcome unknown. Each declares what it supports.
+    - The order engine's send, look-up, cancel and amend paths go through the contract.
+    - The conformance kit (`tests/test_adapter_contract.py`) runs each order adapter against a scripted transport.
+    - The capability matrix is generated into `docs/PROVIDER_CAPABILITIES.md` (checked current) and shown under
+      Setup › Connect › Provider capabilities.
+  - **S-1.4 clock defect fixed.** MT5 deal times are on the trade server's clock, but were stored as UTC (VT
+    Markets is UTC+2/+3, so reconciliation fills were hours off). The offset is now measured from every book reply,
+    recorded for the connection, and used to store deals in UTC.
+  - **S-1.5 static IP checked before orders.** A LIVE Upstox connection carries orders only when this server's
+    egress IP equals the IP registered with the broker; with no registered IP, nothing is sent.
+- DEC-153, MW-47. Not verified on a real terminal or broker. Per-symbol session hours are not available through the
+  MT5 Python API (MQL5 only), so they need the COREI EA; recorded as a constraint.
+
 ## [1.8.0] · 2026-12-05 · Agent: Claude
 - Phase 1 of the solution blueprint completed (order and risk spine).
   - **G16 firm-wide limits.** `MAX_FIRM_GROSS_EXPOSURE` and `MAX_FIRM_NET_EXPOSURE` (Firm scope) add up every
