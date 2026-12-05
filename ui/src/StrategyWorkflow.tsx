@@ -10,7 +10,7 @@ export function openWorkflow(strategy: string, version?: string) {
 export function StrategyWorkflow({ ctx }: { ctx: Ctx }) {
   const code = useRecordField('Strategies', 'workflow', 'strategy');
   const linkedVersion = useRecordField('Strategies', 'workflow', 'strategy_version');
-  const [registry, registryError] = useData<Row>('config/strategies', 0);
+  const [registry, registryError] = useData<Row>('config/strategies', 0, [code]);
   const strategy = registry?.items.find((item: Row) => item.code === code);
   const [versions, versionError] = useData<Row>(strategy ? 'config/strategies/' + strategy.id + '/versions' : null, 0);
   const available: Row[] = versions?.items ?? [];

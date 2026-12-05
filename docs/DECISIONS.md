@@ -1374,7 +1374,13 @@ Owner decisions kept open (no option narrowed):
   current REVIEW record for `SIGNOFF-SANDBOX` or `SIGNOFF-OPERATIONS` verifies them, and an expired one shows EXPIRED.
   Test runs and drills do not count as a sign-off.
 
-## DEC-151 · Phase 1 completed: firm-wide limits, per-exchange order rate, unknown-outcome drills, broker permission (release 1.8.0, 5 Dec 2026)
+## DEC-151 · Authoring hands off a saved strategy draft (release 1.7.1, 5 Dec 2026)
+
+- The registry creates a strategy and its supplied first draft in the same transaction. It validates the recipe or approved graph revision before writing and audits both records in the transaction.
+- Library formulas keep their selected parameters and timeframe. The Library hands off the saved version ID and carries the preview feed into a direct backtest when one is selected.
+- An approved Studio graph can start a new strategy draft or be used in a draft revision of an existing strategy. Creating a strategy from it opens that draft's workflow. Graph approval and strategy version approval apply to their respective records.
+
+## DEC-152 · Phase 1 completed: firm-wide limits, per-exchange order rate, unknown-outcome drills, broker permission (release 1.8.0, 5 Dec 2026)
 - Owner: "complete phase 1, do not ignore anything, no partial work." The Phase 1 items left after 1.4.0–1.5.0 were
   G16, S-5.7, S-6.2, S-1.6 (the broker-permission half) and Gate A.
 - **G16 firm-wide limits.**

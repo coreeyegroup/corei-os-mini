@@ -25,9 +25,13 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
     reads, and active status plus exchange segments from the Upstox login. A LIVE order is refused when that
     record is missing, older than the set age (default 24 hours), says trading is off, or lacks the order's
     segment.
-- Migration 075. DEC-151, MW-45.
+- Migration 075. DEC-152, MW-46.
 - Not verified: Gate A DEMO evidence (a 10-day MT5 DEMO run and an amendment drill on the real DEMO account). These
   need the owner's terminal; record them in the evidence register when done.
+
+## [1.7.1] · 2026-12-05 · Agent: Codex
+- Save a new strategy and its first draft in one registry transaction from the Library or an approved Studio graph. A rejected draft leaves no empty strategy. Studio opens the exact saved draft in the lifecycle workbench. The Library can open that workbench or carry the preview feed into Backtest.
+- DEC-151, MW-45. Production sample-feed and broker execution qualification are outside this fix.
 
 ## [1.7.0] · 2026-12-05 · Agent: Claude
 - Several agents can work on the repository safely. `AGENTS.md` is the shared rulebook, and `CLAUDE.md` points to it.

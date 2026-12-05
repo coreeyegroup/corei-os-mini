@@ -199,6 +199,7 @@ export default function StudioDrafts({ draft, opened, onOpen, section, onBusy, o
           </div>
         </div>
         {reviewedGraph?.status === 'DRAFT' && <p className="cfg-note">Open the graph and select Propose to send it for approval.</p>}
+        {reviewedGraph?.status === 'APPROVED' && <p className="cfg-note">Use this approved graph revision to create a strategy and its first draft, or add a draft version to an existing strategy. A strategy draft still needs backtest evidence and version approval.</p>}
         {reviewedGraph?.status === 'PROPOSED' && <p className="cfg-note">A different user with the Risk approver role can approve this revision.</p>}
       </> : activeVersion && !changed ? <form className="studio-form-row" onSubmit={event => {
         event.preventDefault();
