@@ -83,6 +83,31 @@ class RestoreRehearsal(unittest.TestCase):
             for args in tools:
                 self.assertEqual(args[4:6], ['-p', '5433'], args)
 
+    def test_the_dump_is_read_by_this_process_not_by_postgres(self):
+        """1.14.2: dumps are 0600 and owned by the service user; pg_restore runs as postgres and could not open the
+        file. The rehearsal (root) opens it and hands it to pg_restore on standard input."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'db').mkdir()
+            dump = base / 'db/corei-20261130T020000Z.dump'
+            dump.write_bytes(b'fixture')
+            env = base / 'workstation.env'
+            env.write_text(f'COREI_DATABASE_URL=postgresql://127.0.0.1:5433/corei_os_mini\nCOREI_BACKUP_DIR={base}\n')
+            calls = []
+
+            def run(args, **kw):
+                calls.append((args, kw.get('stdin')))
+                return subprocess.CompletedProcess(args, 0, '', '')
+            with patch.object(rr, '_bin', side_effect=lambda c: c), patch.object(rr.subprocess, 'run', side_effect=run), \
+                    patch.object(rr, 'counts', return_value={t: 1 for t in rr.TABLES}), \
+                    patch('sys.argv', ['restore-rehearsal', '--env', str(env)]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                rr.main()
+            restore = [(a, s) for a, s in calls if 'pg_restore' in a]
+            self.assertEqual(len(restore), 1)
+            args, stdin = restore[0]
+            self.assertNotIn(str(dump), args, 'postgres is not asked to open the file')
+            self.assertEqual(stdin.name, str(dump))
+
     def test_only_cleans_up_databases_it_created(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -92,7 +117,7 @@ class RestoreRehearsal(unittest.TestCase):
             env.write_text(f'COREI_DATABASE_URL=postgresql://127.0.0.1/corei_ref\nCOREI_BACKUP_DIR={base}\n')
             invocations = []
 
-            def pg(args):
+            def pg(args, **kw):
                 invocations.append(args)
                 action = args[0]
                 return subprocess.CompletedProcess(args, int(action == failure), '', 'fixture failure')
