@@ -4,6 +4,21 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.10.0] · 2026-12-05 · Agent: Claude
+- Phase 2b of the solution blueprint (venue spine, part 2).
+  - **S-3.1 reference data.** Contracts are versioned automatically on every change (point in time), and every
+    market keeps a calendar of closed days that stops orders. FX now honours holidays. US, LSE and XETRA sessions
+    were added. Splits, bonus issues and consolidations back-adjust older prices and quantities; dividends are
+    recorded. Screen: Setup › Connect › Reference data.
+  - **S-3.2 cost engine.** Fee schedules are versioned per server, asset class or instrument; the most specific one
+    in force on the day applies. They cover commission, exchange and regulatory fees, stamp duty, tax on charges,
+    spread mark-up, swap with its triple day, funding and borrowing. Indian options use the statutory table. Every
+    risk check records the estimate, and the backtest's cost model can be set to "schedule".
+  - **Defect fixed.** The pre-trade check worked out the market without the account's platform, so MT5 FX and
+    metal CFDs with no market setting were treated as always open (weekends included). FX hours and closed days now
+    apply to them.
+- Migration 076. DEC-154, MW-48. Not verified with real broker fee schedules (enter them from the broker's terms).
+
 ## [1.9.0] · 2026-12-05 · Agent: Claude
 - Phase 2a of the solution blueprint (venue spine, part 1).
   - **S-1.1 adapter contract.** Every broker connection is now one adapter (`trading/adapters.py`: MT5 bridge,

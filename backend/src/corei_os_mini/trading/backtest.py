@@ -45,6 +45,9 @@ class BacktestIn(BaseModel):
     quantity: Decimal = Field(Decimal(1), gt=0, max_digits=38, decimal_places=12)
     spread_ticks: int = Field(0, ge=0, le=100000, description='Spread in ticks paid on each buy (bars are bid prices); 0 = no spread cost')
     commission_per_lot: Decimal = Field(Decimal(0), ge=0, max_digits=20, decimal_places=6)
+    # S-3.2: FLAT = commission per lot above; SCHEDULE = the cost engine (fee schedule in force on each fill's day,
+    # Indian option charges, overnight swap with its triple day).
+    cost_model: Literal['FLAT', 'SCHEDULE'] = 'FLAT'
     starting_capital: Decimal = Field(Decimal(100000), gt=0, max_digits=20, decimal_places=2)
     direction: Literal['AS_STRATEGY', 'BOTH', 'LONG_ONLY', 'SHORT_ONLY'] = 'AS_STRATEGY'
 
@@ -77,7 +80,7 @@ def load_bars(db, account_id, symbol: str, tf: str, start: datetime, end: dateti
 
 def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread_ticks: int, commission: Decimal, capital: Decimal,
              tf: str, *, spread_bps: Decimal = ZERO, fee_bps: Decimal = ZERO, slippage_bps: Decimal = ZERO,
-             daily: bool = False, cash_limit: bool = False) -> dict:
+             daily: bool = False, cash_limit: bool = False, fee_fn=None, hold_fn=None) -> dict:
     """Trade the target changes: decided on bar i's close, filled at bar i+1's open."""
     tick = D(ins.get('tick_size')) or Decimal('0.00001')
     contract = D(ins.get('contract_size')) or Decimal(1)
@@ -96,7 +99,10 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
         slippage = quantize(o * slippage_bps / 10000, tick)
         return o + (spread + slippage if side > 0 else -slippage)
 
-    def fee(price: Decimal, size: Decimal) -> Decimal:
+    def fee(price: Decimal, size: Decimal, when=None) -> Decimal:
+        # fee_fn (cost model SCHEDULE, S-3.2): the cost engine's figure for this fill on its day; otherwise the flat model.
+        if fee_fn is not None:
+            return fee_fn(price, size, when)
         return (commission + abs(price) * contract * fee_bps / 10000) * abs(size)
 
     for i in range(len(bars) - 1):
@@ -105,7 +111,9 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
             j = i + 1
             if pos != 0:  # close
                 exit_px = px(j, -1 if pos > 0 else 1)
-                exit_net = (exit_px - entry) * pos * contract - fee(exit_px, pos)
+                exit_net = (exit_px - entry) * pos * contract - fee(exit_px, pos, bars[j]['bar_time'])
+                if hold_fn is not None:   # overnight swap / funding / borrowing over the holding period
+                    exit_net += hold_fn(pos, entry, entry_time, bars[j]['bar_time'])
                 cash += exit_net
                 pnl = exit_net - entry_fee
                 trades.append({'side': 'LONG' if pos > 0 else 'SHORT', 'entry_time': entry_time.isoformat(), 'entry': str(entry),
@@ -114,7 +122,7 @@ def simulate(bars: list[dict], walk: list[dict], ins: dict, qty: Decimal, spread
             pos = want
             if pos != 0:
                 price = px(j, 1 if pos > 0 else -1)
-                cost = fee(price, pos)
+                cost = fee(price, pos, bars[j]['bar_time'])
                 if cash_limit and price * contract * abs(pos) + cost > capital + cash:
                     pos = ZERO
                     unaffordable += 1
@@ -186,7 +194,19 @@ def run(actor: str, data: BacktestIn) -> dict:
     custom = [d for d in engine.custom_definitions() if tf in (d.get('timeframes') or engine.TIMEFRAMES)]
     rows = engine.features(bars, tf, custom, market)
     walk = algorithms.run(algo, params, bars, rows)
-    result = simulate(bars, walk, ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf)
+    if data.cost_model == 'SCHEDULE' and ins.get('id'):
+        from . import costs
+        with store.transaction('read') as cdb:
+            result = simulate(bars, walk, ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf,
+                              fee_fn=lambda price, size, when: costs.fill_cost(cdb, data.account_id, ins['id'], 'BUY' if size > 0 else 'SELL', abs(size), price,
+                                                                               when.date())['total'],
+                              hold_fn=lambda size, entry, start, end: costs.holding_cost(
+                                  costs.schedule_for(cdb, data.account_id, ins['id'], start.date()), 'BUY' if size > 0 else 'SELL', abs(size), start, end,
+                                  abs(size) * entry * (D(ins.get('contract_size')) or Decimal(1))))
+        result['metrics']['cost_model'] = 'SCHEDULE'
+    else:
+        result = simulate(bars, walk, ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf)
+        result['metrics']['cost_model'] = 'FLAT'
     result['metrics']['bars_source'] = source
     if not ins:
         result['metrics']['note'] = 'No COREI instrument is linked to this symbol: contract size 1 and tick 0.00001 were assumed.'

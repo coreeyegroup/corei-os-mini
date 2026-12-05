@@ -433,7 +433,7 @@ the pre-LIVE readiness policy.
 | ID | Gap | Status |
 |---|---|---|
 | PS-1 | Setup path listed one missing trading symbol once per strategy (8× on the live system) | DONE 0.64.1 (`test_one_missing_trading_symbol_is_reported_once_not_per_strategy`, fails on 0.64.0 with 8 copies) |
-| PS-2 | No exchange trading calendar for India LIVE (build spec W1-6) | OPEN — before India LIVE |
+| PS-2 | No exchange trading calendar for India LIVE (build spec W1-6) | DONE 1.10.0 (DEC-154): ref_holidays + F&O holidays + fixed national holidays in the pre-trade check |
 | PS-3 | No per-account entitlements (W1-7) | DONE 1.5.0 (trading accounts per user) |
 | PS-4 | No PENDING_REPLACE (W1-1) | DONE 1.4.0 (REPLACE_PENDING); a real-account amendment drill is still to be evidenced |
 
@@ -571,6 +571,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-45 | 1.7.1 (DEC-151): atomic Studio and Library strategy authoring with exact version and preview-source handoffs | Code and regression tests in PR. Production broker execution qualification tracked separately. |
 | MW-46 | 1.8.0 (DEC-152): Phase 1 completed — firm-wide limits (G16) with concurrency proof, per-exchange order rate in PostgreSQL (S-5.7), Upstox unknown-outcome drills and broker order ID recorded on look-up (S-6.2), broker permission per account for LIVE orders (S-1.6) | TESTED (backend: firm gross/net/FX/concurrency, exchange rate across processes, three Upstox drills, permission unknown/stale/off/segment; UI: firm kinds only at Firm scope). Open: Gate A DEMO evidence (A-21, owner) |
 | MW-47 | 1.9.0 (DEC-153): adapter contract for every provider with conformance kit and generated capability matrix (S-1.1); MT5 deal times converted from the measured server clock (S-1.4 defect); static IP checked before LIVE Indian API orders (S-1.5) | TESTED (backend: contract and kit, clock conversion, static IP; UI: capability matrix) |
+| MW-48 | 1.10.0 (DEC-154): point-in-time contracts, closed days per market (FX honours holidays; US, LSE and XETRA sessions), corporate actions, versioned fee schedules and the cost engine (risk estimate, backtest SCHEDULE model); defect: MT5 CFDs treated as always open | TESTED (backend: versions, holidays in risk, split factors, schedule precedence and validity, swap triple day, risk estimate, backtest schedule; UI: reference data, backtest cost choice) |
 
 
 

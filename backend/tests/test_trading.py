@@ -288,6 +288,16 @@ class Trading(tmd.MarketData):
         self.assertIn(t['entry_time'], bar_opens)
         listed = self.ok(self.alice.get('/api/trading/backtests'))['items']
         self.assertEqual(listed[0]['id'], out['id'])
+        # S-3.2: the same run with the cost engine: a per-lot schedule in force costs more than the flat model's zero commission.
+        self.ok(self.alice.post('/api/trading/reference/fee-schedules', json={'name': 'Broker 2026', 'connection_id': connection['id'], 'valid_from': '2026-01-01',
+                                                                               'currency': 'USD', 'commission_per_lot': '7', 'reason': 'broker schedule'}), 201)
+        sched = self.ok(self.alice.post('/api/trading/backtests', json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 8},
+                                                                        'account_id': a['id'], 'broker_symbol': 'EURUSD', 'range_from': start.isoformat(),
+                                                                        'range_to': NOW.isoformat(), 'quantity': '1', 'spread_ticks': 2,
+                                                                        'cost_model': 'SCHEDULE'}), 201)
+        self.assertEqual((sched['metrics']['cost_model'], out['metrics']['cost_model']), ('SCHEDULE', 'FLAT'))
+        gap = sum(Decimal(t['pnl']) for t in out['trades']) - sum(Decimal(t['pnl']) for t in sched['trades'])
+        self.assertEqual(gap, Decimal(14) * len(sched['trades']), '7 per lot on entry and exit of every 1-lot trade')
         self.ok(self.alice.post('/api/trading/backtests', json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'H4', 'fast': 3, 'slow': 8},
                                                                'account_id': a['id'], 'broker_symbol': 'EURUSD', 'range_from': start.isoformat(),
                                                                'range_to': NOW.isoformat()}), 422)

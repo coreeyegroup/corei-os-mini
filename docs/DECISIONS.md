@@ -1446,3 +1446,31 @@ Owner decisions kept open (no option narrowed):
 - **S-1.5 static IP.** `brokers.capability` refuses a LIVE Upstox order route when no registered static IP is
   recorded, or when this server's egress IP (`network.egress_ip`, cached) differs from it or cannot be determined.
   Before this release the mismatch was shown on the account screen but did not stop orders.
+
+## DEC-154 · Reference data and the cost engine (release 1.10.0, 5 Dec 2026)
+- Phase 2b of the solution blueprint. Every market (FX, crypto, Indian and other exchanges) needs the same
+  questions answered: what the contract was on a day, whether the market is closed, how a corporate action changes
+  older prices, and what a fill costs.
+- **S-3.1 point-in-time contracts.** A trigger on `cfg_instruments` closes the previous row of
+  `ref_instrument_versions` and opens a new one on every change. Existing instruments are backfilled from their
+  creation time. `reference.instrument_as_of` reads the contract as it was.
+- **Closed days.**
+  - `ref_holidays` per market, merged for NSE and BSE with the F&O calendar's imported holidays and the fixed national
+    holidays. `reference.is_open` is what the pre-trade check now uses.
+  - FX's `is_open` returned before looking at holidays; it now honours them.
+  - New sessions: US (NYSE and Nasdaq), LSE and XETRA.
+- **Corporate actions.** `ref_corporate_actions` covers splits, bonus issues and consolidations (with ratios) and
+  dividends (cash). `reference.price_factor` and `quantity_factor` give the back-adjustment before an ex-date.
+- **S-3.2 cost engine.**
+  - `ref_fee_schedules` are never edited; a new schedule with a later valid_from replaces one. The most specific
+    schedule in force applies: instrument, then asset class on the server, then the server, then the asset class.
+  - `costs.fill_cost` covers commission (per lot, bps, minimum), exchange and regulatory fees, stamp duty on buys and
+    tax on charges. Indian options on NSE and BSE use `fno.costs` (statutory, dated).
+  - `costs.holding_cost` counts each 17:00 New York weekday rollover, three nights on the triple day, plus funding
+    per 8 hours and borrowing per day on shorts.
+  - Consumers: every risk check records `estimated_costs`. The backtest has a `cost_model` of FLAT (as before) or
+    SCHEDULE (engine per fill and per holding period).
+  - Paper accounts keep their own explicit per-account costs, because the owner set them per account.
+- **Defect found and fixed.** `risk.check` called `markets.market_for(…, platform='')`, so an MT5 FX or metal CFD
+  without an explicit market was treated as always open. It now passes the account's platform. Two tests whose copy
+  and close orders use the wall clock now fix market hours, as other wall-clock tests already did.

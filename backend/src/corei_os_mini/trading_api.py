@@ -18,10 +18,10 @@ Architectural position: API layer over Stages 3–7.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -1308,6 +1308,135 @@ def modify_order(order_id: UUID, payload: dict, user: Principal = Depends(_ops_o
 @router.post('/orders/{order_id}/resolve')
 def resolve_order(order_id: UUID, payload: dict, user: Principal = Depends(_risk)):
     return _j(oms.resolve(user.username, order_id, parse(oms.ResolveIn, payload)))
+
+
+class HolidayIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    market: str = Field(pattern=r'^[A-Z0-9_]{2,20}$')
+    day: date
+    name: str = Field(min_length=2, max_length=120)
+    source: str = Field(min_length=2, max_length=300)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class CorporateActionIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    instrument_id: UUID
+    kind: Literal['SPLIT', 'BONUS', 'DIVIDEND', 'CONSOLIDATION']
+    ex_date: date
+    ratio_new: Decimal | None = Field(default=None, gt=0, max_digits=38, decimal_places=12)
+    ratio_old: Decimal | None = Field(default=None, gt=0, max_digits=38, decimal_places=12)
+    cash_amount: Decimal | None = Field(default=None, ge=0, max_digits=38, decimal_places=12)
+    currency: str | None = Field(default=None, pattern=r'^[A-Z0-9]{2,10}$')
+    source: str = Field(min_length=2, max_length=300)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class FeeScheduleIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=2, max_length=120)
+    connection_id: UUID | None = None
+    asset_class: str | None = Field(default=None, max_length=20)
+    instrument_id: UUID | None = None
+    valid_from: date
+    valid_to: date | None = None
+    currency: str = Field(pattern=r'^[A-Z0-9]{2,10}$')
+    commission_per_lot: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    commission_bps: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    min_commission: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    exchange_fee_bps: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    regulatory_fee_bps: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    stamp_bps_buy: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    tax_on_charges_pct: Decimal = Field(Decimal(0), ge=0, le=100, max_digits=38, decimal_places=12)
+    spread_markup_ticks: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    swap_long_per_lot: Decimal = Field(Decimal(0), max_digits=38, decimal_places=12)
+    swap_short_per_lot: Decimal = Field(Decimal(0), max_digits=38, decimal_places=12)
+    triple_swap_weekday: int | None = Field(default=None, ge=1, le=7)
+    funding_bps_8h: Decimal = Field(Decimal(0), max_digits=38, decimal_places=12)
+    borrow_bps_day: Decimal = Field(Decimal(0), ge=0, max_digits=38, decimal_places=12)
+    note: str = Field('', max_length=500)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.get('/reference/markets')
+def reference_markets(_: str = Depends(require_operator)):
+    from .trading import reference
+    return {'items': reference.markets()}
+
+
+@router.get('/reference/holidays')
+def reference_holidays(market: str | None = Query(None, max_length=20), _: str = Depends(require_operator)):
+    with store.transaction('read') as db:
+        rows = db.execute('SELECT * FROM ref_holidays WHERE (%s::text IS NULL OR market=%s) ORDER BY day DESC LIMIT 2000', (market, market)).fetchall()
+    return _j({'items': [dict(r) for r in rows]})
+
+
+@router.post('/reference/holidays', status_code=201)
+def add_holiday(payload: dict, user: Principal = Depends(_risk)):
+    """A closed day for a market (S-3.1): orders on it are refused as MARKET_CLOSED; audited."""
+    data = parse(HolidayIn, payload)
+    with store.transaction('write') as db:
+        row = db.execute('INSERT INTO ref_holidays(market, day, name, source, recorded_by) VALUES (%s,%s,%s,%s,%s) '
+                         'ON CONFLICT (market, day) DO UPDATE SET name=EXCLUDED.name, source=EXCLUDED.source, recorded_by=EXCLUDED.recorded_by, recorded_at=now() '
+                         'RETURNING *', (data.market, data.day, data.name, data.source, user.username)).fetchone()
+        store.audit(db, user.username, 'RECORD_HOLIDAY', 'reference', f'{data.market}:{data.day}', None, store.clean(dict(row)), data.reason)
+    return _j(dict(row))
+
+
+@router.get('/reference/corporate-actions')
+def corporate_actions(instrument_id: UUID | None = None, _: str = Depends(require_operator)):
+    with store.transaction('read') as db:
+        rows = db.execute('SELECT c.*, i.symbol FROM ref_corporate_actions c JOIN cfg_instruments i ON i.id=c.instrument_id '
+                          'WHERE (%s::uuid IS NULL OR c.instrument_id=%s) ORDER BY ex_date DESC LIMIT 2000',
+                          (str(instrument_id) if instrument_id else None, str(instrument_id) if instrument_id else None)).fetchall()
+    return _j({'items': [dict(r) for r in rows]})
+
+
+@router.post('/reference/corporate-actions', status_code=201)
+def add_corporate_action(payload: dict, user: Principal = Depends(_risk)):
+    data = parse(CorporateActionIn, payload)
+    if data.kind == 'DIVIDEND' and data.cash_amount is None:
+        raise HTTPException(422, 'A dividend needs its cash amount.')
+    if data.kind != 'DIVIDEND' and (data.ratio_new is None or data.ratio_old is None):
+        raise HTTPException(422, 'A split, bonus or consolidation needs its ratio (new for old).')
+    with store.transaction('write') as db:
+        row = db.execute('INSERT INTO ref_corporate_actions(id, instrument_id, kind, ex_date, ratio_new, ratio_old, cash_amount, currency, source, recorded_by) '
+                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+                         (uuid4(), str(data.instrument_id), data.kind, data.ex_date, data.ratio_new, data.ratio_old, data.cash_amount, data.currency,
+                          data.source, user.username)).fetchone()
+        store.audit(db, user.username, 'RECORD_CORPORATE_ACTION', 'reference', row['id'], None, store.clean(dict(row)), data.reason)
+    return _j(dict(row))
+
+
+@router.get('/reference/fee-schedules')
+def fee_schedules(_: str = Depends(require_operator)):
+    with store.transaction('read') as db:
+        rows = db.execute('SELECT * FROM ref_fee_schedules ORDER BY valid_from DESC, name LIMIT 2000').fetchall()
+    return _j({'items': [dict(r) for r in rows]})
+
+
+@router.post('/reference/fee-schedules', status_code=201)
+def add_fee_schedule(payload: dict, user: Principal = Depends(_risk)):
+    """A versioned cost schedule (S-3.2). A schedule is never edited: a new one with a later valid_from replaces it."""
+    data = parse(FeeScheduleIn, payload)
+    if not (data.connection_id or data.asset_class or data.instrument_id):
+        raise HTTPException(422, 'Say what the schedule applies to: a connection, an asset class or an instrument.')
+    if data.valid_to and data.valid_to < data.valid_from:
+        raise HTTPException(422, 'Valid to cannot be before valid from.')
+    fields = data.model_dump(exclude={'reason'})
+    with store.transaction('write') as db:
+        cols = ['id', *fields.keys(), 'created_by']
+        vals = [uuid4(), *[str(v) if isinstance(v, UUID) else v for v in fields.values()], user.username]
+        row = db.execute(f"INSERT INTO ref_fee_schedules({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) RETURNING *", vals).fetchone()
+        store.audit(db, user.username, 'CREATE_FEE_SCHEDULE', 'reference', row['id'], None, store.clean(dict(row)), data.reason)
+    return _j(dict(row))
+
+
+@router.get('/reference/instruments/{instrument_id}/versions')
+def instrument_versions(instrument_id: UUID, _: str = Depends(require_operator)):
+    from .trading import reference
+    with store.transaction('read') as db:
+        return _j({'items': reference.instrument_versions(db, instrument_id)})
 
 
 @router.get('/adapters')

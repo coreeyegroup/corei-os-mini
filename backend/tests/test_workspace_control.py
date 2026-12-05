@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 te = importlib.import_module('test_execution') if importlib.util.find_spec('test_execution') else importlib.import_module('tests.test_execution')
@@ -488,7 +489,8 @@ class WorkspaceControl(te.Execution):
                                                                        'account_id': a['id'], 'data_mapping_id': str(mapping['id'])}), 201)
         return self.ok(self.bob.post(f"/api/config/deployments/{dep['id']}/activate", json={'version': dep['version'], 'reason': 'existing run'}))
 
-    def test_pause_resume_stop_policies_never_touch_unknown(self):
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # copy and close orders use the wall clock; not about market hours
+    def test_pause_resume_stop_policies_never_touch_unknown(self, _open):
         desk, _cfg, (_c, a, _b, ins, s, _v) = self.setup_desk()
         d = self.ok(self.alice.post(f"/api/trading/desks/{desk['id']}/start", json={'version': desk['version']}))
         dep = self.deps()[0]

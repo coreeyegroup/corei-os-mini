@@ -114,6 +114,63 @@ export function Approvals({ me, roles, changed }: { me: string; roles: string[];
   </div>;
 }
 
+/* ---------- reference data (1.10.0) ---------- */
+
+const FEE_FIELDS: [string, string][] = [['commission_per_lot', 'Commission per lot'], ['commission_bps', 'Commission (bps of value)'], ['min_commission', 'Minimum commission'],
+  ['exchange_fee_bps', 'Exchange fee (bps)'], ['regulatory_fee_bps', 'Regulatory fee (bps)'], ['stamp_bps_buy', 'Stamp duty on buys (bps)'], ['tax_on_charges_pct', 'Tax on charges (%)'],
+  ['spread_markup_ticks', 'Spread mark-up (ticks)'], ['swap_long_per_lot', 'Swap long per lot per night'], ['swap_short_per_lot', 'Swap short per lot per night'],
+  ['funding_bps_8h', 'Funding (bps per 8 h)'], ['borrow_bps_day', 'Borrowing (bps per day)']];
+
+/** Markets and their closed days, corporate actions and versioned fee schedules — the reference data every market shares. */
+export function ReferenceData({ roles }: { roles: string[] }) {
+  const can = roles.includes('RISK_APPROVER') || roles.includes('ADMIN');
+  const [tab, setTab] = useState<'markets' | 'holidays' | 'actions' | 'fees'>('markets');
+  const [data, setData] = useState<Record<string, Row[]>>({}), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [draft, setDraft] = useState<Row>({});
+  const load = async () => { try { const [m, h, c, f] = await Promise.all(['markets', 'holidays', 'corporate-actions', 'fee-schedules'].map(x => api(`trading/reference/${x}`)));
+    setData({ markets: m.items, holidays: h.items, actions: c.items, fees: f.items }); setError(''); } catch (e) { setError((e as Error).message); } };
+  useEffect(() => { void load(); }, []);
+  useEffect(() => { setDraft({}); setNotice(''); }, [tab]);
+  const post = async (path: string, body: Row) => { setError(''); try { await api(`trading/reference/${path}`, 'POST', body); setDraft({}); setNotice('Recorded.'); await load(); } catch (e) { setError((e as Error).message); } };
+  const input = (k: string, label: string, extra: Row = {}) => <Field key={k} label={label}><input aria-label={label} value={draft[k] ?? ''} onChange={e => setDraft({ ...draft, [k]: e.target.value })} {...extra} /></Field>;
+  const reason = <Field label="Reason (kept in the audit log)"><input aria-label="Reference reason" required minLength={5} value={draft.reason ?? ''} onChange={e => setDraft({ ...draft, reason: e.target.value })} /></Field>;
+  const marketChoice = <Field label="Market"><Choice label="Holiday market" value={draft.market ?? ''} options={[['', 'Choose…'], ...(data.markets ?? []).map((m: Row) => [m.code, `${m.code} · ${m.name}`] as [string, string])]} onChange={v => setDraft({ ...draft, market: v })} /></Field>;
+  return <div className="cfg-pane">
+    <p className="cfg-note">Reference data read as it was on each day: contracts are versioned automatically on every change; closed days stop orders; splits back-adjust older prices; costs come from the fee schedule in force.</p>
+    <div className="cfg-tabs" role="tablist">{([['markets', 'Markets'], ['holidays', 'Holidays'], ['actions', 'Corporate actions'], ['fees', 'Fee schedules']] as const).map(([k, l]) =>
+      <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+    {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
+    {tab === 'markets' && <table className="cfg-table" aria-label="Markets"><thead><tr><th>Market</th><th>Name</th><th>Time zone</th><th>Session</th><th>Days</th><th>Note</th></tr></thead>
+      <tbody>{(data.markets ?? []).map((m: Row) => <tr key={m.code}><td><code>{m.code}</code></td><td>{m.name}</td><td>{m.time_zone}</td><td>{m.open ? `${m.open.slice(0, 5)}–${m.close.slice(0, 5)}` : 'round the clock'}</td><td>{m.days.join(' ')}</td><td>{m.note}</td></tr>)}</tbody></table>}
+    {tab === 'holidays' && <>{can && <form className="cfg-form cfg-panel" aria-label="Add holiday" onSubmit={e => { e.preventDefault(); void post('holidays', draft); }}>
+        <div className="cfg-pair">{marketChoice}{input('day', 'Day', { type: 'date', required: true })}</div>
+        <div className="cfg-pair">{input('name', 'Holiday name', { required: true, minLength: 2 })}{input('source', 'Source (circular, notice)', { required: true, minLength: 2 })}</div>
+        {reason}<div className="cfg-actions"><button className="primary">Add closed day</button></div></form>}
+      <table className="cfg-table" aria-label="Holidays"><thead><tr><th>Market</th><th>Day</th><th>Name</th><th>Source</th><th>By</th></tr></thead>
+        <tbody>{(data.holidays ?? []).map((h: Row) => <tr key={h.market + h.day}><td>{h.market}</td><td>{h.day}</td><td>{h.name}</td><td>{h.source}</td><td>{h.recorded_by}</td></tr>)}</tbody></table>
+      <p className="cfg-note">Indian exchanges also use the imported F&amp;O holiday calendar and the fixed national holidays.</p></>}
+    {tab === 'actions' && <>{can && <form className="cfg-form cfg-panel" aria-label="Add corporate action" onSubmit={e => { e.preventDefault(); void post('corporate-actions', draft); }}>
+        <div className="cfg-pair">{input('instrument_id', 'Instrument ID', { required: true })}<Field label="Kind"><Choice label="Corporate action kind" value={draft.kind ?? 'SPLIT'} options={[['SPLIT', 'Split'], ['BONUS', 'Bonus issue'], ['CONSOLIDATION', 'Consolidation'], ['DIVIDEND', 'Dividend']]} onChange={v => setDraft({ ...draft, kind: v })} /></Field>{input('ex_date', 'Ex-date', { type: 'date', required: true })}</div>
+        {(draft.kind ?? 'SPLIT') === 'DIVIDEND' ? <div className="cfg-pair">{input('cash_amount', 'Cash per share', { inputMode: 'decimal' })}{input('currency', 'Currency')}</div>
+          : <div className="cfg-pair">{input('ratio_new', 'New (for)', { inputMode: 'decimal' })}{input('ratio_old', 'Old', { inputMode: 'decimal' })}</div>}
+        {input('source', 'Source', { required: true, minLength: 2 })}{reason}<div className="cfg-actions"><button className="primary">Record</button></div></form>}
+      <table className="cfg-table" aria-label="Corporate actions"><thead><tr><th>Instrument</th><th>Kind</th><th>Ex-date</th><th>Terms</th><th>Source</th></tr></thead>
+        <tbody>{(data.actions ?? []).map((c: Row) => <tr key={c.id}><td>{c.symbol}</td><td>{c.kind.toLowerCase()}</td><td>{c.ex_date}</td><td>{c.kind === 'DIVIDEND' ? `${c.cash_amount} ${c.currency ?? ''}` : `${c.ratio_new} for ${c.ratio_old}`}</td><td>{c.source}</td></tr>)}</tbody></table></>}
+    {tab === 'fees' && <>{can && <form className="cfg-form cfg-panel" aria-label="Add fee schedule" onSubmit={e => { e.preventDefault();
+        void post('fee-schedules', Object.fromEntries(Object.entries({ ...draft, triple_swap_weekday: draft.triple_swap_weekday ? Number(draft.triple_swap_weekday) : undefined } as Row).filter(([, v]) => v !== '' && v !== undefined))); }}>
+        <p className="cfg-note">A schedule is never edited: add a new one with a later "valid from". The most specific schedule in force applies: instrument, then asset class on the server, then the server, then the asset class.</p>
+        <div className="cfg-pair">{input('name', 'Schedule name', { required: true, minLength: 2 })}{input('currency', 'Currency', { required: true })}{input('valid_from', 'Valid from', { type: 'date', required: true })}{input('valid_to', 'Valid to (blank: open)', { type: 'date' })}</div>
+        <div className="cfg-pair">{input('connection_id', 'Server (connection ID)')}{input('asset_class', 'Asset class (FX, OPTION…)')}{input('instrument_id', 'Instrument ID')}{input('triple_swap_weekday', 'Triple swap day (1 Mon … 7 Sun)', { type: 'number', min: 1, max: 7 })}</div>
+        <div className="cfg-grid">{FEE_FIELDS.map(([k, l]) => input(k, l, { inputMode: 'decimal' }))}</div>
+        {reason}<div className="cfg-actions"><button className="primary">Add schedule</button></div></form>}
+      <table className="cfg-table" aria-label="Fee schedules"><thead><tr><th>Name</th><th>Applies to</th><th>Valid</th><th>Commission</th><th>Fees</th><th>Swap long / short</th></tr></thead>
+        <tbody>{(data.fees ?? []).map((f: Row) => <tr key={f.id}><td>{f.name}</td><td>{[f.instrument_id && 'instrument', f.asset_class, f.connection_id && 'server'].filter(Boolean).join(' · ')}</td>
+          <td>{f.valid_from} → {f.valid_to ?? 'open'}</td><td>{Number(f.commission_per_lot) ? `${f.commission_per_lot}/lot` : ''}{Number(f.commission_bps) ? ` ${f.commission_bps} bps` : ''} {f.currency}</td>
+          <td>{['exchange_fee_bps', 'regulatory_fee_bps', 'stamp_bps_buy'].filter(k => Number(f[k])).map(k => `${k.split('_')[0]} ${f[k]} bps`).join(', ') || '–'}</td>
+          <td>{f.swap_long_per_lot} / {f.swap_short_per_lot}{f.triple_swap_weekday ? ` (×3 day ${f.triple_swap_weekday})` : ''}</td></tr>)}</tbody></table></>}
+  </div>;
+}
+
 /* ---------- provider capabilities (1.9.0) ---------- */
 
 /** What each broker adapter declares it supports — the same declaration the conformance kit tests. */
