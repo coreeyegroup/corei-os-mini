@@ -170,20 +170,32 @@ def health() -> dict:
     reader = Path(os.getenv('COREI_MT5_CATALOG_PARSER', '/opt/corei-os-mini/server-catalog/ServerCatalog'))
     add('Broker tools', 'MT5 reader', 'OK' if reader.is_file() else 'FAIL',
         str(reader) if reader.is_file() else 'not installed — run scripts/setup-broker-accounts.sh')
-    key = Path(os.getenv('COREI_BROKER_KEY_FILE', '/etc/corei-os-mini/broker-credentials.key'))
-    try:
-        mode = key.stat().st_mode & 0o777
-        add('Broker tools', 'Credential key', 'OK' if mode & 0o077 == 0 else 'WARN',
-            f'present, permissions {oct(mode)[2:]}' + ('' if mode & 0o077 == 0 else ' — readable by others, run chmod 600'))
-    except FileNotFoundError:
-        add('Broker tools', 'Credential key', 'WARN', 'not created yet (created when the first password is saved)')
-    except PermissionError:
-        add('Broker tools', 'Credential key', 'OK', 'present (not readable by this check)')
+    add('Broker tools', 'Credential key', *credential_key_check())
 
     for c in checks:
         c.pop('device', None)
     worst = 'FAIL' if any(c['status'] == 'FAIL' for c in checks) else 'WARN' if any(c['status'] == 'WARN' for c in checks) else 'OK'
     return {'generated_at': datetime.now(timezone.utc).isoformat(), 'status': worst, 'checks': checks}
+
+
+def credential_key_check() -> tuple[str, str]:
+    """Status and detail of the key that encrypts broker credentials and two-factor secrets (file or external command)."""
+    from . import credentials
+    if credentials.key_source() == 'COMMAND':
+        try:
+            credentials._key()
+            return 'OK', 'from an external key service (COREI_BROKER_KEY_COMMAND); kept in memory, not on disk'
+        except credentials.CredentialStorageUnavailable as exc:
+            return 'FAIL', f'external key service: {exc}'
+    key = Path(os.getenv('COREI_BROKER_KEY_FILE', '/etc/corei-os-mini/broker-credentials.key'))
+    try:
+        mode = key.stat().st_mode & 0o777
+        return ('OK' if mode & 0o077 == 0 else 'WARN',
+                f'file on this server, permissions {oct(mode)[2:]}' + ('' if mode & 0o077 == 0 else ' — readable by others, run chmod 600'))
+    except FileNotFoundError:
+        return 'WARN', 'not created yet (created when the first password is saved)'
+    except PermissionError:
+        return 'OK', 'present (not readable by this check)'
 
 
 # ---------- database overview ----------

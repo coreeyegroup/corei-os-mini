@@ -1,6 +1,6 @@
 /** Operator-facing read-only account view. The API independently checks every account grant. */
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, ChangePassword, type Session } from './Configuration';
+import { api, ChangePassword, TwoFactor, type Session } from './Configuration';
 
 type Account = { id: string; code: string; base_currency: string };
 type BookRow = { id: string; symbol: string; mode: string; quantity: string; side?: string; avg_price?: string;
@@ -84,12 +84,15 @@ export function WorkstationAccess({ children }: { children: ReactNode }) {
     const check = () => {
       const epoch = ++request;
       void api('operator/session').then((value: Session) => {
-        if (epoch === request) setSession(value.account_scoped ? value : null);
+        if (epoch === request) setSession(value.account_scoped || value.mfa_setup_required ? value : null);
       }).catch(() => { if (epoch === request) setSession(null); });
     };
     check();
     window.addEventListener('corei-session', check);
     return () => { request++; window.removeEventListener('corei-session', check); };
   }, [revision]);
+  // 1.13.0: a privileged user who must set up two-factor sign-in sees only that until it is done.
+  if (session?.mfa_setup_required) return <main className="content cfg-signin"><h1>Two-factor sign-in</h1>
+    <TwoFactor session={session} done={() => window.dispatchEvent(new Event('corei-session'))} /></main>;
   return session ? <AssignedAccounts key={session.username} session={session} reload={() => setRevision(value => value + 1)} /> : children;
 }

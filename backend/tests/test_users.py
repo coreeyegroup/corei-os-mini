@@ -158,10 +158,6 @@ class UsersAndRolesTests(unittest.TestCase):
         self.sign_in('lee', 'Unlock-pass-2210')
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
     def test_assigned_observers_cannot_cross_financial_books(self):
         owner, _ = self.sign_in('Owner', BOOT_PASSWORD)
         with self.connect() as db:
@@ -218,6 +214,118 @@ if __name__ == '__main__':
         self.assertEqual(operator.post('/api/operator/password', json=real).status_code, 200)
         self.assertEqual(operator.post('/api/operator/reauth', json={'password': real['new_password']}).status_code, 200)
 
+    def key_file(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        key = Path(d) / 'k'
+        key.write_bytes(os.urandom(32))
+        key.chmod(0o600)
+        return key
+
+    def test_two_factor_sign_in_step_up_recovery_and_policy(self):
+        """S-8.3: authenticator-app codes (TOTP, RFC 6238). Enrolled users give a code at sign-in and when confirming a
+        sensitive action; a code works once; recovery codes work once; an administrator can require it for the
+        privileged roles and reset a user's enrolment (with a reason). The secret is stored encrypted."""
+        from corei_os_mini import mfa
+        clock = [1_800_000_000.0]
+        self.patches.append(patch('corei_os_mini.mfa._now', lambda: clock[0]))
+        self.patches.append(patch.dict(os.environ, {'COREI_BROKER_KEY_FILE': str(self.key_file())}))
+        for p in self.patches[-2:]:
+            p.start()
+        owner, _ = self.sign_in('Owner', BOOT_PASSWORD)
+        start = owner.post('/api/operator/mfa/start').json()
+        self.assertTrue(start['uri'].startswith('otpauth://totp/COREI:owner?secret='), start['uri'])
+        self.assertEqual(owner.post('/api/operator/mfa/confirm', json={'code': '000000'}).status_code, 422)
+        done = owner.post('/api/operator/mfa/confirm', json={'code': mfa.totp(start['secret'], clock[0])})
+        self.assertEqual(done.status_code, 200, done.text)
+        recovery = done.json()['recovery_codes']
+        self.assertEqual(len(recovery), 10)
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM cfg_users WHERE username='owner'").fetchone()
+        self.assertNotIn(start['secret'].encode(), bytes(row['mfa_secret']), 'the secret is stored encrypted')
+        self.assertTrue(row['mfa_enabled_at'])
+        # Sign-in now needs the code; the code just used cannot be used again.
+        refused = self.client().post('/api/operator/login', json={'username': 'Owner', 'password': BOOT_PASSWORD})
+        self.assertEqual((refused.status_code, refused.json()['detail']['code']), (401, 'MFA_REQUIRED'))
+        self.sign_in_code = lambda code, status=200: self.client().post('/api/operator/login', json={'username': 'Owner', 'password': BOOT_PASSWORD, 'code': code})
+        self.assertEqual(self.sign_in_code(mfa.totp(start['secret'], clock[0])).status_code, 401, 'a code works once')
+        clock[0] += 30
+        good = self.sign_in_code(mfa.totp(start['secret'], clock[0]))
+        self.assertEqual(good.status_code, 200, good.text)
+        # A recovery code signs in once.
+        self.assertEqual(self.sign_in_code(recovery[0]).status_code, 200)
+        self.assertEqual(self.sign_in_code(recovery[0]).status_code, 401)
+        # Step-up: password alone is not enough for an enrolled user.
+        operator_auth.attempts.clear()   # the per-minute sign-in limit is not under test here
+        owner = self.client()
+        clock[0] += 30
+        owner.post('/api/operator/login', json={'username': 'Owner', 'password': BOOT_PASSWORD, 'code': mfa.totp(start['secret'], clock[0])})
+        self.assertEqual(owner.post('/api/operator/reauth', json={'password': BOOT_PASSWORD}).status_code, 401)
+        clock[0] += 30
+        self.assertEqual(owner.post('/api/operator/reauth', json={'password': BOOT_PASSWORD, 'code': mfa.totp(start['secret'], clock[0])}).status_code, 200)
+        # Policy: privileged roles must enrol before anything else.
+        tom = owner.post('/api/admin/users', json={'username': 'tom', 'display_name': 'Tom', 'roles': ['TRADING_OPS'],
+                                                   'temporary_password': 'Temp-pass-7310-test'}).json()
+        olga = owner.post('/api/admin/users', json={'username': 'olga', 'display_name': 'Olga', 'roles': ['OBSERVER'],
+                                                    'temporary_password': 'Temp-pass-4821-test'}).json()
+        with self.connect() as db:
+            db.execute("UPDATE cfg_users SET must_change_password=false WHERE username IN ('tom', 'olga')")
+            db.execute("UPDATE cfg_policies SET value='true' WHERE key='mfa_required_privileged'")
+        operator_auth.attempts.clear()
+        tc, body = self.sign_in('tom', 'Temp-pass-7310-test')
+        self.assertTrue(body['mfa_setup_required'])
+        self.assertEqual(tc.get('/api/config/providers').status_code, 403)
+        self.assertEqual(tc.post('/api/operator/mfa/start').status_code, 200, 'enrolment stays open')
+        oc, body = self.sign_in('olga', 'Temp-pass-4821-test')
+        self.assertFalse(body['mfa_setup_required'], 'observers are not privileged')
+        # An administrator resets an enrolment (lost phone), with a reason; audited.
+        tom_secret = tc.post('/api/operator/mfa/start').json()['secret']
+        self.assertEqual(tc.post('/api/operator/mfa/confirm', json={'code': mfa.totp(tom_secret, clock[0])}).status_code, 200)
+        self.assertEqual(owner.post(f"/api/admin/users/{tom['id']}/mfa-reset", json={'reason': 'lost phone, verified by call'}).status_code, 200)
+        with self.connect() as db:
+            row = db.execute("SELECT mfa_secret, mfa_enabled_at FROM cfg_users WHERE username='tom'").fetchone()
+            actions = {r['action'] for r in db.execute("SELECT action FROM cfg_audit_log WHERE action LIKE 'MFA%'").fetchall()}
+        self.assertEqual((row['mfa_secret'], row['mfa_enabled_at']), (None, None))
+        self.assertTrue({'MFA_ENABLED', 'MFA_RESET', 'MFA_RECOVERY_USED'} <= actions, actions)
+        # The owner turns their own off with password and code.
+        clock[0] += 30
+        self.assertEqual(owner.post('/api/operator/mfa/disable', json={'password': BOOT_PASSWORD, 'code': mfa.totp(start['secret'], clock[0])}).status_code, 200)
+
+    def test_key_rotation_re_encrypts_two_factor_secrets(self):
+        """scripts/rotate-credential-key.py re-encrypts the two-factor secrets with every other secret: after a rotation,
+        an enrolled operator still signs in with the app."""
+        import importlib.util
+        from corei_os_mini import mfa
+        key = self.key_file()
+        clock = [1_800_000_000.0]
+        for p in (patch('corei_os_mini.mfa._now', lambda: clock[0]), patch.dict(os.environ, {'COREI_BROKER_KEY_FILE': str(key)})):
+            self.patches.append(p)
+            p.start()
+        owner, _ = self.sign_in('Owner', BOOT_PASSWORD)
+        secret = owner.post('/api/operator/mfa/start').json()['secret']
+        self.assertEqual(owner.post('/api/operator/mfa/confirm', json={'code': mfa.totp(secret, clock[0])}).status_code, 200)
+        spec = importlib.util.spec_from_file_location('rotate', Path(__file__).parents[2] / 'scripts' / 'rotate-credential-key.py')
+        rotate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rotate)
+        new = os.urandom(32)
+        count = rotate.rotate(f"{self.url}{'&' if '?' in self.url else '?'}options=-csearch_path%3D{self.schema}", key.read_bytes(), new, False)
+        self.assertGreaterEqual(count, 1)
+        key.write_bytes(new)
+        clock[0] += 30
+        signed = self.client().post('/api/operator/login', json={'username': 'Owner', 'password': BOOT_PASSWORD, 'code': mfa.totp(secret, clock[0])})
+        self.assertEqual(signed.status_code, 200, signed.text)
+
+    def test_compromised_password_check(self):
+        """S-8.3: with the policy on, a password found in breach corpora (k-anonymity range lookup) is refused."""
+        owner, _ = self.sign_in('Owner', BOOT_PASSWORD)
+        with self.connect() as db:
+            db.execute("UPDATE cfg_policies SET value='true' WHERE key='password_breach_check'")
+        with patch('corei_os_mini.mfa.breach_count', lambda pw: 3 if pw == 'Password-123456789' else 0):
+            bad = owner.post('/api/operator/password', json={'current_password': BOOT_PASSWORD, 'new_password': 'Password-123456789'})
+            self.assertEqual(bad.status_code, 422)
+            self.assertIn('breach', bad.text)
+            self.assertEqual(owner.post('/api/operator/password', json={'current_password': BOOT_PASSWORD, 'new_password': 'Fresh-long-phrase-7781'}).status_code, 200)
+
 
 def test_account_scope_defaults_to_global_and_empty_scope_denies_access():
     account, outside = uuid4(), uuid4()
@@ -232,3 +340,7 @@ def test_account_scope_defaults_to_global_and_empty_scope_denies_access():
         with unittest.TestCase().assertRaises(HTTPException) as refused:
             action()
         assert refused.exception.status_code == status
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -8,7 +8,7 @@ import { goto, hasRef, openRef } from './nav';
 import { useEffect, useState, type FormEvent } from 'react';
 import FloatingWindow from './FloatingWindow';
 import { NextStep } from './NextStep';
-import { api, BLOCKERS, Choice, Env, Field, Status, type Navigate, type Row } from './Configuration';
+import { api, BLOCKERS, Choice, Env, Field, needsCode, Status, type Navigate, type Row } from './Configuration';
 
 const when = (v?: string | null) => v ? new Date(v).toLocaleString() : '—';
 const label = (code: string) => BLOCKERS[code] ?? code.replace(/_/g, ' ').toLowerCase();
@@ -373,16 +373,18 @@ export function ImportAccounts({ close, done }: { close: () => void; done: () =>
 
 export function ReauthDialog({ done }: { done: (ok: boolean) => void }) {
   const [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
-    try { await api('operator/reauth', 'POST', { password }); setPassword(''); done(true); }
-    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+    try { await api('operator/reauth', 'POST', { password, ...(askCode ? { code } : {}) }); setPassword(''); setCode(''); done(true); }
+    catch (err) { if (needsCode(err)) setAskCode(true); setError((err as Error).message); } finally { setBusy(false); }
   }
   return <div className="cfg-modal" role="dialog" aria-modal="true" aria-label="Confirm with your password">
     <form className="cfg-form cfg-modal-box" onSubmit={submit}>
       <h3>Confirm it is you</h3>
       <p className="cfg-note">This action changes passwords, order sending, approvals, policies or installs a software update. Enter your COREI password to continue.</p>
       <Field label="Your password"><input aria-label="Your password" type="password" autoComplete="current-password" autoFocus required value={password} onChange={e => setPassword(e.target.value)} /></Field>
+      {askCode && <Field label="Authenticator code"><input aria-label="Authenticator code" required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
       {error && <p role="alert" className="cfg-error">{error}</p>}
       <div className="cfg-actions"><button className="primary" disabled={busy}>Confirm</button><button type="button" onClick={() => done(false)}>Cancel</button></div>
     </form>

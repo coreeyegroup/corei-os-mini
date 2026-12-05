@@ -35,6 +35,8 @@ TABLES = (  # (table, id column used as AEAD context, ciphertext column)
     ('cfg_alert_channels', 'id', 'secret'),
     ('cfg_account_routes', 'id', 'token'),
     ('cfg_bridge_nodes', 'id', 'token'),
+    ('cfg_users', 'id', 'mfa_secret'),    # two-factor secrets (1.13.0)
+    ('cfg_users', 'id', 'mfa_pending'),
 )
 KEY_ID_COLUMN = {'cfg_credentials': 'key_id', 'cfg_session_tokens': 'key_id', 'cfg_account_routes': 'token_key_id', 'cfg_bridge_nodes': 'token_key_id'}
 

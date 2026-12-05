@@ -53,6 +53,8 @@ class Principal:
     display_name: str = ''
     must_change_password: bool = False
     account_scope: frozenset[UUID] | None = None
+    mfa_enabled: bool = False
+    mfa_setup_required: bool = False
 
     def has(self, *roles: str) -> bool:
         return bool(self.roles.intersection(roles))
@@ -93,6 +95,8 @@ def password_rules(password: str, username: str) -> None:  # noqa: ARG001 - user
     minimum = password_min()
     if len(password) < minimum:
         raise HTTPException(422, f'Password must be at least {minimum} characters.')
+    from . import mfa
+    mfa.refuse_if_breached(password)
 
 
 # ---------- request guards and sessions ----------
@@ -109,10 +113,15 @@ def _token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
-def _principal(row: dict) -> Principal:
+def _principal(row: dict, setup_required: bool = False) -> Principal:
     scope = row.get('account_scope')
     return Principal(row['username'], frozenset(row['roles']), row['id'], row['display_name'],
-                     row['must_change_password'], None if scope is None else frozenset(scope))
+                     row['must_change_password'], None if scope is None else frozenset(scope),
+                     bool(row.get('mfa_enabled_at')), setup_required and not row.get('mfa_enabled_at'))
+
+
+# Paths a user may still use before a password change or two-factor set-up.
+_SETUP_PATHS = ('/api/operator/password', '/api/operator/logout', '/api/operator/session', '/api/operator/mfa/start', '/api/operator/mfa/confirm')
 
 
 def session_user(request: Request) -> Principal:
@@ -124,14 +133,19 @@ def session_user(request: Request) -> Principal:
         row = db.execute(
             "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u "
             "WHERE s.token_hash=%s AND s.expires_at > now() AND u.id=s.user_id AND u.status='ACTIVE' "
-            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope", (_token_hash(token),)).fetchone()
+            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at",
+            (_token_hash(token),)).fetchone()
+        from . import mfa
+        setup = bool(row) and not row['mfa_enabled_at'] and mfa.required(db, row['roles'])
     if not row:
         raise HTTPException(401, 'Sign in to access operational records')
     if request.method not in ('GET', 'HEAD'):
         mutation_guard(request)
-    principal = _principal(row)
-    if principal.must_change_password and request.url.path not in ('/api/operator/password', '/api/operator/logout', '/api/operator/session'):
+    principal = _principal(row, setup)
+    if principal.must_change_password and request.url.path not in _SETUP_PATHS[:3]:
         raise HTTPException(403, 'Change your password before continuing.')
+    if principal.mfa_setup_required and request.url.path not in _SETUP_PATHS:
+        raise HTTPException(403, 'Set up two-factor sign-in (an authenticator app) before continuing: your account menu › Two-factor sign-in.')
     return principal
 
 
@@ -196,6 +210,7 @@ class Login(BaseModel):
     model_config = ConfigDict(extra='forbid')
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
+    code: str | None = Field(default=None, max_length=32, description='Authenticator or recovery code, when two-factor sign-in is on')
 
 
 def _rate_limit() -> None:
@@ -240,10 +255,17 @@ def login(payload: Login, request: Request, response: Response):
         if row is None:
             row = db.execute('SELECT * FROM cfg_users WHERE username=%s FOR UPDATE', (username,)).fetchone()
             locked = bool(row and row['locked_until'] and row['locked_until'].timestamp() > time.time())
-            if not row or row['status'] != 'ACTIVE' or locked or not verify_password(payload.password, row['password_hash']):
+            password_ok = bool(row) and row['status'] == 'ACTIVE' and not locked and verify_password(payload.password, row['password_hash'])
+            code_ok = True
+            if password_ok and row['mfa_enabled_at']:
+                from . import mfa
+                code_ok = bool(payload.code) and mfa.verify(db, row, payload.code, username) is not None
+            if not password_ok or not code_ok:
                 failure = ('Account is locked after repeated failures. Try again later or ask an administrator.'
-                           if locked else 'Invalid username or password')
-                if row and not locked:
+                           if locked else {'code': 'MFA_REQUIRED', 'message': 'Enter the 6-digit code from your authenticator app (or a recovery code).'}
+                           if password_ok and not payload.code else
+                           'The authenticator code is not correct or was already used.' if password_ok else 'Invalid username or password')
+                if row and not locked and not (password_ok and not payload.code):   # asking for the code is not a failure
                     failures = row['failed_attempts'] + 1
                     db.execute("UPDATE cfg_users SET failed_attempts=%s, locked_until=CASE WHEN %s >= %s "
                                "THEN now() + %s * interval '1 second' END WHERE id=%s",
@@ -257,12 +279,14 @@ def login(payload: Login, request: Request, response: Response):
             db.execute("INSERT INTO cfg_sessions(token_hash, user_id, expires_at) VALUES (%s,%s, now() + %s * interval '1 second')",
                        (_token_hash(token), row['id'], TTL))
             store.audit(db, row['username'], 'SIGN_IN', 'user', row['id'], None, None)
+            from . import mfa
+            setup = not row['mfa_enabled_at'] and mfa.required(db, row['roles'])
     # Raised after commit so the failure count and its audit record are kept.
     if failure:
         raise HTTPException(401, failure)
     response.set_cookie(COOKIE, token, max_age=TTL, httponly=True, secure=True, samesite='strict', path='/api')
     response.headers['Cache-Control'] = 'no-store'
-    return _session_body(_principal(row))
+    return _session_body(_principal(row, setup))
 
 
 def _session_body(user: Principal) -> dict:
@@ -273,7 +297,7 @@ def _session_body(user: Principal) -> dict:
         mode = {'mode': 'PRODUCTION', 'password_min': platform_mode.password_min_for('PRODUCTION')}
     return {'username': user.username, 'display_name': user.display_name, 'roles': sorted(user.roles),
             'must_change_password': user.must_change_password, 'platform_mode': mode['mode'], 'password_min': mode['password_min'],
-            'account_scoped': user.account_scope is not None}
+            'account_scoped': user.account_scope is not None, 'mfa_enabled': user.mfa_enabled, 'mfa_setup_required': user.mfa_setup_required}
 
 
 @router.get('/session')
@@ -296,6 +320,7 @@ def logout(request: Request, response: Response):
 class Reauth(BaseModel):
     model_config = ConfigDict(extra='forbid')
     password: str = Field(min_length=1, max_length=256)
+    code: str | None = Field(default=None, max_length=32)
 
 
 @router.post('/reauth')
@@ -305,10 +330,14 @@ def reauthenticate(payload: Reauth, request: Request, response: Response, user: 
     token = request.cookies.get(COOKIE, '')
     from . import platform_mode
     with store.transaction('update') as db:
-        row = db.execute('SELECT password_hash FROM cfg_users WHERE id=%s', (user.user_id,)).fetchone()
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (user.user_id,)).fetchone()
+        from . import mfa
         if not row or not verify_password(payload.password, row['password_hash']):
             store.audit(db, user.username, 'REAUTH_FAILED', 'user', user.user_id, None, None)
             failure = (401, 'Password is not correct.')
+        elif row['mfa_enabled_at'] and mfa.verify(db, row, payload.code, user.username) is None:
+            store.audit(db, user.username, 'REAUTH_FAILED', 'user', user.user_id, None, None, 'two-factor code missing or not correct')
+            failure = (401, {'code': 'MFA_REQUIRED', 'message': 'Enter your password and the 6-digit code from your authenticator app.'})
         elif len(payload.password) < platform_mode.get(db)['password_min']:
             store.audit(db, user.username, 'REAUTH_POLICY_BLOCKED', 'user', user.user_id, None, None,
                         'The existing password is shorter than the current environment minimum.')
@@ -378,6 +407,79 @@ def change_password(payload: PasswordChange, request: Request, response: Respons
     return {'changed': True}
 
 
+# ---------- two-factor sign-in (S-8.3, 1.13.0) ----------
+
+class MfaCode(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisable(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaReset(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/mfa/start')
+def mfa_start(response: Response, user: Principal = Depends(session_user)):
+    """A new secret to add to an authenticator app (shown once, as text and as an otpauth:// link for a QR code)."""
+    from . import credentials, mfa
+    response.headers['Cache-Control'] = 'no-store'
+    if user.mfa_enabled:
+        raise HTTPException(409, 'Two-factor sign-in is already on. Turn it off first to move it to another phone.')
+    secret = mfa.new_secret()
+    try:
+        sealed = mfa.seal(user.user_id, secret)
+    except credentials.CredentialStorageUnavailable as exc:
+        raise HTTPException(503, f'Two-factor secrets are stored with the credential key, which is not available: {exc}') from None
+    with store.transaction('update') as db:
+        db.execute('UPDATE cfg_users SET mfa_pending=%s WHERE id=%s', (sealed, user.user_id))
+    return {'secret': secret, 'uri': mfa.uri(user.username, secret)}
+
+
+@router.post('/mfa/confirm')
+def mfa_confirm(payload: MfaCode, response: Response, user: Principal = Depends(session_user)):
+    """Turns two-factor sign-in on once a code from the app matches; returns 10 recovery codes, shown only now."""
+    from . import mfa
+    response.headers['Cache-Control'] = 'no-store'
+    with store.transaction('update') as db:
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (user.user_id,)).fetchone()
+        if not row['mfa_pending']:
+            raise HTTPException(409, 'Start the set-up first.')
+        secret = mfa._open(user.user_id, row['mfa_pending'])
+        step = mfa.matching_step(secret, payload.code, None)
+        if step is None:
+            raise HTTPException(422, 'The code does not match. Check the phone\'s time is automatic, then enter the current code.')
+        codes, hashes = mfa.recovery_codes()
+        db.execute('UPDATE cfg_users SET mfa_secret=mfa_pending, mfa_pending=NULL, mfa_enabled_at=now(), mfa_last_step=%s, mfa_recovery=%s, '
+                   'version=version+1, updated_at=now() WHERE id=%s', (step, hashes, user.user_id))
+        store.audit(db, user.username, 'MFA_ENABLED', 'user', user.user_id, None, None, '10 recovery codes issued')
+    return {'enabled': True, 'recovery_codes': codes}
+
+
+@router.post('/mfa/disable')
+def mfa_disable(payload: MfaDisable, response: Response, user: Principal = Depends(current_user)):
+    from . import mfa
+    response.headers['Cache-Control'] = 'no-store'
+    with store.transaction('update') as db:
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (user.user_id,)).fetchone()
+        if not verify_password(payload.password, row['password_hash']) or mfa.verify(db, row, payload.code, user.username) is None:
+            failure = 'Password or code is not correct.'
+        else:
+            failure = None
+            db.execute("UPDATE cfg_users SET mfa_secret=NULL, mfa_pending=NULL, mfa_enabled_at=NULL, mfa_last_step=NULL, mfa_recovery='{}', "
+                       'version=version+1, updated_at=now() WHERE id=%s', (user.user_id,))
+            store.audit(db, user.username, 'MFA_DISABLED', 'user', user.user_id, None, None)
+    if failure:
+        raise HTTPException(401, failure)
+    return {'enabled': False}
+
+
 # ---------- user administration (ADMIN) ----------
 
 UserName = Annotated[str, BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v),
@@ -411,7 +513,8 @@ class PasswordReset(BaseModel):
 
 
 def _public(row: dict) -> dict:
-    public = {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k != 'password_hash'}
+    hidden = ('password_hash', 'mfa_secret', 'mfa_pending', 'mfa_recovery', 'mfa_last_step')   # never leave the server
+    public = {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k not in hidden}
     for key in ('account_scope', 'trade_account_scope'):
         if public.get(key) is not None:
             public[key] = [str(account) for account in public[key]]
@@ -515,6 +618,21 @@ def update_user(user_id: UUID, payload: UserUpdate, response: Response, admin: P
             db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (user_id,))
         store.audit(db, admin.username, 'UPDATE', 'user', user_id, _public(before), _public(after))
     return _public(after)
+
+
+@admin_router.post('/users/{user_id}/mfa-reset')
+def reset_mfa(user_id: UUID, payload: MfaReset, response: Response, admin: Principal = Depends(require_role('ADMIN')), _: Principal = Depends(require_reauth)):
+    """A user lost their phone: their two-factor set-up is removed (they set it up again at next sign-in). Sessions end."""
+    response.headers['Cache-Control'] = 'no-store'
+    with store.transaction('update') as db:
+        row = db.execute('SELECT username, mfa_enabled_at FROM cfg_users WHERE id=%s FOR UPDATE', (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'User not found.')
+        db.execute("UPDATE cfg_users SET mfa_secret=NULL, mfa_pending=NULL, mfa_enabled_at=NULL, mfa_last_step=NULL, mfa_recovery='{}', "
+                   'version=version+1, updated_at=now() WHERE id=%s', (user_id,))
+        db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (user_id,))
+        store.audit(db, admin.username, 'MFA_RESET', 'user', user_id, {'mfa_enabled_at': str(row['mfa_enabled_at'])}, {'mfa_enabled_at': None}, payload.reason)
+    return {'reset': True}
 
 
 @admin_router.post('/users/{user_id}/password')

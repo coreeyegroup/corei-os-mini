@@ -4,6 +4,24 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.13.0] · 2026-12-05 · Agent: Claude
+- Phase 3b of the solution blueprint (security).
+  - **Two-factor sign-in (S-8.3).** Authenticator-app codes at sign-in and when confirming a sensitive action.
+    Each code works once. 10 recovery codes are shown once. An administrator can reset a lost phone, with a reason.
+  - Set up from the account menu or Setup › Two-factor sign-in.
+  - Policy (off by default): require two-factor sign-in for administrators, trading operations and risk approvers.
+  - **Compromised-password check.** Policy, off by default: refuse passwords found in known breaches.
+  - **Credential key provider (S-8.2).** `COREI_BROKER_KEY_COMMAND` fetches the key from an external key service
+    instead of a file on this server. Health shows where the key comes from. Key rotation now covers two-factor
+    secrets.
+- Migration 079. DEC-158, MW-52. Gaps: G-C-08, A-11, G10.
+- Two older user tests that never ran are running again.
+- Added the UX backlog (UX-01..05) to fix after the last phase.
+- Not verified, needs the owner:
+  - an authenticator app on a real phone;
+  - an external key service.
+- Next: Phase 3c (off-site backups, monitoring, partitioning).
+
 ## [1.12.1] · 2026-12-05 · Agent: Claude
 - Fix: tunnel-mode bridge nodes behind a site on Cloudflare. The installer opened SSH to the site's name, which
   resolves to Cloudflare and cannot carry SSH. New server setting `COREI_TUNNEL_HOST` (public IP or a DNS-only name)
