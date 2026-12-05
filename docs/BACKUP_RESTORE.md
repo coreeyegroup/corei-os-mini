@@ -1,5 +1,9 @@
 # Backups and restore (release 1.14.0)
 
+**One command (1.14.1):** `cd /home/coreeye/corei-os-mini && sudo bash scripts/setup-operations.sh` sets up and checks
+everything below (key, dead-man URL, off-site copy, a backup, a restore drill) and prints one status table; run it
+again any time. Your part: `rclone config` once (remote name `offsite`) and pasting a healthchecks.io URL when asked.
+
 What protects the data, how to turn each part on, and how to get it back. Health › Backups shows the state of every
 part: Database backup, Files backup, Off-site copy, Restore drill, Point-in-time recovery.
 
@@ -13,7 +17,7 @@ writes `db/corei-<time>.dump` (pg_dump, custom format) and copies the archive an
 
 1. Make the backup key once (separate from the credential key), and store a copy of it **off this server**:
    ```
-   cd /home/coreeye/corei-os-mini && sudo python3 scripts/backup-crypt.py new-key --owner coreeye
+   cd /home/coreeye/corei-os-mini && sudo python3 scripts/backup-crypt.py new-key --owner coreeye   # runs with the platform's own Python
    ```
 2. Choose where copies go and set the command (no shell; `{file}` is the encrypted file):
    ```

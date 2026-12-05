@@ -4,6 +4,13 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.14.1] · 2026-12-06 · Agent: Claude
+- Operations set-up in one command: `sudo bash scripts/setup-operations.sh`. It sets the backup key, dead-man URL
+  and off-site copy, runs a backup and a restore drill, and prints one status table. Safe to run again.
+- Fix: the restore drill refused (and would have used the wrong cluster) when COREI's database is on port 5433.
+- Fix: `backup-crypt.py` and `load-test.py` work when started with the system `python3`.
+- DEC-160, MW-54.
+
 ## [1.14.0] · 2026-12-06 · Agent: Claude
 - Phase 3c of the solution blueprint (operations). The runbook is `docs/BACKUP_RESTORE.md`.
   - **Off-site backups (S-8.1).** The nightly dump is encrypted with a separate backup key and sent off-site by any

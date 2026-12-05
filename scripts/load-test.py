@@ -83,4 +83,9 @@ def main() -> None:
 
 
 if __name__ == '__main__':
+    # 1.14.1: run with the platform's own Python (it has the database and crypto libraries), whatever python3 started us.
+    _venv = Path(__file__).resolve().parents[1] / '.venv-workstation' / 'bin' / 'python'
+    if _venv.exists() and Path(sys.prefix).resolve() != _venv.parents[1].resolve() and not os.environ.get('COREI_REEXEC'):
+        os.environ['COREI_REEXEC'] = '1'   # once: never loop if that Python is not a real virtual environment
+        os.execv(str(_venv), [str(_venv), str(Path(__file__).resolve()), *sys.argv[1:]])
     main()
