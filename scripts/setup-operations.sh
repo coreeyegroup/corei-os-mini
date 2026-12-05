@@ -5,6 +5,7 @@
 # Usage (on the COREI server, from the repository):
 #   sudo bash scripts/setup-operations.sh                  # set up / check everything
 #   sudo bash scripts/setup-operations.sh --new-backup-key # also replace the backup key (the old one is kept, renamed)
+# 1.14.2: also turns on point-in-time recovery on COREI's own cluster; the key is never printed.
 # Needs from you only: `rclone config` once (as your normal user, remote name: offsite) and a healthchecks.io URL.
 # Must never: print the database password; delete a backup or a key (an old key is renamed, never removed).
 set -euo pipefail
@@ -19,7 +20,7 @@ NEW_KEY=0; if [[ " $* " == *" --new-backup-key "* ]]; then NEW_KEY=1; fi
 step() { echo; echo "== $*"; }
 todo=()
 
-step '1/7 Tidy up'
+step '1/8 Tidy up'
 for stray in /etc/corei-os-mini/workstation.envecho /etc/corei-os-mini/workstation.env.tmp; do
   if [[ -e $stray ]]; then rm -f "$stray"; echo "Removed stray file $stray"; fi
 done
@@ -28,31 +29,27 @@ if [[ -d /var/backups/corei && /var/backups/corei != "$(E get "$ENV" COREI_BACKU
 fi
 echo 'OK'
 
-step '2/7 Backup folder'
+step '2/8 Backup folder'
 BD=$(E get "$ENV" COREI_BACKUP_DIR)
 if [[ -z $BD ]]; then BD=/var/backups/corei-os-mini; E set "$ENV" COREI_BACKUP_DIR "$BD"; fi
 install -d -o "$OWNER" -g "$OWNER" -m 700 "$BD"
 echo "COREI_BACKUP_DIR=$BD"
 
-step '3/7 Backup key'
+step '3/8 Backup key'
 if [[ $NEW_KEY == 1 && -f $KEY ]]; then
   mv "$KEY" "$KEY.retired-$(date -u +%Y%m%dT%H%M%SZ)"
   echo 'The old key was renamed (kept, not deleted).'
 fi
 if [[ ! -f $KEY ]]; then
   "$PY" "$REPO/scripts/backup-crypt.py" new-key --owner "$OWNER" >/dev/null
-  echo 'New backup key created. Save this line in your password manager NOW (not in chat or e-mail);'
-  echo 'without it the off-site copies cannot be opened:'
-  echo
-  echo "    $(base64 "$KEY")"
-  echo
-  read -r -p 'Press Enter once it is saved… ' _ || true
+  echo 'New backup key created. It is not shown here, so this output is safe to share.'
+  todo+=('Backup key: run  sudo base64 /etc/corei-os-mini/backup.key  on its own and save the line in your password manager (never paste it anywhere else)')
 else
   echo "Present: $KEY (mode $(stat -c %a "$KEY"), owner $(stat -c %U "$KEY"))"
 fi
 E unset "$ENV" COREI_BACKUP_KEY_FILE   # the default path is used
 
-step '4/7 Dead-man check (healthchecks.io)'
+step '4/8 Dead-man check (healthchecks.io)'
 URL=$(E get "$ENV" COREI_DEADMAN_URL)
 if [[ -n $URL ]] && E deadman-ok "$URL" && curl -fsS -m 10 -o /dev/null "$URL"; then
   echo "OK: $URL answers"
@@ -67,7 +64,7 @@ else
   fi
 fi
 
-step '5/7 Off-site copy (rclone remote "offsite")'
+step '5/8 Off-site copy (rclone remote "offsite")'
 if sudo -u "$OWNER" -H rclone listremotes 2>/dev/null | grep -qx 'offsite:' && sudo -u "$OWNER" -H rclone mkdir offsite:corei-backups 2>/dev/null; then
   E set "$ENV" COREI_OFFSITE_COMMAND 'rclone copy {file} offsite:corei-backups/'
   echo 'OK: remote offsite works; copies go to offsite:corei-backups/'
@@ -77,12 +74,15 @@ else
   todo+=("Off-site: as $OWNER (no sudo) run: rclone config  →  n (new remote), name: offsite, pick your storage; then run this script again")
 fi
 
-step '6/7 Apply, then run a backup, the off-site copy and a restore drill now'
+step '6/8 Point-in-time recovery (COREI cluster only)'
+bash "$REPO/scripts/enable-wal-archiving.sh" || todo+=('Point-in-time recovery: see the error above')
+
+step '7/8 Apply, then run a backup, the off-site copy and a restore drill now'
 systemctl restart corei-os-mini-workstation
 systemctl start corei-os-mini-md-nightly.service || echo '(the nightly job reported an error; see the status table)'
 python3 "$REPO/scripts/restore-rehearsal.py" || true
 
-step '7/7 Status'
+step '8/8 Status'
 read -r PORT DB <<<"$(E pg "$ENV")"
 sudo -u postgres psql -p "$PORT" -d "$DB" -X -q -P footer=off <<'SQL'
 SELECT kind AS "backup", CASE WHEN ok THEN 'OK' ELSE 'FAILED' END AS result, to_char(finished_at AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS "when (IST)",

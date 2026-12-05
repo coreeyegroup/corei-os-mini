@@ -1,31 +1,69 @@
 #!/usr/bin/env bash
-# Point-in-time recovery (S-8.1, release 1.14.0): turn on PostgreSQL WAL archiving into COREI_BACKUP_DIR/wal.
-# Why: a nightly dump alone loses up to a day of orders and fills; with WAL archiving a restore can replay to any
-# moment after the last base backup. What it does: sets archive_mode=on, archive_command (copy each finished WAL
-# segment, never overwriting one), archive_timeout=300 (at most 5 minutes of changes not yet archived), then restarts
-# PostgreSQL (a short pause; the COREI service reconnects by itself). It takes a base backup (pg_basebackup) into
-# COREI_BACKUP_DIR/base/<time>. Run once, as root: sudo bash scripts/enable-wal-archiving.sh
-# Must never: delete WAL or backups; run without COREI_BACKUP_DIR. Health › Backups › Point-in-time recovery shows the result.
+# Point-in-time recovery (S-8.1; 1.14.2 rewrite): turn on PostgreSQL WAL archiving for COREI's OWN cluster into
+# COREI_BACKUP_DIR/wal, and take a base backup into COREI_BACKUP_DIR/base/<time>.
+# Why: a nightly dump alone loses up to a day of orders and fills; with WAL archiving a restore can replay to any moment
+# after the last base backup.
+# 1.14.2: the 1.14.0 script used the default port 5432 — on a server where COREI's cluster listens on another port
+# (5433) it changed the OTHER cluster. This version finds COREI's cluster from COREI_DATABASE_URL (pg_lsclusters),
+# changes and restarts only that one, uses the matching PostgreSQL tools, and undoes the archiving settings on any other
+# local cluster that points into COREI's WAL folder (those files and base backups are moved aside, never deleted).
+# Run as root: sudo bash scripts/enable-wal-archiving.sh   (scripts/setup-operations.sh runs it for you)
+# Must never: change a cluster other than COREI's (except undoing COREI's own archive settings there); delete WAL or backups.
 set -euo pipefail
-ENV_FILE=/etc/corei-os-mini/workstation.env
 [[ $(id -u) == 0 ]] || { echo 'Run with sudo.' >&2; exit 1; }
-BACKUP_DIR=$(grep -E '^COREI_BACKUP_DIR=' "$ENV_FILE" | cut -d= -f2- | tr -d '"' || true)
-[[ -n "${BACKUP_DIR:-}" ]] || { echo "Set COREI_BACKUP_DIR in $ENV_FILE first." >&2; exit 1; }
-WAL="$BACKUP_DIR/wal"; BASE="$BACKUP_DIR/base/$(date -u +%Y%m%dT%H%M%SZ)"
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+ENV_FILE=/etc/corei-os-mini/workstation.env
+E() { python3 "$REPO/scripts/ops_env.py" "$@"; }
+BACKUP_DIR=$(E get "$ENV_FILE" COREI_BACKUP_DIR)
+[[ -n $BACKUP_DIR ]] || { echo "Set COREI_BACKUP_DIR in $ENV_FILE first." >&2; exit 1; }
+read -r PORT DB <<<"$(E pg "$ENV_FILE")"
+read -r VER NAME < <(pg_lsclusters --no-header | awk -v p="$PORT" '$3 == p {print $1, $2; exit}') || true
+[[ -n ${VER:-} ]] || { echo "No local PostgreSQL cluster listens on port $PORT (COREI_DATABASE_URL)." >&2; exit 1; }
+BIN=/usr/lib/postgresql/$VER/bin
+WAL="$BACKUP_DIR/wal"; STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+psqlp() { sudo -u postgres "$BIN/psql" -p "$1" -X -At -v ON_ERROR_STOP=1 "${@:2}" </dev/null; }
+echo "COREI cluster: PostgreSQL $VER/$NAME on port $PORT (database $DB)"
+
+# Undo archiving that an earlier run pointed at COREI's folder from another cluster.
+moved=0
+while read -r over oname oport _; do
+  [[ $oport == "$PORT" ]] && continue
+  cmd=$(psqlp "$oport" -c "SHOW archive_command" 2>/dev/null || true)
+  if [[ $cmd == *"$WAL"* ]]; then
+    echo "Cluster $over/$oname (port $oport) archives into COREI's folder (from the 1.14.0 script): undoing that."
+    psqlp "$oport" -c "ALTER SYSTEM RESET archive_command" -c "ALTER SYSTEM RESET archive_mode" -c "ALTER SYSTEM RESET archive_timeout"
+    systemctl restart "postgresql@$over-$oname"
+    moved=1
+  fi
+done < <(pg_lsclusters --no-header)
+if [[ $moved == 1 ]]; then
+  for d in "$WAL" "$BACKUP_DIR/base"; do
+    if [[ -d $d ]]; then mv "$d" "$d.other-cluster-$STAMP"; echo "Moved aside (not deleted): $d.other-cluster-$STAMP"; fi
+  done
+fi
+
 chmod o+x "$BACKUP_DIR"   # PostgreSQL may pass through to its own folders; the dumps inside stay mode 0600
 install -d -o postgres -g postgres -m 700 "$WAL" "$BACKUP_DIR/base"
-sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 <<SQL
-ALTER SYSTEM SET archive_mode = 'on';
-ALTER SYSTEM SET archive_command = 'test ! -f $WAL/%f && cp %p $WAL/%f';
-ALTER SYSTEM SET archive_timeout = '300';
-ALTER SYSTEM SET wal_level = 'replica';
-SQL
-echo 'Restarting PostgreSQL to apply archive_mode (a few seconds)…'
-systemctl restart postgresql
-sleep 3
-sudo -u postgres psql -X -At -c "SELECT 'archive_mode=' || current_setting('archive_mode')"
-install -d -o postgres -g postgres -m 700 "$BASE"
-sudo -u postgres pg_basebackup -D "$BASE" -Ft -z -X fetch -c fast
-echo "Base backup: $BASE"
-echo "Done. Restore to a moment: restore the base backup, set restore_command = 'cp $WAL/%f %p' and recovery_target_time, start PostgreSQL."
-echo "Off-site: include $WAL and $BACKUP_DIR/base in your off-site copy (they are not encrypted by COREI; use an encrypted remote, e.g. rclone crypt)."
+need_base=$moved
+if [[ -z $(ls -A "$BACKUP_DIR/base") ]]; then need_base=1; fi
+if [[ $(psqlp "$PORT" -c "SHOW archive_mode") != on || $(psqlp "$PORT" -c "SHOW archive_command") != *"$WAL"* ]]; then
+  psqlp "$PORT" -c "ALTER SYSTEM SET archive_mode = 'on'" -c "ALTER SYSTEM SET archive_command = 'test ! -f $WAL/%f && cp %p $WAL/%f'" \
+        -c "ALTER SYSTEM SET archive_timeout = '300'" -c "ALTER SYSTEM SET wal_level = 'replica'"
+  echo "Restarting only COREI's cluster (postgresql@$VER-$NAME, a few seconds)…"
+  systemctl restart "postgresql@$VER-$NAME"
+  sleep 3
+  need_base=1
+fi
+echo "archive_mode=$(psqlp "$PORT" -c "SHOW archive_mode")"
+psqlp "$PORT" -c "SELECT pg_switch_wal()" >/dev/null   # archive one segment now, so the check below is real
+if [[ $need_base == 1 ]]; then
+  BASE="$BACKUP_DIR/base/$STAMP"
+  install -d -o postgres -g postgres -m 700 "$BASE"
+  (cd / && sudo -u postgres "$BIN/pg_basebackup" -p "$PORT" -D "$BASE" -Ft -z -X fetch -c fast)
+  echo "Base backup: $BASE"
+else
+  echo "Base backup: kept ($(ls "$BACKUP_DIR/base" | tail -1))"
+fi
+sleep 2
+echo "Archiver: $(psqlp "$PORT" -c "SELECT archived_count || ' archived, ' || failed_count || ' failed' FROM pg_stat_archiver")"
+echo "Restore to a moment: restore the base backup, set restore_command = 'cp $WAL/%f %p' and recovery_target_time, start PostgreSQL."
