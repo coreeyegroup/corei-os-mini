@@ -135,6 +135,13 @@ class Execution(tt.Trading):
         with self.connect() as db:
             db.execute("UPDATE tr_settings SET live_four_eyes='ALL'")
             db.execute("INSERT INTO cfg_alert_channels(id, kind, name, target) VALUES (gen_random_uuid(), 'WEBHOOK', 'desk', 'https://example.invalid/hook')")
+        self.broker_permits(account)
+
+    def broker_permits(self, account):
+        """The broker's own, current word that the account may trade (1.8.0, S-1.6), as an MT5 book read records it."""
+        from corei_os_mini.trading import permissions
+        with store.transaction('write') as db:
+            permissions.from_mt5_account(db, account['id'], {'TradeAllowed': True})
 
     def sending(self, env='DEMO', on=True):
         with self.connect() as db:
@@ -204,6 +211,187 @@ class Execution(tt.Trading):
             self.assertEqual(cur['state'], 'REPLACE_PENDING')
             cur = oms._fill(db, cur, Decimal('0.06'), Decimal('1.07500'), None, 'broker', NOW, deal_id='d-2', copy_to_followers=False)
             self.assertEqual((cur['state'], cur['pending_replace']), ('FILLED', None))
+
+    def test_firm_wide_limits_add_up_every_account(self):
+        """G16: firm-wide gross and net limits count every account's positions and working orders in the firm's
+        reporting currency, serialised firm-wide; each account alone is under the limit, together they are not.
+        Without a reporting currency the limit cannot be set; without an FX rate the order is blocked."""
+        _c, a, b, ins = self.real_account()
+        self.sending()
+        self.quote(b['id'], 1.08000, 1.08010, NOW)
+        body = {'scope': 'FIRM', 'kind': 'MAX_FIRM_GROSS_EXPOSURE', 'value': '300000', 'reason': 'firm cap'}
+        r = self.alice.post('/api/trading/risk/limits', json=body)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn('reporting currency', r.text)
+        with self.connect() as db:
+            db.execute("UPDATE tr_settings SET firm_currency='USD'")
+            for acc in (a, b):   # one standard lot long in each account: 108 000 USD each
+                db.execute("INSERT INTO pf_positions(id, account_id, instrument_id, mode, quantity, avg_price, currency) VALUES (%s,%s,%s,'BROKER',1,1.08,'USD')",
+                           (uuid4(), acc['id'], ins['id']))
+        gross = self.ok(self.alice.post('/api/trading/risk/limits', json=body), 201)
+        big = self.place(b, ins, 'firm-1', qty='1.00')
+        self.assertEqual(big['state'], 'REJECTED')
+        self.assertTrue(any('MAX_FIRM_GROSS_EXPOSURE' in x for x in big['reasons']), big['reasons'])
+        f2 = self.place(b, ins, 'firm-2', qty='0.50')
+        self.assertEqual(f2['state'], 'APPROVED', f2['reasons'])
+        # The approved working order is reserved: a second one that would not fit with it is refused.
+        self.assertEqual(self.place(a, ins, 'firm-3', qty='0.50')['state'], 'REJECTED', '270k + 54k > 300k: the working order counts')
+        # Net per instrument across accounts.
+        with self.connect() as db:
+            db.execute('UPDATE risk_limits SET enabled=false WHERE id=%s', (gross['id'],))
+        self.ok(self.alice.post('/api/trading/risk/limits', json={**body, 'kind': 'MAX_FIRM_NET_EXPOSURE', 'value': '300000'}), 201)
+        # Worst net before: max(|2 + 0.5 working buy|, |2 − 0|) = 2.5 lots = 270k. A 3-lot sell: max(2.5, |2 − 3|) = 2.5: fits.
+        f4 = self.place(a, ins, 'firm-4', side='SELL', qty='3.00')
+        self.assertEqual(f4['state'], 'APPROVED', f4['reasons'])
+        f5 = self.place(a, ins, 'firm-5', qty='0.30')
+        self.assertEqual(f5['state'], 'REJECTED', 'buys could reach 2.8 lots = 302k net: over the 300k cap')
+        self.assertTrue(any('MAX_FIRM_NET_EXPOSURE' in x for x in f5['reasons']), f5['reasons'])
+        # No FX rate to the reporting currency: blocked, never assumed.
+        with self.connect() as db:
+            db.execute("UPDATE tr_settings SET firm_currency='JPY'")
+        fx = self.place(b, ins, 'firm-6', qty='0.01')
+        self.assertTrue(any('FX_RATE_MISSING' in x and 'JPY' in x for x in fx['reasons']), fx['reasons'])
+
+    def test_firm_wide_limit_holds_under_concurrent_orders(self):
+        """G16 concurrency proof: two orders in two accounts arrive at the same moment and only one fits the firm-wide
+        cap; the firm-wide lock lets exactly one through, whichever order wins."""
+        import threading
+        _c, a, b, ins = self.real_account()
+        self.sending()
+        self.quote(b['id'], 1.08000, 1.08010, NOW)
+        with self.connect() as db:
+            db.execute("UPDATE tr_settings SET firm_currency='USD'")
+        self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'FIRM', 'kind': 'MAX_FIRM_GROSS_EXPOSURE', 'value': '150000',
+                                                                   'reason': 'firm cap'}), 201)
+        barrier, out, errors = threading.Barrier(2), {}, []
+
+        def go(acc, seed):
+            try:
+                barrier.wait()
+                out[seed] = self.place(acc, ins, seed, qty='1.00')['state']   # 108k each: one fits under 150k, two do not
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+        threads = [threading.Thread(target=go, args=(acc, seed)) for acc, seed in ((a, 'race-a'), (b, 'race-b'))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(out.values()), ['APPROVED', 'REJECTED'], out)
+
+    def test_exchange_order_rate_counts_every_process(self):
+        """S-5.7: places, amends and cancels per exchange in any rolling second are capped (Indian broker APIs: 10 by
+        default, a connection setting overrides). Sends recorded by another process count; another exchange does not."""
+        from corei_os_mini.trading import brokers
+        c, a, _b, _ins = self.real_account()
+        self.assertEqual(brokers.exchange_limit({'adapter': 'UPSTOX', 'exchange_orders_per_second': None}), Decimal(10))
+        self.assertIsNone(brokers.exchange_limit({'adapter': 'MT5_BRIDGE', 'exchange_orders_per_second': None}))
+        self.assertEqual(brokers.exchange_limit({'adapter': 'MT5_BRIDGE', 'exchange_orders_per_second': Decimal('3')}), Decimal(3))
+        self.assertEqual(brokers.exchange_of({'broker_symbol': 'NSE_FO|35003'}), 'NSE')
+        self.assertEqual(brokers.exchange_of({'broker_symbol': 'BSE_EQ|INE002A01018'}), 'BSE')
+        self.assertIsNone(brokers.exchange_of({'broker_symbol': 'EURUSD'}))
+        with self.connect() as db:
+            db.execute('UPDATE cfg_connections SET exchange_orders_per_second=3, max_orders_per_second=100 WHERE id=%s', (c['id'],))
+            # Two sends by another process in this second.
+            db.execute("INSERT INTO tr_exchange_sends(connection_id, exchange, action) VALUES (%s,'NSE','PLACE'),(%s,'NSE','CANCEL')", (c['id'], c['id']))
+        brokers.throttle(a['id'], exchange='NSE', action='MODIFY')   # third in the second: fits
+        with self.assertRaises(brokers.Throttled) as hit:
+            brokers.throttle(a['id'], exchange='NSE', action='PLACE')
+        self.assertIn('NSE', str(hit.exception))
+        brokers.throttle(a['id'], exchange='BSE', action='PLACE')   # another exchange has its own count
+        brokers.throttle(a['id'], exchange='NSE', action='CANCEL', wait_up_to=2.0)   # waits for the window to move on
+        with self.connect() as db:
+            acts = [r['action'] for r in db.execute("SELECT action FROM tr_exchange_sends WHERE exchange='NSE' ORDER BY at").fetchall()]
+        self.assertEqual(acts, ['PLACE', 'CANCEL', 'MODIFY', 'CANCEL'])
+
+    def test_upstox_unknown_outcome_drills(self):
+        """S-6.2, the Upstox adapter (the MT5 bridge's drills are in test_real_orders_on_demo_every_path):
+        1 sent, no answer → UNKNOWN, alert, never sent again; the look-up by tag finds it filled → FILLED.
+        2 sent, no answer, Upstox never got it → stays UNKNOWN (alerted) until an operator resolves it NOT_FILLED.
+        3 the process stopped after SUBMITTED was recorded → the sync looks it up and finds it working → ACKNOWLEDGED."""
+        from unittest.mock import patch
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+
+        class FakeUpstox:
+            sent: list = []
+            book: dict = {}       # tag → history rows; trades by order id
+            trades_by: dict = {}
+
+            def __init__(self, *_a, **_k):
+                pass
+
+            def place(self, order, key, product):
+                FakeUpstox.sent.append(order['broker_tag'])
+                raise brokers_mod.Lost('UPSTOX_ORDER_ID_UNCERTAIN: gateway timeout after send')
+
+            def history(self, tag=None, order_id=None):
+                return FakeUpstox.book.get(tag or order_id, [])
+
+            def trades(self, order_id):
+                return FakeUpstox.trades_by.get(order_id, [])
+
+        from corei_os_mini.trading import brokers as brokers_mod
+        with patch.object(execution, 'gate', return_value=('UPSTOX', [])), patch.object(brokers_mod, 'Upstox', FakeUpstox):
+            # Drill 1: lost after send, filled at Upstox.
+            o1 = self.place(a, ins, 'up-drill-1')
+            execution.dispatch()
+            d1 = self.order(o1['id'])
+            self.assertEqual(d1['state'], 'UNKNOWN')
+            execution.dispatch()
+            self.assertEqual(FakeUpstox.sent.count(d1['broker_tag']), 1, 'never sent again')
+            FakeUpstox.book[d1['broker_tag']] = [{'order_id': 'U-1', 'status': 'complete', 'order_type': 'MARKET'}]
+            FakeUpstox.trades_by['U-1'] = [{'trade_id': 'T-1', 'transaction_type': 'BUY', 'quantity': '0.10', 'average_price': '1.08005',
+                                            'exchange_timestamp': NOW.isoformat()}]
+            found = self.ok(self.alice.post(f"/api/trading/orders/{o1['id']}/check-broker"))
+            self.assertEqual((found['state'], found['broker_order_id']), ('FILLED', 'U-1'))
+            # Drill 2: lost after send, never reached Upstox: stays UNKNOWN, resolved by an operator.
+            o2 = self.place(a, ins, 'up-drill-2')
+            execution.dispatch()
+            for _ in range(3):
+                self.ok(self.alice.post(f"/api/trading/orders/{o2['id']}/check-broker"))
+            self.assertEqual(self.order(o2['id'])['state'], 'UNKNOWN', 'not found is not proof of not filled')
+            res = self.ok(self.alice.post(f"/api/trading/orders/{o2['id']}/resolve", json={'outcome': 'NOT_FILLED', 'reason': 'Upstox order book has no such tag'}))
+            self.assertNotIn(res['state'], ('UNKNOWN', 'FILLED'))
+            # Drill 3: the process stopped after recording SUBMITTED; on restart the sync finds it working.
+            o3 = self.place(a, ins, 'up-drill-3', order_type='LIMIT', limit_price=Decimal('1.07000'))
+            with self.connect() as db:
+                db.execute("UPDATE oms_orders SET state='SUBMITTED', adapter='UPSTOX', submitted_at=%s WHERE id=%s",
+                           (datetime.now(timezone.utc) - timedelta(minutes=5), o3['id']))
+                tag = db.execute('SELECT broker_tag FROM oms_orders WHERE id=%s', (o3['id'],)).fetchone()['broker_tag']
+            FakeUpstox.book[tag] = [{'order_id': 'U-3', 'status': 'open', 'order_type': 'LIMIT', 'price': '1.07'}]
+            execution.sync()
+            d3 = self.order(o3['id'])
+            self.assertEqual((d3['state'], d3['broker_order_id']), ('ACKNOWLEDGED', 'U-3'))
+            self.assertNotIn(tag, FakeUpstox.sent, 'found, not sent')
+        with self.connect() as db:
+            alerts = [r['title'] for r in db.execute("SELECT title FROM cfg_alert_outbox WHERE title LIKE 'Order outcome%%'").fetchall()]
+        self.assertGreaterEqual(len(alerts), 2)
+
+    def test_live_orders_need_current_broker_permission(self):
+        """S-1.6: what the broker itself says about trading on the account is kept (MT5 book reads: TradeAllowed;
+        Upstox login: active, exchanges); a LIVE order is refused when that record is missing, older than the
+        configured age, says trading is off, or does not include the order's exchange segment."""
+        from corei_os_mini.trading import permissions, posttrade
+        _c, a, _b, ins = self.real_account('LIVE')
+        reasons = lambda seed: self.place(a, ins, seed)['reasons']   # noqa: E731
+        self.assertTrue(any(r.startswith('BROKER_PERMISSION_UNKNOWN') for r in reasons('perm-1')))
+        posttrade.store_book(a['id'], {'money': {}, 'positions': [], 'orders': [], 'deals': [], 'account': {'TradeAllowed': False}})
+        self.assertTrue(any(r.startswith('BROKER_PERMISSION_NOT_TRADING') for r in reasons('perm-2')))
+        posttrade.store_book(a['id'], {'money': {}, 'positions': [], 'orders': [], 'deals': [], 'account': {'TradeAllowed': True}})
+        self.assertFalse(any(r.startswith('BROKER_PERMISSION') for r in reasons('perm-3')))
+        with self.connect() as db:
+            db.execute("UPDATE cfg_account_permissions SET checked_at = now() - interval '30 hours' WHERE account_id=%s", (a['id'],))
+        self.assertTrue(any(r.startswith('BROKER_PERMISSION_STALE') for r in reasons('perm-4')))
+        # Upstox login facts: segments named by the broker.
+        with store.transaction('write') as db:
+            permissions.from_upstox_login(db, a['id'], {'is_active': True, 'exchanges': ['NSE', 'NFO'], 'products': ['D', 'I']})
+            self.assertIsNone(permissions.problem(db, a['id'], {'broker_symbol': 'NSE_FO|35003'}))
+            self.assertIn('SEGMENT', permissions.problem(db, a['id'], {'broker_symbol': 'BSE_FO|1'}))
+            self.assertEqual(permissions.segment_of({'broker_symbol': 'NSE_EQ|INE002A01018'}), 'NSE')
+            self.assertIsNone(permissions.segment_of({'broker_symbol': 'EURUSD'}))
+            permissions.from_upstox_login(db, a['id'], {'is_active': False, 'exchanges': ['NSE']})
+            self.assertIn('NOT_TRADING', permissions.problem(db, a['id'], {'broker_symbol': 'NSE_EQ|X'}))
 
     def test_trading_accounts_limit_who_may_trade_where(self):
         """C-24: a user with assigned trading accounts places, amends, cancels and resolves only on those accounts —

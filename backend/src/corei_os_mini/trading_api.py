@@ -693,6 +693,10 @@ class SettingsIn(BaseModel):
     # Trading day for daily loss (1.4.0): IANA time zone and local start time; left out = unchanged.
     trading_day_timezone: str | None = Field(default=None, min_length=1, max_length=64)
     trading_day_start: str | None = Field(default=None, pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    # G16 (1.8.0): the currency firm-wide limits are counted in; left out = unchanged.
+    firm_currency: str | None = Field(default=None, pattern=r'^[A-Z0-9]{2,10}$')
+    # S-1.6: how old the broker's own trading permission may be for a LIVE order (hours).
+    permission_max_age_hours: int | None = Field(default=None, ge=1, le=168)
     version: int
     reason: str = Field(min_length=5, max_length=500)
 

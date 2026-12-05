@@ -530,7 +530,7 @@ def _replace_at_broker(actor: str, order_id, o: dict, changes: dict) -> dict:
     no answer → stays REPLACE_PENDING, looked up by the background sync or resolved by an operator."""
     from . import brokers
     try:
-        brokers.throttle(o['account_id'], wait_up_to=2.0)
+        brokers.throttle(o['account_id'], wait_up_to=2.0, exchange=brokers.exchange_of(o), action='MODIFY')
         if o.get('adapter') == 'UPSTOX':
             brokers.Upstox(o['account_id'], actor, 'Amend Upstox order price').modify_price(o, changes)
             at_broker: dict = {'adapter': 'UPSTOX'}

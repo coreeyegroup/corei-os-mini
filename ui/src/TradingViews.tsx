@@ -62,6 +62,8 @@ const SETTING_LABEL: Record<string, [string, string]> = {
   var_lookback_bars: ['VaR look-back (bars)', 'Past bars used for the historical simulation'],
   trading_day_timezone: ['Trading day time zone', 'IANA name, e.g. Asia/Kolkata, America/New_York, UTC'],
   trading_day_start: ['Trading day starts at (HH:MM)', 'Local time in that zone; daily loss counts from here'],
+  firm_currency: ['Firm reporting currency', 'Firm-wide limits are counted in it, e.g. USD or INR'],
+  permission_max_age_hours: ['Broker permission valid for (hours)', 'A LIVE order needs the broker’s word on trading no older than this'],
   realign_max_attempts: ['Realign attempts', 'Times in a row a deployment retries a decision that was not executed (0 = never)'],
 };
 const SETTING_CHOICES: Record<string, [string, string][]> = {
@@ -79,7 +81,9 @@ function SettingsForm({ fields, canEdit, intro }: { fields: string[]; canEdit: b
   if (!f) return <Msg error={error} />;
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    try { await api('trading/settings', 'PUT', { ...Object.fromEntries(Object.keys(SETTING_LABEL).filter(k => f[k] !== undefined).map(k => [k, f[k]])), version: f.version, reason }); setMsg('Saved.'); setErr(''); setReason(''); reload(); }
+    // An empty text box means "not set" (null, left unchanged), never an empty string; currency codes in capitals.
+    const value = (k: string) => f[k] === '' ? null : k === 'firm_currency' && typeof f[k] === 'string' ? f[k].trim().toUpperCase() : f[k];
+    try { await api('trading/settings', 'PUT', { ...Object.fromEntries(Object.keys(SETTING_LABEL).filter(k => f[k] !== undefined).map(k => [k, value(k)])), version: f.version, reason }); setMsg('Saved.'); setErr(''); setReason(''); reload(); }
     catch (x) { setErr((x as Error).message); }
   };
   return <form className="cfg-form" onSubmit={save}>
@@ -496,12 +500,14 @@ function TargetList({ all, picked, setPicked, count, flag, zero = 'none' }: { al
 function Limits({ ctx }: { ctx: Ctx }) {
   const [data, error, reload] = useData<Row>('trading/risk/limits', 30_000);
   const l = Lists();
-  const kinds: Row = data?.kinds ?? {};
+  const allKinds: Row = data?.kinds ?? {};
   const items: Row[] = data?.items ?? [];
   // Unit of each value (0.69.4); "account currency" becomes the account's own currency where the account is known.
   const unit = (k: string, accountId?: string | null) => { const u = String(data?.units?.[k] ?? ''); const ccy = accountId && l.accounts.find((a: Row) => a.id === accountId)?.base_currency;
     return u === 'account currency' && ccy ? ccy : u; };
   const [scope, setScope] = useState('ACCOUNT'), [view, setView] = useState<'edit' | 'all'>('edit');
+  // Firm-wide totals (1.8.0, G16) exist only at the Firm scope.
+  const kinds: Row = Object.fromEntries(Object.entries(allKinds).filter(([k]) => scope === 'FIRM' || !k.startsWith('MAX_FIRM_')));
   const [picked, setPicked] = useState<string[]>([]);
   const [draft, setDraft] = useState<Record<string, { value: string; enabled: boolean }>>({});
   const [reason, setReason] = useState(''), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
@@ -570,7 +576,7 @@ function Limits({ ctx }: { ctx: Ctx }) {
       </form>
     </div> : <table className="cfg-table compact intel-table"><thead><tr><th>Scope</th><th>Which</th><th>Limit</th><th>Value</th><th>State</th><th>Changed</th></tr></thead><tbody>
       {items.map((x: Row) => <tr key={x.id} className="rl-row" tabIndex={0} title="Open these limits" onClick={() => { setScope(x.scope); setPicked(x.target_id ? [x.target_id] : []); setView('edit'); }}>
-        <td>{x.scope.toLowerCase()}</td><td>{x.target_name ?? 'Firm'}</td><td><b className="rl-code">{x.kind}</b>{kinds[x.kind] ? <><br /><small className="cfg-note">{kinds[x.kind]}</small></> : null}</td><td><b>{x.value}</b> <small className="rl-unit">{unit(x.kind, x.scope === 'ACCOUNT' ? x.target_id : null)}</small></td>
+        <td>{x.scope.toLowerCase()}</td><td>{x.target_name ?? 'Firm'}</td><td><b className="rl-code">{x.kind}</b>{allKinds[x.kind] ? <><br /><small className="cfg-note">{allKinds[x.kind]}</small></> : null}</td><td><b>{x.value}</b> <small className="rl-unit">{unit(x.kind, x.scope === 'ACCOUNT' ? x.target_id : null)}</small></td>
         <td>{x.enabled ? pill('in force', 'ok') : pill('off', 'off')}</td><td><small>{when(x.updated_at)} · {x.updated_by}</small></td></tr>)}
       {data && !items.length && <tr><td colSpan={6} className="cfg-note">No limits yet.</td></tr>}</tbody></table>}
     <p className="cfg-note">The tightest limit of each kind applies (firm, account, strategy, instrument, deployment). Orders that reduce a position skip the position, exposure and loss limits. Breaching an account's daily-loss or drawdown limit engages its kill switch automatically.</p>
@@ -667,8 +673,9 @@ export function RiskView() {
     { id: 'exposure', label: 'Exposure', group: 'Monitor', hint: 'Net and gross position value per account and instrument.', render: () => <Exposure /> },
     { id: 'var', label: 'VaR and margin', group: 'Monitor', hint: 'How much each account could lose in a bad bar, and the margin in use.', render: ctx => <VarMargin ctx={ctx} /> },
     { id: 'stress', label: 'Stress tests', group: 'Monitor', hint: 'Today\'s positions under price shocks: everything, an asset class, a currency or one symbol.', render: ctx => <Stress ctx={ctx} /> },
-    { id: 'trading-day', label: 'Trading day', group: 'Configure', hint: 'When the daily loss resets: time zone and local start time.',
-      render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['trading_day_timezone', 'trading_day_start']} intro={'Daily loss = realised P&L since the trading day began + the change in open positions’ unrealised P&L since then (from the minute equity record). '
+    { id: 'trading-day', label: 'Trading day & firm', group: 'Configure', hint: 'When the daily loss resets; the firm-wide currency; how fresh the broker’s permission must be.',
+      render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['trading_day_timezone', 'trading_day_start', 'firm_currency', 'permission_max_age_hours']} intro={'Firm-wide limits (Risk › Limits, Firm scope) add up every account in the firm reporting currency; they cannot be set until it is chosen. LIVE orders need the broker’s own, recent word that the account may trade (MT5 book read, Upstox login). '
+        + 'Daily loss = realised P&L since the trading day began + the change in open positions’ unrealised P&L since then (from the minute equity record). '
         + 'Examples: Asia/Kolkata 09:00 for an Indian desk, America/New_York 17:00 for the FX rollover, UTC 00:00 for crypto. Default UTC 00:00.'} /> },
     { id: 'var-settings', label: 'VaR settings', group: 'Configure', hint: 'Confidence, horizon and look-back of the VaR.', render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['var_confidence', 'var_timeframe', 'var_lookback_bars']} /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every pre-trade check: limits, loss and drawdown, exposure, margin and leverage, price deviation, stale price, VaR, ES and stress.', render: () => <Formulas stage="Risk" /> },

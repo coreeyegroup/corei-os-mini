@@ -392,6 +392,7 @@ class Wave0(te.Execution):
         self.assertTrue(any(x['area'] == 'LIVE readiness' for x in home['attention']))
 
         # Switched on earlier (outside this check): new LIVE risk is still held back at the dispatcher.
+        self.broker_permits(a)   # the broker allows trading; the policy check is what is under test here
         self.sending('LIVE')
         with self.connect() as db:
             db.execute("UPDATE tr_settings SET live_four_eyes='OFF'")

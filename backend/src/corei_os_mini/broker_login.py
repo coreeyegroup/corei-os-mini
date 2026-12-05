@@ -168,6 +168,8 @@ def _store_token(db, account: dict, token: dict, user: str, how: str) -> dict:
         obtained_at=EXCLUDED.obtained_at, expires_at=EXCLUDED.expires_at, obtained_by=EXCLUDED.obtained_by''',
                (account['id'], ciphertext, credentials.key_id(), issued, expires, user))
     db.execute('UPDATE cfg_accounts SET last_login_at=now(), last_login_error=NULL, last_login_error_at=NULL WHERE id=%s', (account['id'],))
+    from .trading import permissions
+    permissions.from_upstox_login(db, account['id'], token)   # is_active, exchanges, products: the broker's own word
     store.audit(db, user, 'BROKER_LOGIN', 'account', account['id'], None, {'method': how, 'expires_at': expires.isoformat()})
     return {'account_id': str(account['id']), 'expires_at': expires.isoformat()}
 

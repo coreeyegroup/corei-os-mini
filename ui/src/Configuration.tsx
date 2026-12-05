@@ -222,7 +222,7 @@ const blank: Record<Entity, Row> = {
     execution_model: 'UNKNOWN', website: '', support_contact: '', dealing_contact: '', exposure_limit: '', exposure_currency: '', holidays: [], technologies: [] },
   connections: { provider_id: '', code: '', name: '', platform: 'MT5', environment: 'DEMO', purpose: 'BOTH', status: 'ACTIVE',
     settings: { server_name: '', access_points: [{ name: 'Added manually', host: '', port: 443, source: 'MANUAL' }] },
-    adapter: 'DEFAULT', server_utc_offset_minutes: '', dst_rule: 'UNKNOWN', clock_source: 'UNKNOWN', max_orders_per_second: '', max_order_burst: '',
+    adapter: 'DEFAULT', server_utc_offset_minutes: '', dst_rule: 'UNKNOWN', clock_source: 'UNKNOWN', max_orders_per_second: '', max_order_burst: '', exchange_orders_per_second: '',
     registered_egress_ip: '', maintenance: [] },
   accounts: { connection_id: '', code: '', name: '', external_account_id: '', holder_name: '', base_currency: 'USD', trading_permission: 'DISABLED', status: 'ACTIVE',
     access_mode: 'FASTEST', access_points: [], margin_mode: 'UNKNOWN', broker_group: '', leverage: '', stop_out_level: '', max_open_orders: '', max_open_positions: '',
@@ -237,7 +237,7 @@ const FIELDS: Record<Entity, string[]> = {
   providers: ['code', 'name', 'kind', 'status', 'legal_entity', 'regulator', 'licence_number', 'jurisdiction', 'execution_model', 'website',
     'support_contact', 'dealing_contact', 'exposure_limit', 'exposure_currency', 'holidays', 'technologies'],
   connections: ['provider_id', 'code', 'name', 'platform', 'environment', 'purpose', 'settings', 'status', 'adapter', 'server_utc_offset_minutes',
-    'dst_rule', 'clock_source', 'max_orders_per_second', 'max_order_burst', 'registered_egress_ip', 'maintenance'],
+    'dst_rule', 'clock_source', 'max_orders_per_second', 'max_order_burst', 'exchange_orders_per_second', 'registered_egress_ip', 'maintenance'],
   accounts: ['connection_id', 'code', 'name', 'external_account_id', 'holder_name', 'base_currency', 'trading_permission', 'status', 'access_mode', 'access_points',
     'margin_mode', 'broker_group', 'leverage', 'stop_out_level', 'max_open_orders', 'max_open_positions', 'expires_on', 'password_changed_on',
     'relationship', 'mandate_reference', 'mandate_expires_on', 'other_users', 'group_ids'],
@@ -280,7 +280,7 @@ export function toPayload(entity: Entity, draft: Row): Row {
     for (const k of ['legal_entity', 'regulator', 'licence_number', 'jurisdiction', 'website', 'support_contact', 'dealing_contact', 'exposure_currency']) out[k] = draft[k] ?? '';
     out.execution_model = draft.execution_model ?? 'UNKNOWN'; out.holidays = draft.holidays ?? []; out.technologies = draft.technologies ?? []; }
   if (entity === 'connections') { out.server_utc_offset_minutes = numOrNull(draft.server_utc_offset_minutes); out.max_order_burst = numOrNull(draft.max_order_burst);
-    out.max_orders_per_second = strOrNull(draft.max_orders_per_second); out.registered_egress_ip = orNull(draft.registered_egress_ip);
+    out.max_orders_per_second = strOrNull(draft.max_orders_per_second); out.exchange_orders_per_second = strOrNull(draft.exchange_orders_per_second); out.registered_egress_ip = orNull(draft.registered_egress_ip);
     out.adapter = draft.adapter ?? 'DEFAULT'; out.dst_rule = draft.dst_rule ?? 'UNKNOWN'; out.clock_source = draft.clock_source ?? 'UNKNOWN';
     out.maintenance = draft.maintenance ?? []; }
   if (entity === 'mappings') { out.account_id = orNull(draft.account_id); out.account_group_id = orNull(draft.account_group_id); }
@@ -802,6 +802,7 @@ function RecordForm({ entity, draft, setDraft, editing, refs }: { entity: Entity
         <div className="cfg-pair">
           {text('max_orders_per_second', 'Max orders per second', { inputMode: 'decimal' }, 'Indian broker APIs (SEBI): 10. Empty = 5.')}
           {text('max_order_burst', 'Burst', { type: 'number', min: 1, max: 1000 }, 'Orders allowed at once')}
+          {text('exchange_orders_per_second', 'Per exchange, per second', { inputMode: 'decimal' }, 'Places + amends + cancels on one exchange in any second. Empty: Indian broker APIs 10 (SEBI), others none.')}
         </div>
         {draft.platform === 'REST_API' && text('registered_egress_ip', 'Registered static IP', { maxLength: 45 },
           "The IP whitelisted on the broker app (SEBI framework). Must equal this server's outbound IP (see Health).")}
