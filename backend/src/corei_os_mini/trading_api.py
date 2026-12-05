@@ -23,6 +23,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
+from psycopg.types.json import Jsonb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -686,6 +687,9 @@ class SettingsIn(BaseModel):
     recon_cash_tolerance: Decimal | None = Field(default=None, ge=0, max_digits=38, decimal_places=12)
     recon_fee_tolerance_pct: Decimal | None = Field(default=None, ge=0, le=1000, max_digits=10, decimal_places=4)
     recon_confirm_minutes: int | None = Field(default=None, ge=1, le=1440)
+    drift_action: Literal['ALERT', 'PAUSE'] | None = None
+    drift_cusum_k: Decimal | None = Field(default=None, ge=0, le=10, max_digits=10, decimal_places=4)
+    drift_cusum_h: Decimal | None = Field(default=None, gt=0, le=50, max_digits=10, decimal_places=4)
     recon_kill_on_break: bool | None = None
     drift_min_trades: int | None = Field(default=None, ge=5, le=10000)
     drift_tolerance_pct: Decimal | None = Field(default=None, gt=0, le=1000)
@@ -1060,6 +1064,35 @@ def backtests(response: Response, strategy_version_id: UUID | None = None, _: st
     _no_store(response)
     with store.transaction('read') as db:
         return {'items': _j(backtest.listing(db, strategy_version_id=strategy_version_id))}
+
+
+class PilotIn(BaseModel):
+    """S-4.3: a LIVE pilot — each order capped, and the deployment paused when its loss since now passes the cap."""
+    model_config = ConfigDict(extra='forbid')
+    max_quantity: Decimal | None = Field(None, gt=0, max_digits=38, decimal_places=12)
+    max_loss: Decimal | None = Field(None, gt=0, max_digits=38, decimal_places=2)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.put('/deployments/{deployment_id}/pilot')
+def deployment_pilot(deployment_id: UUID, payload: dict, user: Principal = Depends(_risk)):
+    data = parse(PilotIn, payload)
+    with store.transaction('update') as db:
+        before = db.execute('SELECT * FROM cfg_deployments WHERE id=%s FOR UPDATE', (str(deployment_id),)).fetchone()
+        if not before:
+            raise HTTPException(404, 'Deployment not found.')
+        pilot = None if data.max_quantity is None and data.max_loss is None else {
+            'max_quantity': str(data.max_quantity) if data.max_quantity is not None else None,
+            'max_loss': str(data.max_loss) if data.max_loss is not None else None,
+            'started_at': datetime.now(timezone.utc).isoformat(), 'set_by': user.username,
+            # the realised result so far: the pilot's loss is measured from here (no clock involved)
+            'baseline_realised': str(db.execute('SELECT COALESCE(sum(realised_pnl), 0) AS s FROM oms_fills WHERE deployment_id=%s',
+                                                (str(deployment_id),)).fetchone()['s'])}
+        after = db.execute('UPDATE cfg_deployments SET pilot=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *',
+                           (Jsonb(pilot) if pilot else None, str(deployment_id))).fetchone()
+        store.audit(db, user.username, 'SET_PILOT' if pilot else 'END_PILOT', 'deployment', deployment_id, store.clean(dict(before)),
+                    store.clean(dict(after)), data.reason)
+    return _j(dict(after))
 
 
 @router.get('/backtests/compare')

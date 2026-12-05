@@ -140,16 +140,39 @@ export function Optimise({ ctx }: { ctx: Ctx }) {
   </section>;
 }
 
-export function Drift() {
-  const [data, error] = useData<Row>('trading/drift', 60_000);
+export function Drift({ ctx }: { ctx?: Ctx }) {
+  const [data, error, reload] = useData<Row>('trading/drift', 60_000);
   const cls: Record<string, string> = { DRIFT: 'live', OK: 'ok', NOT_ENOUGH_TRADES: 'off', NO_BACKTEST: 'warn', NOT_CHECKED: 'off' };
-  return <section className="intel"><Msg error={error} />
-    <Table cols={[['Deployment', r => `${r.strategy} v${r.version} · ${r.symbol} · ${r.account_code}`], ['Mode', r => r.mode?.toLowerCase()], ['State', r => pill(r.drift.status, cls[r.drift.status])],
+  const [pilotFor, setPilotFor] = useState<Row | null>(null), [p, setP] = useState<Row>({ max_quantity: '', max_loss: '', reason: '' });
+  const [err, setErr] = useState(''), [notice, setNotice] = useState('');
+  const savePilot = async (e: FormEvent, clear = false) => {
+    e.preventDefault(); setErr(''); setNotice('');
+    try {
+      await api(`trading/deployments/${pilotFor!.deployment_id}/pilot`, 'PUT', clear ? { max_quantity: null, max_loss: null, reason: p.reason }
+        : { max_quantity: p.max_quantity || null, max_loss: p.max_loss || null, reason: p.reason });
+      setNotice(clear ? 'Pilot ended.' : 'Pilot set.'); setPilotFor(null); setP({ max_quantity: '', max_loss: '', reason: '' }); reload();
+    } catch (x) { setErr((x as Error).message); }
+  };
+  return <section className="intel"><Msg error={error || err} notice={notice} />
+    <Table cols={[['Deployment', r => `${r.strategy} v${r.version} · ${r.symbol} · ${r.account_code}`], ['Mode', r => r.mode?.toLowerCase()],
+      ['Status', r => r.status === 'PAUSED' ? pill('paused', 'warn') : pill('active', 'ok')], ['State', r => pill(r.drift.status, cls[r.drift.status])],
       ['Live', r => r.drift.live ? `${r.drift.live.trades} trades · win ${r.drift.live.win_rate_pct ?? '–'}% · PF ${r.drift.live.profit_factor ?? '–'} · avg ${r.drift.live.avg_trade ?? '–'}` : '–'],
       ['Backtest', r => r.drift.backtest ? `win ${r.drift.backtest.win_rate_pct ?? '–'}% · PF ${r.drift.backtest.profit_factor ?? '–'} · avg ${r.drift.backtest.avg_trade ?? '–'}` : '–'],
-      ['Why', r => <small>{(r.drift.reasons ?? []).join('; ')}</small>]]} rows={data?.items ?? []} empty="No active deployment." rowKey={r => r.deployment_id} />
-    <p className="cfg-note">Checked every trading cycle against the latest backtest of the same version. DRIFT raises an alert once; stopping a strategy is a person's decision (Risk › Kill switches).
-      Minimum trades and tolerance: Execution settings.</p></section>;
+      ['Sequential test', r => r.drift.cusum?.statistic_sd != null ? `${r.drift.cusum.statistic_sd}σ of ${r.drift.cusum.threshold_sd}σ` : '–'],
+      ['Pilot', r => r.pilot ? <small>max {r.pilot.max_quantity ?? '–'} per order · loss cap {r.pilot.max_loss ?? '–'}</small> : '–'],
+      ['Why', r => <small>{(r.drift.reasons ?? []).join('; ')}</small>],
+      ...(ctx?.canRisk ? [['', (r: Row) => <button onClick={() => { setPilotFor(r); setP({ max_quantity: r.pilot?.max_quantity ?? '', max_loss: r.pilot?.max_loss ?? '', reason: '' }); }}>Pilot…</button>] as [string, (r: Row) => any]] : [])]}
+      rows={data?.items ?? []} empty="No active or paused deployment." rowKey={r => r.deployment_id} />
+    {pilotFor && <form className="cfg-form" aria-label="Pilot" onSubmit={e => void savePilot(e)}>
+      <h4>Pilot · {pilotFor.strategy} · {pilotFor.symbol} · {pilotFor.account_code}</h4>
+      <p className="cfg-note">Each order is capped at the quantity; the strategy is paused when its loss from now passes the cap (quote currency). Empty = no cap.</p>
+      <div className="cfg-pair"><Field label="Largest order"><input aria-label="Pilot max quantity" value={p.max_quantity} onChange={e => setP({ ...p, max_quantity: e.target.value })} /></Field>
+        <Field label="Loss cap"><input aria-label="Pilot max loss" value={p.max_loss} onChange={e => setP({ ...p, max_loss: e.target.value })} /></Field></div>
+      <Field label="Reason (audit log)"><input aria-label="Pilot reason" required minLength={5} value={p.reason} onChange={e => setP({ ...p, reason: e.target.value })} /></Field>
+      <div className="cfg-actions"><button className="primary">Set pilot</button>{pilotFor.pilot && <button type="button" onClick={e => void savePilot(e as unknown as FormEvent, true)}>End pilot</button>}
+        <button type="button" onClick={() => setPilotFor(null)}>Cancel</button></div></form>}
+    <p className="cfg-note">Checked every trading cycle against the latest backtest of the same version: the comparison of averages and a sequential test (CUSUM) of each trade.
+      DRIFT raises an alert once; with Drift settings › action "Pause", the risk engine pauses the strategy and a person resumes it. A pilot that passes its loss cap is paused the same way.</p></section>;
 }
 
 /* ---------- Stage 6 · Portfolio: attribution, allocation, copy trading, broker book ---------- */

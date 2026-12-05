@@ -1121,6 +1121,107 @@ class Execution(tt.Trading):
         after = self.ok(self.alice.post('/api/trading/backtests', json=body), 201)
         self.assertEqual(after['registry']['trials'], 4 + 6, 'the optimisation\'s 6 combinations count as tries')
 
+    def _losing_trades(self, a, ins, dep, n):
+        for i in range(n):
+            self.place(a, ins, f'lt-buy-{dep["id"][:6]}-{i}', mode='PAPER', qty='0.01', deployment={'id': dep['id'], 'strategy_id': dep['strategy_id']})
+            self.quote(a['id'], 1.07900, 1.07910, NOW)
+            self.place(a, ins, f'lt-sell-{dep["id"][:6]}-{i}', side='SELL', mode='PAPER', qty='0.01', deployment={'id': dep['id'], 'strategy_id': dep['strategy_id']})
+            self.quote(a['id'], 1.08000, 1.08010, NOW)
+
+    def test_drift_sequential_test_and_auto_pause(self):
+        """S-4.4: per-trade results are tested against the backtest's trades with a CUSUM; with drift_action PAUSE a
+        drifting deployment is paused by the risk engine (audited, alerted) and only a person resumes it."""
+        from corei_os_mini.trading import strategy_health
+        connection, a, _b, ins = self.real_account()
+        self.start(self.plan(a, ins, 'EU_DRIFT2'))
+        start = NOW - timedelta(days=3)
+        self.bars(a['id'], [1.10 + 0.002 * ((i // 20) % 2 and 20 - i % 20 or i % 20) / 20 for i in range(600)], start)
+        _s, ver, dep = self.deploy_existing(connection, a, ins)
+        self.ok(self.alice.post('/api/trading/backtests', json={'strategy_version_id': ver['id'], 'account_id': a['id'], 'broker_symbol': 'EURUSD',
+                                                                 'range_from': start.isoformat(), 'range_to': NOW.isoformat()}), 201)
+        with self.connect() as db:
+            db.execute("""UPDATE tr_backtests SET metrics = metrics || '{"win_rate_pct": 60, "profit_factor": 2.0, "avg_trade": "10"}'::jsonb,
+                          trades = '[{"pnl": "12"}, {"pnl": "8"}, {"pnl": "15"}, {"pnl": "5"}, {"pnl": "10"}]'::jsonb""")
+            db.execute('UPDATE tr_settings SET drift_min_trades=5')
+            db.execute("INSERT INTO tr_runtime_state(deployment_id, timeframe) VALUES (%s, 'M5') ON CONFLICT DO NOTHING", (dep['id'],))  # as after a cycle
+        self._losing_trades(a, ins, dep, 6)
+        with self.connect() as db:
+            strategy_health.drift_all(db)
+            state = db.execute('SELECT drift FROM tr_runtime_state WHERE deployment_id=%s', (dep['id'],)).fetchone()['drift']
+            status = db.execute('SELECT status FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone()['status']
+        self.assertEqual(state['status'], 'DRIFT')
+        self.assertTrue(state['cusum']['alarm'], state['cusum'])
+        self.assertEqual(status, 'ACTIVE', 'drift_action ALERT (default): a person decides')
+        cur = self.ok(self.alice.get('/api/trading/settings'))
+        from corei_os_mini.trading_api import SettingsIn
+        self.ok(self.alice.put('/api/trading/settings', json={**{k: v for k, v in cur.items() if k in SettingsIn.model_fields and v is not None},
+                                                              'drift_action': 'PAUSE', 'reason': 'pause drifting strategies'}))
+        with self.connect() as db:
+            strategy_health.drift_all(db)
+            status = db.execute('SELECT status FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone()['status']
+            audit = db.execute("SELECT actor, reason FROM cfg_audit_log WHERE entity='deployment' AND entity_id=%s AND action='PAUSE'", (dep['id'],)).fetchone()
+        self.assertEqual(status, 'PAUSED')
+        self.assertEqual(audit['actor'], 'risk-engine')
+        self.assertIn('drift', audit['reason'])
+
+    def test_live_pilot_caps_size_and_demotes_on_loss(self):
+        """S-4.3: a pilot caps each order's quantity and pauses the deployment when its loss since the pilot began
+        exceeds the cap. Set and cleared by a risk approver with a reason; audited."""
+        from corei_os_mini.trading import risk, strategy_health
+        connection, a, _b, ins = self.real_account()
+        _s, _ver, dep = self.deploy_existing(connection, a, ins)
+        bad = self.alice.put(f"/api/trading/deployments/{dep['id']}/pilot", json={'max_quantity': '0.02', 'max_loss': '0.5'})
+        self.assertEqual(bad.status_code, 422, 'a reason is required')
+        self.ok(self.alice.put(f"/api/trading/deployments/{dep['id']}/pilot", json={'max_quantity': '0.02', 'max_loss': '0.15', 'reason': 'pilot week 1'}))
+        with self.connect() as db:
+            d = dict(db.execute('SELECT * FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone())
+            d['sizing'] = {'method': 'FIXED_QTY', 'quantity': '1'}
+            qty, why = risk.size(db, d, Decimal('1.08'), None)
+        self.assertEqual(qty, Decimal('0.02'))
+        self.assertIn('pilot', why)
+        self._losing_trades(a, ins, dep, 2)
+        with self.connect() as db:
+            strategy_health.drift_all(db)
+            status = db.execute('SELECT status FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone()['status']
+            reason = db.execute("SELECT reason FROM cfg_audit_log WHERE entity='deployment' AND entity_id=%s AND action='PAUSE'", (dep['id'],)).fetchone()
+        self.assertEqual(status, 'PAUSED')
+        self.assertIn('pilot loss', reason['reason'])
+        self.ok(self.alice.put(f"/api/trading/deployments/{dep['id']}/pilot", json={'max_quantity': None, 'max_loss': None, 'reason': 'pilot ended'}))
+        with self.connect() as db:
+            self.assertIsNone(db.execute('SELECT pilot FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone()['pilot'])
+
+    def test_sizing_graph_bound_to_a_deployment_is_executed(self):
+        """S-4.5 (C-06): an approved SIZING graph bound to a deployment decides the order quantity, with its graph and
+        version in the reason; a failing graph refuses the order instead of guessing."""
+        from corei_os_mini.trading import risk
+        connection, a, _b, ins = self.real_account()
+        _s, _ver, dep = self.deploy_existing(connection, a, ins)
+        why = {'reason': 'size from the instrument minimum'}
+        g = {'purpose': 'SIZING', 'nodes': [{'id': 'i', 'type': 'source.instrument'}, {'id': 'out', 'type': 'output.sizing', 'params': {'note': 'one minimum lot'}}],
+             'edges': [{'from': 'i.min_quantity', 'to': 'out.quantity'}]}
+        self.ok(self.alice.post('/api/calc/graphs', json={'code': 'MIN_LOT', 'name': 'Minimum lot', 'purpose': 'SIZING', 'definition': g, **why}), 201)
+        self.ok(self.alice.post('/api/calc/graphs/MIN_LOT/versions/1/propose', json=why))
+        self.ok(self.bob.post('/api/calc/graphs/MIN_LOT/versions/1/approve', json=why))
+        self.assertEqual(self.alice.post('/api/calc/bindings', json={'kind': 'SIZING', 'target': 'NO_SUCH_THING', 'code': 'MIN_LOT', **why}).status_code, 404)
+        self.ok(self.alice.post('/api/calc/bindings', json={'kind': 'SIZING', 'target': dep['id'], 'code': 'MIN_LOT', **why}), 201)
+        with self.connect() as db:
+            d = dict(db.execute('SELECT * FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone())
+            minimum = db.execute('SELECT min_quantity FROM cfg_instruments WHERE id=%s', (ins['id'],)).fetchone()['min_quantity']
+            qty, reason = risk.size(db, d, Decimal('1.08'), None)
+        self.assertEqual(qty, Decimal(minimum))
+        self.assertIn('MIN_LOT v1', reason)
+        # A graph that needs a value the run does not have refuses, with the reason.
+        g2 = {'purpose': 'SIZING', 'nodes': [{'id': 's', 'type': 'source.position'}, {'id': 'out', 'type': 'output.sizing'}],
+              'edges': [{'from': 's.quantity', 'to': 'out.quantity'}]}   # the position is not supplied to sizing
+        self.ok(self.alice.post('/api/calc/graphs', json={'code': 'BROKEN_SIZE', 'name': 'Broken', 'purpose': 'SIZING', 'definition': g2, **why}), 201)
+        self.ok(self.alice.post('/api/calc/graphs/BROKEN_SIZE/versions/1/propose', json=why))
+        self.ok(self.bob.post('/api/calc/graphs/BROKEN_SIZE/versions/1/approve', json=why))
+        self.ok(self.alice.post('/api/calc/bindings', json={'kind': 'SIZING', 'target': dep['id'], 'code': 'BROKEN_SIZE', **why}), 201)
+        with self.connect() as db:
+            qty, reason = risk.size(db, d, Decimal('1.08'), None)
+        self.assertIsNone(qty)
+        self.assertIn('SIZING_GRAPH_FAILED', reason)
+
     def test_optimise_walk_forward_and_drift(self):
         connection, a, _b, ins = self.real_account()
         self.start(self.plan(a, ins, 'EU_OPT'))

@@ -35,7 +35,7 @@ from .run import GraphInvalid, compile_graph, definition_hash
 
 BIND_PURPOSE = {'SIGNAL_DEFINITION': 'SIGNAL', 'DEPLOYMENT': 'STRATEGY_RULE', 'FEATURE': 'FEATURE', 'RISK_CHECK': 'RISK_CHECK',
                 'SIZING': 'SIZING', 'MEASURE': 'MEASURE'}
-LIVE_KINDS = {'SIGNAL_DEFINITION'}   # bindings the engine runs today; the others are recorded for the later phases
+LIVE_KINDS = {'SIGNAL_DEFINITION', 'SIZING'}   # bindings the engine runs today (SIZING from 1.16.0); the others are recorded for later phases
 
 
 def _jsonable(d: dict) -> dict:
@@ -226,6 +226,15 @@ def bind(db, actor: str, kind: str, target: str, code: str, n: int | None, param
     want = BIND_PURPOSE[kind]
     if v['purpose'] != want:
         raise HTTPException(422, f"A {kind.lower().replace('_', ' ')} takes a {want} graph; {code} is {v['purpose']}.")
+    if kind == 'SIZING':   # 1.16.0: a deployment (its id) or every deployment of a strategy (its code)
+        is_dep = False
+        try:
+            from uuid import UUID as _U
+            is_dep = bool(db.execute('SELECT 1 FROM cfg_deployments WHERE id=%s', (str(_U(target)),)).fetchone())
+        except ValueError:
+            pass
+        if not is_dep and not db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (target,)).fetchone():
+            raise HTTPException(404, f'There is no deployment or strategy {target} to size.')
     if kind == 'SIGNAL_DEFINITION':
         d = db.execute('SELECT code, kind, parameters FROM sig_definitions WHERE code = %s', (target,)).fetchone()
         if d is None:

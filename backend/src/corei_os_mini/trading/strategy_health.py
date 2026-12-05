@@ -12,8 +12,12 @@ Purpose:
                account and order source, for a period.
   monitor      one row per deployment for the Stage 4 dashboard: status, execution handoff, last bar and target, the
                position and its P&L, live statistics, drift, the last signal and the last decision, today's counts.
-Must never: stop a strategy by itself (an alert and the screen tell a person; kill switches stop strategies), or
-mix currencies without converting (a missing FX rate is reported).
+  1.16.0 (S-4.3, S-4.4): a CUSUM over per-lot trade results against the backtest's trades (alarm when the
+               cumulative shortfall passes h standard deviations, after an allowance of k per trade); with
+               drift_action PAUSE the risk engine pauses a drifting deployment; a LIVE pilot whose loss since it began
+               passes its cap is paused (demoted) the same way. Both are audited and alerted; a person resumes.
+Must never: stop a strategy unless the owner chose drift_action PAUSE or set a pilot loss cap (otherwise an alert and
+the screen tell a person; kill switches stop strategies), or mix currencies without converting.
 Dependencies: trading.common, config_store. Consumers: trading.runtime (drift each cycle), trading_api.
 Architectural position: Stage 4 (drift) and Stage 6 (attribution).
 """
@@ -37,9 +41,35 @@ def _live(db, deployment_id) -> dict:
             'profit_factor': round(float(gw / -gl), 2) if gl < 0 else None, 'avg_trade': (D(r['net']) / closed).quantize(Decimal('0.01')) if closed else None}
 
 
+def cusum(expected: list[Decimal], live: list[Decimal], k: float, h: float) -> dict:
+    """One-sided CUSUM for a fall in the mean: S = max(0, S + (μ0 − x) − kσ); alarm when S > hσ. μ0 and σ come from
+    the backtest's per-lot trades."""
+    if len(expected) < 2 or not live:
+        return {'alarm': False, 'note': 'needs backtest trades and live trades'}
+    mu = sum(expected, ZERO) / len(expected)
+    sd = (sum(((x - mu) ** 2 for x in expected), ZERO) / (len(expected) - 1)).sqrt()
+    if sd == 0:
+        return {'alarm': False, 'note': 'backtest trades have no spread'}
+    s, peak, at = ZERO, ZERO, None
+    for i, x in enumerate(live):
+        s = max(ZERO, s + (mu - x) - Decimal(str(k)) * sd)
+        if s > peak:
+            peak = s
+        if at is None and s > Decimal(str(h)) * sd:
+            at = i + 1
+    return {'alarm': at is not None, 'alarm_at_trade': at, 'statistic_sd': float((s / sd).quantize(Decimal('0.01'))),
+            'threshold_sd': h, 'expected_per_lot': str(mu.quantize(Decimal('0.01'))), 'sd_per_lot': str(sd.quantize(Decimal('0.01')))}
+
+
+def _per_lot_live(db, deployment_id) -> list[Decimal]:
+    rows = db.execute('SELECT realised_pnl, quantity FROM oms_fills WHERE deployment_id=%s AND realised_pnl <> 0 ORDER BY at, id',
+                      (str(deployment_id),)).fetchall()
+    return [D(r['realised_pnl']) / D(r['quantity']) for r in rows if D(r['quantity'])]
+
+
 def drift_for(db, dep: dict, cfg: dict) -> dict:
     live = _live(db, dep['id'])
-    bt = db.execute('SELECT id, metrics, created_at FROM tr_backtests WHERE strategy_version_id=%s ORDER BY created_at DESC LIMIT 1',
+    bt = db.execute('SELECT id, metrics, trades, settings, created_at FROM tr_backtests WHERE strategy_version_id=%s ORDER BY created_at DESC LIMIT 1',
                     (str(dep['strategy_version_id']),)).fetchone()
     out = {'live': {k: str(v) if isinstance(v, Decimal) else v for k, v in live.items()}, 'backtest': None, 'status': 'NOT_ENOUGH_TRADES', 'reasons': [],
            'checked_at': datetime.now(timezone.utc).isoformat()}
@@ -59,22 +89,37 @@ def drift_for(db, dep: dict, cfg: dict) -> dict:
         out['reasons'].append(f"profit factor {live['profit_factor']} vs {m['profit_factor']}")
     if m.get('avg_trade') and live['avg_trade'] is not None and D(m['avg_trade']) > 0 and live['avg_trade'] < 0:
         out['reasons'].append(f"average trade {live['avg_trade']} is a loss; the backtest made {m['avg_trade']}")
+    lot = D((bt['settings'] or {}).get('quantity')) or Decimal(1)
+    expected = [D(t['pnl']) / (D(t.get('quantity')) or lot) for t in (bt['trades'] or []) if t.get('pnl') is not None]
+    out['cusum'] = cusum(expected, _per_lot_live(db, dep['id']), float(cfg.get('drift_cusum_k') or 0.5), float(cfg.get('drift_cusum_h') or 4))
+    if out['cusum']['alarm']:
+        out['reasons'].append(f"sequential test: results per lot fell {out['cusum']['statistic_sd']} standard deviations below the backtest "
+                              f"(alarm at {out['cusum']['threshold_sd']}, from trade {out['cusum']['alarm_at_trade']})")
     out['status'] = 'DRIFT' if out['reasons'] else 'OK'
     return out
 
 
 def drift_all(db, now: datetime | None = None) -> int:
     cfg = settings(db)
-    deps = db.execute("""SELECT d.id, d.strategy_version_id, s.code, i.symbol, a.code AS account_code, r.drift FROM cfg_deployments d
+    deps = db.execute("""SELECT d.id, d.strategy_version_id, d.pilot, s.code, i.symbol, a.code AS account_code, r.drift FROM cfg_deployments d
                          JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_instruments i ON i.id=d.instrument_id JOIN cfg_accounts a ON a.id=d.account_id
                          LEFT JOIN tr_runtime_state r ON r.deployment_id=d.id WHERE d.status='ACTIVE'""").fetchall()
     drifting = 0
     for d in deps:
+        pilot = d['pilot'] or {}
+        if pilot.get('max_loss') is not None:
+            total = D(db.execute('SELECT COALESCE(sum(realised_pnl), 0) AS s FROM oms_fills WHERE deployment_id=%s', (str(d['id']),)).fetchone()['s']) or ZERO
+            lost = (D(pilot.get('baseline_realised')) or ZERO) - total
+            if lost > D(pilot['max_loss']):
+                _pause(db, d, f"pilot loss {lost.quantize(Decimal('0.01'))} passed its cap {pilot['max_loss']} (demoted: a person reviews and resumes)")
+                continue
         res = drift_for(db, dict(d), cfg)
         before = (d['drift'] or {}).get('status')
         db.execute('UPDATE tr_runtime_state SET drift=%s WHERE deployment_id=%s', (json.dumps(res, default=str), str(d['id'])))
         if res['status'] == 'DRIFT':
             drifting += 1
+            if (cfg.get('drift_action') or 'ALERT') == 'PAUSE':
+                _pause(db, d, 'drift against the backtest: ' + '; '.join(res['reasons']))
             if before != 'DRIFT':
                 try:
                     from .. import alerts
@@ -86,11 +131,27 @@ def drift_all(db, now: datetime | None = None) -> int:
     return drifting
 
 
+def _pause(db, d, reason: str) -> None:
+    """The risk engine pauses a deployment (audited, alerted); only a person resumes it."""
+    before = db.execute("SELECT * FROM cfg_deployments WHERE id=%s AND status='ACTIVE' FOR UPDATE", (str(d['id']),)).fetchone()
+    if not before:
+        return
+    after = db.execute("UPDATE cfg_deployments SET status='PAUSED', version=version+1, updated_at=now() WHERE id=%s RETURNING *", (str(d['id']),)).fetchone()
+    store.audit(db, 'risk-engine', 'PAUSE', 'deployment', d['id'], store.clean(dict(before)), store.clean(dict(after)), reason)
+    try:
+        from .. import alerts
+        alerts.enqueue(db, 'TRADING', 'CRITICAL', f"Strategy paused: {d['code']} {d['symbol']} {d['account_code']}", reason,
+                       {'deployment_id': d['id'], 'symbol': d['symbol']})
+    except Exception:  # noqa: BLE001 - the pause stands even if no channel is set up
+        pass
+
+
 def drift_report(db) -> list[dict]:
-    rows = db.execute("""SELECT d.id AS deployment_id, s.code AS strategy, v.number AS version, i.symbol, a.code AS account_code, d.mode, r.drift
+    rows = db.execute("""SELECT d.id AS deployment_id, s.code AS strategy, v.number AS version, i.symbol, a.code AS account_code, d.mode, d.status, d.pilot, r.drift
                          FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id
                          JOIN cfg_instruments i ON i.id=d.instrument_id JOIN cfg_accounts a ON a.id=d.account_id
-                         LEFT JOIN tr_runtime_state r ON r.deployment_id=d.id WHERE d.status='ACTIVE' ORDER BY s.code, i.symbol""").fetchall()
+                         LEFT JOIN tr_runtime_state r ON r.deployment_id=d.id WHERE d.status IN ('ACTIVE', 'PAUSED')
+                         ORDER BY d.status, s.code, i.symbol""").fetchall()   # 1.16.0: paused ones too (a drift or pilot pause stays visible)
     return [{**store.clean(r), 'drift': r['drift'] or {'status': 'NOT_CHECKED', 'reasons': ['Checked at the next trading cycle (every minute).']}}
             for r in rows]
 

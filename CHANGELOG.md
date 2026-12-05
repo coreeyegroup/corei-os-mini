@@ -4,6 +4,19 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.16.0] · 2026-12-06 · Agent: Claude
+- Phase 4b of the solution blueprint (learning spine: promotion and live supervision).
+  - **LIVE pilot (S-4.3).** Per deployment: the largest order, and a loss cap that pauses (demotes) the strategy.
+    Set in Strategies › Drift › Pilot…, with a reason.
+  - **Drift (S-4.4).** A sequential test (CUSUM) of each trade against the backtest. New setting: drift action,
+    either alert only (the default) or pause the strategy, which a person then resumes. Paused strategies stay
+    visible in Drift.
+  - **Sizing graphs (S-4.5, C-06).** An approved sizing graph bound to a deployment or strategy now decides the
+    order size; if it cannot run, the order is refused.
+- Migration 082. DEC-163, MW-57. Gaps: C-02, C-06, S7.
+- Next: Phase 4c (multi-timeframe deployments, intelligence validation, point-in-time history, exposure across
+  accounts).
+
 ## [1.15.0] · 2026-12-06 · Agent: Claude
 - Phase 4a of the solution blueprint (learning spine: research realism and overfitting control).
   - **Backtest realism (S-4.1).** Optional, in the backtest and the optimiser:
