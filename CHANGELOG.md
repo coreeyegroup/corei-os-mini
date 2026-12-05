@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.11.0] · 2026-12-05 · Agent: Claude
+- Phase 2c of the solution blueprint (market-data resilience). Phase 2 is complete apart from the owner-dependent
+  items listed under "not verified".
+  - **S-2.1 failover.** Every trading feed of an instrument is ranked (`feed_rank`). The collector switches with a
+    delay before switching and before restoring; a source far from the median of three or more peers is set aside;
+    two sources that disagree are reported as a dispute. When no source is healthy the instrument freezes: new risk
+    is refused, closing orders still pass. Every risk check records which source priced it.
+  - **S-2.2 collector lease.** One collector holds the lease in PostgreSQL and collects; a second collector on
+    another machine waits on standby and takes over when the lease is not renewed.
+  - **S-2.5 nightly gap scan.** Minutes the market was open (sessions and closed days) with no stored bar are found
+    per plan and day, and queued for backfill from broker history.
+  - **S-2.3 / S-2.4 streams and depth.** One sequenced order book for every streaming feed: snapshot, deltas, a gap or
+    a crossed book → no price until a fresh snapshot; depth kept to the declared levels.
+  - Screen: Market data › Gaps & collector.
+- Migration 077. DEC-155, MW-49.
+- Not verified, needs the owner:
+  - the Upstox V3 and crypto WebSocket clients, which need a new dependency (a WebSocket client; owner approval under
+    "no new dependencies") and a live session to qualify;
+  - order-book depth from MT5, which the Python API does not stream (needs the COREI EA);
+  - running the second collector, which needs a second machine with `COREI_COLLECTOR_NODE` set.
+
 ## [1.10.0] · 2026-12-05 · Agent: Claude
 - Phase 2b of the solution blueprint (venue spine, part 2).
   - **S-3.1 reference data.** Contracts are versioned automatically on every change (point in time), and every

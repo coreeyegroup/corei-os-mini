@@ -32,6 +32,7 @@ import logging
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -1033,28 +1034,49 @@ class Collector:
                     with self.sink.lock:
                         self.sink.events.append({**e, 'account_id': w.account_id, 'broker_symbol': st.plan['broker_symbol'], 'plan_id': st.plan['id']})
 
+    LEASE_TTL = 30   # seconds a collector's lease lasts without renewal before a standby may take over
+    MAX_DEVIATION_BP = 50.0   # a source this far from the median of its peers (three or more) is set aside
+
     def _switch_feeds(self, now: datetime) -> None:
+        """Ranked failover over every trading feed of an instrument (S-2.1, md.failover): outliers set aside, a delay
+        before switching and before restoring, and a freeze — no new risk on the instrument — when no source is healthy."""
+        from . import failover
         state = None
         for instrument, members in self._states_by_instrument().items():
-            primary = next((st for _, st in members if st.plan['feed_role'] == 'PRIMARY' and st.plan['purpose'] == 'TRADING_FEED'), None)
-            backup = next((st for _, st in members if st.plan['feed_role'] == 'BACKUP' and st.plan['purpose'] == 'TRADING_FEED'), None)
-            if not primary or not backup or primary.plan['on_breach'] != 'SWITCH':
+            feeds = [st for _, st in members if st.plan['purpose'] == 'TRADING_FEED' and st.plan['feed_role'] in ('PRIMARY', 'BACKUP')]
+            primary = next((st for st in feeds if st.plan['feed_role'] == 'PRIMARY'), None)
+            if len(feeds) < 2 or not primary or primary.plan['on_breach'] != 'SWITCH':
                 continue
             if state is None:
                 state = store.feed_state()
-            active = str((state.get(instrument) or {}).get('active_plan_id') or primary.plan['id'])
-            ok_primary, ok_backup = primary.quality.healthy(now), backup.quality.healthy(now)
-            if ok_primary:
-                primary.unhealthy_since, primary.healthy_since = None, primary.healthy_since or now
-            else:
-                primary.unhealthy_since, primary.healthy_since = primary.unhealthy_since or now, None
-            if active == str(primary.plan['id']) and primary.unhealthy_since and ok_backup \
-                    and (now - primary.unhealthy_since).total_seconds() >= self.SWITCH_AFTER:
-                store.switch_feed(instrument, backup.plan['id'], 'FEED_SWITCH', f"Primary {primary.plan['code']} unhealthy for {self.SWITCH_AFTER:g} s",
-                                  {'from': primary.plan['code'], 'to': backup.plan['code'], 'problems': sorted(primary.quality.breaching)})
-            elif active == str(backup.plan['id']) and primary.healthy_since and (now - primary.healthy_since).total_seconds() >= self.RESTORE_AFTER:
-                store.switch_feed(instrument, primary.plan['id'], 'FEED_RESTORED', f"Primary {primary.plan['code']} healthy for {self.RESTORE_AFTER:g} s",
-                                  {'from': backup.plan['code'], 'to': primary.plan['code']})
+            cur = state.get(instrument) or {}
+            active = str(cur.get('active_plan_id') or primary.plan['id'])
+            sources = []
+            for st in feeds:
+                ok = st.quality.healthy(now)
+                if ok:
+                    st.unhealthy_since, st.healthy_since = None, st.healthy_since or now
+                else:
+                    st.unhealthy_since, st.healthy_since = st.unhealthy_since or now, None
+                rank = st.plan.get('feed_rank') or (1 if st.plan['feed_role'] == 'PRIMARY' else 2)
+                sources.append(failover.Source(str(st.plan['id']), st.plan['code'], int(rank), ok, st.quality.last_mid,
+                                               st.unhealthy_since or getattr(st, 'outlier_since', None), st.healthy_since))
+            d = failover.decide(active, sources, now, switch_after=self.SWITCH_AFTER, restore_after=self.RESTORE_AFTER,
+                                max_deviation_bp=self.MAX_DEVIATION_BP, frozen=bool(cur.get('frozen')))
+            for st in feeds:   # an outlier's delay counts from when it was first set aside
+                st.outlier_since = (getattr(st, 'outlier_since', None) or now) if st.plan['code'] in d.deviating else None
+            codes = {str(st.plan['id']): st.plan['code'] for st in feeds}
+            if d.kind in ('FEED_SWITCH', 'FEED_RESTORED', 'FEED_UNFROZEN'):
+                store.switch_feed(instrument, d.active, d.kind if d.kind != 'FEED_UNFROZEN' else 'FEED_RESTORED', d.reason,
+                                  {'from': codes.get(active), 'to': codes.get(d.active), 'deviating': d.deviating,
+                                   'problems': sorted(next((st.quality.breaching for st in feeds if str(st.plan['id']) == active), set()))},
+                                  frozen=False)
+            elif d.kind == 'FEED_FROZEN':
+                store.freeze_feed(instrument, d.active, d.reason, {'sources': sorted(codes.values())})
+            if d.disputed and not getattr(self, '_disputed', {}).get(instrument):
+                store.event('FEED_DISPUTE', 'WARNING', detail={'instrument_id': instrument, 'sources': sorted(codes.values()),
+                                                                'next_step': 'Two sources disagree and neither can be shown wrong: add a third source or check both.'})
+            self._disputed = {**getattr(self, '_disputed', {}), instrument: d.disputed}
 
     def _guard_disk(self) -> None:
         try:
@@ -1083,9 +1105,25 @@ class Collector:
         # 0.91.0: watched option chains are read here during market hours (one process, no new service).
         from ..fno import scheduler as oc_scheduler
         oc_scheduler.Reader(self.stop_event).start()
+        # S-2.2: one collector holds the 'collector' lease and collects; another host's collector waits on standby and
+        # takes over when the lease is not renewed (COREI_COLLECTOR_NODE names this one; default the host name).
+        from . import lease
+        node = os.getenv('COREI_COLLECTOR_NODE') or socket.gethostname()
+        standby = False
         while not self.stop_event.is_set():
             try:
-                self.sync()
+                if lease.acquire('collector', node, self.LEASE_TTL):
+                    if standby:
+                        store.event('LEASE', 'WARNING', detail={'node': node, 'taken_over': True,
+                                                                 'reason': 'the previous collector stopped renewing; this one now collects'})
+                        standby = False
+                    self.sync()
+                elif not standby:
+                    for w in list(self.workers.values()):
+                        w.stop()
+                    self.workers.clear()
+                    store.event('LEASE', 'INFO', detail={'node': node, 'standby': True, 'holder': (lease.holder('collector') or {}).get('holder')})
+                    standby = True
             except Exception:  # noqa: BLE001 - the supervisor must survive a database restart
                 log.exception('Supervisor cycle failed')
             self.stop_event.wait(interval)
