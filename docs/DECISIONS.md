@@ -1651,3 +1651,31 @@ Owner decisions kept open (no option narrowed):
 - **Key handling.** `setup-operations.sh` printed the new backup key, and its output was then shared in a chat. The
   key is no longer printed: the status lists the command to read it on its own, to copy into a password manager.
 
+## DEC-162 · Backtest realism and overfitting control (release 1.15.0, 6 Dec 2026)
+- Phase 4a of the solution blueprint (S-4.1, S-4.2).
+- **Fill models.** All are optional; the defaults reproduce earlier results exactly.
+  - Spread: `NEXT_OPEN` uses fixed ticks; `RECORDED_SPREAD` uses the spread the collector stored on the fill bar, and
+    falls back to the fixed ticks on a bar without one (the fallbacks are counted).
+  - Latency: decisions reach the market N bars later. The walk is shifted, so nothing is decided early.
+  - Slippage: none, fixed bps, or `TCA`, the median slippage of our own broker fills on the instrument over the last
+    180 days. TCA is refused, with the reason, when there are none.
+  - Participation cap: an entry takes at most X % of the fill bar's volume, rounded down to the lot step; partial and
+    volume-limited entries are counted. Exits are filled whole. Volume is in the source's units (MT5 FX volume is a
+    tick count, so the cap is meant for exchange data).
+  - The optimiser takes the same models.
+  - Paper trading already fills at the live bid and ask with its own slippage ticks, so it needs no new model.
+- **Registry.** Every backtest stores:
+  - the SHA-256 fingerprint of the exact bars it used;
+  - the release that produced it;
+  - the number of earlier tries on the same account, symbol, timeframe and algorithm. Every combination of every
+    optimisation counts as a try.
+- **Overfitting measures** (module `trading/overfit.py`, standard library only; methods named, results ours):
+  - probabilistic Sharpe ratio, adjusted for skew and kurtosis (Bailey and López de Prado);
+  - deflated Sharpe ratio against the best Sharpe expected from N unskilled tries, using the variance of the earlier
+    tries' Sharpe ratios;
+  - probability of backtest overfitting for an optimisation (CSCV, 8 blocks, 70 splits);
+  - 95 % Student-t interval of the mean trade.
+- **Comparison.** `/backtests/compare` shows up to 6 runs side by side. The UI explains how to read the measures: a
+  range that crosses zero, a deflated Sharpe below 95 %, or a PBO of 50 % or more means "could be luck".
+- **Not changed.** Results stay advice: no automatic promotion. The promotion ladder and drift come in 4b.
+

@@ -8,6 +8,8 @@ Purpose:
   walk-forward  the period split into N folds; in each, the best combination on the first part (in-sample) is
                 traded on the rest (out-of-sample); out-of-sample results are joined, with the efficiency (OOS ÷ IS)
                 and how stable the chosen parameters were across folds.
+1.15.0 (S-4.1, S-4.2): the backtest's fill models, and the probability of backtest overfitting (PBO) of the grid
+from every combination's per-bar returns (combinatorially symmetric cross-validation, 8 blocks, 70 splits).
 Same code as the backtest: features computed once on the bars, the algorithm's targets per combination, fills at the
 next bar's open with spread and commission (trading.backtest.simulate).
 Must never: change a strategy version (results are advice; a person makes a new version), or look at the
@@ -53,6 +55,10 @@ class OptimiseIn(BaseModel):
     walk_forward_folds: int = Field(0, ge=0, le=12)
     in_sample_pct: int = Field(70, ge=40, le=90)
     min_trades: int = Field(5, ge=0, le=10000)
+    fill_model: Literal['NEXT_OPEN', 'RECORDED_SPREAD'] = 'NEXT_OPEN'          # S-4.1, as in the backtest
+    latency_bars: int = Field(0, ge=0, le=50)
+    slippage_bps: Decimal = Field(Decimal(0), ge=0, le=1000, max_digits=10, decimal_places=4)
+    max_participation_pct: Decimal | None = Field(None, gt=0, le=100, max_digits=7, decimal_places=4)
 
     @model_validator(mode='after')
     def _check(self) -> 'OptimiseIn':
@@ -116,13 +122,21 @@ def run(actor: str, data: OptimiseIn) -> dict:
     rows = engine.features(bars, tf, custom, market)
     walks = {json.dumps(c, sort_keys=True): algorithms.run(data.algorithm, c, bars, rows) for c in combos}
 
-    def sim(c: dict, lo: int, hi: int) -> dict:
-        w = walks[json.dumps(c, sort_keys=True)]
-        return backtest.simulate(bars[lo:hi], w[lo:hi], ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf)['metrics']
+    realism = dict(fill_model=data.fill_model, latency_bars=data.latency_bars, slippage_bps=data.slippage_bps,
+                   max_participation_pct=data.max_participation_pct, lot_step=D(ins.get('quantity_step')) or None)
 
-    results = []
+    def full(c: dict, lo: int, hi: int) -> dict:
+        w = walks[json.dumps(c, sort_keys=True)]
+        return backtest.simulate(bars[lo:hi], w[lo:hi], ins, data.quantity, data.spread_ticks, data.commission_per_lot, data.starting_capital, tf, **realism)
+
+    def sim(c: dict, lo: int, hi: int) -> dict:
+        return full(c, lo, hi)['metrics']
+
+    results, matrix = [], []
     for c in combos:
-        m = sim(c, 0, len(bars))
+        whole = full(c, 0, len(bars))
+        m = whole['metrics']
+        matrix.append(whole['returns'])
         results.append({'parameters': {k: c[k] for k in data.grid}, 'metrics': m, 'score': score(m, data.objective, data.min_trades)})
     results.sort(key=lambda r: (r['score'] is not None, r['score'] or 0), reverse=True)
     best = results[0] if results and results[0]['score'] is not None else None
@@ -157,14 +171,17 @@ def run(actor: str, data: OptimiseIn) -> dict:
                           'oos_profitable_folds': sum(1 for f in done if D(f['out_of_sample']['net_pnl']) > 0),
                           'most_chosen': json.loads(top), 'stability_pct': round(100 * times / len(done), 1),
                           'verdict': 'ROBUST' if is_avg and oos_avg > 0 and oos_avg / is_avg >= 0.5 else 'FRAGILE' if oos_avg <= 0 else 'WEAK'}
+    from . import overfit
+    pbo = overfit.pbo(matrix, blocks=8)   # S-4.2: the chance the grid's winner is a lucky pick
     rid = uuid4()
     with store.transaction('write') as db:
         db.execute('INSERT INTO tr_optimisations(id, algorithm, base_parameters, grid, objective, account_id, broker_symbol, timeframe, range_from, range_to, '
-                   'walk_forward, results, folds, best, robustness, created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                   'walk_forward, results, folds, best, robustness, created_by, data_hash, overfit) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                    (rid, data.algorithm, json.dumps(data.base_parameters), json.dumps(data.grid), data.objective, str(data.account_id), data.broker_symbol, tf,
                     data.range_from, data.range_to, json.dumps({'folds': data.walk_forward_folds, 'in_sample_pct': data.in_sample_pct}) if data.walk_forward_folds else None,
-                    json.dumps(results, default=str), json.dumps(folds, default=str), json.dumps(best, default=str), json.dumps(robustness, default=str), actor))
-    return {'id': str(rid), 'timeframe': tf, 'bars': len(bars), 'bars_source': source, 'combinations': len(combos), 'objective': data.objective,
+                    json.dumps(results, default=str), json.dumps(folds, default=str), json.dumps(best, default=str), json.dumps(robustness, default=str), actor,
+                    overfit.fingerprint(bars), json.dumps(pbo)))
+    return {'overfit': pbo, 'data_hash': overfit.fingerprint(bars), 'id': str(rid), 'timeframe': tf, 'bars': len(bars), 'bars_source': source, 'combinations': len(combos), 'objective': data.objective,
             'results': results, 'best': best, 'folds': folds, 'robustness': robustness}
 
 

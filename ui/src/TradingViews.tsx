@@ -260,7 +260,9 @@ function Backtest({ ctx }: { ctx: Ctx }) {
   const [versions, setVersions] = useState<Row[]>([]), [strategyId, setStrategyId] = useState('');
   const today = new Date(), monthAgo = new Date(Date.now() - 30 * 86400_000);
   const [f, setF] = useState<Row>({ use: 'VERSION', strategy_version_id: '', algorithm: 'EMA_CROSSOVER', parameters: { timeframe: 'H1', fast: 9, slow: 21 }, source: '',
-    range_from: monthAgo.toISOString().slice(0, 10), range_to: today.toISOString().slice(0, 10), quantity: '1', spread_ticks: 0, commission_per_lot: '0', starting_capital: '100000', cost_model: 'FLAT' });
+    range_from: monthAgo.toISOString().slice(0, 10), range_to: today.toISOString().slice(0, 10), quantity: '1', spread_ticks: 0, commission_per_lot: '0', starting_capital: '100000', cost_model: 'FLAT',
+    fill_model: 'NEXT_OPEN', latency_bars: 0, slippage_model: 'NONE', slippage_bps: '0', max_participation_pct: '' });
+  const [compare, setCompare] = useState<string[]>([]), [compared, setCompared] = useState<Row[] | null>(null);
   const [result, setResult] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const evidence = useScanEvidence('backtest');
   const code = useRecordField('Strategies', 'backtest', 'strategy');
@@ -292,7 +294,9 @@ function Backtest({ ctx }: { ctx: Ctx }) {
     const account_id = source.slice(0, separator), broker_symbol = source.slice(separator + 1);
     try {
       const body: Row = { account_id, broker_symbol, range_from: new Date(f.range_from).toISOString(), range_to: new Date(f.range_to + 'T23:59:59Z').toISOString(),
-        quantity: String(f.quantity), spread_ticks: Number(f.spread_ticks), commission_per_lot: String(f.commission_per_lot), starting_capital: String(f.starting_capital), cost_model: f.cost_model };
+        quantity: String(f.quantity), spread_ticks: Number(f.spread_ticks), commission_per_lot: String(f.commission_per_lot), starting_capital: String(f.starting_capital), cost_model: f.cost_model,
+        fill_model: f.fill_model, latency_bars: Number(f.latency_bars), slippage_model: f.slippage_model, slippage_bps: String(f.slippage_bps || '0'),
+        ...(f.max_participation_pct ? { max_participation_pct: String(f.max_participation_pct) } : {}) };
       if (f.use === 'VERSION') body.strategy_version_id = f.strategy_version_id; else { body.algorithm = f.algorithm; body.parameters = f.parameters; }
       setResult(await api('trading/backtests', 'POST', body)); reloadRuns();
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
@@ -321,6 +325,16 @@ function Backtest({ ctx }: { ctx: Ctx }) {
         <Choice label="Backtest cost model" value={f.cost_model} options={[['FLAT', 'Flat commission per lot'], ['SCHEDULE', 'Fee schedule in force (cost engine)']]} onChange={v => setF({ ...f, cost_model: v })} /></Field>
       <div className="cfg-pair">{f.cost_model === 'FLAT' && <Field label="Commission per lot"><input aria-label="Backtest commission" value={f.commission_per_lot} onChange={e => setF({ ...f, commission_per_lot: e.target.value })} /></Field>}
         <Field label="Starting capital"><input aria-label="Backtest capital" value={f.starting_capital} onChange={e => setF({ ...f, starting_capital: e.target.value })} /></Field></div>
+      <details className="cfg-advanced"><summary>Fill realism</summary>
+        <div className="cfg-pair"><Field label="Spread" hint="Recorded: the spread the collector stored on each bar (the fixed ticks above where a bar has none)">
+          <Choice label="Backtest fill model" value={f.fill_model} options={[['NEXT_OPEN', 'Fixed ticks (above)'], ['RECORDED_SPREAD', 'Recorded on each bar']]} onChange={v => setF({ ...f, fill_model: v })} /></Field>
+          <Field label="Latency (bars)" hint="A decision reaches the market this many bars later"><input aria-label="Backtest latency" type="number" min={0} max={50} value={f.latency_bars} onChange={e => setF({ ...f, latency_bars: e.target.value })} /></Field></div>
+        <div className="cfg-pair"><Field label="Slippage" hint="From our fills: the median slippage of our own broker fills on this instrument (last 180 days)">
+          <Choice label="Backtest slippage" value={f.slippage_model} options={[['NONE', 'None'], ['BPS', 'Fixed (basis points)'], ['TCA', 'From our fills']]} onChange={v => setF({ ...f, slippage_model: v })} /></Field>
+          {f.slippage_model === 'BPS' && <Field label="Slippage (bps)"><input aria-label="Backtest slippage bps" value={f.slippage_bps} onChange={e => setF({ ...f, slippage_bps: e.target.value })} /></Field>}
+          <Field label="Volume cap (%)" hint="An entry takes at most this share of the bar's volume (exchanges; MT5 FX volume is a tick count). Empty = no cap">
+            <input aria-label="Backtest participation" value={f.max_participation_pct} onChange={e => setF({ ...f, max_participation_pct: e.target.value })} /></Field></div>
+      </details>
       {(ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" disabled={busy}>{busy ? 'Running…' : 'Run backtest'}</button></div>}
       <p className="cfg-note">Point in time: a decision on a bar's close is filled at the next bar's open. Same code as the live runtime.</p>
     </form>
@@ -331,15 +345,36 @@ function Backtest({ ctx }: { ctx: Ctx }) {
         ['Profit factor', m.profit_factor ?? '–'], ['Largest drawdown', `${m.max_drawdown_pct}%`], ['Sharpe', m.sharpe ?? '–'], ['Time in market', `${m.exposure_pct}%`]]} />
       <Sparkline points={result!.equity} />
       {m.note && <p className="cfg-note">{m.note}</p>}
+      {m.overfit && <p className="cfg-note" aria-label="Overfitting">
+        Confidence the true Sharpe is above zero: <b>{m.overfit.psr == null ? '–' : `${Math.round(m.overfit.psr * 100)}%`}</b> · after {m.overfit.trials} tries on this data
+        (deflated): <b>{m.overfit.dsr == null ? '–' : `${Math.round(m.overfit.dsr * 100)}%`}</b>
+        {result!.registry && <> · data <code>{String(result!.registry.data_hash).slice(0, 12)}</code> · release {result!.registry.release}</>}
+        {m.fill_model && <> · fills: {m.fill_model === 'RECORDED_SPREAD' ? 'recorded spread' : 'fixed spread'}{m.latency_bars ? `, ${m.latency_bars} bar(s) late` : ''}{m.slippage_model !== 'NONE' ? `, slippage ${m.slippage_bps} bps (${m.slippage_model === 'TCA' ? 'our fills' : 'fixed'})` : ''}{m.partial_entries ? `, ${m.partial_entries} partial entries` : ''}</>}
+      </p>}
       <h4>Trades ({result!.trades.length})</h4>
       <div className="cfg-scroll st-short"><table className="cfg-table compact intel-table"><thead><tr><th>Side</th><th>Entry</th><th>Price</th><th>Exit</th><th>Price</th><th>P&L</th><th>Exit reason</th></tr></thead><tbody>
         {result!.trades.slice().reverse().map((t: Row, i: number) => <tr key={i}><td>{t.side}</td><td><small>{t.entry_time.slice(0, 16).replace('T', ' ')}</small></td><td>{t.entry}</td>
           <td><small>{t.exit_time.slice(0, 16).replace('T', ' ')}</small></td><td>{t.exit}</td><td className={Number(t.pnl) >= 0 ? 'up' : 'down'}>{t.pnl}</td><td><small>{t.reason}</small></td></tr>)}</tbody></table></div></>}
     <h4>Earlier runs</h4>
-    <table className="cfg-table compact intel-table"><thead><tr><th>When</th><th>Rules</th><th>Data</th><th>Timeframe</th><th>Period</th><th>Trades</th><th>Net P&L</th><th>Drawdown</th></tr></thead><tbody>
-      {(runs?.items ?? []).map((r: Row) => <tr key={r.id} className="clickable" onClick={() => void api(`trading/backtests/${r.id}`).then(setResult)}><td><small>{when(r.created_at)}</small></td>
+    <div className="cfg-actions"><button disabled={compare.length < 2} onClick={() => void api(`trading/backtests/compare?ids=${compare.join(',')}`).then(d => setCompared(d.items)).catch(x => setErr((x as Error).message))}>
+      Compare selected ({compare.length})</button></div>
+    <table className="cfg-table compact intel-table"><thead><tr><th aria-label="Select" /><th>When</th><th>Rules</th><th>Data</th><th>Timeframe</th><th>Period</th><th>Trades</th><th>Net P&L</th><th>Drawdown</th><th>Deflated Sharpe</th></tr></thead><tbody>
+      {(runs?.items ?? []).map((r: Row) => <tr key={r.id} className="clickable" onClick={() => void api(`trading/backtests/${r.id}`).then(setResult)}>
+        <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Compare ${r.id}`} checked={compare.includes(r.id)}
+          onChange={e => setCompare(e.target.checked ? [...compare, r.id].slice(-6) : compare.filter(x => x !== r.id))} /></td><td><small>{when(r.created_at)}</small></td>
         <td>{r.strategy_code ? `${r.strategy_code} v${r.version_number}` : r.algorithm}</td><td>{r.account_code} · {r.broker_symbol}</td><td>{r.timeframe}</td>
-        <td><small>{r.range_from.slice(0, 10)} → {r.range_to.slice(0, 10)}</small></td><td>{r.metrics.trades}</td><td>{r.metrics.net_pnl}</td><td>{r.metrics.max_drawdown_pct}%</td></tr>)}</tbody></table>
+        <td><small>{r.range_from.slice(0, 10)} → {r.range_to.slice(0, 10)}</small></td><td>{r.metrics.trades}</td><td>{r.metrics.net_pnl}</td><td>{r.metrics.max_drawdown_pct}%</td>
+        <td>{r.metrics.overfit?.dsr == null ? '–' : `${Math.round(r.metrics.overfit.dsr * 100)}%`}</td></tr>)}</tbody></table>
+    {compared && <><h4>Side by side</h4>
+      <table className="cfg-table compact intel-table" aria-label="Backtest comparison"><thead><tr><th /> {compared.map((c, i) => <th key={c.id}>Run {i + 1}</th>)}</tr></thead><tbody>
+        {([['Rules', (c: Row) => `${c.algorithm} ${JSON.stringify(c.parameters)}`], ['Data', (c: Row) => `${c.broker_symbol} ${c.timeframe} · ${String(c.data_hash ?? '').slice(0, 12)}`],
+          ['Fills', (c: Row) => `${c.metrics.fill_model ?? 'NEXT_OPEN'}${c.metrics.latency_bars ? ` +${c.metrics.latency_bars} bars` : ''} · slippage ${c.metrics.slippage_bps ?? 0} bps`],
+          ['Net P&L', (c: Row) => c.metrics.net_pnl], ['Trades', (c: Row) => c.metrics.trades], ['Mean trade (95% range)', (c: Row) => c.trade_ci.mean == null ? '–' : `${c.trade_ci.mean} (${c.trade_ci.low ?? '–'} … ${c.trade_ci.high ?? '–'})`],
+          ['Sharpe', (c: Row) => c.metrics.sharpe ?? '–'], ['Above zero (PSR)', (c: Row) => c.metrics.overfit?.psr == null ? '–' : `${Math.round(c.metrics.overfit.psr * 100)}%`],
+          ['After tries (DSR)', (c: Row) => c.metrics.overfit?.dsr == null ? '–' : `${Math.round(c.metrics.overfit.dsr * 100)}% of ${c.metrics.overfit.trials}`],
+          ['Drawdown', (c: Row) => `${c.metrics.max_drawdown_pct}%`]] as [string, (c: Row) => any][]).map(([label, get]) =>
+          <tr key={label}><th>{label}</th>{compared.map(c => <td key={c.id}>{get(c)}</td>)}</tr>)}</tbody></table>
+      <p className="cfg-note">A mean-trade range that includes zero, or a deflated Sharpe well under 95%, means the result could be luck. Same data fingerprint = same bars.</p></>}
   </section>;
 }
 

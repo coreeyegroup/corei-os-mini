@@ -4,6 +4,20 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.15.0] · 2026-12-06 · Agent: Claude
+- Phase 4a of the solution blueprint (learning spine: research realism and overfitting control).
+  - **Backtest realism (S-4.1).** Optional, in the backtest and the optimiser:
+    - the spread recorded on each bar;
+    - latency in bars;
+    - slippage, fixed or calibrated from our own fills;
+    - a cap on an entry's share of the bar's volume.
+  - **Registry (S-4.2).** Every run records the exact data used (fingerprint), the release, and how many tries came
+    before it. It shows the confidence that the Sharpe ratio is real, before and after accounting for the tries.
+  - **Optimisations** show the probability that the winner is a lucky pick (PBO).
+  - **Compare** up to 6 runs side by side, with a 95 % range of the mean trade.
+- Migration 081. DEC-162, MW-56. Gaps: S3, S5.
+- Next: Phase 4b (promotion ladder, drift auto-pause, sizing, multi-timeframe deployments).
+
 ## [1.14.2] · 2026-12-06 · Agent: Claude
 - Serious fix: point-in-time recovery was set up on the wrong PostgreSQL cluster (port 5432) instead of COREI's
   (5433). The script now finds COREI's cluster, and changes and restarts only that one. It undoes the change on the

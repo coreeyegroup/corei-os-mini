@@ -92,12 +92,13 @@ export function Optimise({ ctx }: { ctx: Ctx }) {
   const [algos] = useData<Row>('trading/algorithms', 0), [sources] = useData<Row>('trading/sources', 0), [list, , reload] = useData<Row>('trading/optimisations', 0);
   const now = new Date(), from = new Date(now.getTime() - 30 * 864e5);
   const [f, setF] = useState<Row>({ algorithm: 'EMA_CROSSOVER', base: '{"timeframe": "H1", "fast": 9, "slow": 21}', grid: '{"fast": [5, 9, 13], "slow": [21, 34, 55]}', objective: 'SHARPE',
-    source: '', from: from.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10), folds: '4', in_sample_pct: '70', spread_ticks: '0', min_trades: '5' });
+    source: '', from: from.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10), folds: '4', in_sample_pct: '70', spread_ticks: '0', min_trades: '5', fill_model: 'NEXT_OPEN', latency_bars: '0' });
   const [out, setOut] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const run = async (e: FormEvent) => { e.preventDefault(); setErr(''); setBusy(true);
     try { const [account_id, broker_symbol] = f.source.split('|');
       setOut(await api('trading/optimisations', 'POST', { algorithm: f.algorithm, base_parameters: JSON.parse(f.base), grid: JSON.parse(f.grid), objective: f.objective, account_id, broker_symbol,
-        range_from: `${f.from}T00:00:00Z`, range_to: `${f.to}T23:59:59Z`, walk_forward_folds: Number(f.folds), in_sample_pct: Number(f.in_sample_pct), spread_ticks: Number(f.spread_ticks), min_trades: Number(f.min_trades) }));
+        range_from: `${f.from}T00:00:00Z`, range_to: `${f.to}T23:59:59Z`, walk_forward_folds: Number(f.folds), in_sample_pct: Number(f.in_sample_pct), spread_ticks: Number(f.spread_ticks), min_trades: Number(f.min_trades),
+        fill_model: f.fill_model, latency_bars: Number(f.latency_bars) }));
       reload(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
   return <section className="intel">
     {ctx.canOps || ctx.canRisk ? <form className="cfg-form" onSubmit={run}>
@@ -113,10 +114,15 @@ export function Optimise({ ctx }: { ctx: Ctx }) {
         <Field label="In-sample %"><input aria-label="Optimise in-sample" value={f.in_sample_pct} onChange={e => setF({ ...f, in_sample_pct: e.target.value })} /></Field>
         <Field label="Spread (ticks)"><input aria-label="Optimise spread" value={f.spread_ticks} onChange={e => setF({ ...f, spread_ticks: e.target.value })} /></Field>
         <Field label="Minimum trades"><input aria-label="Optimise min trades" value={f.min_trades} onChange={e => setF({ ...f, min_trades: e.target.value })} /></Field></div>
+      <div className="cfg-pair"><Field label="Spread"><Choice label="Optimise fill model" value={f.fill_model} options={[['NEXT_OPEN', 'Fixed ticks'], ['RECORDED_SPREAD', 'Recorded on each bar']]} onChange={v => setF({ ...f, fill_model: v })} /></Field>
+        <Field label="Latency (bars)"><input aria-label="Optimise latency" value={f.latency_bars} onChange={e => setF({ ...f, latency_bars: e.target.value })} /></Field></div>
       <div className="cfg-actions"><button className="primary" disabled={busy}>{busy ? 'Running…' : 'Run the optimisation'}</button></div></form>
       : <p className="cfg-note">Trading operations and risk approvers run optimisations.</p>}
     <Msg error={err} />
     {out && <>
+      {out.overfit?.pbo != null && <p className={out.overfit.pbo >= 0.5 ? 'cfg-error' : 'cfg-note'} aria-label="Probability of overfitting">
+        Probability the best combination is a lucky pick (PBO): <b>{Math.round(out.overfit.pbo * 100)}%</b> over {out.overfit.splits} splits of the period
+        {out.overfit.pbo >= 0.5 ? ' — no better than chance: do not trust the winner.' : out.overfit.pbo >= 0.2 ? ' — treat with care.' : ' — the choice holds up out of sample.'}</p>}
       {out.robustness && <Kpis items={[['Verdict', out.robustness.verdict, 'ROBUST: out-of-sample keeps at least half of in-sample', out.robustness.verdict === 'ROBUST' ? 'up' : 'warn'],
         ['Efficiency', `${out.robustness.efficiency_pct ?? '–'}%`, 'Out-of-sample ÷ in-sample score'], ['Profitable folds', `${out.robustness.oos_profitable_folds}/${out.robustness.folds}`],
         ['Out-of-sample P&L', out.robustness.oos_net_pnl], ['Most chosen', JSON.stringify(out.robustness.most_chosen), `${out.robustness.stability_pct}% of folds`]]} />}

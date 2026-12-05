@@ -239,7 +239,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/trading/research-campaigns/rc1/review')){campaignReviewed=true;return ok({id:'review'},201);}
    if(url.endsWith('/trading/research-campaigns/rc1/paper-draft')){campaignDrafted=true;return ok({strategy_code:'RC_123'},201);}
    if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now}]});
-   if(url.endsWith('/trading/backtests')&&method==='POST')return ok({id:'b1',metrics:{net_pnl:'812.40',return_pct:'0.81',trades:14,win_rate_pct:57.1,profit_factor:1.6,max_drawdown_pct:'0.42',sharpe:1.3,exposure_pct:48,currency:'USD'},
+   if(url.endsWith('/trading/optimisations')&&method==='POST')return ok({id:'o1',timeframe:'H1',bars:600,combinations:6,objective:'SHARPE',overfit:{pbo:0.62,splits:70},robustness:null,folds:[],
+     results:[{parameters:{fast:5},metrics:{net_pnl:'10',trades:4,win_rate_pct:50,profit_factor:1.1,max_drawdown_pct:'1',sharpe:0.4},score:0.4}],best:null},201);
+   if(url.includes('/trading/optimisations'))return ok({items:[]});
+   if(url.includes('/trading/backtests/compare'))return ok({items:[{id:'r1',algorithm:'EMA_CROSSOVER',parameters:{fast:3},broker_symbol:'EURUSD',timeframe:'M5',data_hash:'abcdef1234567890',metrics:{net_pnl:'812.40',trades:14,sharpe:1.3,max_drawdown_pct:'0.42',fill_model:'NEXT_OPEN',slippage_bps:'0',overfit:{psr:0.91,dsr:0.62,trials:3}},trade_ci:{n:14,mean:'58.03',low:'-12.10',high:'128.16'}},
+     {id:'r2',algorithm:'EMA_CROSSOVER',parameters:{fast:5},broker_symbol:'EURUSD',timeframe:'M5',data_hash:'abcdef1234567890',metrics:{net_pnl:'410.00',trades:9,sharpe:0.8,max_drawdown_pct:'0.61',fill_model:'RECORDED_SPREAD',latency_bars:1,slippage_bps:'0.18',overfit:{psr:0.7,dsr:0.31,trials:4}},trade_ci:{n:9,mean:'45.56',low:'-30.00',high:'121.11'}}]});
+   if(url.endsWith('/trading/backtests')&&method==='GET'&&!calls.some(c=>c.url.endsWith('/trading/backtests')&&c.method==='POST'))return ok({items:[]});
+   if(url.endsWith('/trading/backtests')&&method==='GET')return ok({items:[{id:'r1',created_at:now,algorithm:'EMA_CROSSOVER',account_code:'VTM_A',broker_symbol:'EURUSD',timeframe:'M5',range_from:now,range_to:now,metrics:{trades:14,net_pnl:'812.40',max_drawdown_pct:'0.42',overfit:{dsr:0.62}}},
+     {id:'r2',created_at:now,algorithm:'EMA_CROSSOVER',account_code:'VTM_A',broker_symbol:'EURUSD',timeframe:'M5',range_from:now,range_to:now,metrics:{trades:9,net_pnl:'410.00',max_drawdown_pct:'0.61',overfit:{dsr:0.31}}}]});
+   if(url.endsWith('/trading/backtests')&&method==='POST')return ok({id:'b1',registry:{data_hash:'abcdef1234567890',release:'1.15.0',trials:3},metrics:{net_pnl:'812.40',return_pct:'0.81',trades:14,win_rate_pct:57.1,profit_factor:1.6,max_drawdown_pct:'0.42',sharpe:1.3,exposure_pct:48,currency:'USD',
+     fill_model:'RECORDED_SPREAD',latency_bars:1,slippage_model:'TCA',slippage_bps:'0.18',partial_entries:0,overfit:{psr:0.91,dsr:0.62,trials:3}},
      equity:[{t:now,equity:'100000'},{t:now,equity:'100812.4'}],trades:[{side:'LONG',entry_time:now,entry:'1.08',exit_time:now,exit:'1.081',pnl:'100.00',reason:'EMA cross'}]},201);
    if(url.includes('/trading/backtests'))return ok({items:[]});
    if(url.endsWith('/trading/quickstart')&&method==='POST')return ok({strategy:{code:'EMA_EURUSD_M5'},steps:['strategy EMA_EURUSD_M5','version 1 (EMA_CROSSOVER)','approved','paper deployment','activated'],activated:true,next:'Running on paper.'},201);
@@ -1457,10 +1466,27 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  nav('Backtest').click();await settle(8);
  fill($('[aria-label="Backtest rules"]'),'IDEA');await settle(4);
  fill($('[aria-label="Backtest source"]'),'a1|EURUSD');await settle();
+ fill($('[aria-label="Backtest fill model"]'),'RECORDED_SPREAD');fill($('[aria-label="Backtest latency"]'),'1');fill($('[aria-label="Backtest slippage"]'),'TCA');await settle(2);
  await submit($('.intel form'));await settle(4);
  const bt=calls.find(c=>c.url.endsWith('/trading/backtests')&&c.method==='POST').body;
  assert.equal(bt.algorithm,'EMA_CROSSOVER');assert.equal(bt.broker_symbol,'EURUSD');
+ assert.deepEqual([bt.fill_model,bt.latency_bars,bt.slippage_model],['RECORDED_SPREAD',1,'TCA']);
  assert.match($('.intel-kpis').textContent,/Trades14/);assert.ok($('.st-spark'));
+ assert.match($('[aria-label="Overfitting"]').textContent,/above zero: 91%.*after 3 tries.*62%.*abcdef123456.*recorded spread, 1 bar\(s\) late, slippage 0\.18 bps \(our fills\)/);
+ await settle(4);
+ $$('[aria-label^="Compare r"]').forEach(x=>x.click());await settle(2);
+ button('Compare selected (2)').click();await settle(4);
+ assert.match($('[aria-label="Backtest comparison"]').textContent,/Mean trade \(95% range\)58\.03 \(-12\.10 … 128\.16\)45\.56/);
+ assert.match($('[aria-label="Backtest comparison"]').textContent,/After tries \(DSR\)62% of 331% of 4/);
+ console.log('PASS: backtest realism sent; overfitting measures shown; two runs compared side by side with confidence ranges.');
+ nav('Optimise').click();await settle(6);
+ fill($('[aria-label="Optimise source"]'),'a1|EURUSD');fill($('[aria-label="Optimise fill model"]'),'RECORDED_SPREAD');fill($('[aria-label="Optimise latency"]'),'2');await settle(2);
+ await submit($('[aria-label="Optimise source"]').closest('form'));await settle(5);
+ const op=calls.find(c=>c.url.endsWith('/trading/optimisations')&&c.method==='POST').body;
+ assert.deepEqual([op.fill_model,op.latency_bars],['RECORDED_SPREAD',2]);
+ assert.match($('[aria-label="Probability of overfitting"]').textContent,/lucky pick \(PBO\): 62% over 70 splits.*no better than chance/);
+ console.log('PASS: optimisation sends the fill realism and warns when its winner is likely a lucky pick (PBO).');
+ nav('Backtest').click();await settle(6);fill($('[aria-label="Backtest rules"]'),'IDEA');await settle(4);fill($('[aria-label="Backtest source"]'),'a1|EURUSD');await settle();
  console.log('PASS: strategies: a backtest runs an algorithm on a collected source and shows metrics, trades and equity.');
  // Stage 4 combines Stage 3 signals: the SIGNAL_BLEND recipe with weights, and the combined score worked out on the last bar.
  fill($('[aria-label="Backtest algorithm"]'),'SIGNAL_BLEND');await settle(4);

@@ -1074,6 +1074,53 @@ class Execution(tt.Trading):
         src = self.ok(self.alice.get('/api/trading/portfolio/attribution?by=source'))
         self.assertEqual({r['label'] for r in src['rows']}, {'MANUAL', 'COPY'})
 
+    def test_backtest_realism_registry_and_overfitting(self):
+        """S-4.1/S-4.2: recorded spread, latency and own-fill (TCA) slippage; every run records the exact data it used and
+        how many tries preceded it; the deflated Sharpe falls as tries add up; runs compare side by side; an optimisation
+        reports its probability of overfitting."""
+        _c, a, _b, ins = self.real_account()
+        self.start(self.plan(a, ins, 'EU_REAL'))
+        start = NOW - timedelta(days=3)
+        closes = [1.10 + 0.002 * ((i // 20) % 2 and 20 - i % 20 or i % 20) / 20 for i in range(600)]
+        self.bars(a['id'], closes, start)
+        with self.connect() as db:
+            db.execute("UPDATE md_bars SET spread_avg=0.00012 WHERE account_id=%s", (a['id'],))
+        body = {'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 8}, 'account_id': a['id'],
+                'broker_symbol': 'EURUSD', 'range_from': start.isoformat(), 'range_to': NOW.isoformat(), 'quantity': '1'}
+        first = self.ok(self.alice.post('/api/trading/backtests', json=body), 201)
+        real = self.ok(self.alice.post('/api/trading/backtests', json={**body, 'fill_model': 'RECORDED_SPREAD', 'latency_bars': 1}), 201)
+        self.assertEqual((real['metrics']['fill_model'], real['metrics']['latency_bars']), ('RECORDED_SPREAD', 1))
+        self.assertLess(Decimal(real['metrics']['net_pnl']), Decimal(first['metrics']['net_pnl']), '1.2 pips per entry and a bar late cost money')
+        # Registry: same data, same fingerprint; the second run knows it is the second try.
+        self.assertEqual(real['registry']['data_hash'], first['registry']['data_hash'])
+        self.assertEqual((first['registry']['trials'], real['registry']['trials']), (1, 2))
+        self.assertIsNotNone(real['metrics']['overfit']['psr'])
+        # TCA slippage needs our own fills on this instrument.
+        refused = self.alice.post('/api/trading/backtests', json={**body, 'slippage_model': 'TCA'})
+        self.assertEqual(refused.status_code, 422)
+        self.assertIn('own fills', refused.text)
+        self.quote(a['id'], 1.10000, 1.10010)
+        order = self.place(a, ins, 'tca-src', mode='PAPER', qty='0.01')
+        with self.connect() as db:
+            for i in range(5):
+                db.execute("INSERT INTO oms_fills(id, order_id, account_id, instrument_id, side, quantity, price, slippage, currency, mode, at) "
+                           "VALUES (%s,%s,%s,%s,'BUY',1,1.10000,0.00002,'USD','BROKER',now())", (uuid4(), order['id'], a['id'], ins['id']))
+        tca = self.ok(self.alice.post('/api/trading/backtests', json={**body, 'slippage_model': 'TCA'}), 201)
+        self.assertAlmostEqual(float(tca['metrics']['slippage_bps']), 0.18, places=2)
+        # Side by side, with a confidence interval of the mean trade.
+        cmp = self.ok(self.alice.get(f"/api/trading/backtests/compare?ids={first['id']},{real['id']}"))
+        self.assertEqual([r['id'] for r in cmp['items']], [first['id'], real['id']])
+        self.assertIn('low', cmp['items'][0]['trade_ci'])
+        # An optimisation reports PBO from the combinations' per-bar returns.
+        opt = self.ok(self.alice.post('/api/trading/optimisations', json={
+            'algorithm': 'EMA_CROSSOVER', 'base_parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 8}, 'grid': {'fast': [2, 3, 5], 'slow': [8, 13]},
+            'objective': 'SHARPE', 'account_id': a['id'], 'broker_symbol': 'EURUSD', 'range_from': start.isoformat(), 'range_to': NOW.isoformat(),
+            'min_trades': 1, 'fill_model': 'RECORDED_SPREAD'}), 201)
+        self.assertEqual(opt['overfit']['splits'], 70)
+        self.assertTrue(0 <= opt['overfit']['pbo'] <= 1)
+        after = self.ok(self.alice.post('/api/trading/backtests', json=body), 201)
+        self.assertEqual(after['registry']['trials'], 4 + 6, 'the optimisation\'s 6 combinations count as tries')
+
     def test_optimise_walk_forward_and_drift(self):
         connection, a, _b, ins = self.real_account()
         self.start(self.plan(a, ins, 'EU_OPT'))

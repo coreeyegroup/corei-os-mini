@@ -1062,6 +1062,18 @@ def backtests(response: Response, strategy_version_id: UUID | None = None, _: st
         return {'items': _j(backtest.listing(db, strategy_version_id=strategy_version_id))}
 
 
+@router.get('/backtests/compare')
+def backtests_compare(ids: str, response: Response, _: str = Depends(require_operator)):
+    """S-4.2: up to 6 runs side by side."""
+    _no_store(response)
+    try:
+        wanted = [UUID(x) for x in ids.split(',') if x.strip()][:6]
+    except ValueError:
+        raise HTTPException(422, 'ids: comma-separated run ids.') from None
+    with store.transaction('read') as db:
+        return {'items': _j(backtest.compare(db, wanted))}
+
+
 @router.get('/backtests/{run_id}')
 def backtest_detail(run_id: UUID, response: Response, _: str = Depends(require_operator)):
     _no_store(response)
