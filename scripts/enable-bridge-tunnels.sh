@@ -72,7 +72,8 @@ if ! sshd -t; then
 fi
 systemctl reload ssh 2>/dev/null || systemctl reload sshd
 
-install -d -m 0750 /etc/corei-os-mini
+# 1.19.1: never change an existing settings folder (0750 here locked the service out of its credential key).
+[[ -d /etc/corei-os-mini ]] || install -d -m 0755 /etc/corei-os-mini
 touch "$ENV"
 if grep -q '^COREI_TUNNEL_KEYS=' "$ENV"; then
     sed -i "s|^COREI_TUNNEL_KEYS=.*|COREI_TUNNEL_KEYS=$KEYS|" "$ENV"

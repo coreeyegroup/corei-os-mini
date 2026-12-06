@@ -164,6 +164,8 @@ def _next_tunnel_port(db) -> int:
 
 
 def create(actor: str, data: NodeIn) -> dict:
+    if data.mode == 'DIRECT':
+        _check_host(data.host)
     code = _code()
     with store.transaction('write') as db:
         if db.execute('SELECT 1 FROM cfg_bridge_nodes WHERE name=%s', (data.name,)).fetchone():
@@ -200,6 +202,7 @@ def new_code(actor: str, node_id: UUID) -> dict:
 
 class NodeUpdate(BaseModel):
     location: Literal['WINDOWS_VPS', 'WINDOWS_PC', 'WINDOWS_SERVER', 'OTHER']
+    mode: Literal['DIRECT', 'TUNNEL'] | None = None   # 1.19.1: switch; the machine runs the installer again with the new code
     host: str | None = Field(default=None, max_length=253)
     port: int = Field(ge=1, le=65535)
     max_terminals: int = Field(ge=1, le=500)
@@ -223,12 +226,22 @@ def update(actor: str, node_id: UUID, data: NodeUpdate, version: int) -> dict:
             status = 'ACTIVE' if before['token'] is not None else 'PENDING'
         else:
             status = before['status']
-        host = data.host if before['mode'] == 'DIRECT' else before['host']
-        port = data.port if before['mode'] == 'DIRECT' else before['port']
-        row = db.execute('UPDATE cfg_bridge_nodes SET location=%s, host=%s, port=%s, max_terminals=%s, default_for_new=%s, status=%s, notes=%s, '
-                         'version=version+1, updated_by=%s, updated_at=now() WHERE id=%s RETURNING *',
-                         (data.location, host, port, data.max_terminals, data.default_for_new, status, data.notes, actor, node_id)).fetchone()
+        mode = data.mode or before['mode']
+        switched = mode != before['mode']
+        if mode == 'DIRECT':
+            _check_host(data.host)
+        host = data.host if mode == 'DIRECT' else (None if switched else before['host'])
+        port = data.port if mode == 'DIRECT' else (None if switched else before['port'])
+        tunnel = (before['tunnel_port'] or _next_tunnel_port(db)) if mode == 'TUNNEL' else before['tunnel_port']
+        if switched and status != 'DISABLED':
+            status = 'PENDING'   # the machine re-enrols in the new mode (a tunnel needs its SSH key); its routes wait
+        row = db.execute('UPDATE cfg_bridge_nodes SET location=%s, mode=%s, host=%s, port=COALESCE(%s, port), tunnel_port=%s, max_terminals=%s, '
+                         'default_for_new=%s, status=%s, notes=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s RETURNING *',
+                         (data.location, mode, host, port, tunnel, data.max_terminals, data.default_for_new, status, data.notes, actor,
+                          node_id)).fetchone()
         store.audit(db, actor, 'UPDATE_BRIDGE_NODE', 'bridge_node', node_id, _public(before), _public(row))
+    if switched:
+        return new_code(actor, node_id)   # shown once: run the installer on the machine with it
     return _public(row)
 
 
@@ -270,15 +283,35 @@ def enrol_info(code: str) -> dict:
             'tunnel_port': row['tunnel_port'], 'latest_bridge': LATEST_BRIDGE}
 
 
+_CLOUDFLARE = ('173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+               '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+               '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22')
+
+
+def _proxy(ip: str) -> bool:
+    """An address of a proxy network (Cloudflare): it carries web traffic for many sites and never reaches a bridge."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False   # a host name: COREI resolves it when it connects
+    return any(a in ipaddress.ip_network(n) for n in _CLOUDFLARE)
+
+
+def _check_host(host: str | None) -> None:
+    """1.19.1: a Direct node's host must be the machine itself (my-laptop held a Cloudflare address and never answered)."""
+    if host and _proxy(host.strip()):
+        raise HTTPException(422, f'{host} is a Cloudflare proxy address, not the Windows machine: COREI can never reach the bridge there. '
+                                 'Enter the machine\'s own public IP, or switch the node to Tunnel mode (for a PC at home or in an office).')
+
+
 def _private_or_proxy(ip: str) -> bool:
     import ipaddress
     try:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return True
-    cloudflare = ('173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20',
-                  '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22')
-    return a.is_private or a.is_loopback or any(a in ipaddress.ip_network(n) for n in cloudflare)
+    return a.is_private or a.is_loopback or _proxy(ip)
 
 
 def enrol(code: str, data: EnrolIn, remote_ip: str | None) -> dict:
@@ -289,6 +322,8 @@ def enrol(code: str, data: EnrolIn, remote_ip: str | None) -> dict:
         if row['mode'] == 'TUNNEL' and not data.ssh_public_key:
             raise HTTPException(422, 'A tunnel-mode node sends its SSH public key (the installer does this).')
         host = '127.0.0.1' if row['mode'] == 'TUNNEL' else (row['host'] or data.host or remote_ip)
+        if row['mode'] == 'DIRECT':
+            _check_host(row['host'] or data.host)
         if row['mode'] == 'DIRECT' and not (row['host'] or data.host) and remote_ip and _private_or_proxy(remote_ip):
             raise HTTPException(422, f'This machine reached COREI from {remote_ip}, which is not an address COREI can call back (a home or office '
                                      'network, or a proxy). Set the machine\'s public IP on the node, or use Tunnel mode (for a PC behind a router).')

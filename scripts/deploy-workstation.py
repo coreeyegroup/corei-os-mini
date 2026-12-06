@@ -1,5 +1,6 @@
 """Deploy the new read-only workstation; preserve other Caddy sites and old apps. Also installs the market-data services
-and the updater (Settings › Update, 0.67.0)."""
+and the updater (Settings › Update, 0.67.0). 1.19.1: repairs the settings folder so the service user can open the
+credential key (an older tunnel script locked it to root)."""
 from pathlib import Path
 import datetime
 import json
@@ -142,6 +143,32 @@ WantedBy=timers.target
           'backups to ' + backup_dir if backup_dir and len(writable) > 1 else 'backups OFF until COREI_BACKUP_DIR is set in ' + str(ENV_FILE))
 
 
+SETTINGS = Path('/etc/corei-os-mini')
+
+
+def repair_settings_folder(user, folder=SETTINGS):
+    """The service user must reach the credential key in the settings folder (0755, as configure-broker-storage.py makes
+    it); the key itself stays 0600 and owned by that user. Returns what was repaired (empty: nothing to do)."""
+    notes = []
+    if not folder.is_dir() or folder.is_symlink():
+        return notes
+    mode = folder.stat().st_mode & 0o777
+    if mode != 0o755:
+        os.chmod(folder, 0o755)
+        notes.append(f'{folder} was {mode:04o}; set to 0755 so the service can open its credential key (files inside keep their own modes)')
+    key = folder / 'broker-credentials.key'
+    if key.is_file() and not key.is_symlink():
+        account = pwd.getpwnam(user)
+        info = key.stat()
+        if info.st_uid != account.pw_uid:
+            os.chown(key, account.pw_uid, account.pw_gid)
+            notes.append(f'{key.name} given back to {user}')
+        if info.st_mode & 0o777 != 0o600:
+            os.chmod(key, 0o600)
+            notes.append(f'{key.name} set to 0600')
+    return notes
+
+
 def prepare_update_folders(user):
     """Settings › Update (0.67.0): the workstation may only drop a request in inbox (its own, 0700); results come back in
     outbox (root-owned, readable by the user's group). Created before the service restarts so it may write the inbox."""
@@ -245,6 +272,8 @@ def main():
     temp_link = base / ('current-' + stamp)
     temp_link.symlink_to(release)
     prepare_update_folders(user)
+    for note in repair_settings_folder(user):
+        print('Repaired:', note)
     try:
         unit.write_text(f'''[Unit]
 Description=COREI-OS-MINI new workstation backend

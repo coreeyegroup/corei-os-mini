@@ -38,6 +38,14 @@ class CredentialKeyProviderTests(unittest.TestCase):
                     credentials.encrypt(uuid4(), {'a': 'b'})
                 self.assertIn(why, str(caught.exception))
 
+    def test_health_fails_when_the_key_cannot_be_reached(self):
+        """1.19.1: a folder the service cannot enter was reported OK ("present, not readable by this check")."""
+        from corei_os_mini.infra import credential_key_check
+        with patch.dict(os.environ, {'COREI_BROKER_KEY_COMMAND': ''}), patch('pathlib.Path.stat', side_effect=PermissionError(13, 'denied')):
+            status, detail = credential_key_check()
+        self.assertEqual(status, 'FAIL')
+        self.assertIn('deploy-workstation.sh', detail)
+
     def test_health_names_the_key_source(self):
         from corei_os_mini.infra import credential_key_check
         key = base64.b64encode(os.urandom(32)).decode()

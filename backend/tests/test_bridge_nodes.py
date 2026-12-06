@@ -145,6 +145,31 @@ class BridgeNodes(tmd.MarketData):
         self.ok(self.public.get(f"/api/bridge-enroll/{fresh['instructions']['code']}"))
 
 
+    def test_a_proxy_address_is_refused_and_a_node_can_switch_to_tunnel(self):
+        """1.19.1: my-laptop held a Cloudflare address (162.159.124.14) as its host, so COREI could never reach it, and
+        a node could not be moved to Tunnel mode without deleting it (and its account routes)."""
+        _, accounts, _ = self.setup_accounts()
+        self.ok(self.alice.post('/api/config/bridge-nodes', json={'name': 'cf', 'mode': 'DIRECT', 'host': '162.159.124.14'}), 422)
+        node = self.ok(self.alice.post('/api/config/bridge-nodes', json={'name': 'my-laptop', 'mode': 'DIRECT'}), 201)
+        body = {'fingerprint': LiveBridge.fingerprint, 'token': LiveBridge.token, 'port': LiveBridge.port, 'bridge_version': bridge_nodes.LATEST_BRIDGE,
+                'machine': 'LAPTOP', 'host': '162.159.124.14'}
+        refused = self.ok(self.public.post(f"/api/bridge-enroll/{node['instructions']['code']}", json=body), 422)
+        self.assertIn('Tunnel', refused['detail'])
+        self.ok(self.alice.post(f"/api/config/bridge-nodes/{node['id']}/attach", json={'account_ids': [accounts[0]['id']]}))
+        n = self.ok(self.alice.get(f"/api/config/bridge-nodes/{node['id']}"))
+        put = {'location': 'WINDOWS_PC', 'port': 9443, 'max_terminals': 20, 'version': n['version']}
+        self.ok(self.alice.put(f"/api/config/bridge-nodes/{node['id']}", json={**put, 'host': '172.68.234.29'}), 422)
+        moved = self.ok(self.alice.put(f"/api/config/bridge-nodes/{node['id']}", json={**put, 'mode': 'TUNNEL'}))
+        self.assertEqual((moved['mode'], moved['status'], moved['host']), ('TUNNEL', 'PENDING', None))
+        self.assertGreaterEqual(moved['tunnel_port'], bridge_nodes.FIRST_TUNNEL_PORT)
+        code = moved['instructions']['code']
+        self.assertEqual(self.ok(self.public.get(f'/api/bridge-enroll/{code}'))['mode'], 'TUNNEL', 'the new code installs a tunnel')
+        self.assertEqual(len(self.ok(self.alice.get(f"/api/config/bridge-nodes/{node['id']}"))['routes']), 1, 'account routes kept')
+        with self.connect() as db:
+            audit = db.execute("SELECT after_state FROM cfg_audit_log WHERE entity='bridge_node' AND action='UPDATE_BRIDGE_NODE' ORDER BY occurred_at DESC LIMIT 1").fetchone()
+        self.assertEqual(audit['after_state']['mode'], 'TUNNEL')
+
+
 def test_latest_bridge_matches_the_shipped_bridge():
     src = (Path(__file__).resolve().parents[2] / 'connectors' / 'mt5-bridge' / 'corei_mt5_bridge.py').read_text()
     assert f"BRIDGE_VERSION = '{bridge_nodes.LATEST_BRIDGE}'" in src

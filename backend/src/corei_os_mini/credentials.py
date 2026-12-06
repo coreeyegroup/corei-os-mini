@@ -85,6 +85,20 @@ def key_id(key: bytes | None = None) -> str:
     return hashlib.sha256(b'corei-key-id:' + (key or _key())).hexdigest()[:16]
 
 
+FIX = ('Run the update once more (bash scripts/deploy-workstation.sh repairs the settings folder), or on the server: '
+       'sudo chmod 755 /etc/corei-os-mini && sudo chown <service user> /etc/corei-os-mini/broker-credentials.key && '
+       'sudo chmod 600 /etc/corei-os-mini/broker-credentials.key. A new server: bash scripts/setup-broker-accounts.sh.')
+
+
+def storage_problem() -> str | None:
+    """1.19.1: why saved passwords and tokens cannot be opened right now, with the fix (None: they can)."""
+    try:
+        _key()
+        return None
+    except CredentialStorageUnavailable as exc:
+        return f'The server cannot open its credential key ({exc}). {FIX}'
+
+
 def storage_ready() -> bool:
     try:
         _key()

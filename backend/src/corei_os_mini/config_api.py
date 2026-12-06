@@ -18,7 +18,7 @@ from . import broker_catalog as catalogs
 from .broker_catalog import MAX_FILE, parse_catalog, search_directory
 from . import latency as latency_check
 from .config_models import CredentialEnvelope, ExecutionControlIn, LatencyIn, Mt5AccountSetupIn, VersionIn
-from .credentials import storage_ready
+from .credentials import storage_problem, storage_ready
 from .operator_auth import Principal, current_user, optional_reauth, require_operator, require_reauth, require_role
 
 _trading_ops = require_role('TRADING_OPS')
@@ -59,7 +59,7 @@ def summary(response: Response, _: str = Depends(require_operator)):
         counts['approvals'] = db.execute("SELECT count(*) AS n FROM cfg_change_requests WHERE status='PENDING'").fetchone()['n']
         four_eyes = store.four_eyes_on(db)
     return {'counts': counts, 'four_eyes_live_changes': four_eyes, 'execution_controls': store.list_execution_controls(),
-            'credential_storage_ready': storage_ready(), 'available_adapters': sorted(store.AVAILABLE_ADAPTERS)}
+            'credential_storage_ready': storage_ready(), 'credential_storage_problem': storage_problem(), 'available_adapters': sorted(store.AVAILABLE_ADAPTERS)}
 
 
 @router.get('/execution-controls')

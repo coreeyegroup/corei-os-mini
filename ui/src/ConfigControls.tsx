@@ -549,6 +549,12 @@ export function AccountRoutes({ account, canEdit, onChange }: { account: Row; ca
     if (!window.confirm(`Delete route "${r.label}"? Its token is deleted with it.`)) return;
     try { await api(`${base}/${r.id}`, 'DELETE'); await done('Route deleted.'); } catch (e) { fail(e); }
   }
+  // 1.19.1: switch the machine a route goes through without opening its editor (a broken node is visible and replaceable).
+  async function switchNode(r: Row, nodeId: string) {
+    const n = nodes.find(x => x.id === nodeId);
+    try { await api(`${base}/${r.id}`, 'PUT', { ...body(r), node_id: nodeId, version: r.version }); await done(`${r.label} now goes through ${n?.name ?? 'the chosen node'}.`); }
+    catch (e) { fail(e); }
+  }
   async function toggle(r: Row) { try { await api(`${base}/${r.id}`, 'PUT', { ...body(r), enabled: !r.enabled, version: r.version }); await done(r.enabled ? 'Route switched off.' : 'Route switched on.'); } catch (e) { fail(e); } }
   async function move(r: Row, dir: -1 | 1) {
     const i = routes.findIndex(x => x.id === r.id), other = routes[i + dir]; if (!other) return;
@@ -579,8 +585,8 @@ export function AccountRoutes({ account, canEdit, onChange }: { account: Row; ca
   return <section className="cfg-panel cfg-routes" aria-label="Connection routes">
     <header><strong>Connection routes · failover</strong>
       {canEdit && nodes.filter(n => n.status !== 'DISABLED' && !routes.some(r => r.node_id === n.id)).map(n =>
-        <button key={n.id} type="button" className="primary" title={`${n.mode === 'TUNNEL' ? 'Tunnel' : 'Direct'} · ${n.host ?? 'not enrolled yet'} · bridge ${n.bridge_version || '?'}`}
-          onClick={() => void useNode(n)}>Use bridge {n.name}</button>)}
+        <button key={n.id} type="button" className={n.status === 'ACTIVE' ? 'primary' : undefined} title={`${n.mode === 'TUNNEL' ? 'Tunnel' : 'Direct'} · ${n.host ?? 'not enrolled yet'} · bridge ${n.bridge_version || '?'}${n.last_check?.error ? ` · ${n.last_check.error}` : ''}`}
+          onClick={() => void useNode(n)}>Use bridge {n.name}{n.status !== 'ACTIVE' ? ` (${String(n.status).toLowerCase()})` : ''}</button>)}
       {canEdit && <button type="button" onClick={() => setEdit({ ...ROUTE_BLANK, priority: (routes.length + 1) * 10, node_id: nodes.find(n => n.status !== 'DISABLED')?.id ?? '' })}>Add route</button>}</header>
     {nodes.length === 0 && <p className="cfg-note">Tip: register a Windows machine once under <a href="#" onClick={e => { e.preventDefault(); goto('Configuration', 'bridges'); }}>Setup › Bridge nodes</a>
       (one code, nothing to copy); every account then uses it with one click, without entering fingerprints or tokens.</p>}
@@ -591,7 +597,10 @@ export function AccountRoutes({ account, canEdit, onChange }: { account: Row; ca
       {routes.map((r, i) => <tr key={r.id}>
         <td>{i + 1}</td>
         <td><strong>{r.label}</strong><br /><small className="cfg-note">{methodName(r.method)} · {locationName(r.location)}{r.notes ? ` · ${r.notes}` : ''}</small></td>
-        <td>{r.method === 'TERMINAL_BRIDGE' && r.node_id ? <span>node <b>{r.node_name}</b><br /><small className="cfg-note">{r.node_host ? `${r.node_host}:${r.node_port}` : 'not enrolled yet'} · {String(r.node_status).toLowerCase()}</small></span>
+        <td>{r.method === 'TERMINAL_BRIDGE' && r.node_id ? <span>{canEdit && nodes.length > 1
+            ? <select aria-label={`Bridge node of ${r.label}`} value={r.node_id} onChange={e => void switchNode(r, e.target.value)}>
+                {nodes.map(n => <option key={n.id} value={n.id} disabled={n.status === 'DISABLED'}>{n.name} · {String(n.status).toLowerCase()}</option>)}</select>
+            : <>node <b>{r.node_name}</b></>}<br /><small className="cfg-note">{r.node_host ? `${r.node_host}:${r.node_port}` : 'not enrolled yet'} · {String(r.node_status).toLowerCase()}</small></span>
           : r.method === 'TERMINAL_BRIDGE' ? `${r.host}:${r.port}` : r.method === 'DIRECT' ? 'server addresses'
           : r.terminal ? <span title={`pushes: ${r.terminal.pushes} · from ${r.terminal.remote_ip ?? '?'}`}>EA {r.terminal.ea_version ?? '?'} · {r.terminal.login}@{r.terminal.server ?? '?'} · build {r.terminal.build ?? '?'}<br /><small className="cfg-note">last push {when(r.terminal.last_push_at)}</small></span>
           : <small className="cfg-note">EA not seen yet</small>}</td>
