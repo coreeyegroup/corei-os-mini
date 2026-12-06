@@ -533,6 +533,11 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
                 gap = governance.live_evidence_gap(db, before['strategy_version_id'], before['instrument_id'])
                 if gap:
                     raise HTTPException(422, gap + '. Run it on Paper first.')
+                from .trading import validation   # 1.18.0 (S-4.8): a blend's signals must be validated to GATING
+                ver = db.execute('SELECT algorithm, parameters FROM cfg_strategy_versions WHERE id=%s', (before['strategy_version_id'],)).fetchone()
+                problem = validation.live_gate_problem(db, ver['algorithm'], dict(ver['parameters'] or {}))
+                if problem:
+                    raise HTTPException(422, problem)
         after = db.execute('UPDATE cfg_deployments SET status=%s, version=version+1, updated_at=now()'
                            + (', activated_by=%s, activated_at=now()' if action == 'activate' else '') + ' WHERE id=%s RETURNING *',
                            (target, user.username, deployment_id) if action == 'activate' else (target, deployment_id)).fetchone()

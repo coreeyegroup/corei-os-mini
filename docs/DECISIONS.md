@@ -1732,3 +1732,37 @@ Owner decisions kept open (no option narrowed):
   unchecked.
 - **Screens.** Risk › Factors & correlation; Risk › Options risk; Risk › Limits › Factor and option limits.
 
+## DEC-165 · Intelligence validation and stages; bar imports with lineage (release 1.18.0, 6 Dec 2026)
+- Phase 4c-2 of the solution blueprint (S-4.8, S-4.7).
+- **Labels (point-in-time).**
+  - Forward return over h bars.
+  - Triple barrier: the first of ±k × ATR(14) touched within h bars, with the ATR known at the event bar. When a bar
+    touches both barriers, its close decides.
+  Only the label looks ahead; scores never do.
+- **Validation.** Purged walk-forward over consecutive folds (default 5):
+  - an event whose label window crosses its fold's end is purged;
+  - each later fold starts after an embargo of h bars;
+  - per fold: the IC (Spearman);
+  - overall: mean IC, its t-statistic and IR, hit rate, the Brier score of the score read as p(up) = (score + 100)/200
+    against the base rate, the Brier skill score, and a 10-bin reliability curve.
+  Every run is stored (`intel_validations`) with its data fingerprint.
+- **Stages** (`intel_stages`): SHADOW (recorded only), ADVISORY (shown with its reliability), GATING (may block or size).
+  - Promotion only as far as a validation of that subject supports. Demotion is always allowed. Audited.
+  - Supported: GATING when events ≥ `validation_gating_min` (1000), Brier skill > 0 and IC t ≥ 2; ADVISORY when events ≥
+    `validation_advisory_min` (200), mean IC > 0 and IC t ≥ 1.5; otherwise SHADOW. Both thresholds are policies.
+  - LIVE rule: activating a LIVE SIGNAL_BLEND deployment needs each of its signals at GATING. This can be the formula
+    itself or a definition of it with the same core parameters. Paper and backtests are unaffected.
+- **Validators.**
+  - Signal library: any formula or definition, on stored bars.
+  - Options intelligence: its own labelled p(up) forecasts, Brier against the base rate and IC per fold. It already
+    learns and calibrates (1.1.0); this adds the shared registry and stages.
+  - Market engine and execution intelligence: no validator yet, so they can be held at shadow or advisory only. The
+    blueprint's gate D allows "kept advisory".
+- **Bar imports (S-4.7).**
+  - A CSV (time, open, high, low, close[, volume, spread]) lands in `md_bars` with source IMPORT and an `md_imports`
+    row: vendor, licence terms, SHA-256 of the file, rows added and kept, first and last bar.
+  - Collected and broker bars are never overwritten (gaps only).
+  - One malformed row refuses the whole file.
+  - Backtests, validation and screens read imported bars like any other.
+  - The option-chain history import (1.1.0) already existed.
+

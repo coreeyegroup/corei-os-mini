@@ -1095,6 +1095,36 @@ def deployment_pilot(deployment_id: UUID, payload: dict, user: Principal = Depen
     return _j(dict(after))
 
 
+@router.post('/validations', status_code=201)
+def new_validation(payload: dict, user: Principal = Depends(_ops_or_risk)):
+    """S-4.8: validate an intelligence (a signal on stored bars, or the options intelligence's labelled forecasts)."""
+    from .trading import validation
+    return _j(validation.validate(user.username, parse(validation.ValidationIn, payload)))
+
+
+@router.get('/validations')
+def validations(response: Response, _: str = Depends(require_operator)):
+    from .trading import validation
+    _no_store(response)
+    with store.transaction('read') as db:
+        return {'items': _j(validation.listing(db))}
+
+
+@router.get('/intelligence-stages')
+def intelligence_stages(response: Response, _: str = Depends(require_operator)):
+    from .trading import validation
+    _no_store(response)
+    with store.transaction('read') as db:
+        return {'items': _j(validation.stages(db)), 'thresholds': validation.thresholds(db)}
+
+
+@router.put('/intelligence-stages')
+def set_intelligence_stage(payload: dict, user: Principal = Depends(_risk)):
+    """Promote (only as far as a validation supports) or demote an intelligence, with a reason."""
+    from .trading import validation
+    return _j(validation.set_stage(user.username, parse(validation.StageIn, payload)))
+
+
 @router.get('/risk/factors')
 def risk_factors(response: Response, mode: Literal['BROKER', 'PAPER'] = 'BROKER', _: str = Depends(require_operator)):
     """S-5.2: exposure per risk factor across every account (firm currency), and the EWMA correlation of what is held."""

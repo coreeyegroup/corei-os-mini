@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    data_types:['QUOTES','BARS'],bar_timeframes:['M1'],schedule:'ALWAYS',window_days:[1,2,3,4,5],hot_days:14,bars_hot_days:365,archive:true,status:'ACTIVE',status_reason:'Start',version:3,
    environment:'LIVE',active_feed:true,score:96,stale_seconds:10,max_latency_ms:1500,max_gap_seconds:60,conflate_ms:0,depth_levels:0,backfill_per_minute:30,on_breach:'SWITCH',pending_changes:0}];
  const controls=[{scope:'ALL',paused:false,reason:'Initial state',version:1,updated_by:'system',updated_at:now}];
- const created=[],statusCalls=[],switches=[],estimates=[],tickCalls=[],prefPuts=[],p1Status=[],jobs=[],catalogCalls=[],intelCalls=[];
+ const created=[],statusCalls=[],switches=[],estimates=[],tickCalls=[],prefPuts=[],p1Status=[],jobs=[],imports=[],catalogCalls=[],intelCalls=[];
  w.fetch=async(url,options={})=>{
    const method=options.method||'GET';const body=options.body?JSON.parse(options.body):undefined;
    if(url==='/api/workstation')return ok({project_id:'corei-os-mini',contract_version:2,release:'test',database_connected:true,demo_enabled:false,capabilities:[]});
@@ -71,6 +71,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/md/leases'))return ok({items:[{name:'collector',holder:'ubuntu-ws1',renewed_at:now,live:true}]});
    if(url.includes('/md/events'))return ok({items:[{id:1,at:now,severity:'CRITICAL',kind:'FEED_SWITCH',account_code:null,broker_symbol:null,detail:{from:'GOLD_A',to:'GOLD_B'}}]});
    if(url.endsWith('/md/jobs'))return ok({items:[]});
+   if(url.endsWith('/md/imports')&&method==='POST'){imports.push(body);return ok({id:'im1',rows_added:3,rows_skipped:1},201);}
+   if(url.endsWith('/md/imports'))return ok({items:imports.length?[{id:'im1',created_at:new Date().toISOString(),account_code:'GOLD_A',broker_symbol:'XAUUSD',timeframe:'H1',vendor:'Dukascopy',licence:'personal research use',rows_added:3,rows_skipped:1,first_bar:new Date().toISOString(),last_bar:new Date().toISOString(),file_sha256:'abcdef0123456789',created_by:'risk-ops'}]:[]});
    if(url.endsWith('/md/files'))return ok({items:[{id:1,day:'2026-10-20',kind:'TICKS',account_code:'VTM_A',broker_symbol:'XAUUSD.r',rows:180000,bytes:2400000,sha256:'a'.repeat(64),verify_status:'OK',verified_at:now}]});
    if(url.endsWith('/md/backups'))return ok({items:[{id:1,kind:'DATABASE',ok:true,started_at:now,path:'/backup/db/corei.dump',bytes:5e6,files:1}]});
    if(url.includes('/intel/overview'))return ok({timeframe:'H1',collected:2,covered:2,stale:0,history_rows:1200,history_since:now,
@@ -337,6 +339,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('[aria-label="Collector lease"]').textContent,/Collecting: ubuntu-ws1.*live/);
  assert.match($('[aria-label="Gaps"]').textContent,/2026-12-02GOLD_A · XAUUSD1380136010:00–10:19queued/);
  console.log('PASS: market data: the nightly gap scan per plan and day, and the collector holding the lease.');
+ nav('Backfill').click();await settle(3);
+ fill($('[aria-label="Import source"]'),$('[aria-label="Import source"]').options[1].value);fill($('[aria-label="Import timeframe"]'),'H1');
+ fill($('[aria-label="Import vendor"]'),'Dukascopy');fill($('[aria-label="Import licence"]'),'personal research use');
+ fill($('[aria-label="Import CSV"]'),'time,open,high,low,close\n2026-01-01T00:00:00Z,2000,2001,1999,2000');fill($('[aria-label="Import reason"]'),'deep history');
+ await submit($('[aria-label="Import bars"]'));await settle(4);
+ assert.deepEqual([imports[0].timeframe,imports[0].vendor,imports[0].licence],['H1','Dukascopy','personal research use']);
+ assert.match($('[aria-label="Import bars"]').textContent,/Imported 3 bars; 1 already there were kept/);
+ assert.match($('[aria-label="Imports"]').textContent,/Dukascopypersonal research use3 added · 1 kept.*abcdef012345/);
+ console.log('PASS: market data: bars imported from a vendor file with licence and fingerprint; existing bars kept.');
  nav('Events').click();await settle();assert.ok($('.md-sev-CRITICAL').textContent.includes('feed switch'));
  nav('Archive').click();await settle();assert.ok($$('code').some(c=>c.textContent.startsWith('aaaaaaaaaaaa')));
  console.log('PASS: collection switch with reason, broker comparison, events, archive and backups.');

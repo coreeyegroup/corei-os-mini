@@ -418,6 +418,7 @@ export function StrategiesView() {
     { id: 'backtest', label: 'Backtest', group: 'Work', hint: 'A version, or an idea, on stored history with costs; trades, equity and metrics.', render: ctx => <Backtest ctx={ctx} /> },
     { id: 'research', label: 'Research campaigns', group: 'Work', hint: 'Batch backtests, cost scenarios, holdouts and portfolio comparisons.', render: ctx => <ResearchCampaigns ctx={ctx} /> },
     { id: 'compare', label: 'Compare backtests', group: 'Work', hint: 'Up to four saved backtests side by side: every metric and the equity curves.', render: () => <BacktestCompare /> },
+    { id: 'validation', label: 'Validation', group: 'Work', hint: 'Does an intelligence predict, on data it never saw? Shadow → advisory → gating, only on evidence.', render: ctx => <Validation ctx={ctx} /> },
     { id: 'optimise', label: 'Optimise', group: 'Work', hint: 'Every combination of parameter values, and walk-forward: chosen on one part, tested on the next.', render: ctx => <Optimise ctx={ctx} /> },
     { id: 'performance', label: 'Performance', group: 'Monitor', hint: 'Live results per strategy, instrument and account (paper and real).', render: () => <Performance /> },
     { id: 'quality', label: 'Signal quality', group: 'Monitor', hint: 'Were the strategies\' signals right? Forward move and hit rate per strategy and instrument.', render: () => <Quality /> },
@@ -1207,5 +1208,64 @@ export function OrdersView() {
     { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Execution measures as graphs (slippage, cost, fill quality) on stored bars.', render: ctx => <GraphWorkbench ctx={ctx} purposes={['MEASURE']} /> },
   ];
   return <StageShell view="Execution" sections={sections} defaultSection="today" />;
+}
+
+
+/** 1.18.0 (S-4.8): validate an intelligence on data it never saw, and set the stage it is used at (only as far as the
+ *  evidence supports; demotion is always allowed). */
+function Validation({ ctx }: { ctx: Ctx }) {
+  const [sources] = useData<Row>('trading/sources', 0), [defs] = useData<Row>('trading/signal-library/definitions', 0);
+  const [st, stErr, reloadSt] = useData<Row>('trading/intelligence-stages', 30_000);
+  const today = new Date(), back = new Date(Date.now() - 90 * 86400_000);
+  const [f, setF] = useState<Row>({ intelligence: 'SIGNAL', subject: '', source: '', timeframe: 'H1', from: back.toISOString().slice(0, 10), to: today.toISOString().slice(0, 10), horizon: '5' });
+  const [res, setRes] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<Row>({ stage: 'ADVISORY', reason: '' }), [msg, setMsg] = useState('');
+  const run = async (e: FormEvent) => {
+    e.preventDefault(); setErr(''); setBusy(true);
+    try {
+      const [account_id, broker_symbol] = String(f.source).split('|');
+      setRes(await api('trading/validations', 'POST', f.intelligence === 'SIGNAL'
+        ? { intelligence: 'SIGNAL', subject: f.subject, account_id, broker_symbol, timeframe: f.timeframe, range_from: `${f.from}T00:00:00Z`, range_to: `${f.to}T23:59:59Z`, horizon_bars: Number(f.horizon) }
+        : { intelligence: 'OPTIONS', subject: f.subject.trim().toUpperCase(), horizon_bars: Number(f.horizon) }));
+      reloadSt();
+    } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  const promote = async (e: FormEvent) => {
+    e.preventDefault(); setErr(''); setMsg('');
+    try { await api('trading/intelligence-stages', 'PUT', { intelligence: res!.intelligence, subject: res!.subject, stage: stage.stage, validation_id: res!.id, reason: stage.reason });
+      setMsg(`${res!.subject} is now ${stage.stage.toLowerCase()}.`); reloadSt(); } catch (x) { setErr((x as Error).message); }
+  };
+  const m = res?.metrics;
+  return <section className="intel" aria-label="Validation">
+    <form className="cfg-form" onSubmit={run}>
+      <div className="cfg-pair"><Field label="Intelligence"><Choice label="Validation intelligence" value={f.intelligence} options={[['SIGNAL', 'Signal library'], ['OPTIONS', 'Options intelligence']]} onChange={v => setF({ ...f, intelligence: v, subject: '' })} /></Field>
+        {f.intelligence === 'SIGNAL' ? <Field label="Signal"><select aria-label="Validation signal" required value={f.subject} onChange={e => setF({ ...f, subject: e.target.value })}><option value="">Choose…</option>
+          {(defs?.items ?? []).map((d: Row) => <option key={d.code} value={d.code}>{d.code} · {d.label ?? d.kind}</option>)}</select></Field>
+          : <Field label="Underlying"><input aria-label="Validation underlying" required value={f.subject} onChange={e => setF({ ...f, subject: e.target.value })} /></Field>}</div>
+      {f.intelligence === 'SIGNAL' && <><div className="cfg-pair"><Field label="Data"><select aria-label="Validation source" required value={f.source} onChange={e => setF({ ...f, source: e.target.value })}><option value="">Choose…</option>
+          {(sources?.items ?? []).map((s: Row) => <option key={s.account_id + s.broker_symbol} value={`${s.account_id}|${s.broker_symbol}`}>{s.account_code} · {s.broker_symbol}</option>)}</select></Field>
+          <Field label="Timeframe"><select aria-label="Validation timeframe" value={f.timeframe} onChange={e => setF({ ...f, timeframe: e.target.value })}>{['M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(t => <option key={t}>{t}</option>)}</select></Field></div>
+        <div className="cfg-pair"><Field label="From"><input aria-label="Validation from" type="date" value={f.from} onChange={e => setF({ ...f, from: e.target.value })} /></Field>
+          <Field label="To"><input aria-label="Validation to" type="date" value={f.to} onChange={e => setF({ ...f, to: e.target.value })} /></Field></div></>}
+      <Field label={f.intelligence === 'SIGNAL' ? 'Horizon (bars)' : 'Horizon (minutes)'}><input aria-label="Validation horizon" value={f.horizon} onChange={e => setF({ ...f, horizon: e.target.value })} /></Field>
+      {(ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" disabled={busy}>{busy ? 'Validating…' : 'Validate'}</button></div>}</form>
+    <Msg error={err || stErr} notice={msg} />
+    {m && <>
+      <Kpis items={[['Evidence supports', m.suggested, 'Shadow · advisory · gating', m.suggested === 'GATING' ? 'up' : m.suggested === 'ADVISORY' ? 'warn' : undefined],
+        ['Events', `${m.labelled_events ?? m.events} (${m.purged} purged)`], ['IC (mean)', m.ic_mean ?? '–', 'Rank correlation of the score with the forward return'],
+        ['IC t-stat', m.ic_t ?? '–'], ['IR', m.ir ?? '–'], ['Hit rate', m.hit_rate == null ? '–' : `${Math.round(m.hit_rate * 100)}%`],
+        ['Brier skill', m.brier_skill ?? '–', 'Above 0: better than always guessing the base rate']]} />
+      <div className="cfg-pair"><Table cols={[['Fold', r => r.fold], ['Events', r => r.events], ['IC', r => r.ic ?? '–']]} rows={m.folds} empty="" rowKey={r => String(r.fold)} />
+        <Table cols={[['Forecast', r => r.bin], ['Mean forecast', r => r.mean_p ?? '–'], ['Happened', r => r.observed ?? '–'], ['Count', r => r.count]]} rows={m.reliability} empty="" rowKey={r => r.bin} /></div>
+      <p className="cfg-note">Data <code>{String(res!.data_hash).slice(0, 12)}</code> · walk-forward in {m.folds.length} folds; labels that cross a fold's end are purged and each later fold starts after an embargo of the horizon. Thresholds: advisory {m.thresholds.advisory_min} events, gating {m.thresholds.gating_min}.</p>
+      {ctx.canRisk && <form className="cfg-form" onSubmit={promote} aria-label="Set stage"><div className="cfg-pair">
+        <Field label="Use at stage"><Choice label="Stage" value={stage.stage} options={[['SHADOW', 'Shadow (recorded only)'], ['ADVISORY', 'Advisory (shown with its reliability)'], ['GATING', 'Gating (may block or size)']]} onChange={v => setStage({ ...stage, stage: v })} /></Field>
+        <Field label="Reason (audit log)"><input aria-label="Stage reason" required minLength={5} value={stage.reason} onChange={e => setStage({ ...stage, reason: e.target.value })} /></Field></div>
+        <div className="cfg-actions"><button className="primary">Set stage</button></div></form>}</>}
+    <h4>Stages</h4>
+    <Table cols={[['Intelligence', r => r.intelligence.toLowerCase()], ['Subject', r => r.subject], ['Stage', r => pill(r.stage.toLowerCase(), r.stage === 'GATING' ? 'ok' : r.stage === 'ADVISORY' ? 'warn' : 'off')],
+      ['Evidence supports', r => r.evidence_supports?.toLowerCase() ?? '–'], ['Validated', r => r.validated_at ? when(r.validated_at) : '–'], ['Set by', r => `${r.set_by} · ${r.reason}`]]}
+      rows={st?.items ?? []} empty="Nothing validated yet." rowKey={r => r.intelligence + r.subject} />
+    <p className="cfg-note">On LIVE, a signal-blend strategy needs every signal it uses at Gating. Market-engine and execution intelligence have no validator yet: they stay shadow or advisory.</p></section>;
 }
 

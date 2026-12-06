@@ -317,6 +317,59 @@ class Execution(tt.Trading):
         self.assertEqual(more['state'], 'REJECTED')
         self.assertTrue(any('MAX_OPTION_DELTA' in x and 'NIFTYX' in x for x in more['reasons']), more['reasons'])
 
+    def test_signal_validation_registry_stages_and_live_gate(self):
+        """S-4.8: a signal is validated on stored bars (point-in-time labels, purged walk-forward); the result is kept;
+        promotion follows the evidence (a person cannot promote past the suggestion); a LIVE SIGNAL_BLEND deployment
+        needs its signals at GATING."""
+        _c, a, _b, ins = self.real_account()
+        start = NOW - timedelta(days=4)
+        closes = [1.10 + 0.002 * ((i // 20) % 2 and 20 - i % 20 or i % 20) / 20 for i in range(900)]
+        self.bars(a['id'], closes, start)
+        out = self.ok(self.alice.post('/api/trading/validations', json={'intelligence': 'SIGNAL', 'subject': 'EMA_TREND', 'account_id': a['id'],
+                                                                         'broker_symbol': 'EURUSD', 'timeframe': 'M5', 'range_from': start.isoformat(),
+                                                                         'range_to': NOW.isoformat(), 'horizon_bars': 3}), 201)
+        self.assertIn(out['metrics']['suggested'], ('SHADOW', 'ADVISORY', 'GATING'))
+        self.assertEqual(len(out['metrics']['folds']), 5)
+        self.assertTrue(out['data_hash'])
+        stages = self.ok(self.alice.get('/api/trading/intelligence-stages'))['items']
+        self.assertEqual(next(s for s in stages if s['subject'] == 'EMA_TREND')['stage'], 'SHADOW', 'new subjects start in shadow')
+        with self.connect() as db:
+            db.execute("UPDATE intel_validations SET metrics = jsonb_set(metrics, '{suggested}', to_jsonb('ADVISORY'::text)) WHERE id=%s", (out['id'],))
+        too_far = self.alice.put('/api/trading/intelligence-stages', json={'intelligence': 'SIGNAL', 'subject': 'EMA_TREND', 'stage': 'GATING',
+                                                                          'validation_id': out['id'], 'reason': 'promote'})
+        self.assertEqual(too_far.status_code, 422)
+        self.assertIn('evidence', too_far.text)
+        self.ok(self.alice.put('/api/trading/intelligence-stages', json={'intelligence': 'SIGNAL', 'subject': 'EMA_TREND', 'stage': 'ADVISORY',
+                                                                         'validation_id': out['id'], 'reason': 'shown with its reliability'}))
+        from corei_os_mini.trading import validation
+        with self.connect() as db:
+            self.assertIn('EMA_TREND', validation.live_gate_problem(db, 'SIGNAL_BLEND', {'components': [{'kind': 'EMA_TREND', 'weight': 1}]}) or '')
+            db.execute("UPDATE intel_stages SET stage='GATING' WHERE subject='EMA_TREND'")
+            self.assertIsNone(validation.live_gate_problem(db, 'SIGNAL_BLEND', {'components': [{'kind': 'EMA_TREND', 'weight': 1}]}))
+            self.assertIsNone(validation.live_gate_problem(db, 'EMA_CROSSOVER', {'fast': 3}), 'only signal blends depend on validated signals')
+
+    def test_bar_import_with_lineage_never_overwrites(self):
+        """S-4.7: bars from a vendor file land in the same store with their source and licence; existing broker or
+        collected bars are never overwritten; a malformed row refuses the whole file."""
+        _c, a, _b, _ins = self.real_account()
+        self.bars(a['id'], [1.1000, 1.1010], NOW)          # two collected bars at NOW and NOW+5m
+        t = [(NOW + timedelta(minutes=5 * i)).isoformat() for i in range(4)]
+        csv = 'time,open,high,low,close,volume\n' + '\n'.join(f'{x},1.2,1.21,1.19,1.2,{10 + i}' for i, x in enumerate(t))
+        body = {'account_id': a['id'], 'broker_symbol': 'EURUSD', 'timeframe': 'M5', 'vendor': 'Dukascopy', 'licence': 'personal research use',
+                'reason': 'deep history for research', 'csv': csv}
+        out = self.ok(self.alice.post('/api/md/imports', json=body), 201)
+        self.assertEqual((out['rows_in'], out['rows_added'], out['rows_skipped']), (4, 2, 2))
+        with self.connect() as db:
+            rows = db.execute("SELECT bar_time, close, source, import_id FROM md_bars WHERE account_id=%s AND timeframe='M5' ORDER BY bar_time", (a['id'],)).fetchall()
+        self.assertEqual([r['source'] for r in rows], ['BROKER', 'BROKER', 'IMPORT', 'IMPORT'])
+        self.assertEqual(float(rows[0]['close']), 1.1, 'a collected bar is never overwritten')
+        self.assertEqual(str(rows[2]['import_id']), out['id'])
+        listed = self.ok(self.alice.get('/api/md/imports'))['items']
+        self.assertEqual((listed[0]['vendor'], listed[0]['licence']), ('Dukascopy', 'personal research use'))
+        bad = self.alice.post('/api/md/imports', json={**body, 'csv': 'time,open,high,low,close\n' + t[0] + ',1.2,1.1,1.19,1.2'})
+        self.assertEqual(bad.status_code, 422)
+        self.assertIn('high', bad.text)
+
     def test_firm_wide_limit_holds_under_concurrent_orders(self):
         """G16 concurrency proof: two orders in two accounts arrive at the same moment and only one fits the firm-wide
         cap; the firm-wide lock lets exactly one through, whichever order wins."""

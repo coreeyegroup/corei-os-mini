@@ -461,6 +461,41 @@ function Backfill({ canEdit }: { canEdit: boolean }) {
           <td><span className="md-progress"><span style={{ width: `${j.status === 'DONE' ? 100 : done}%` }} /></span> {j.bars_saved} bars</td>
           <td>{j.status.toLowerCase()}{j.error ? `: ${j.error}` : ''}</td><td>{j.requested_by}</td>
           <td>{canEdit && ['QUEUED', 'RUNNING'].includes(j.status) && <button onClick={() => void api(`md/jobs/${j.id}/cancel`, 'POST').then(reload)}>Cancel</button>}</td></tr>; })}</tbody></table>
+    <ImportBars canEdit={canEdit} plans={plans?.items ?? []} />
+  </>;
+}
+
+/** 1.18.0 (S-4.7): bars from a vendor file, kept with vendor, licence and file fingerprint; they fill gaps only. */
+function ImportBars({ canEdit, plans }: { canEdit: boolean; plans: Row[] }) {
+  const [data, error, reload] = useLoad<Row>('md/imports', 30_000);
+  const blank = { source: '', timeframe: 'H1', vendor: '', licence: '', reason: '', csv: '' };
+  const [f, setF] = useState<Row>(blank), [msg, setMsg] = useState(''), [ok, setOk] = useState('');
+  const sources = [...new Map(plans.map((p: Row) => [`${p.account_id}|${p.broker_symbol}`, `${p.account_code} · ${p.broker_symbol}`])).entries()];
+  async function send(e: FormEvent) {
+    e.preventDefault(); setMsg(''); setOk('');
+    const [account_id, broker_symbol] = String(f.source).split('|');
+    try { const r = await api('md/imports', 'POST', { account_id, broker_symbol, timeframe: f.timeframe, vendor: f.vendor, licence: f.licence, reason: f.reason, csv: f.csv });
+      setOk(`Imported ${r.rows_added} bars; ${r.rows_skipped} already there were kept.`); setF(blank); await reload(); }
+    catch (err) { setMsg((err as Error).message); }
+  }
+  return <>
+    {canEdit && <form className="cfg-form cfg-panel" onSubmit={send} aria-label="Import bars"><header><strong>Import history from a file</strong></header>
+      <div className="cfg-pair"><Field label="Instrument (collected source)"><select aria-label="Import source" required value={f.source} onChange={e => setF({ ...f, source: e.target.value })}><option value="">Choose…</option>
+        {sources.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></Field>
+        <Field label="Timeframe"><select aria-label="Import timeframe" value={f.timeframe} onChange={e => setF({ ...f, timeframe: e.target.value })}>{FRAMES.slice(1).map(t => <option key={t}>{t}</option>)}</select></Field></div>
+      <div className="cfg-pair"><Field label="Vendor"><input aria-label="Import vendor" required value={f.vendor} onChange={e => setF({ ...f, vendor: e.target.value })} /></Field>
+        <Field label="Licence" hint="The terms you may use this data under"><input aria-label="Import licence" required value={f.licence} onChange={e => setF({ ...f, licence: e.target.value })} /></Field></div>
+      <label className="cfg-filebutton">Choose CSV file…<input type="file" accept=".csv,text/csv" onChange={async e => { const file = e.target.files?.[0]; if (file) setF({ ...f, csv: await file.text() }); }} /></label>
+      <Field label="CSV" hint="Header: time, open, high, low, close[, volume, spread]; time in ISO 8601 (UTC unless an offset is given)"><textarea aria-label="Import CSV" rows={5} value={f.csv} onChange={e => setF({ ...f, csv: e.target.value })} /></Field>
+      <Field label="Reason"><input aria-label="Import reason" required minLength={5} value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
+      <div className="cfg-actions"><button className="primary" disabled={!f.csv}>Import</button><span className="cfg-note">A row that does not check out refuses the whole file. Collected and broker bars are never overwritten.</span></div>
+      {msg && <p role="alert" className="cfg-error">{msg}</p>}{ok && <p role="status" className="cfg-ok">{ok}</p>}</form>}
+    {error && <p role="alert" className="cfg-error">{error}</p>}
+    <table className="cfg-table compact" aria-label="Imports"><thead><tr><th>When</th><th>Instrument</th><th>Timeframe</th><th>Vendor</th><th>Licence</th><th>Bars</th><th>Range</th><th>File</th><th>By</th></tr></thead>
+      <tbody>{(data?.items ?? []).map((m: Row) => <tr key={m.id}><td>{when(m.created_at)}</td><td>{m.account_code} · {m.broker_symbol}</td><td>{m.timeframe}</td><td>{m.vendor}</td>
+        <td><small>{m.licence}</small></td><td>{m.rows_added} added · {m.rows_skipped} kept</td><td><small>{when(m.first_bar)} → {when(m.last_bar)}</small></td>
+        <td><code>{String(m.file_sha256).slice(0, 12)}</code></td><td>{m.created_by}</td></tr>)}
+        {data && !(data.items ?? []).length && <tr><td colSpan={9} className="infra-placeholder">No imports yet.</td></tr>}</tbody></table>
   </>;
 }
 

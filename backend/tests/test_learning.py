@@ -103,3 +103,43 @@ def test_option_risk_greeks_and_scenario_grid():
     assert abs(grid[(0, 0)]) < 1e-6
     assert grid[(2, 0)] > 0 > grid[(-2, 0)] and grid[(0, 5)] > 0
     assert len(r['grid']) == 7 * 5
+
+
+def _walk_bars(n, drift=0.0, seed=5):
+    rnd = random.Random(seed)
+    px, out = 100.0, []
+    for i in range(n):
+        o = px
+        px = px * (1 + drift + rnd.gauss(0, 0.004))
+        out.append({'bar_time': T0 + timedelta(hours=i), 'open': o, 'high': max(o, px) * 1.001, 'low': min(o, px) * 0.999, 'close': px})
+    return out
+
+
+def test_labels_are_point_in_time_and_triple_barrier():
+    """S-4.8: the label at bar i uses only bars after i; the barrier is k × ATR known at bar i."""
+    from corei_os_mini.trading import validation
+    bars = _walk_bars(300)
+    fwd = validation.forward_returns(bars, 5)
+    assert fwd[-1] is None and fwd[-5] is None and fwd[0] == bars[5]['close'] / bars[0]['close'] - 1
+    lab = validation.triple_barrier(bars, 10, 1.0)
+    assert set(x for x in lab if x is not None) <= {-1, 0, 1}
+    cut = validation.triple_barrier(bars[:200], 10, 1.0)
+    assert cut[:150] == lab[:150], 'adding later bars never changes an earlier label once its window is complete'
+
+
+def test_validation_metrics_separate_skill_from_noise():
+    """A score that knows the next move scores IC > 0, Brier skill > 0 and is suggested GATING; noise is not."""
+    from corei_os_mini.trading import validation
+    bars = _walk_bars(1500)
+    fwd = validation.forward_returns(bars, 3)
+    rnd = random.Random(9)
+    good = [None if f is None else max(-100, min(100, f * 20000 + rnd.gauss(0, 20))) for f in fwd]
+    noise = [rnd.uniform(-100, 100) for _ in bars]
+    g = validation.evaluate(bars, good, horizon=3, folds=5)
+    n = validation.evaluate(bars, noise, horizon=3, folds=5)
+    assert g['ic_mean'] > 0.3 and g['brier_skill'] > 0 and len(g['folds']) == 5 and len(g['reliability']) == 10
+    assert abs(n['ic_mean']) < 0.1 and n['brier_skill'] < 0.02
+    th = {'advisory_min': 100, 'gating_min': 300}
+    assert validation.suggest(g, th) == 'GATING' and validation.suggest(n, th) == 'SHADOW'
+    # Purge: events whose label window crosses into the next fold are left out.
+    assert g['purged'] >= 3 * 4
