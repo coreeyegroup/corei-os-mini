@@ -942,3 +942,6 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #3b8
 .operate-steps li.done { opacity: .7; }
 .operate-steps li.next { border-color: var(--warn, #c90); }
 .operate-mark { text-align: center; font-weight: 700; }
+/* 1.24.0: end-to-end check */
+.e2e-run ol { list-style: none; padding: 0; margin: 6px 0; }
+.e2e-run li.open { color: var(--bad, #e66); }

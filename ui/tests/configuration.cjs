@@ -23,7 +23,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
- let routesDb=[];const routePuts=[];const operateCalls=[];let tunnel={host:'corei-os-mini.coreeye.in',source:'SITE',ssh_port:22,site_host:'corei-os-mini.coreeye.in',server_file_host:null};
+ let routesDb=[];const routePuts=[];const operateCalls=[];const e2eCalls=[];let tunnel={host:'corei-os-mini.coreeye.in',source:'SITE',ssh_port:22,site_host:'corei-os-mini.coreeye.in',server_file_host:null};
  const requests=[];let n=0;
  const ok=(body,status=200)=>({ok:true,status,json:async()=>body});
  const fail=(status,detail)=>({ok:false,status,json:async()=>({detail})});
@@ -96,6 +96,18 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.includes('/trading/fx-rates'))return ok({items:fxRows});
    if(url.endsWith('/trading/setup/overrides')&&method==='POST'){const b=JSON.parse(options.body);setupOverrides.push(b);return ok({id:'ov1',...b,approved_at:'2026-11-26T00:00:00Z',expires_at:'2026-11-27T00:00:00Z',requested_by:'risk-ops'},201);}
    if(url.endsWith('/trading/setup/policy')&&method==='PUT'){setupPolicyPuts.push(JSON.parse(options.body));return ok({pending:null});}
+   if(url.includes('/config/deployments?status=ACTIVE'))return ok({items:[
+     {id:'dp1',strategy_code:'EMA',version_number:2,instrument_symbol:'EURUSD',account_code:'PAPER_01',mode:'PAPER',environment:'PAPER'},
+     {id:'dp2',strategy_code:'EMA',version_number:2,instrument_symbol:'EURUSD',account_code:'VT_DEMO',mode:'BROKER',environment:'DEMO'},
+     {id:'dp3',strategy_code:'EMA',version_number:2,instrument_symbol:'EURUSD',account_code:'IC_LIVE',mode:'BROKER',environment:'LIVE'}]});
+   if(url.includes('/trading/e2e-checks')){
+     if(method==='POST'){const b=JSON.parse(options.body);e2eCalls.push(b);
+       return ok({id:'run1',outcome:'RUNNING',track:b.deployment_id==='dp2'?'DEMO':'PAPER',strategy_code:'EMA',symbol:'EURUSD',account_code:'PAPER_01',started_at:new Date().toISOString(),
+         steps:[{key:'PRICE',ok:true,ms:12,detail:'EURUSD bid 1.1 ask 1.1001, 1 s old'}]});}
+     if(url.endsWith('/run1'))return ok({id:'run1',outcome:'PASSED',track:'PAPER',strategy_code:'EMA',symbol:'EURUSD',account_code:'PAPER_01',started_at:new Date().toISOString(),
+       steps:['PRICE','OPEN_SIGNAL','OPEN_FILL','POSITION','CLOSE_SIGNAL','CLOSE_FILL','FLAT','RECONCILED'].map(k=>({key:k,ok:true,ms:5,detail:'ok'}))});
+     return ok({items:[{id:'old',outcome:'FAILED',track:'PAPER',strategy_code:'EMA',symbol:'EURUSD',account_code:'PAPER_01',started_at:'2026-12-06T10:00:00Z',
+       steps:[{key:'PRICE',ok:false,ms:3,detail:'FX is closed now'}]}]});}
    if(url.includes('/trading/operate')){const t=(url.match(/track=(\w+)/)||[])[1]||'DEMO';operateCalls.push(t);
      return ok({track:t,done:2,total:4,complete:false,next:{key:'DEPLOYED',title:'Deploy a strategy',detail:'0 active',fix:'Deploy it',goto:{view:'Strategies',section:'deployments'}},
        steps:[{key:'MODE',title:'Choose how this installation runs',done:true,detail:'Development mode',fix:'',goto:{view:'Configuration',section:'mode'}},
@@ -399,6 +411,23 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.ok(operateCalls.includes('PAPER'),'the Paper track is asked for');
  assert.match(opSteps()[2].textContent,/on PAPER/);
  console.log('PASS: operate path: every step from set-up to a reconciled trade, the next one marked, each opening its screen, per track.');
+ // 1.24.0: the end-to-end check runs on an active deployment (never LIVE), DEMO needs the word typed, steps shown live.
+ const depSel=byLabel('Deployment to check');
+ assert.deepEqual([...depSel.options].slice(1).map(o=>o.textContent),['EMA v2 · EURUSD · PAPER_01 · Paper','EMA v2 · EURUSD · VT_DEMO · DEMO'],'LIVE is not offered');
+ assert.match(w.document.querySelector('.e2e table').textContent,/FAILED|failed.*Fresh price, market open: FX is closed now/);
+ const runBtn=()=>[...w.document.querySelectorAll('.e2e button')].find(b=>b.textContent==='Run the check');
+ fill(depSel,'dp2');await tick();
+ assert.ok(runBtn().disabled,'DEMO waits for the word');
+ fill(byLabel('Type the environment'),'demo');await tick();
+ assert.ok(!runBtn().disabled);
+ fill(depSel,'dp1');await tick();
+ assert.equal(byLabel('Type the environment'),null,'paper needs no word');
+ runBtn().click();await tick();await tick();
+ assert.deepEqual(e2eCalls.at(-1),{deployment_id:'dp1',confirm:''});
+ assert.match($('.e2e-run').textContent,/Running….*✓ Fresh price, market open/);
+ await new Promise(r=>setTimeout(r,1700));await tick();await tick();
+ assert.match($('.e2e-run').textContent,/Passed.*✓ Reconciled/);
+ console.log('PASS: end-to-end check: active deployments (no LIVE), DEMO typed, steps shown as they run, past runs listed.');
  nav('Readiness per account').click();await tick();await tick();await tick();
  assert.match($('.cfg-health').textContent,/203\.0\.113\.200/);
  assert.match($('.cfg-health').textContent,/Next: 1 Broker/);
