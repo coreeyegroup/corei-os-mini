@@ -170,7 +170,11 @@ def equity(db, account_id, mode: str | None = None) -> dict:
             unreal += p['unrealised_account']
     eq = D(cap['starting_capital']) + realised + unreal
     if mode:
-        row = db.execute('SELECT max(equity) AS m FROM pf_equity WHERE account_id=%s AND book=%s', (str(account_id), mode)).fetchone()
+        # 1.24.1: the peak counts from the last capital change only — equity recorded under an earlier starting capital
+        # (100,000 before a change to 1,000) is not a peak of this book (it read as a 98.99% drawdown on the live site).
+        since = cap.get('updated_at') if cap.get('version') else None
+        row = db.execute('SELECT max(equity) AS m FROM pf_equity WHERE account_id=%s AND book=%s AND (%s::timestamptz IS NULL OR at >= %s)',
+                         (str(account_id), mode, since, since)).fetchone()
         peak = max(D(row['m']) if row and row['m'] is not None else eq, eq, D(cap['starting_capital']))
     else:
         peak = max(D(cap['peak_equity']) or eq, eq)

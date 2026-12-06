@@ -968,6 +968,43 @@ class Execution(tt.Trading):
         self.assertIn('Type DEMO', refused['detail'])
         self.ok(self.alice.post(url, json={'deployment_id': dep['id'], 'confirm': 'PAPER'}), 422)
 
+    def test_drawdown_counts_from_the_last_capital_change(self):
+        """1.24.1 (found on the live site, 7 Dec): METAQUOTES_DEMO's paper book had 100,000 starting capital (equity
+        ~100,006 recorded); the capital was set to 1,000; the old equity history stayed the peak, so drawdown read
+        98.99% and the loss limit killed 7 deployments. The peak now counts only from the last capital change."""
+        from corei_os_mini.trading import portfolio
+        _c, a, _b, _ins = self.real_account()
+        portfolio.set_capital('alice', a['id'], Decimal('100000'), 'first capital')
+        with self.connect() as db:
+            db.execute("INSERT INTO pf_equity(account_id, book, at, equity, realised, unrealised, currency) VALUES "
+                       "(%s,'PAPER',now() - interval '3 days',100006.36,6.98,-0.62,'USD'), (%s,'ALL',now() - interval '3 days',100006.36,6.98,-0.62,'USD')",
+                       (a['id'], a['id']))
+        portfolio.set_capital('alice', a['id'], Decimal('1000'), 'smaller paper book')
+        with self.connect() as db:
+            paper = portfolio.equity(db, a['id'], 'PAPER')
+            whole = portfolio.equity(db, a['id'])
+        self.assertEqual(paper['peak'], Decimal('1000'))
+        self.assertEqual((paper['drawdown_pct'], whole['drawdown_pct']), (Decimal('0.00'), Decimal('0.00')))
+        with self.connect() as db:                         # a real fall after the change still counts
+            db.execute("INSERT INTO pf_equity(account_id, book, at, equity, realised, unrealised, currency) VALUES "
+                       "(%s,'PAPER',now() + interval '1 minute',1200,200,0,'USD')", (a['id'],))
+            self.assertEqual(portfolio.equity(db, a['id'], 'PAPER')['drawdown_pct'], Decimal('16.67'))
+
+    def test_collector_feed_reaches_the_screens(self):
+        """1.24.1 (found on the live site, 7 Dec): the collector knew its feed (UPSTOX_V3_STREAM / UPSTOX_REST_POLL)
+        but the saved status had no column for it, so Market data › Details never showed it."""
+        from corei_os_mini.md import store as md_store
+        _c, a, _b, _ins = self.real_account()
+        md_store.write({'status': {str(a['id']): {'state': 'CONNECTED', 'host': 'api.upstox.com', 'port': 443, 'pid': 1, 'subscribed': 7,
+                                                   'ticks_total': 7, 'lag_ms': 12.0, 'backlog': 0, 'server_offset_minutes': 0,
+                                                   'started_at': NOW, 'last_error': None, 'feed': 'UPSTOX_V3_STREAM'}}})
+        row = next(r for r in self.ok(self.alice.get('/api/md/collectors'))['items'] if r['account_id'] == a['id'])
+        self.assertEqual(row['feed'], 'UPSTOX_V3_STREAM')
+        md_store.write({'status': {str(a['id']): {'state': 'CONNECTED', 'host': 'x', 'port': 1, 'pid': 1, 'subscribed': 1, 'ticks_total': 1,
+                                                   'lag_ms': 1.0, 'backlog': 0, 'server_offset_minutes': 0, 'started_at': NOW, 'last_error': None}}})
+        row = next(r for r in self.ok(self.alice.get('/api/md/collectors'))['items'] if r['account_id'] == a['id'])
+        self.assertIsNone(row['feed'], 'a source without a feed (MT5) shows none')
+
     def test_live_orders_need_current_broker_permission(self):
         """S-1.6: what the broker itself says about trading on the account is kept (MT5 book reads: TradeAllowed;
         Upstox login: active, exchanges); a LIVE order is refused when that record is missing, older than the

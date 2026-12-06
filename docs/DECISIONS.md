@@ -1949,3 +1949,18 @@ Owner decisions kept open (no option narrowed):
     reported with its ID.
 - Migration 087: `tr_e2e_runs`.
 
+## DEC-173 · Fixes from the owner's site test: drawdown after a capital change; collector feed (release 1.24.1, 7 Dec 2026)
+- **False drawdown.**
+  - What happened on the live site: METAQUOTES_DEMO's paper book had 100,000 starting capital, and its equity was
+    recorded at about 100,006. On 28 Nov the capital was set to 1,000.
+  - A book's peak was the highest equity ever recorded, so the drawdown read (100,007 − 1,007) / 100,007 = 98.99%.
+    The loss limit then engaged 7 deployment kill switches automatically.
+  - The book's peak now counts only from the last capital change (`pf_accounts.updated_at`, which only `set_capital`
+    moves). The account-wide peak was already reset there. A real fall after the change still counts.
+  - The kill switches already engaged stay engaged: releasing them is the owner's decision.
+- **Feed not shown.**
+  - The collector knew how each source delivers (UPSTOX_V3_STREAM or UPSTOX_REST_POLL, 1.20.0), but the saved status
+    row had no column for it. Market data › Details never showed it.
+  - Migration 088 adds `md_collector_status.feed`, and the collector writes it.
+  - The 1.20.0 screen test used invented data, which is how this was missed. The new test goes through the database.
+

@@ -4,6 +4,16 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.24.1] · 2026-12-07 · Agent: Claude
+- Fixes found in the site test:
+  - **False 99% drawdown.**
+    - What went wrong: after a paper account's starting capital was lowered (100,000 → 1,000), COREI still compared
+      with the old 100,000 equity. It reported a 98.99% loss and stopped 7 strategies.
+    - Drawdown now counts from the last capital change.
+    - The 7 stops stay on until you release them (Risk › Kill switches).
+  - **Market data feed now shown.** Market data › the Upstox source › Details shows whether it streams or polls.
+- Migration 088. DEC-173, MW-67.
+
 ## [1.24.0] · 2026-12-06 · Agent: Claude
 - **End-to-end check** (Setup › Operate path).
   - Pick an active deployment and press "Run the check". COREI then goes through the whole flow the way a strategy
