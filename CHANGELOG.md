@@ -4,6 +4,16 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.19.0] · 2026-12-06 · Agent: Claude
+- Phase 4c-3 of the solution blueprint: **one strategy on several timeframes** (S-4.6, WS-10).
+  - In Strategies › Deployments, a deployment can run its version on another timeframe (for example H1 and M5 on the
+    same account and instrument). Each timeframe has its own signals, position and record; account and instrument
+    limits are shared.
+  - The list shows each deployment's timeframe. Changing it on a running deployment needs a pause and a reason.
+  - LIVE needs evidence (backtest and paper) on that timeframe. Backtests can now run a version on another timeframe.
+- Migration 085. DEC-166, MW-60.
+- Phase 4 is complete. Next: Phase 5 (new venues and adapters, workstation usability).
+
 ## [1.18.0] · 2026-12-06 · Agent: Claude
 - Phase 4c-2 of the solution blueprint (validation and history).
   - **Intelligence validation (S-4.8).** In Strategies › Validation: a signal (or the options intelligence) is

@@ -195,7 +195,7 @@ def _check_version(row: dict, version: int) -> None:
 def _runs(db, desk_id) -> list[dict]:
     return [dict(r) for r in db.execute("""
         SELECT r.deployment_id, r.role, r.prior_status, r.added_by, r.added_at, d.status, d.mode, d.version,
-               s.code AS strategy_code, v.number AS version_number, v.parameters->>'timeframe' AS timeframe,
+               s.code AS strategy_code, v.number AS version_number, COALESCE(d.timeframe, v.parameters->>'timeframe') AS timeframe,
                i.symbol, a.code AS account_code, COALESCE(r.run_environment, CASE
                    WHEN d.mode='BROKER' AND (w.config->'output'->'environments' ? c.environment
                         OR w.config->'output'->>'environment'=c.environment) THEN c.environment
@@ -853,7 +853,8 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
                       EXISTS (SELECT 1 FROM oms_orders o WHERE o.deployment_id=d.id AND o.mode='BROKER' AND o.state = ANY(%s)) AS broker_orders
                FROM cfg_deployments d LEFT JOIN ws_runs r ON r.deployment_id=d.id AND r.role IN ('OWNED','ADOPTED')
                LEFT JOIN ws_workspaces w ON w.id=r.workspace_id
-               WHERE d.strategy_id = ANY(%s) AND d.instrument_id = ANY(%s) AND d.account_id = ANY(%s)""",
+               WHERE d.strategy_id = ANY(%s) AND d.instrument_id = ANY(%s) AND d.account_id = ANY(%s)
+                 AND d.timeframe IS NULL   -- 1.19.0: a desk runs the version's own timeframe; overrides are separate runs""",
             (list(oms.OPEN), list(chosen), list(data), usable_acc)).fetchall()}
         no_trade, not_applicable = [], []
         for sid, v in chosen.items():

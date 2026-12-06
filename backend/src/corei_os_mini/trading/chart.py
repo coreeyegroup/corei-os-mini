@@ -185,7 +185,7 @@ def data(db, account_id: UUID, symbol: str, timeframe: str, count: int, studies:
     events = _events(db, instrument_id, account_id, since, all_accounts, deployments or []) if instrument_id and since else \
         {'signals': [], 'decisions': [], 'orders': [], 'fills': [], 'positions': []}
     deps = db.execute("""SELECT d.id, s.code AS strategy, a.code AS account, d.status, d.mode,
-                                COALESCE(rs.timeframe, v.parameters->>'timeframe') AS timeframe FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id
+                                COALESCE(rs.timeframe, d.timeframe, v.parameters->>'timeframe') AS timeframe FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id
                          JOIN cfg_accounts a ON a.id=d.account_id LEFT JOIN tr_runtime_state rs ON rs.deployment_id=d.id
                          LEFT JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id WHERE d.instrument_id=%s ORDER BY s.code""", (instrument_id,)).fetchall() if instrument_id else []
     q = db.execute('SELECT bid, ask, source_time FROM md_latest WHERE account_id=%s AND broker_symbol=%s', (str(account_id), symbol)).fetchone()

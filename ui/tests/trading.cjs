@@ -579,7 +579,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      ...(largeScanCatalog?Array.from({length:100},(_,i)=>({id:'batch-strategy-'+i,code:'BATCH_STRAT_'+i,status:'ACTIVE'})):[])
    ]});
    if(url.endsWith('/config/deployments/mapped-eur/pause')&&method==='POST'){mappedStatus='PAUSED';return ok({id:'mapped-eur',status:mappedStatus});}
-    if(url.includes('/config/deployments'))return ok({items:[{id:'mapped-eur',strategy_code:'EMA_EXISTING',instrument_symbol:'EURUSD',instrument_id:'i1',account_id:'a1',account_code:'VTM_A',environment:'DEMO',mode:'PAPER',status:mappedStatus,version:3,version_number:1,data_symbol:'EURUSD',data_connection_code:'DEMO',trading_symbol:'EURUSD',blockers:[],sizing:{method:'FIXED_QTY',quantity:'0.1'},execution:{handoff:'APPROVE',order_type:'MARKET'}}]});
+    if(url.includes('/config/deployments'))return ok({items:[{id:'mapped-eur',strategy_code:'EMA_EXISTING',instrument_symbol:'EURUSD',instrument_id:'i1',account_id:'a1',account_code:'VTM_A',environment:'DEMO',mode:'PAPER',status:mappedStatus,version:3,version_number:1,data_symbol:'EURUSD',data_connection_code:'DEMO',trading_symbol:'EURUSD',blockers:[],sizing:{method:'FIXED_QTY',quantity:'0.1'},execution:{handoff:'APPROVE',order_type:'MARKET'},strategy_id:'existing-strategy',strategy_version_id:'draft-version',timeframe:'H4',effective_timeframe:'H4'}]});
    if(url.includes('/intel/overview'))return ok({covered:3});
    if(url.endsWith('/config/overview'))return ok({user:{username:'risk-ops',roles:['ADMIN']},feeds:{active_plans:2,collectors:1,live:1,problems:0,paused:false},order_sending:[{environment:'DEMO',enabled:false}],
      approvals:0,attention:[{severity:'WARNING',area:'Strategy Studio',title:'Scan run stopped: Nightly',detail:'Evaluation stopped.',goto:{view:'Strategy Studio',section:'results'},ref:{run_id:'run-stopped-1'}}],setup:{done:3,total:6,next:null,steps:[]}});
@@ -696,6 +696,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'draft-version');
  assert.match($('[aria-label="Research campaigns"] form').textContent,/EMA_EXISTING v3/);
  button('Return to version workflow').click();await settle(6);
+ // 1.19.0 (S-4.6): a deployment shows the timeframe it runs; it may override its version's.
+ [...w.document.querySelectorAll('.view > div:not([hidden]) .sw-tab button[role=tab]')].find(b=>b.textContent==='Deployments').click();await settle(6);
+ const mappedRow=[...w.document.querySelectorAll('.view > div:not([hidden]) .cfg-table tbody tr')].find(r=>r.cells[0].textContent.startsWith('EMA_EXISTING'));
+ assert.equal(mappedRow.cells[0].textContent,'EMA_EXISTING v1 · H4');
+ mappedRow.click();await settle(6);
+ assert.equal($('[aria-label="Timeframe"]').value,'H4');
+ assert.ok([...$('[aria-label="Timeframe"]').options].some(o=>o.textContent==="Version's own (M5)"));
+ fill($('[aria-label="Timeframe"]'),'M15');fill($('[aria-label="Status reason"]'),'move to M15');await settle(2);
+ $('.fw form.cfg-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle(6);
+ const tfPut=calls.filter(c=>c.url.endsWith('/config/deployments/mapped-eur')&&c.method==='PUT').pop();
+ assert.deepEqual([tfPut.body.timeframe,tfPut.body.reason,tfPut.body.version],['M15','move to M15',3]);
+ $('[aria-label="Close window"]').click();await settle(2);
+ console.log('PASS: Strategies › Deployments shows each deployment\'s timeframe; another timeframe is saved with a reason.');
  nav('Dashboard').click(); await settle(6);
  assert.match($('.sd-card').textContent,/EMA_FAST.*running.*paper.*automatic.*long 0\.10.*\+12\.50.*BUY.*70.*acted/);
  promptAnswer='review the levels';$('.sd-card footer button').click();await settle(4);

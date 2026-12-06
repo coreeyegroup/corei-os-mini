@@ -164,20 +164,23 @@ def _oos(trades: list[dict]) -> tuple[int, Decimal]:
     return len(tail), sum((D(t['pnl']) for t in tail), ZERO)
 
 
-def evidence(db, version_id, instrument_id=None) -> dict:
+def evidence(db, version_id, instrument_id=None, timeframe: str | None = None) -> dict:
+    """1.19.0 (S-4.6): with a timeframe, the evidence of this version run on that timeframe (a deployment override):
+    backtests of these parameters on it, and the paper record of deployments that run it."""
     v = db.execute("""SELECT v.*, s.code AS strategy_code FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id
                       WHERE v.id=%s""", (str(version_id),)).fetchone()
     if not v:
         raise HTTPException(404, 'Strategy version not found.')
     pol = evidence_policy(db)
-    tf = (v['parameters'] or {}).get('timeframe', 'H1')
+    params = dict(v['parameters'] or {}) | ({'timeframe': timeframe} if timeframe else {})
+    tf = params.get('timeframe', 'H1')
     rows = db.execute("""SELECT id, algorithm, parameters, timeframe, range_from, range_to, settings, metrics, trades,
                            account_id, broker_symbol, instrument_id, created_at
                          FROM tr_backtests WHERE strategy_version_id=%s
                            AND (%s::uuid IS NULL OR instrument_id=%s::uuid)
                          ORDER BY (settings ? 'research_campaign') DESC, created_at DESC LIMIT 50
                          """, (str(version_id), instrument_id, instrument_id)).fetchall()
-    same = [r for r in rows if r['algorithm'] == v['algorithm'] and (r['parameters'] or {}) == (v['parameters'] or {}) and r['timeframe'] == tf]
+    same = [r for r in rows if r['algorithm'] == v['algorithm'] and (r['parameters'] or {}) == params and r['timeframe'] == tf]
     bt = same[0] if same else None
     checks = []
     fix_bt = f"Run a backtest of {v['strategy_code']} v{v['number']} in Strategies › Backtest (its own parameters, {tf})."
@@ -209,9 +212,11 @@ def evidence(db, version_id, instrument_id=None) -> dict:
     # Paper record of this exact version (fills of its paper runs).
     paper = db.execute("""SELECT count(*) FILTER (WHERE f.realised_pnl <> 0) AS closed, min(f.at) AS first, max(f.at) AS last
                           FROM oms_fills f JOIN cfg_deployments d ON d.id=f.deployment_id
+                          JOIN cfg_strategy_versions sv ON sv.id=d.strategy_version_id
                           WHERE f.mode='PAPER' AND d.strategy_version_id=%s
                             AND (%s::uuid IS NULL OR d.instrument_id=%s::uuid)
-                          """, (str(version_id), instrument_id, instrument_id)).fetchone()
+                            AND COALESCE(d.timeframe, sv.parameters->>'timeframe', 'H1')=%s
+                          """, (str(version_id), instrument_id, instrument_id, tf)).fetchone()
     p_days = (paper['last'] - paper['first']).days if paper['first'] else 0
     live = [
         _check('PAPER_DAYS', p_days >= pol['live_paper_days'], f'{p_days} day(s) of paper trading', f"≥ {pol['live_paper_days']}",
@@ -248,15 +253,15 @@ def approval_evidence(db, version_id, actor: str, exception: str | None) -> tupl
                               'unmet': [{'detail': f"{c['code']}: {c['found']} (need {c['need']}). {c['fix']}"} for c in unmet]})
 
 
-def live_evidence_gap(db, version_id, instrument_id=None) -> str | None:
-    """Why this version may not run on LIVE yet (paper record and backtest), or None."""
-    ev = evidence(db, version_id, instrument_id)
+def live_evidence_gap(db, version_id, instrument_id=None, timeframe: str | None = None) -> str | None:
+    """Why this version may not run on LIVE yet (paper record and backtest) on this timeframe, or None."""
+    ev = evidence(db, version_id, instrument_id, timeframe)
     if ev['ok_for_live']:
         return None
     if ev['approved_with'] and ev['approved_with'].get('exception') and all(c['ok'] for c in ev['live_checks']):
         return None
     gaps = [f"{c['code'].lower().replace('_', ' ')}: {c['found']} (need {c['need']})" for c in ev['checks'] + ev['live_checks'] if not c['ok']]
-    return f"{ev['strategy_code']} v{ev['number']} lacks LIVE evidence — " + '; '.join(gaps)
+    return f"{ev['strategy_code']} v{ev['number']} ({ev['timeframe']}) lacks LIVE evidence — " + '; '.join(gaps)
 
 
 # ---------- risk minimums ----------

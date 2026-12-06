@@ -119,6 +119,8 @@ class DeploymentIn(_Strict):
     signal_expiry_bars: int = Field(2, ge=1, le=500)
     protect: Protect = Field(default_factory=Protect)
     realign: bool = True   # retry a decision that was not executed (refused, rejected, expired) on the next bar
+    # 1.19.0 (S-4.6): run this deployment on another timeframe than the version's (None = the version's own).
+    timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] | None = None
 
 
 class Versioned(_Strict):
@@ -332,6 +334,7 @@ def retire_version(version_id: UUID, payload: dict, response: Response, user: Pr
 
 DEPLOYMENT_SELECT = '''SELECT d.*, s.code AS strategy_code, s.name AS strategy_name, s.status AS strategy_status, s.applies_to,
     v.number AS version_number, v.state AS version_state, v.algorithm,
+    COALESCE(d.timeframe, v.parameters->>'timeframe') AS effective_timeframe,
     i.symbol AS instrument_symbol, i.status AS instrument_status,
     a.code AS account_code, a.external_account_id, a.holder_name, a.connection_id AS account_connection_id,
     c.code AS connection_code, c.environment, c.provider_id, p.code AS provider_code,
@@ -446,6 +449,16 @@ def _check_links(db, data: DeploymentIn) -> None:
         raise HTTPException(422, 'The market-data source must be a symbol mapping of the same instrument.')
     if mapping['usage'] == 'TRADING':
         raise HTTPException(422, 'The chosen symbol mapping is for trading only. Choose one used for market data.')
+    own = db.execute("SELECT parameters->>'timeframe' AS tf FROM cfg_strategy_versions WHERE id=%s", (data.strategy_version_id,)).fetchone()
+    if data.timeframe and data.timeframe == own['tf']:
+        data.timeframe = None   # the version's own timeframe is no override (one key per run)
+
+
+def _duplicate(db, data: DeploymentIn, other=None) -> None:
+    if db.execute('SELECT 1 FROM cfg_deployments WHERE strategy_id=%s AND instrument_id=%s AND account_id=%s '
+                  'AND timeframe IS NOT DISTINCT FROM %s AND id IS DISTINCT FROM %s',
+                  (data.strategy_id, data.instrument_id, data.account_id, data.timeframe, other)).fetchone():
+        raise HTTPException(409, 'This strategy is already deployed on this instrument, account and timeframe.')
 
 
 @router.post('/deployments', status_code=201)
@@ -454,15 +467,13 @@ def create_deployment(payload: dict, response: Response, user: Principal = Depen
     data = _parse(DeploymentIn, payload)
     with store.transaction('create') as db:
         _check_links(db, data)
-        if db.execute('SELECT 1 FROM cfg_deployments WHERE strategy_id=%s AND instrument_id=%s AND account_id=%s',
-                      (data.strategy_id, data.instrument_id, data.account_id)).fetchone():
-            raise HTTPException(409, 'This strategy is already deployed on this instrument and account.')
+        _duplicate(db, data)
         row = db.execute('INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id, '
-                         'allocation_weight_bps, note, proposed_by, mode, sizing, signal_expiry_bars, protect, realign) '
-                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+                         'allocation_weight_bps, note, proposed_by, mode, sizing, signal_expiry_bars, protect, realign, timeframe) '
+                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), data.strategy_id, data.strategy_version_id, data.instrument_id, data.account_id,
                           data.data_mapping_id, data.allocation_weight_bps, data.note, user.username, data.mode,
-                          Jsonb(data.sizing.model_dump()), data.signal_expiry_bars, Jsonb(data.protect.model_dump(exclude_none=True)), data.realign)).fetchone()
+                          Jsonb(data.sizing.model_dump()), data.signal_expiry_bars, Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe)).fetchone()
         store.audit(db, user.username, 'PROPOSE', 'deployment', row['id'], None, row)
         return _deployment(db, row['id'])
 
@@ -476,21 +487,23 @@ def update_deployment(deployment_id: UUID, payload: dict, response: Response, us
     data = _parse(DeploymentIn, payload)
     with store.transaction('update') as db:
         before = _locked(db, 'cfg_deployments', deployment_id, version, 'deployment')
-        moved = [f for f in ('strategy_id', 'instrument_id', 'account_id') if getattr(data, f) != before[f]]
+        _check_links(db, data)
+        moved = [f for f in ('strategy_id', 'instrument_id', 'account_id', 'timeframe') if getattr(data, f) != before[f]]
         if moved and before['status'] == 'ACTIVE':   # never switch what a running deployment trades (0.68.0)
-            raise HTTPException(422, 'Pause this deployment before changing its strategy, instrument or account.')
+            raise HTTPException(422, 'Pause this deployment before changing its strategy, instrument, account or timeframe.')
         if moved and len(reason.strip()) < 5:
-            raise HTTPException(422, 'Changing the strategy, instrument or account needs a reason (at least 5 characters).')
+            raise HTTPException(422, 'Changing the strategy, instrument, account or timeframe needs a reason (at least 5 characters).')
         if before['status'] == 'ENDED':
             raise HTTPException(422, 'This deployment has ended. Create a new one instead.')
-        _check_links(db, data)
+        _duplicate(db, data, deployment_id)
         after = db.execute("UPDATE cfg_deployments SET strategy_id=%s, instrument_id=%s, account_id=%s, strategy_version_id=%s, data_mapping_id=%s, allocation_weight_bps=%s, note=%s, "
-                           "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, "
+                           "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, timeframe=%s, "
                            "status='PROPOSED', proposed_by=%s, activated_by=NULL, activated_at=NULL, version=version+1, updated_at=now() "
                            'WHERE id=%s RETURNING *', (data.strategy_id, data.instrument_id, data.account_id,
                                                        data.strategy_version_id, data.data_mapping_id, data.allocation_weight_bps,
                                                        data.note, data.mode, Jsonb(data.sizing.model_dump()), data.signal_expiry_bars,
-                                                       Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, user.username, deployment_id)).fetchone()
+                                                       Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe,
+                                                       user.username, deployment_id)).fetchone()
         store.audit(db, user.username, 'UPDATE', 'deployment', deployment_id, before, after,
                     ' · '.join(x for x in (reason, 'Returned to PROPOSED; needs activation' if before['status'] == 'ACTIVE' else '') if x))
         return _deployment(db, deployment_id)
@@ -530,12 +543,13 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
                                 accounts=[before['account_id']], instruments=[before['instrument_id']], strategies=[before['strategy_id']])
             if current['environment'] == 'LIVE' and before['mode'] == 'BROKER':
                 from .trading import governance
-                gap = governance.live_evidence_gap(db, before['strategy_version_id'], before['instrument_id'])
+                gap = governance.live_evidence_gap(db, before['strategy_version_id'], before['instrument_id'], before['timeframe'])
                 if gap:
                     raise HTTPException(422, gap + '. Run it on Paper first.')
                 from .trading import validation   # 1.18.0 (S-4.8): a blend's signals must be validated to GATING
                 ver = db.execute('SELECT algorithm, parameters FROM cfg_strategy_versions WHERE id=%s', (before['strategy_version_id'],)).fetchone()
-                problem = validation.live_gate_problem(db, ver['algorithm'], dict(ver['parameters'] or {}))
+                params = dict(ver['parameters'] or {}) | ({'timeframe': before['timeframe']} if before['timeframe'] else {})
+                problem = validation.live_gate_problem(db, ver['algorithm'], params)
                 if problem:
                     raise HTTPException(422, problem)
         after = db.execute('UPDATE cfg_deployments SET status=%s, version=version+1, updated_at=now()'

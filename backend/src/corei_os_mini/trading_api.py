@@ -303,10 +303,13 @@ def governance_set(key: Literal['strategy_evidence', 'risk_minimum'], payload: g
 
 
 @router.get('/strategy-versions/{version_id}/evidence')
-def version_evidence(version_id: UUID, response: Response, _: Principal = Depends(current_user)):
+def version_evidence(version_id: UUID, response: Response,
+                     timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] | None = None,
+                     _: Principal = Depends(current_user)):
+    """The version's evidence; with a timeframe, its evidence on that timeframe (1.19.0, a deployment override)."""
     _no_store(response)
     with store.transaction('read') as db:
-        return _j(governance.evidence(db, version_id))
+        return _j(governance.evidence(db, version_id, timeframe=timeframe))
 
 
 @router.post('/strategies/clone-timeframe', status_code=201)
