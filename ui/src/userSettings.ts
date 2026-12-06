@@ -20,7 +20,7 @@ export type SettingDef = {
 };
 
 export const TOPBAR_ITEMS: [string, string][] = [
-  ['mode', 'Mode (Development/Production · Team/Single user)'], ['feeds', 'Feeds'], ['orders', 'Order sending'], ['kill', 'Kill switches'], ['setup', 'Setup progress'], ['approvals', 'Approvals'],
+  ['mode', 'Mode (Development/Production · Team/Single user)'], ['feeds', 'Feeds'], ['orders', 'Order sending'], ['kill', 'Kill switches'], ['setup', 'Setup progress'], ['next', 'Next step (operate path)'], ['approvals', 'Approvals'],
   ['desks', 'Running workspaces'], ['clock', 'Market clock'], ['layout', 'Layout controls'],
 ];
 
@@ -53,7 +53,7 @@ export const SETTINGS: SettingDef[] = [
 
 function topbarHelp(id: string) {
   return ({ feeds: 'Live market-data feeds and problems.', orders: 'Whether order sending is on for DEMO and LIVE.', kill: 'Engaged kill switches (always shown when any is engaged).',
-    setup: 'Setup progress of the target track and active overrides.', approvals: 'Changes and decisions waiting for a second person.',
+    setup: 'Setup progress of the target track and active overrides.', next: 'The next step from set-up to a reconciled trade (Setup › Operate path); click to open it.', approvals: 'Changes and decisions waiting for a second person.',
     desks: 'Workspaces running and paused.', clock: 'Server time with the forex and Indian market sessions.',
     layout: 'Buttons at the top right to show or hide the side bar, panel and inspector, and focus mode.' } as Record<string, string>)[id] ?? '';
 }

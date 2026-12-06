@@ -857,6 +857,50 @@ class Execution(tt.Trading):
         with self.connect() as db:
             self.assertEqual(execution.status(db)['order_update_streams']['TEST']['updates'], 2, 'shown on Execution › Connections')
 
+    def test_operate_path_from_set_up_to_a_reconciled_trade(self):
+        """UX-04 (1.23.0): one ordered path per track — choose the mode, the eight set-up gates, then deploy, running,
+        first order, first fill, reconciled — each computed from real data (never ticked by hand), each with where to
+        fix it; "next" is the first step not done, for the top bar."""
+        url = '/api/trading/operate'
+        first = self.ok(self.alice.get(url, params={'track': 'PAPER'}))
+        keys = [st['key'] for st in first['steps']]
+        self.assertEqual(keys[0], 'MODE')
+        self.assertEqual(keys[-5:], ['DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED'])
+        self.assertIn('MARKET_DATA', keys, 'the set-up gates are part of the path, not repeated logic')
+        self.assertEqual((first['track'], first['next']['key']), ('PAPER', 'MODE'))
+        self.assertTrue(all(st['goto']['view'] and st['goto']['section'] for st in first['steps']), 'every step says where to act')
+        self.ok(self.alice.put('/api/config/platform-mode', json={'mode': 'DEVELOPMENT', 'allow_live_in_development': False, 'confirm': '',
+                                                                 'reason': 'operate path test', 'version': 0}))
+        _c, a, _b, ins = self.real_account()
+        with self.connect() as db:
+            mapping = db.execute('SELECT id FROM cfg_symbol_mappings LIMIT 1').fetchone()
+        strat = self.ok(self.alice.post('/api/config/strategies', json={'code': 'EMA_OP', 'name': 'EMA operate path'}), 201)
+        ver = self.ok(self.alice.post(f"/api/config/strategies/{strat['id']}/versions",
+                                      json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 5}}), 201)
+        self.ok(self.bob.post(f"/api/config/strategy-versions/{ver['id']}/approve", json={'version': ver['version']}))
+        dep = self.ok(self.alice.post('/api/config/deployments', json={'strategy_id': strat['id'], 'strategy_version_id': ver['id'], 'instrument_id': ins['id'],
+                                                                       'account_id': a['id'], 'data_mapping_id': str(mapping['id'])}), 201)
+        self.ok(self.bob.post(f"/api/config/deployments/{dep['id']}/activate", json={'version': dep['version'], 'reason': 'paper test run'}))
+        self.place(a, ins, 'op-1', mode='PAPER')
+        st = {x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'PAPER'}))['steps']}
+        self.assertTrue(st['MODE']['done'])
+        self.assertTrue(st['DEPLOYED']['done'], st['DEPLOYED'])
+        self.assertTrue(st['FIRST_ORDER']['done'])
+        self.assertTrue(st['FIRST_FILL']['done'])
+        self.assertTrue(st['RECONCILED']['done'], 'paper has no broker to reconcile against')
+        self.assertFalse(st['RUNNING']['done'], 'the runtime has not evaluated it yet')
+        with self.connect() as db:
+            dep = db.execute("SELECT id FROM cfg_deployments WHERE status='ACTIVE' LIMIT 1").fetchone()['id']
+            db.execute("INSERT INTO tr_runtime_state(deployment_id, timeframe, last_run_at) VALUES (%s,'M5',now()) "
+                       "ON CONFLICT (deployment_id) DO UPDATE SET last_run_at=now()", (dep,))
+        self.assertTrue({x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'PAPER'}))['steps']}['RUNNING']['done'])
+        demo = {x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'DEMO'}))['steps']}
+        self.assertFalse(demo['FIRST_ORDER']['done'], 'paper orders are not DEMO evidence')
+        self.assertIn('ORDER_SENDING', demo)
+        self.assertEqual(self.ok(self.alice.get(url))['track'], self.ok(self.alice.get('/api/trading/setup/landing'))['target_track'],
+                         'without a track: the firm\'s target track')
+        self.ok(self.alice.get(url, params={'track': 'NOPE'}), 422)
+
     def test_live_orders_need_current_broker_permission(self):
         """S-1.6: what the broker itself says about trading on the account is kept (MT5 book reads: TradeAllowed;
         Upstox login: active, exchanges); a LIVE order is refused when that record is missing, older than the

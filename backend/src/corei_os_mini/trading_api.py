@@ -148,6 +148,15 @@ def setup_landing(response: Response, user: Principal = Depends(current_user)):
         return _j(setup_gates.landing(db, user))
 
 
+@router.get('/operate')
+def operate_path(response: Response, track: Literal['PAPER', 'DEMO', 'LIVE'] | None = None, _: Principal = Depends(current_user)):
+    """UX-04 (1.23.0): one ordered path from set-up to a reconciled trade, with the next step."""
+    _no_store(response)
+    from .trading import operate
+    with store.transaction('read') as db:
+        return _j(operate.path(db, track))
+
+
 @router.get('/setup/report')
 def setup_report(response: Response, _: Principal = Depends(current_user)):
     _no_store(response)

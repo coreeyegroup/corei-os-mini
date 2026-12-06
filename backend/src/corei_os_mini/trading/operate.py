@@ -1,0 +1,93 @@
+"""The operate path: one ordered list from an empty installation to a reconciled trade, with the next step always known.
+
+Why it exists: UX-04 (owner, 5 Dec 2026): going from set-up to a running strategy took too many screens and too much
+prior knowledge. Set-up already had its eight gates (trading.setup_gates); what came after (deploy, run, order, fill,
+reconcile) was spread over Strategies, Execution and Post-trade with nothing saying "this is next".
+Purpose: path(db, track) → steps in order: MODE (the platform mode was chosen, UX-01), the track's set-up gates
+(reused from setup_gates.status, never re-implemented), then DEPLOYED, RUNNING, FIRST_ORDER, FIRST_FILL, RECONCILED —
+each with done, what is missing, how to fix it and where (view and section); next = the first step not done.
+Responsibilities: every step is computed from real data on each read (a stopped runtime or an open break reopens its
+step); a track is PAPER (paper deployments and orders) or DEMO/LIVE (broker deployments and orders on accounts of that
+environment), so paper activity never counts as broker evidence.
+Must never: tick a step by hand; start, send or change anything (it only reads); hide a step because an earlier one
+is open (all steps are shown; next is only a pointer).
+Dependencies: config_store, platform_mode, trading.setup_gates. Consumers: trading_api (/api/trading/operate), the
+Operate path page and the top bar's Next chip.
+Architectural position: cross-stage guidance over Stages 1–8 (read only).
+"""
+from __future__ import annotations
+
+from . import setup_gates
+
+TRACKS = ('PAPER', 'DEMO', 'LIVE')
+RUN_STEPS = ('DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED')
+
+
+def _scope(track: str) -> tuple[str, tuple]:
+    """SQL for 'belongs to this track' over a deployment or order aliased x with account a and connection c."""
+    if track == 'PAPER':
+        return "x.mode='PAPER'", ()
+    return "x.mode='BROKER' AND c.environment=%s", (track,)
+
+
+def _step(key: str, title: str, done: bool, detail: str, fix: str, view: str, section: str, **extra) -> dict:
+    return {'key': key, 'title': title, 'done': bool(done), 'detail': detail, 'fix': '' if done else fix,
+            'goto': {'view': view, 'section': section}, **extra}
+
+
+def path(db, track: str | None = None) -> dict:
+    from .. import platform_mode
+    track = track or setup_gates.policy(db)['target_track']
+    steps: list[dict] = []
+    mode = platform_mode.get(db)
+    steps.append(_step('MODE', 'Choose how this installation runs', mode['chosen'],
+                       f"{mode['mode'].title()} mode" + ('' if mode['chosen'] else ' (nobody chose it yet: Production rules apply)'),
+                       'Choose Development (build and test) or Production (real trading).', 'Configuration', 'mode'))
+    for g in setup_gates.status(db, (track,))['tracks'][track]['gates']:
+        first = (g['open_items'] or [{}])[0]
+        steps.append(_step(g['id'], g['name'], g['state'] in ('DONE', 'OVERRIDDEN'),
+                           first.get('text') or ('Done' if g['state'] == 'DONE' else 'Overridden'), first.get('fix') or '',
+                           g['goto']['view'], g['goto']['section'], gate=True, level=g['level']))
+    where, args = _scope(track)
+    deps = db.execute(f"""SELECT x.id FROM cfg_deployments x JOIN cfg_accounts a ON a.id=x.account_id JOIN cfg_connections c ON c.id=a.connection_id
+                          WHERE x.status='ACTIVE' AND {where}""", args).fetchall()
+    dep_ids = [r['id'] for r in deps]
+    steps.append(_step('DEPLOYED', 'Deploy a strategy', bool(dep_ids), f'{len(dep_ids)} active deployment(s) on {track}',
+                       f'Deploy an approved strategy version on a {track} account and activate it (Strategies › Deployments).',
+                       'Strategies', 'deployments'))
+    run = db.execute("""SELECT count(*) FILTER (WHERE last_run_at > now() - interval '1 hour') AS fresh, max(last_run_at) AS last,
+                               (array_agg(last_error ORDER BY last_run_at DESC) FILTER (WHERE last_error IS NOT NULL))[1] AS error
+                          FROM tr_runtime_state WHERE deployment_id = ANY(%s)""", (dep_ids,)).fetchone()
+    steps.append(_step('RUNNING', 'The strategy runs', bool(run['fresh']),
+                       (f"{run['fresh']} evaluated in the last hour" if run['fresh'] else
+                        f"last evaluated {run['last'].isoformat()}" if run['last'] else 'not evaluated yet') + (f" · last error: {run['error']}" if run['error'] else ''),
+                       'Check Strategies › Runtime: the runtime evaluates each deployment on every new bar (it needs live market data).',
+                       'Strategies', 'runtime'))
+    orders = db.execute(f"""SELECT count(*) AS n, count(*) FILTER (WHERE x.filled_qty > 0) AS filled, max(x.created_at) AS last
+                              FROM oms_orders x JOIN cfg_accounts a ON a.id=x.account_id JOIN cfg_connections c ON c.id=a.connection_id
+                             WHERE x.created_at > now() - interval '30 days' AND {where}""", args).fetchone()
+    steps.append(_step('FIRST_ORDER', 'First order', orders['n'] > 0, f"{orders['n']} order(s) in 30 days",
+                       'Wait for a signal, or send one by hand (Execution › Order ticket) to prove the route.', 'Execution', 'orders'))
+    steps.append(_step('FIRST_FILL', 'First fill', orders['filled'] > 0, f"{orders['filled']} order(s) with fills in 30 days",
+                       'Open the order (Execution › Orders): its history says whether it waits, was refused, or its outcome is unknown.',
+                       'Execution', 'orders'))
+    if track == 'PAPER':
+        steps.append(_step('RECONCILED', 'Reconciled', True, 'Paper: COREI is the book; nothing to reconcile with a broker.', '',
+                           'Post-trade', 'breaks'))
+    else:
+        rec = db.execute(f"""SELECT count(DISTINCT a.id) AS accounts,
+                                    count(DISTINCT r.account_id) FILTER (WHERE r.at > now() - interval '24 hours') AS recent,
+                                    (SELECT count(*) FROM pt_breaks b JOIN cfg_accounts a2 ON a2.id=b.account_id JOIN cfg_connections c2 ON c2.id=a2.connection_id
+                                      WHERE b.state='OPEN' AND c2.environment=%s) AS open_breaks
+                               FROM oms_orders x JOIN cfg_accounts a ON a.id=x.account_id JOIN cfg_connections c ON c.id=a.connection_id
+                               LEFT JOIN pt_recon_runs r ON r.account_id=a.id
+                              WHERE x.created_at > now() - interval '30 days' AND {where}""", (track, *args)).fetchone()
+        ok = rec['accounts'] > 0 and rec['recent'] >= rec['accounts'] and rec['open_breaks'] == 0
+        steps.append(_step('RECONCILED', 'Reconciled with the broker', ok,
+                           f"{rec['recent']}/{rec['accounts']} traded account(s) reconciled in 24 h · {rec['open_breaks']} open break(s)",
+                           'Post-trade › Breaks: run a reconciliation and resolve each break (COREI reconciles every minute while the dispatcher runs).',
+                           'Post-trade', 'breaks'))
+    nxt = next((s for s in steps if not s['done']), None)
+    done = sum(s['done'] for s in steps)
+    return {'track': track, 'steps': steps, 'done': done, 'total': len(steps), 'complete': nxt is None,
+            'next': {k: nxt[k] for k in ('key', 'title', 'detail', 'fix', 'goto')} if nxt else None}

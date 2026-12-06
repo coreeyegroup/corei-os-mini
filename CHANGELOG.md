@@ -4,6 +4,20 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.23.0] · 2026-12-06 · Agent: Claude
+- Usability, part 2 (UX-04): **one guided path from set-up to a trade.**
+  - Setup › **Operate path** lists every step in order, for Paper, DEMO or LIVE:
+    - choose the mode;
+    - the eight set-up steps;
+    - deploy a strategy, see it run;
+    - first order, first fill;
+    - reconciled.
+  - Each step is checked from your real data and opens the screen where it is done.
+  - The top bar always shows **Next: …**. Click it to go straight there.
+  - Nothing else moved: advanced screens are where they were.
+- DEC-171, MW-65. No migration.
+- Next: the end-to-end flow run (set-up → data → strategy → order → fill → reconcile as one checked run), then Gate E.
+
 ## [1.22.0] · 2026-12-06 · Agent: Claude
 - Usability, part 1 (UX-01, UX-02, UX-03, UX-05):
   - **First run.** A new installation asks once whether it runs as Development (build and test) or Production (real

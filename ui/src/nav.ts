@@ -312,7 +312,7 @@ export const ago = (v?: number | string | null) => { const s = v == null || v ==
 /** Setup in the order the work is done: set up, connect, markets, risk, strategies, run, settings, admin. An id
  * "@View:section" opens that stage's own page (one home per object; Setup links to it rather than copying it). */
 export const SETUP_GROUPS: [string, [string, string][]][] = [
-  ['1 · Setup', [['guide', 'Setup path'], ['health', 'Readiness per account'], ['gates', 'Gates & overrides']]],
+  ['1 · Setup', [['operate', 'Operate path'], ['guide', 'Setup path'], ['health', 'Readiness per account'], ['gates', 'Gates & overrides']]],
   ['2 · Connect', [['@Portfolio:paper', 'Paper accounts ↗'], ['brokers', 'Connectivity map'], ['providers', 'Providers'], ['connections', 'Servers'], ['accounts', 'Accounts'], ['bridges', 'Bridge nodes'], ['groups', 'Account groups'], ['capabilities', 'Provider capabilities'], ['reference', 'Reference data']]],
   ['3 · Markets', [['instruments', 'Instruments'], ['mappings', 'Symbol mappings'], ['fx', 'FX rates'], ['@Market data:plans', 'Market data plans ↗']]],
   ['4 · Risk', [['@Risk:limits', 'Profiles & limits ↗'], ['@Risk:kill', 'Kill switches ↗']]],
