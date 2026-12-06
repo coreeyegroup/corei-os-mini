@@ -199,7 +199,10 @@ def fx_rate(db, from_ccy: str, to_ccy: str) -> Decimal | None:
     return None
 
 
-DEPLOYMENT_SELECT = """SELECT d.*, s.code AS strategy_code, s.applies_to, v.algorithm, v.parameters, v.number AS version_number, v.state AS version_state,
+DEPLOYMENT_SELECT = """SELECT d.*, s.code AS strategy_code, s.applies_to, v.algorithm,
+    -- 1.19.0 (S-4.6): the deployment's timeframe overrides the version's; every other parameter is the version's.
+    CASE WHEN d.timeframe IS NULL THEN v.parameters ELSE v.parameters || jsonb_build_object('timeframe', d.timeframe) END AS parameters,
+    v.number AS version_number, v.state AS version_state,
     i.symbol AS instrument_symbol, i.quote_currency, i.base_currency, i.market AS instrument_market, i.asset_class,
     a.code AS account_code, a.base_currency AS account_currency, c.environment, c.platform,
     dm.broker_symbol AS data_symbol, dm.connection_id AS data_connection_id, dm.account_id AS data_mapping_account

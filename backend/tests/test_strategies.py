@@ -216,6 +216,31 @@ class StrategyDeploymentTests(unittest.TestCase):
         self.ok(trader.delete(f"/api/config/deployments/{d_demo['id']}", params={'version': d_demo['version']}), 204)
         self.assertEqual(trader.delete(f"/api/config/mappings/{feed_map['id']}", params={'version': feed_map['version']}).status_code, 409)
 
+        # 1.19.0 (S-4.6, WS-10): one strategy on several timeframes for the same account and instrument. Each timeframe is
+        # its own deployment (own signals, position, pilot and drift); the timeframe overrides the version's, and the
+        # version's own timeframe is stored as no override so it cannot be deployed twice.
+        on_v1 = {**deploy, 'strategy_version_id': v1['id']}
+        d_h1 = post('deployments', on_v1)
+        self.assertEqual((d_h1['timeframe'], d_h1['effective_timeframe']), (None, 'H1'))
+        d_m5 = post('deployments', {**on_v1, 'timeframe': 'M5'})
+        self.assertEqual((d_m5['timeframe'], d_m5['effective_timeframe']), ('M5', 'M5'))
+        post('deployments', {**on_v1, 'timeframe': 'M5'}, 409)
+        post('deployments', {**on_v1, 'timeframe': 'H1'}, 409)          # the version's own timeframe = d_h1
+        post('deployments', {**on_v1, 'timeframe': 'W9'}, 422)
+        from corei_os_mini.trading import common
+        with self.connect() as db:
+            runtime = {str(d['id']): d['parameters'] for d in common.deployments(db, None)}
+        self.assertEqual((runtime[d_h1['id']]['timeframe'], runtime[d_m5['id']]['timeframe']), ('H1', 'M5'))
+        self.assertEqual(runtime[d_m5['id']]['fast_window'], 10, 'only the timeframe is overridden')
+        # A running deployment's timeframe is changed like its instrument: pause first, with a reason.
+        d_m5 = tr(risk, d_m5, 'activate')
+        self.ok(trader.put(f"/api/config/deployments/{d_m5['id']}", json={**on_v1, 'timeframe': 'M15', 'version': d_m5['version']}), 422)
+        d_m5 = tr(trader, d_m5, 'pause')
+        self.ok(trader.put(f"/api/config/deployments/{d_m5['id']}", json={**on_v1, 'timeframe': 'M15', 'version': d_m5['version']}), 422)
+        d_m15 = self.ok(trader.put(f"/api/config/deployments/{d_m5['id']}", json={**on_v1, 'timeframe': 'M15', 'version': d_m5['version'],
+                                                                                   'reason': 'move to M15'}))
+        self.assertEqual((d_m15['effective_timeframe'], d_m15['status']), ('M15', 'PROPOSED'))
+
         with self.connect() as db:
             actions = {(r['entity'], r['action']) for r in db.execute('SELECT entity, action FROM cfg_audit_log').fetchall()}
         for expected in [('strategy', 'CREATE'), ('strategy version', 'APPROVE'), ('deployment', 'PROPOSE'),

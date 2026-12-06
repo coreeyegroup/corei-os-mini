@@ -39,6 +39,8 @@ from .common import D, ZERO, instrument, quantize
 class BacktestIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     strategy_version_id: UUID | None = None   # or algorithm + parameters for a draft idea
+    # 1.19.0 (S-4.6): run a strategy version on another timeframe (evidence for a deployment that overrides it).
+    timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] | None = None
     algorithm: str | None = None
     parameters: dict | None = None
     account_id: UUID                           # the collected source: account + broker symbol
@@ -234,6 +236,8 @@ def run(actor: str, data: BacktestIn) -> dict:
             if not v:
                 raise HTTPException(404, 'Strategy version not found.')
             algo, params = v['algorithm'], dict(v['parameters'])
+            if data.timeframe:
+                params['timeframe'] = data.timeframe
         if algo not in algorithms.ALGORITHMS:
             raise HTTPException(422, f'Unknown algorithm {algo}.')
         if algo == 'GRAPH' and not params.get('definition'):

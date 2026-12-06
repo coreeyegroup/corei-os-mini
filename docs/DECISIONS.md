@@ -1766,3 +1766,25 @@ Owner decisions kept open (no option narrowed):
   - Backtests, validation and screens read imported bars like any other.
   - The option-chain history import (1.1.0) already existed.
 
+## DEC-166 · One strategy on several timeframes (release 1.19.0, 6 Dec 2026)
+- Phase 4c-3 of the solution blueprint (S-4.6, WS-10). Supersedes DEC-101 §6 (the timeframe was only a property of the
+  strategy version).
+- **Key.** A deployment may set `timeframe` (M1 … D1). Blank runs the version's own timeframe, and that timeframe sent
+  explicitly is stored as blank, so the same run cannot exist twice. The key is strategy × instrument × account ×
+  timeframe (migration 085 replaces the unique constraint with an index).
+- **Runtime.** Only the timeframe is overridden; every other parameter stays the version's. The shared deployment
+  read (`trading.common`) applies it, so the runtime, manual signals, ideas, decisions and execution use it. Strategy
+  health, the chart, desk runs and the paper account view show the deployment's timeframe.
+- **Separate and shared.** Each timeframe is its own deployment: its own signals, position, pilot cap, drift and
+  record. The account × instrument net position and every firm, account and instrument risk limit are shared, as they
+  already were across strategies.
+- **Changes.** Changing the timeframe of a running deployment is like changing its instrument: pause first, give a
+  reason, then activate again.
+- **Evidence.** LIVE broker activation checks the evidence of the version on the deployment's timeframe:
+  - backtests of these parameters on it (a backtest may now run a version on another timeframe);
+  - the paper record of deployments that run it;
+  - the 1.18.0 signal gate on those parameters.
+  Approval of the version itself is unchanged (its own timeframe).
+- **Desks.** A workspace desk keeps running the version's own timeframe and leaves timeframe overrides alone (they
+  are separate runs, created in Strategies › Deployments).
+

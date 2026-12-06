@@ -103,6 +103,29 @@ class Governance(te.Execution):
         ev = self.ok(self.alice.get(f"/api/trading/strategy-versions/{v['id']}/evidence"))
         self.assertFalse(ev['checks'][0]['ok'], 'a backtest of other parameters is not evidence')
 
+    def test_evidence_follows_the_deployment_timeframe(self):
+        """1.19.0 (S-4.6): a deployment on another timeframe than its version needs evidence on that timeframe."""
+        _c, a, _b, _ins = self.real_account()
+        start = self.history(a)
+        self.policy('strategy_evidence', 'RETAIL', min_history_days=1, min_trades=1, require_net_positive=False, max_drawdown_pct='100')
+        _s, v = self.version()                                   # M5
+        self.backtest(v, a, start)
+        url = f"/api/trading/strategy-versions/{v['id']}/evidence"
+        self.assertTrue(self.ok(self.alice.get(url))['checks'][0]['ok'])
+        ev = self.ok(self.alice.get(url, params={'timeframe': 'M15'}))
+        self.assertEqual(ev['timeframe'], 'M15')
+        self.assertFalse(ev['checks'][0]['ok'], 'an M5 backtest is not evidence for M15')
+        closes = [1.10 + 0.002 * ((i // 20) % 2 and 20 - i % 20 or i % 20) / 20 for i in range(200)]
+        with self.connect() as db, db.cursor() as cur:            # the broker's own M15 bars over the same period
+            cur.executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                            "VALUES (%s,'EURUSD','M15',%s,%s,%s,%s,%s,10,'BROKER') ON CONFLICT DO NOTHING",
+                            [(a['id'], start + timedelta(minutes=15 * i), c, c + 0.0003, c - 0.0003, c) for i, c in enumerate(closes)])
+        bt = self.backtest(v, a, start, timeframe='M15')
+        self.assertEqual(bt['timeframe'], 'M15')
+        self.assertTrue(self.ok(self.alice.get(url, params={'timeframe': 'M15'}))['checks'][0]['ok'])
+        self.assertTrue(self.ok(self.alice.get(url))['checks'][0]['ok'], 'the version keeps its own evidence')
+        self.ok(self.alice.get(url, params={'timeframe': 'W9'}), 422)
+
     def test_live_activation_needs_the_paper_record(self):
         connection, a, _b, ins = self.real_account('LIVE')
         self.policy('strategy_evidence', 'RETAIL', require_backtest=False)

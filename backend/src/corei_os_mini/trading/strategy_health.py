@@ -200,7 +200,8 @@ def monitor(db) -> dict:
     from . import portfolio
     day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     rows = db.execute("""SELECT d.id, d.status, d.mode, d.version, d.weight, d.allocation_weight_bps, d.execution, s.code AS strategy_code,
-                                v.number AS version_number, v.algorithm, v.parameters, i.symbol, a.code AS account_code, c.environment,
+                                v.number AS version_number, v.algorithm,
+                                CASE WHEN d.timeframe IS NULL THEN v.parameters ELSE v.parameters || jsonb_build_object('timeframe', d.timeframe) END AS parameters, i.symbol, a.code AS account_code, c.environment,
                                 r.timeframe, r.last_bar_time, r.last_target, r.last_run_at, r.last_error, r.drift,
                                 (SELECT row_to_json(x) FROM (SELECT sg.side, sg.strength, sg.state, sg.bar_time, sg.explanation->>0 AS why
                                     FROM tr_signals sg WHERE sg.deployment_id=d.id ORDER BY sg.created_at DESC LIMIT 1) x) AS last_signal,

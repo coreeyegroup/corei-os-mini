@@ -359,7 +359,7 @@ def detail(db, account_id) -> dict:
             'best': str(max(wins).quantize(q2)) if wins else None, 'worst': str(min(losses).quantize(q2)) if losses else None,
             'average': str((sum(wins + losses, ZERO) / len(closed)).quantize(q2)) if closed else None, 'costs': str(costs.quantize(q2))}
     runs = [store.clean(dict(r)) for r in db.execute(
-        """SELECT d.id, d.status, d.mode, s.code AS strategy_code, v.number AS version_number, i.symbol, v.parameters->>'timeframe' AS timeframe,
+        """SELECT d.id, d.status, d.mode, s.code AS strategy_code, v.number AS version_number, i.symbol, COALESCE(d.timeframe, v.parameters->>'timeframe') AS timeframe,
                   w.name AS workspace, w.id AS workspace_id
            FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id
            JOIN cfg_instruments i ON i.id=d.instrument_id LEFT JOIN ws_runs r ON r.deployment_id=d.id AND r.role IN ('OWNED','ADOPTED')
