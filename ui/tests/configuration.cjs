@@ -438,15 +438,17 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.equal(byLabel('Market data feed'),null,'only for Upstox');
  fill(byLabel('REST base URL'),'https://api.upstox.com');await tick();
  assert.equal(byLabel('Market data feed').value,'AUTO','stream by default');
+ assert.equal(byLabel('Order updates').value,'ON','pushed order updates by default');fill(byLabel('Order updates'),'OFF');
  fill(byLabel('Market data feed'),'REST');fill(byLabel('Authentication'),'OAUTH2');await tick();
  fill(byLabel('OAuth redirect URL'),'https://corei.example.com/api/oauth/upstox/callback');await tick();
  const nConn=db.connections.length;
  await submit($('.cfg-detail .cfg-form'));
  assert.equal(db.connections.length,nConn+1,'saved');
  assert.equal(db.connections.at(-1).settings.market_data_stream,'REST');
+ assert.equal(db.connections.at(-1).settings.order_updates_stream,'OFF');
  db.connections.pop();
  if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
- console.log('PASS: Upstox server: market data feed chosen (stream with polling fallback, or polling only).');
+ console.log('PASS: Upstox server: market data feed and order updates chosen (stream with polling fallback, or polling only).');
 
  // servers.dat: choose a server on the left, its addresses on the right.
  button('New server (advanced)').click();await tick();

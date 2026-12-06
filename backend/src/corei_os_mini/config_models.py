@@ -169,6 +169,8 @@ class RestApiSettings(_Strict):
     upstox_algo_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64, pattern=r'^[ -~]+$')] | None = None
     # 1.20.0: AUTO streams the V3 WebSocket (checked against REST, polling when it fails); V3 the same; REST polls only.
     market_data_stream: Literal['AUTO', 'V3', 'REST'] = 'AUTO'
+    # 1.21.0: ON keeps a portfolio stream per logged-in account (order updates looked up at once); OFF: 15 s look-ups only.
+    order_updates_stream: Literal['ON', 'OFF'] = 'ON'
 
     @field_validator('api_base_url', 'notifier_webhook_url')
     @classmethod

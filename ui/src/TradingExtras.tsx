@@ -356,6 +356,11 @@ export function Connections({ ctx }: { ctx: Ctx }) {
       <button onClick={reload}>Refresh status</button>
       {(ctx.canOps || ctx.canRisk) && <button onClick={() => { if (!window.confirm('Run dispatch for eligible broker orders and refresh broker outcomes now?')) return; void api('trading/execution/dispatch', 'POST').then(r => { setMsg(`Sent ${r.dispatch.sent}, refused ${r.dispatch.rejected}, unknown ${r.dispatch.unknown}; looked up ${r.sync.checked}.`); reload(); }).catch(x => setErr((x as Error).message)); }}>Send and look up now</button>}</div>
     {(data?.errors ?? []).length > 0 && <><h4>Recent dispatcher errors</h4><ul>{data!.errors.map((e: string, i: number) => <li key={i}><small>{e}</small></li>)}</ul></>}
+    {Object.keys(data?.order_update_streams ?? {}).length > 0 && <><h4>Order updates pushed by the broker</h4>
+      <Table cols={[['Account', r => <b>{r.code}</b>], ['Stream', r => pill(String(r.state).toLowerCase().replace('_', ' '), r.state === 'CONNECTED' ? 'ok' : r.state === 'STARTING' ? '' : 'warn')],
+        ['Connected', r => ago(r.connected_at)], ['Last update', r => ago(r.last_message_at)], ['Updates', r => r.updates ?? 0], ['Problem', r => r.error ? <small>{r.error}</small> : '—']]}
+        rows={Object.entries(data!.order_update_streams).map(([code, v]) => ({ code, ...(v as Row) }))} rowKey={r => r.code} empty="" />
+      <p className="cfg-note">Upstox pushes each order change; COREI looks the order up at once (the same look-up as every 15 s), so a fill or a rejection shows in about a second. The stream never changes an order by itself. Upstox accounts stream after today's login.</p></>}
     <h4>Configured broker order routes</h4>
     <Table cols={[['Account', r => <b>{r.account_code}</b>], ['Environment', r => pill(r.environment, r.environment === 'LIVE' ? 'live' : 'demo')], ['Platform', r => r.platform],
       ['Adapter', r => r.adapter ? pill(r.adapter.replace('_', ' '), 'ok') : pill('none', 'off')], ['Why not', r => <Reasons list={r.reasons} />]]} rows={data?.accounts ?? []} empty="No accounts." rowKey={r => r.account_id} />

@@ -4,6 +4,18 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.21.0] · 2026-12-06 · Agent: Claude
+- Phase 5b of the solution blueprint: **Upstox order updates pushed live** (S-1.2).
+  - After today's login, Upstox tells COREI the moment an order changes. COREI then looks that order up at once, so
+    fills and rejections appear in about a second instead of up to 15 seconds.
+  - The pushed message never changes an order by itself: COREI's own look-up does, so each fill is booked once.
+  - Orders placed at Upstox by hand, and position changes, trigger a reconciliation of the account.
+  - Setup › Servers › the Upstox server › **Order updates**: pushed (default) or look-ups every 15 s only.
+  - Execution › Broker connections shows each account's stream.
+- DEC-169, MW-63. No migration.
+- Phase 5 broker work continues later (another Indian broker, Binance testnet, IBKR, cTrader, FIX orders). Next: the
+  workstation usability work (UX-01 to UX-05), then the end-to-end flow and Gate E.
+
 ## [1.20.0] · 2026-12-06 · Agent: Claude
 - Phase 5a of the solution blueprint: **Upstox V3 live stream** (S-1.2).
   - Upstox prices now arrive as they happen (last trade, best bid/ask, volume) instead of once a second.

@@ -12,6 +12,8 @@ Purpose:
              seconds: new deals become fills; cancelled, rejected or expired orders are closed; a SUBMITTED order left
              by a crash becomes UNKNOWN first. Nothing is ever sent again to find out.
   cancel     CANCEL_PENDING is committed, then the broker is asked, then the result is looked up.
+  streams    1.21.0: Upstox accounts with today's login keep a portfolio stream; each pushed order update runs the same
+             look-up at once (trading.upstox_portfolio), so fills and rejections show in about a second, not 15 s.
   replace    an amendment left REPLACE_PENDING (no answer) is looked up: the new price working at the broker applies it;
              otherwise it waits for an operator (alerted), never amended again blindly.
 Must never: send an order that risk refused or that a kill switch now blocks; send an UNKNOWN order again; hold a
@@ -462,6 +464,7 @@ def check_nodes() -> int:
 def _loop() -> None:
     last_recon = 0.0
     last_nodes = 0.0
+    last_streams = 0.0
     while True:
         _wake.wait(2.0)
         _wake.clear()
@@ -476,6 +479,10 @@ def _loop() -> None:
                 last_recon = _time.monotonic()
                 from . import posttrade
                 posttrade.reconcile_due()
+            if _time.monotonic() - last_streams > 30:  # Upstox portfolio streams follow today's logins (1.21.0)
+                last_streams = _time.monotonic()
+                from . import upstox_portfolio
+                upstox_portfolio.manage()
             if _time.monotonic() - last_nodes > 300:  # bridge nodes: version, clock, pool and certificate, every 5 minutes
                 last_nodes = _time.monotonic()
                 check_nodes()
@@ -488,7 +495,9 @@ def status(db) -> dict:
     counts = {r['state']: r['n'] for r in db.execute("SELECT state, count(*) AS n FROM oms_orders WHERE mode='BROKER' AND state = ANY(%s) GROUP BY 1",
                                                      (['APPROVED', 'SUBMITTED', *WORKING],)).fetchall()}
     held = db.execute("SELECT count(*) AS n FROM oms_orders WHERE state='APPROVED' AND hold_for_approval").fetchone()['n']
-    return {**STATUS, 'running': bool(_running['thread'] and _running['thread'].is_alive()), 'open': counts, 'held_for_approval': held}
+    from . import upstox_portfolio
+    return {**STATUS, 'running': bool(_running['thread'] and _running['thread'].is_alive()), 'open': counts, 'held_for_approval': held,
+            'order_update_streams': upstox_portfolio.status()}
 
 
 def broker_order_detail(order_id: UUID) -> dict:

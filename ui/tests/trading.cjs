@@ -543,6 +543,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      last_target:'LONG',handoff:'AUTO',execution:{},position:{quantity:'0.1',unrealised:'12.5',realised:'40',currency:'USD'},live:{trades:3,win_rate_pct:66.7,profit_factor:2.1},drift:{status:'OK'},
      last_signal:{side:'BUY',strength:70,state:'ACTED',bar_time:now,why:'EMA 3/5 crossed up'},last_decision:{outcome:'ORDERED',side:'BUY',quantity:'0.1',created_at:now},signals_today:2,orders_today:1,pending:0}],
      summary:{active:1,paused:0,proposed:0,paper:1,real:0,long:1,short:0,drifting:0,errors:0,pending:1,signals_today:2,orders_today:1,pnl_by_currency:{USD:{unrealised:'12.5',realised:'40'}}}});
+   if(url.endsWith('/trading/execution/status'))return ok({running:true,last_dispatch_at:null,last_sync_at:null,held_for_approval:0,open:{},errors:[],order_sending:[],accounts:[],
+     order_update_streams:{UPSTOX_AL3696:{state:'CONNECTED',connected_at:new Date().toISOString(),last_message_at:new Date().toISOString(),updates:7,error:null},
+       UPSTOX_B:{state:'LOGIN_NEEDED',connected_at:null,last_message_at:null,updates:0,error:'BROKER_LOGIN_NEEDED_TODAY'}}});
    if(url.includes('/trading/execution/decisions/'))return ok({state:url.endsWith('/decline')?'DECLINED':'ORDERED'});
    if(url.includes('/trading/execution/flow'))return ok({items:[{id:'t1',outcome:'PENDING',handoff:'APPROVE',strategy_code:'EMA_FAST',version_number:1,algorithm:'EMA_CROSSOVER',symbol:'EURUSD',account_code:'VTM_A',mode:'PAPER',
      signal_side:'SELL',strength:66,side:'SELL',quantity:'0.2',target:'SHORT',current_qty:'0.1',target_qty:'-0.1',order_type:'LIMIT',limit_price:'1.0801',time_in_force:'GTC',decision_bid:'1.08',decision_ask:'1.0801',
@@ -783,6 +786,13 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual(calls.filter(c=>c.url.endsWith('/trading/execution/policies/d1')&&c.method==='PUT').at(-1).body,
    {handoff:'APPROVE',order_type:'LIMIT',limit_mode:'PASSIVE',limit_offset_ticks:2,time_in_force:'GTC',approval_minutes:5,version:4,reason:'trader reviews gold'});
  console.log('PASS: execution: decisions from strategies arrive with their chain; a waiting one is executed (smaller, limit) or declined; the policy per strategy is set.');
+
+ // 1.21.0 (Phase 5b): the broker's pushed order updates, per account, on Broker connections.
+ nav('Broker connections').click();await settle(6);
+ const streamRows=[...$$('.intel table')].find(t=>t.textContent.includes('Updates')).querySelectorAll('tbody tr');
+ assert.match(streamRows[0].textContent,/UPSTOX_AL3696.*connected.*7/);
+ assert.match(streamRows[1].textContent,/UPSTOX_B.*login needed.*BROKER_LOGIN_NEEDED_TODAY/);
+ console.log('PASS: Broker connections shows each Upstox order-update stream: state, last update, count, problem.');
 
  // Orders: ticket = one order per ticket key; the order history step by step.
  nav('Order ticket').click();await settle(6);

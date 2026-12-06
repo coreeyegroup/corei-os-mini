@@ -1845,3 +1845,28 @@ Owner decisions kept open (no option narrowed):
   - depth beyond the best level;
   - the portfolio stream (order, position and holding updates).
 
+## DEC-169 · Upstox portfolio stream: pushed order updates ring the look-up (release 1.21.0, 6 Dec 2026)
+- Phase 5b of the solution blueprint (S-1.2: Upstox V3 streams, the order and portfolio half).
+- **Stream.**
+  - Each Upstox account with today's login keeps one portfolio WebSocket for order, position and holding updates:
+    GET `/v2/feed/portfolio-stream-feed/authorize?update_types=order,position,holding`. If Upstox does not offer the
+    authorised URL, COREI uses its direct URL with the bearer header.
+  - The dispatcher loop starts and stops streams every 30 s, following logins. A missing login stops the stream
+    until the next login. Failures back off up to 5 minutes.
+- **A doorbell, not a second owner.**
+  - An order update finds the COREI order by Upstox order ID or by COREI's tag, on that account only. It then runs
+    the dispatcher's own look-up (`execution.check_one`), the same one the 15 s sync runs.
+  - Fills are still applied once each by trade ID, and every state change still goes through the order engine.
+  - Nothing in a pushed message is written to an order, so a malformed, replayed or forged message cannot move an
+    order or book a fill.
+  - The 15 s sync stays as the safety net.
+- **Reconciliation.**
+  - An update for an order COREI did not send (placed at the broker by hand), or a position or holding change, asks
+    for a reconciliation of that account. This happens at most once a minute per account, so a burst of updates is
+    one read.
+  - An update for an order COREI already settled does nothing.
+- **Choice and view.**
+  - Each Upstox server has "Order updates": ON (default) or OFF (15 s look-ups only).
+  - Execution › Broker connections shows each stream: state, connected since, last update, count and problem.
+- **Not in this release:** GTT order updates (not used by COREI).
+
