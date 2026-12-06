@@ -4,6 +4,18 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.24.0] · 2026-12-06 · Agent: Claude
+- **End-to-end check** (Setup › Operate path).
+  - Pick an active deployment and press "Run the check". COREI then goes through the whole flow the way a strategy
+    does: price → buy signal → risk → order → fill → position → close → flat → reconciled. You see each step and its
+    time as it happens.
+  - A pass is saved as evidence and completes the operate path.
+  - It runs on paper, or on DEMO after you type DEMO and confirm your password. It never runs on LIVE.
+  - Before sending anything, it stops if the market is closed, the price is stale, or the deployment already holds a
+    position.
+- Migration 087. DEC-172, MW-66.
+- Next: Gate E, your final testing.
+
 ## [1.23.0] · 2026-12-06 · Agent: Claude
 - Usability, part 2 (UX-04): **one guided path from set-up to a trade.**
   - Setup › **Operate path** lists every step in order, for Paper, DEMO or LIVE:

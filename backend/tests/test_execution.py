@@ -865,7 +865,7 @@ class Execution(tt.Trading):
         first = self.ok(self.alice.get(url, params={'track': 'PAPER'}))
         keys = [st['key'] for st in first['steps']]
         self.assertEqual(keys[0], 'MODE')
-        self.assertEqual(keys[-5:], ['DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED'])
+        self.assertEqual(keys[-6:], ['DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED', 'E2E_CHECK'])
         self.assertIn('MARKET_DATA', keys, 'the set-up gates are part of the path, not repeated logic')
         self.assertEqual((first['track'], first['next']['key']), ('PAPER', 'MODE'))
         self.assertTrue(all(st['goto']['view'] and st['goto']['section'] for st in first['steps']), 'every step says where to act')
@@ -900,6 +900,73 @@ class Execution(tt.Trading):
         self.assertEqual(self.ok(self.alice.get(url))['track'], self.ok(self.alice.get('/api/trading/setup/landing'))['target_track'],
                          'without a track: the firm\'s target track')
         self.ok(self.alice.get(url, params={'track': 'NOPE'}), 422)
+
+    def test_end_to_end_check_through_the_strategy_path(self):
+        """1.24.0: one checked run of the whole flow on a deployment — fresh price, a BUY signal through the same
+        decision, risk and execution as the runtime, the fill, the position, a FLAT signal, flat again, reconciled —
+        each step timed and recorded; a pass is recorded as evidence; a deployment already holding a position, a stale
+        price, or a broker run without the typed environment is refused before anything is sent."""
+        from corei_os_mini.trading import e2e
+        _c, a, _b, ins = self.real_account()
+        with self.connect() as db:
+            mapping = db.execute('SELECT id FROM cfg_symbol_mappings LIMIT 1').fetchone()
+        strat = self.ok(self.alice.post('/api/config/strategies', json={'code': 'EMA_E2E', 'name': 'EMA end to end'}), 201)
+        ver = self.ok(self.alice.post(f"/api/config/strategies/{strat['id']}/versions",
+                                      json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 5}}), 201)
+        self.ok(self.bob.post(f"/api/config/strategy-versions/{ver['id']}/approve", json={'version': ver['version']}))
+        dep = self.ok(self.alice.post('/api/config/deployments', json={'strategy_id': strat['id'], 'strategy_version_id': ver['id'], 'instrument_id': ins['id'],
+                                                                       'account_id': a['id'], 'data_mapping_id': str(mapping['id'])}), 201)
+        dep = self.ok(self.bob.post(f"/api/config/deployments/{dep['id']}/activate", json={'version': dep['version'], 'reason': 'paper test run'}))
+        url = '/api/trading/e2e-checks'
+        from corei_os_mini.md import markets
+        from corei_os_mini.trading import reference
+        with patch.object(e2e, 'BACKGROUND', False), patch.object(reference, 'is_open', return_value=False):
+            closed = self.ok(self.alice.post(url, json={'deployment_id': dep['id']}), 201)
+        self.assertEqual((closed['outcome'], closed['steps'][0]['key']), ('FAILED', 'PRICE'))
+        self.assertIn('is closed now', closed['steps'][0]['detail'])
+        open_market = [patch.object(reference, 'is_open', return_value=True), patch.object(markets, 'is_open', return_value=True)]
+        for p_ in open_market:
+            p_.start()
+        self.addCleanup(lambda: [p_.stop() for p_ in open_market])
+        with self.connect() as db:
+            db.execute("UPDATE md_latest SET received_at = now() - interval '1 hour', source_time = now() - interval '1 hour'")
+        with patch.object(e2e, 'BACKGROUND', False):
+            stale = self.ok(self.alice.post(url, json={'deployment_id': dep['id']}), 201)
+            self.assertEqual(stale['outcome'], 'FAILED')
+            self.assertEqual([s['key'] for s in stale['steps']], ['PRICE'])
+            self.assertIn('old', stale['steps'][0]['detail'])
+            with self.connect() as db:
+                db.execute('UPDATE md_latest SET received_at = now(), source_time = now()')
+            run = self.ok(self.alice.post(url, json={'deployment_id': dep['id']}), 201)
+        self.assertEqual(run['outcome'], 'PASSED', run['steps'])
+        self.assertEqual([s['key'] for s in run['steps']], ['PRICE', 'OPEN_SIGNAL', 'OPEN_FILL', 'POSITION', 'CLOSE_SIGNAL', 'CLOSE_FILL', 'FLAT', 'RECONCILED'])
+        self.assertTrue(all(s['ok'] and s['ms'] is not None for s in run['steps']))
+        self.assertEqual(run['track'], 'PAPER')
+        with self.connect() as db:
+            orders = db.execute('SELECT side, state, source FROM oms_orders WHERE deployment_id=%s ORDER BY created_at', (dep['id'],)).fetchall()
+            ev = db.execute("SELECT kind, environment, gap_ids, artifact FROM gov_evidence WHERE artifact LIKE %s", (f"%{run['id']}%",)).fetchone()
+            signals = db.execute("SELECT count(*) AS n FROM tr_signals WHERE deployment_id=%s AND source='MANUAL'", (dep['id'],)).fetchone()['n']
+        self.assertEqual([(o['side'], o['state']) for o in orders], [('BUY', 'FILLED'), ('SELL', 'FILLED')])
+        self.assertEqual(signals, 2, 'through the signal path, not a bare order')
+        self.assertEqual((ev['kind'], ev['environment'], ev['gap_ids']), ('TEST', 'PAPER', ['E2E-FLOW']))
+        listed = self.ok(self.alice.get(url))['items']
+        self.assertEqual([r['outcome'] for r in listed[:3]], ['PASSED', 'FAILED', 'FAILED'])
+        st = {x['key']: x for x in self.ok(self.alice.get('/api/trading/operate', params={'track': 'PAPER'}))['steps']}
+        self.assertTrue(st['E2E_CHECK']['done'], 'the operate path ends with a passed end-to-end check')
+        # A deployment that already holds a position is refused (the check never trades over someone's position).
+        self.place(a, ins, 'e2e-held', mode='PAPER')
+        with self.connect() as db:
+            db.execute("UPDATE pf_positions SET quantity=1 WHERE deployment_id=%s", (dep['id'],))
+        with patch.object(e2e, 'BACKGROUND', False):
+            held = self.ok(self.alice.post(url, json={'deployment_id': dep['id']}), 201)
+        self.assertEqual((held['outcome'], held['steps'][-1]['key']), ('FAILED', 'START'))
+        self.assertIn('already holds', held['steps'][-1]['detail'])
+        # Broker deployments: the environment must be typed; LIVE is never run by this check.
+        with self.connect() as db:
+            db.execute("UPDATE cfg_deployments SET mode='BROKER' WHERE id=%s", (dep['id'],))
+        refused = self.ok(self.alice.post(url, json={'deployment_id': dep['id']}), 422)
+        self.assertIn('Type DEMO', refused['detail'])
+        self.ok(self.alice.post(url, json={'deployment_id': dep['id'], 'confirm': 'PAPER'}), 422)
 
     def test_live_orders_need_current_broker_permission(self):
         """S-1.6: what the broker itself says about trading on the account is kept (MT5 book reads: TradeAllowed;

@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import config_store as store
 from .config_api import parse
-from .operator_auth import Principal, current_user, require_operator, require_role, scoped_accounts, session_user
+from .operator_auth import Principal, current_user, optional_reauth, require_operator, require_role, scoped_accounts, session_user
 from .trading import (algorithms, algos, backtest, brokers, copytrade, handoff, quickstart, execution, oms, optimise, partitions, portfolio, posttrade, risk, runtime, signals,
                       signal_library, strategy_health, strategy_lib, var, workspace_control as desks, workspaces, governance, setup_gates, paper)
 from . import formulas
@@ -146,6 +146,28 @@ def setup_landing(response: Response, user: Principal = Depends(current_user)):
     _no_store(response)
     with store.transaction('read') as db:
         return _j(setup_gates.landing(db, user))
+
+
+@router.post('/e2e-checks', status_code=201)
+def start_e2e_check(payload: dict, user: Principal = Depends(_ops), confirmed: bool = Depends(optional_reauth)):
+    """1.24.0: one recorded run of the whole flow on a deployment (paper, or DEMO with the word typed and the password
+    confirmed, since it sends real broker orders; never LIVE)."""
+    from .trading import e2e
+    return _j(e2e.start(user.username, parse(e2e.CheckIn, payload), confirmed))
+
+
+@router.get('/e2e-checks')
+def list_e2e_checks(response: Response, _: Principal = Depends(current_user)):
+    _no_store(response)
+    from .trading import e2e
+    return {'items': _j(e2e.listing())}
+
+
+@router.get('/e2e-checks/{run_id}')
+def get_e2e_check(run_id: UUID, response: Response, _: Principal = Depends(current_user)):
+    _no_store(response)
+    from .trading import e2e
+    return _j(e2e.get(run_id))
 
 
 @router.get('/operate')

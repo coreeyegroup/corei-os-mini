@@ -20,7 +20,7 @@ from __future__ import annotations
 from . import setup_gates
 
 TRACKS = ('PAPER', 'DEMO', 'LIVE')
-RUN_STEPS = ('DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED')
+RUN_STEPS = ('DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED', 'E2E_CHECK')
 
 
 def _scope(track: str) -> tuple[str, tuple]:
@@ -87,6 +87,14 @@ def path(db, track: str | None = None) -> dict:
                            f"{rec['recent']}/{rec['accounts']} traded account(s) reconciled in 24 h · {rec['open_breaks']} open break(s)",
                            'Post-trade › Breaks: run a reconciliation and resolve each break (COREI reconciles every minute while the dispatcher runs).',
                            'Post-trade', 'breaks'))
+    e2e = db.execute("""SELECT outcome, finished_at FROM tr_e2e_runs WHERE track=%s AND finished_at > now() - interval '7 days'
+                         ORDER BY (outcome='PASSED') DESC, finished_at DESC LIMIT 1""", (track,)).fetchone()
+    steps.append(_step('E2E_CHECK', 'End-to-end check passed', bool(e2e and e2e['outcome'] == 'PASSED'),
+                       (f"passed {e2e['finished_at'].isoformat()}" if e2e and e2e['outcome'] == 'PASSED' else
+                        'last run failed: open it for the step that stopped' if e2e else 'not run in 7 days'),
+                       'Run the end-to-end check on an active deployment (Setup › Operate path › End-to-end check): price, signal, risk, '
+                       'order, fill, position, close, flat and reconcile in one recorded run.' + ('' if track == 'PAPER' else f' It sends real {track} orders: type {track} to confirm.'),
+                       'Configuration', 'operate'))
     nxt = next((s for s in steps if not s['done']), None)
     done = sum(s['done'] for s in steps)
     return {'track': track, 'steps': steps, 'done': done, 'total': len(steps), 'complete': nxt is None,

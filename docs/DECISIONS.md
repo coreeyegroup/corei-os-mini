@@ -1926,3 +1926,26 @@ Owner decisions kept open (no option narrowed):
 - **Advanced controls kept.** Every existing screen is unchanged; the path only points at them. It is read only: it
   never starts, sends or changes anything.
 
+## DEC-172 · End-to-end check through the strategy path (release 1.24.0, 6 Dec 2026)
+- The last step before Gate E (owner, 6 Dec 2026). Each stage had its own tests, but nothing on the owner's
+  installation proved the whole chain in one run.
+- **One run per deployment.** Setup › Operate path › End-to-end check records each step with its time:
+  1. Fresh price (at most 2 minutes old), with the market open.
+  2. A BUY signal through `signals.manual`, the runtime's own path: validation, decision, risk, order sending.
+  3. The fill, then the position.
+  4. A FLAT signal and its fill.
+  5. Flat again.
+  6. Reconciled: on a broker account, `posttrade.reconcile` and then no open break; on paper, COREI is the book.
+  It stops at the first failed step and says why.
+- **Evidence.** A pass writes evidence (gap E2E-FLOW; kind TEST on paper, DEMO_RUN on DEMO). The operate path's last
+  step, E2E_CHECK, is done with a pass in the last 7 days.
+- **Safety.**
+  - Never on LIVE: a LIVE pilot is the owner's own decision, order by order.
+  - DEMO needs the environment typed and the password confirmed, because it sends a real minimum-size order and its
+    close.
+  - Before anything is sent, it refuses: an inactive deployment, a deployment already holding a position (it never
+    trades over one), a closed market, or a stale price.
+  - It goes through risk and order sending like any signal, and never cancels or amends: an order left working is
+    reported with its ID.
+- Migration 087: `tr_e2e_runs`.
+
