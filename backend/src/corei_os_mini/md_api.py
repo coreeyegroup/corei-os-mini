@@ -302,3 +302,22 @@ def push_terminals(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
     with _cfg.transaction('read') as db:
         return {'items': db.execute('SELECT t.*, a.code AS account_code FROM md_push_terminals t JOIN cfg_accounts a ON a.id=t.account_id ORDER BY a.code').fetchall()}
+
+
+@router.post('/imports', status_code=201)
+def import_bars(payload: dict, response: Response, user: Principal = Depends(_ops)):
+    """S-4.7: bars from a vendor file, with vendor, licence and file fingerprint; never over collected or broker bars."""
+    from .config_api import parse
+    from .md import imports
+    response.headers['Cache-Control'] = 'no-store'
+    return imports.import_bars(user.username, parse(imports.ImportIn, payload))
+
+
+@router.get('/imports')
+def list_imports(response: Response, _: str = Depends(require_operator)):
+    from . import config_store
+    from .md import imports
+    response.headers['Cache-Control'] = 'no-store'
+    with config_store.transaction('read') as db:
+        return {'items': imports.listing(db)}
+

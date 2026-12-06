@@ -4,6 +4,17 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.18.0] · 2026-12-06 · Agent: Claude
+- Phase 4c-2 of the solution blueprint (validation and history).
+  - **Intelligence validation (S-4.8).** In Strategies › Validation: a signal (or the options intelligence) is
+    tested on data it never saw, with labels that only look forward from each event and a purged walk-forward. The
+    results are stored. Stages: shadow → advisory → gating, raised only as far as the evidence supports. A LIVE
+    signal-blend strategy needs its signals at gating.
+  - **History imports (S-4.7).** In Market data › Backfill › Import history from a file: vendor bars come in with
+    their vendor, licence and file fingerprint. They fill gaps only and never overwrite collected or broker bars.
+- Migration 084. DEC-165, MW-59.
+- Next: 1.19.0 (one strategy on several timeframes), the last part of Phase 4.
+
 ## [1.17.0] · 2026-12-06 · Agent: Claude
 - Phase 4c-1 of the solution blueprint (risk across accounts and options).
   - **Exposure by risk factor (S-5.2).** Across every account in the firm currency, by currency, asset class,

@@ -25,7 +25,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const pendingWorkspaceDecision='8fda0b19-a858-4b3c-810a-3513a5f92d2f';
  const workspacePending={id:pendingWorkspaceDecision,deployment_id:'dep-2',symbol:'EURUSD',strategy_code:'TREND',
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
- const calls=[];
+ const calls=[],stagePuts=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
  const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];const ocV11=[];const ocEvents=[{id:'ev-1',at:'2026-12-05T04:30:00Z',name:'RBI policy',kind:'CENTRAL_BANK',impact:'HIGH',underlyings:[],source:'manual'}];
  let campaignCreated=false,campaignReviewed=false,campaignDrafted=false;
@@ -239,6 +239,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/trading/research-campaigns/rc1/review')){campaignReviewed=true;return ok({id:'review'},201);}
    if(url.endsWith('/trading/research-campaigns/rc1/paper-draft')){campaignDrafted=true;return ok({strategy_code:'RC_123'},201);}
    if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now}]});
+   if(url.endsWith('/trading/validations')&&method==='POST')return ok({id:'v1',intelligence:'SIGNAL',subject:'EMA_TREND',data_hash:'0123456789abcdef',metrics:{suggested:'ADVISORY',events:420,labelled_events:380,purged:12,ic_mean:0.08,ic_t:2.1,ir:0.9,hit_rate:0.54,brier_skill:0.01,
+     folds:[1,2,3,4,5].map(f=>({fold:f,events:80,ic:0.08})),reliability:[...Array(10)].map((_,b)=>({bin:`${b*10}–${(b+1)*10}%`,mean_p:null,observed:null,count:0})),thresholds:{advisory_min:200,gating_min:1000}}},201);
+   if(url.endsWith('/trading/intelligence-stages')&&method==='PUT'){stagePuts.push(JSON.parse(options.body));return ok({});}
+   if(url.endsWith('/trading/intelligence-stages'))return ok({items:stagePuts.length?[{intelligence:'SIGNAL',subject:'EMA_TREND',stage:'ADVISORY',evidence_supports:'ADVISORY',validated_at:now,set_by:'risk-ops',reason:'shown with reliability'}]:[],thresholds:{advisory_min:200,gating_min:1000}});
    if(url.includes('/trading/risk/factors'))return ok({currency:'USD',book:'BROKER',problems:[],factors:[{factor:'CURRENCY:EUR',kind:'CURRENCY',net:'216005.00',gross:'216005.00',positions:2},{factor:'CURRENCY:USD',kind:'CURRENCY',net:'-216005.00',gross:'216005.00',positions:2}],
      correlation:{timeframe:'D1',lambda:0.94,observations:120,matrix:{EURUSD:{EURUSD:1,GBPUSD:0.81},GBPUSD:{EURUSD:0.81,GBPUSD:1}}}});
    if(url.includes('/trading/risk/options'))return ok({book:'BROKER',unpriced:['BANKX25000PE: implied volatility not solvable from its price'],underlyings:[{underlying:'NIFTYX',spot:24000,options:1,delta_units:76.4,delta_lots:1.02,gamma_units:0.03,vega:2061.5,theta:-1388.1,
@@ -1507,6 +1511,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.deepEqual([op.fill_model,op.latency_bars],['RECORDED_SPREAD',2]);
  assert.match($('[aria-label="Probability of overfitting"]').textContent,/lucky pick \(PBO\): 62% over 70 splits.*no better than chance/);
  console.log('PASS: optimisation sends the fill realism and warns when its winner is likely a lucky pick (PBO).');
+ nav('Validation').click();await settle(6);
+ fill($('[aria-label="Validation signal"]'),'EMA_TREND');fill($('[aria-label="Validation source"]'),'a1|EURUSD');fill($('[aria-label="Validation horizon"]'),'3');await settle(2);
+ await submit($('[aria-label="Validation"] form'));await settle(5);
+ const vb=calls.find(c=>c.url.endsWith('/trading/validations')&&c.method==='POST').body;
+ assert.deepEqual([vb.intelligence,vb.subject,vb.broker_symbol,vb.horizon_bars],['SIGNAL','EMA_TREND','EURUSD',3]);
+ assert.match($('[aria-label="Validation"]').textContent,/Evidence supportsADVISORY.*380 \(12 purged\).*IC t-stat2\.1/);
+ fill($('[aria-label="Stage reason"]'),'shown with reliability');await submit($('[aria-label="Set stage"]'));await settle(4);
+ assert.deepEqual(stagePuts[0],{intelligence:'SIGNAL',subject:'EMA_TREND',stage:'ADVISORY',validation_id:'v1',reason:'shown with reliability'});
+ assert.match($('[aria-label="Validation"]').textContent,/signalEMA_TRENDadvisoryadvisory/);
+ console.log('PASS: validation: a signal validated (purged walk-forward), the evidence shown, and its stage set with a reason.');
  nav('Drift').click();await settle(6);
  const driftT=$('[aria-label="Pilot max quantity"]')?null:$('.intel').textContent;
  assert.match(driftT,/EMA_EU v2 · EURUSD · VTM_A.*paused.*drift.*6\.2σ of 4σ.*max 0\.02 per order · loss cap 50.*sequential test/);
