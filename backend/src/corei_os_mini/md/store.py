@@ -123,14 +123,14 @@ def write(batch: dict) -> None:
             save_health(db, list(health.values()))
         for account_id, s in (status or {}).items():
             db.execute('''INSERT INTO md_collector_status(account_id, state, host, port, pid, subscribed, ticks_total, lag_ms, backlog,
-                    server_offset_minutes, started_at, heartbeat_at, last_error, route, clock_skew_ms)
+                    server_offset_minutes, started_at, heartbeat_at, last_error, route, clock_skew_ms, feed)
                 VALUES (%(account_id)s,%(state)s,%(host)s,%(port)s,%(pid)s,%(subscribed)s,%(ticks_total)s,%(lag_ms)s,%(backlog)s,
-                    %(server_offset_minutes)s,%(started_at)s,now(),%(last_error)s,%(route)s,%(clock_skew_ms)s)
+                    %(server_offset_minutes)s,%(started_at)s,now(),%(last_error)s,%(route)s,%(clock_skew_ms)s,%(feed)s)
                 ON CONFLICT (account_id) DO UPDATE SET state=EXCLUDED.state, host=EXCLUDED.host, port=EXCLUDED.port, pid=EXCLUDED.pid,
                     subscribed=EXCLUDED.subscribed, ticks_total=EXCLUDED.ticks_total, lag_ms=EXCLUDED.lag_ms, backlog=EXCLUDED.backlog,
                     server_offset_minutes=EXCLUDED.server_offset_minutes, started_at=EXCLUDED.started_at, heartbeat_at=now(),
-                    last_error=EXCLUDED.last_error, route=EXCLUDED.route, clock_skew_ms=EXCLUDED.clock_skew_ms''',
-                       {'account_id': account_id, 'route': None, 'clock_skew_ms': None, **s})
+                    last_error=EXCLUDED.last_error, route=EXCLUDED.route, clock_skew_ms=EXCLUDED.clock_skew_ms, feed=EXCLUDED.feed''',
+                       {'account_id': account_id, 'route': None, 'clock_skew_ms': None, 'feed': None, **s})
 
 
 def save_health(db, rows: list[dict]) -> None:
