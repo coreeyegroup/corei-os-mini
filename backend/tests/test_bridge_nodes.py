@@ -170,6 +170,59 @@ class BridgeNodes(tmd.MarketData):
         self.assertEqual(audit['after_state']['mode'], 'TUNNEL')
 
 
+    def test_one_bridge_per_machine_and_the_tunnel_address_from_settings(self):
+        """UX-03 (1.22.0): a second node enrolled from the same machine takes over the first one's account routes and the
+        first is switched off (two bridges on one machine fight for port 9443); keep_other_nodes keeps both.
+        UX-02: the tunnel's SSH address is set in COREI (no server file edit), a proxy address is refused, and the
+        reachability test says what it found."""
+        _, accounts, _ = self.setup_accounts()
+        old = self.ok(self.alice.post('/api/config/bridge-nodes', json={'name': 'vps-a', 'mode': 'DIRECT', 'host': '203.0.113.7'}), 201)
+        body = {'fingerprint': LiveBridge.fingerprint, 'token': LiveBridge.token, 'port': LiveBridge.port, 'bridge_version': bridge_nodes.LATEST_BRIDGE,
+                'machine': 'FXVPS-1'}
+        self.ok(self.public.post(f"/api/bridge-enroll/{old['instructions']['code']}", json=body))
+        self.ok(self.alice.post(f"/api/config/bridge-nodes/{old['id']}/attach", json={'account_ids': [accounts[0]['id'], accounts[1]['id']]}))
+        new = self.ok(self.alice.post('/api/config/bridge-nodes', json={'name': 'vps-b', 'mode': 'DIRECT', 'host': '203.0.113.7'}), 201)
+        self.ok(self.alice.post(f"/api/config/bridge-nodes/{new['id']}/attach", json={'account_ids': [accounts[1]['id']]}))
+        out = self.ok(self.public.post(f"/api/bridge-enroll/{new['instructions']['code']}", json=body))
+        self.assertEqual(out['replaced'], [{'node': 'vps-a', 'routes_moved': 1, 'routes_switched_off': 1}])
+        old_now = self.ok(self.alice.get(f"/api/config/bridge-nodes/{old['id']}"))
+        self.assertEqual((old_now['status'], old_now['replaced_by']), ('DISABLED', new['id']))
+        with self.connect() as db:
+            rows = db.execute('SELECT account_id, node_id, enabled, label FROM cfg_account_routes WHERE node_id IN (%s,%s) ORDER BY label',
+                              (old['id'], new['id'])).fetchall()
+        by = {(str(r['account_id']), str(r['node_id'])): r for r in rows}
+        self.assertTrue(by[(accounts[0]['id'], new['id'])]['enabled'], 'moved to the new node')
+        self.assertFalse(by[(accounts[1]['id'], old['id'])]['enabled'], 'already on the new node: the old route is switched off, not deleted')
+        third = self.ok(self.alice.post('/api/config/bridge-nodes', json={'name': 'vps-c', 'mode': 'DIRECT', 'host': '203.0.113.7'}), 201)
+        kept = self.ok(self.public.post(f"/api/bridge-enroll/{third['instructions']['code']}", json={**body, 'port': LiveBridge.port, 'keep_other_nodes': True}))
+        self.assertEqual(kept['replaced'], [])
+        kept_node = self.ok(self.alice.get(f"/api/config/bridge-nodes/{new['id']}"))
+        self.assertNotEqual(kept_node['status'], 'DISABLED', 'kept on purpose')
+        self.assertIsNone(kept_node['replaced_by'])
+
+        url = '/api/config/bridge-nodes/tunnel'
+        t = self.ok(self.alice.get(url))
+        self.assertEqual(t['source'], 'SITE')
+        self.ok(self.alice.put(url, json={'host': '172.68.234.29'}), 422)
+        saved = self.ok(self.alice.put(url, json={'host': '127.0.0.1'}))
+        self.assertEqual((saved['host'], saved['source']), ('127.0.0.1', 'SETTINGS'))
+        code = self.ok(self.alice.post('/api/config/bridge-nodes', json={'name': 'pc-tunnel', 'mode': 'TUNNEL'}), 201)['instructions']['code']
+        self.assertTrue(self.ok(self.public.get(f'/api/bridge-enroll/{code}'))['ssh_target'].endswith('@127.0.0.1'))
+        listener = __import__('socket').socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        with patch.object(bridge_nodes, 'SSH_PORT', listener.getsockname()[1]):
+            ok = self.ok(self.alice.post(url + '/test'))
+        listener.close()
+        self.assertEqual((ok['reachable'], ok['proxy']), (True, False))
+        with patch.object(bridge_nodes, 'SSH_PORT', 1):
+            bad = self.ok(self.alice.post(url + '/test'))
+        self.assertFalse(bad['reachable'])
+        self.assertTrue(bad['error'])
+        self.ok(self.alice.put(url, json={'host': ''}))
+        self.assertNotEqual(self.ok(self.alice.get(url))['source'], 'SETTINGS', 'cleared: back to the server setting or the site name')
+
+
 def test_latest_bridge_matches_the_shipped_bridge():
     src = (Path(__file__).resolve().parents[2] / 'connectors' / 'mt5-bridge' / 'corei_mt5_bridge.py').read_text()
     assert f"BRIDGE_VERSION = '{bridge_nodes.LATEST_BRIDGE}'" in src

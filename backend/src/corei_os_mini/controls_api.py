@@ -405,7 +405,7 @@ def overview(response: Response, user: Principal = Depends(current_user)):
             'order_sending': [{'environment': o['environment'], 'enabled': o['trading_enabled']} for o in order],
             'order_adapter': bool(store.ORDER_ADAPTERS),
             'live_policy': live_policy,
-            'platform_mode': {k: mode[k] for k in ('mode', 'operating', 'allow_live_in_development', 'live_blocked', 'updated_by', 'updated_at')},
+            'platform_mode': {k: mode[k] for k in ('mode', 'operating', 'allow_live_in_development', 'live_blocked', 'chosen', 'updated_by', 'updated_at')},
             'setup': setup,
             'approvals': approvals,
             'attention': sorted(attention, key=lambda a: {'CRITICAL': 0, 'WARNING': 1}.get(a['severity'], 2))}

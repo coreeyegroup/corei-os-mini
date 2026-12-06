@@ -382,7 +382,8 @@ export function ReauthDialog({ done }: { done: (ok: boolean) => void }) {
   return <div className="cfg-modal" role="dialog" aria-modal="true" aria-label="Confirm with your password">
     <form className="cfg-form cfg-modal-box" onSubmit={submit}>
       <h3>Confirm it is you</h3>
-      <p className="cfg-note">This action changes passwords, order sending, approvals, policies or installs a software update. Enter your COREI password to continue.</p>
+      <p className="cfg-note">This action changes passwords, order sending, approvals, policies or installs a software update. Enter your COREI password to continue.
+        It is then not asked again for a while: 5 minutes in Production, 60 in Development (Settings › Policies: reauth_minutes, reauth_minutes_development; 0 switches it off in Development).</p>
       <Field label="Your password"><input aria-label="Your password" type="password" autoComplete="current-password" autoFocus required value={password} onChange={e => setPassword(e.target.value)} /></Field>
       {askCode && <Field label="Authenticator code"><input aria-label="Authenticator code" required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
       {error && <p role="alert" className="cfg-error">{error}</p>}

@@ -38,7 +38,7 @@ _FP = re.compile(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$')
 _KEY = re.compile(r'^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]{40,700}( [^\s]{0,80})?$')
 PUBLIC = ('id', 'name', 'location', 'mode', 'host', 'port', 'tunnel_port', 'fingerprint', 'max_terminals', 'default_for_new', 'bridge_version',
           'machine', 'remote_ip', 'status', 'enroll_expires_at', 'enrolled_at', 'last_check_at', 'last_check_ok', 'last_check', 'notes',
-          'version', 'created_by', 'created_at', 'updated_by', 'updated_at', 'token_set_at')
+          'version', 'created_by', 'created_at', 'updated_by', 'updated_at', 'token_set_at', 'replaced_by')
 
 
 class NodeIn(BaseModel):
@@ -66,6 +66,9 @@ class EnrolIn(BaseModel):
     host: str | None = Field(default=None, max_length=253)
     ssh_public_key: str = Field(default='', max_length=800)
     max_terminals: int | None = Field(default=None, ge=1, le=500)
+    # UX-03 (1.22.0): by default a node enrolled from a machine takes over the other nodes of that machine (they share
+    # port 9443); True keeps them (several bridges on different ports, set up on purpose).
+    keep_other_nodes: bool = False
 
     @field_validator('fingerprint')
     @classmethod
@@ -277,7 +280,7 @@ def enrol_info(code: str) -> dict:
     host = corei_url().split('://', 1)[-1].split('/')[0]
     # Behind Cloudflare the site's name resolves to Cloudflare, which does not carry SSH: COREI_TUNNEL_HOST names the
     # server's own address (a DNS-only name or its public IP) for the tunnel.
-    ssh_host = os.getenv('COREI_TUNNEL_HOST', '').strip() or host
+    ssh_host = tunnel_host()['host']
     return {'name': row['name'], 'mode': row['mode'], 'port': row['port'], 'max_terminals': row['max_terminals'],
             'corei_ip': network.egress_ip() or '', 'corei_host': host, 'ssh_target': f'{tunnel_user()}@{ssh_host}' if row['mode'] == 'TUNNEL' else '',
             'tunnel_port': row['tunnel_port'], 'latest_bridge': LATEST_BRIDGE}
@@ -339,10 +342,97 @@ def enrol(code: str, data: EnrolIn, remote_ip: str | None) -> dict:
                     data.machine, remote_ip, data.ssh_public_key.strip() or None, data.max_terminals, actor, row['id']))
         after = db.execute('SELECT * FROM cfg_bridge_nodes WHERE id=%s', (row['id'],)).fetchone()
         store.audit(db, actor, 'ENROL_BRIDGE_NODE', 'bridge_node', row['id'], _public(row), _public(after))
+        replaced = [] if data.keep_other_nodes or not data.machine.strip() else _take_over_machine(db, actor, after)
     tunnel = write_tunnel_keys() if row['mode'] == 'TUNNEL' else None
     result = check(row['id'], actor) if row['mode'] == 'DIRECT' else None
-    return {'node': after['name'], 'mode': after['mode'], 'host': host, 'port': port, 'check': result, 'tunnel': tunnel,
+    return {'node': after['name'], 'mode': after['mode'], 'host': host, 'port': port, 'check': result, 'tunnel': tunnel, 'replaced': replaced,
             'next': 'Done. In COREI: Setup › Bridge nodes shows this machine; use it on accounts with "Use for accounts".'}
+
+
+def _take_over_machine(db, actor: str, node: dict) -> list[dict]:
+    """UX-03: other working nodes of the same machine are replaced by this one — their account routes move here (or are
+    switched off where the account already goes through this node; nothing is deleted) and they are switched off."""
+    out = []
+    for old in db.execute("""SELECT * FROM cfg_bridge_nodes WHERE id<>%s AND lower(machine)=lower(%s) AND status<>'DISABLED'
+                             ORDER BY name FOR UPDATE""", (node['id'], node['machine'])).fetchall():
+        moved = off = 0
+        for r in db.execute('SELECT * FROM cfg_account_routes WHERE node_id=%s FOR UPDATE', (old['id'],)).fetchall():
+            if db.execute('SELECT 1 FROM cfg_account_routes WHERE account_id=%s AND node_id=%s', (r['account_id'], node['id'])).fetchone():
+                db.execute('UPDATE cfg_account_routes SET enabled=false, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s', (actor, r['id']))
+                off += 1
+                continue
+            label = f"Bridge {node['name']}"
+            taken = db.execute('SELECT 1 FROM cfg_account_routes WHERE account_id=%s AND label=%s', (r['account_id'], label)).fetchone()
+            db.execute('UPDATE cfg_account_routes SET node_id=%s, label=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s',
+                       (node['id'], r['label'] if taken else label, actor, r['id']))
+            moved += 1
+        after = db.execute("UPDATE cfg_bridge_nodes SET status='DISABLED', default_for_new=false, replaced_by=%s, version=version+1, "
+                           'updated_by=%s, updated_at=now() WHERE id=%s RETURNING *', (node['id'], actor, old['id'])).fetchone()
+        store.audit(db, actor, 'REPLACE_BRIDGE_NODE', 'bridge_node', old['id'], _public(old), _public(after),
+                    f"{node['name']} was installed on the same machine ({node['machine']}): {moved} route(s) moved, {off} switched off")
+        out.append({'node': old['name'], 'routes_moved': moved, 'routes_switched_off': off})
+    return out
+
+
+# ---------- the tunnel's SSH address (UX-02) ----------
+
+SSH_PORT = 22
+TUNNEL_KEY = 'bridge_tunnel_host'
+
+
+def tunnel_host() -> dict:
+    """Where a tunnel-mode machine opens its SSH tunnel: Settings (this screen) > COREI_TUNNEL_HOST > the site's name."""
+    with store.transaction('read') as db:
+        row = db.execute('SELECT value, updated_by, updated_at FROM cfg_policies WHERE key=%s', (TUNNEL_KEY,)).fetchone()
+    saved = str(((row or {}).get('value') or {}).get('host') or '').strip()
+    env = os.getenv('COREI_TUNNEL_HOST', '').strip()
+    site = corei_url().split('://', 1)[-1].split('/')[0].split(':')[0]
+    host, source = (saved, 'SETTINGS') if saved else (env, 'SERVER_FILE') if env else (site, 'SITE')
+    return {'host': host, 'source': source, 'ssh_port': SSH_PORT, 'site_host': site, 'server_file_host': env or None,
+            'updated_by': row['updated_by'] if row and saved else None,
+            'updated_at': row['updated_at'].isoformat() if row and saved and row.get('updated_at') else None}
+
+
+class TunnelIn(BaseModel):
+    host: str = Field(default='', max_length=253, pattern=r'^[A-Za-z0-9.:\-]*$')
+
+
+def set_tunnel_host(actor: str, data: TunnelIn) -> dict:
+    host = data.host.strip()
+    if host and _proxy(host):
+        raise HTTPException(422, f'{host} is a Cloudflare proxy address: it does not carry SSH. Use the server\'s own public IP, or a '
+                                 'DNS-only name (grey cloud in Cloudflare) that points to it.')
+    from psycopg.types.json import Jsonb
+    with store.transaction('update') as db:
+        before = db.execute('SELECT value FROM cfg_policies WHERE key=%s FOR UPDATE', (TUNNEL_KEY,)).fetchone()
+        db.execute('INSERT INTO cfg_policies(key, value, updated_by) VALUES (%s,%s,%s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, '
+                   'updated_by=EXCLUDED.updated_by, updated_at=now(), version=cfg_policies.version+1', (TUNNEL_KEY, Jsonb({'host': host}), actor))
+        store.audit(db, actor, 'SET_TUNNEL_HOST', 'policy', TUNNEL_KEY, dict(before['value']) if before else None, {'host': host})
+    return tunnel_host()
+
+
+def test_tunnel_host() -> dict:
+    """Resolve the tunnel address and open a TCP connection to its SSH port from this server (a machine outside may
+    still be blocked by a firewall; a proxy address never works)."""
+    import socket
+    t = tunnel_host()
+    out = {**t, 'resolved': [], 'proxy': False, 'reachable': False, 'error': None}
+    try:
+        out['resolved'] = sorted({a[4][0] for a in socket.getaddrinfo(t['host'], SSH_PORT, proto=socket.IPPROTO_TCP)})
+    except OSError as exc:
+        out['error'] = f'{t["host"]} does not resolve ({exc})'
+        return out
+    out['proxy'] = any(_proxy(ip) for ip in out['resolved'])
+    if out['proxy']:
+        out['error'] = (f'{t["host"]} points to Cloudflare ({", ".join(out["resolved"])}), which does not carry SSH. Set the server\'s own '
+                        'public IP here, or make the name DNS-only.')
+        return out
+    try:
+        with socket.create_connection((t['host'], SSH_PORT), timeout=5):
+            out['reachable'] = True
+    except OSError as exc:
+        out['error'] = f'no SSH answer at {t["host"]}:{SSH_PORT} ({type(exc).__name__}: {exc}). Is sshd running and port {SSH_PORT} open?'
+    return out
 
 
 # ---------- health ----------

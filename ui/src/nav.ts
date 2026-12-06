@@ -278,7 +278,7 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Settings', label: 'Appearance & layout', group: 'Settings', keywords: 'theme font density' },
 ];
 
-export type Overview = { platform_mode?: { mode: 'DEVELOPMENT' | 'PRODUCTION'; allow_live_in_development: boolean; live_blocked: boolean; updated_by?: string | null; updated_at?: string | null };
+export type Overview = { platform_mode?: { mode: 'DEVELOPMENT' | 'PRODUCTION'; allow_live_in_development: boolean; live_blocked: boolean; chosen?: boolean; updated_by?: string | null; updated_at?: string | null };
   user: { username: string; roles: string[] };
   feeds: { active_plans: number; collectors: number; live: number; problems: number; paused: boolean };
   order_sending: { environment: string; enabled: boolean }[];

@@ -105,6 +105,7 @@ export function BridgeNodes({ canEdit }: { canEdit: boolean }) {
       <button onClick={() => void load()}>Reload</button>
       <small className="cfg-note">Latest bridge: {data?.latest_bridge ?? '…'}</small>
     </div>
+    <TunnelAddress canEdit={canEdit} />
     <details className="cfg-more" open={nodes.length === 0}><summary>How this works</summary>
       <ol className="cfg-note">
         <li><b>Here:</b> <em>Connect a Windows machine</em>: give it a name and say how COREI reaches it. COREI shows two lines and a one-time code.</li>
@@ -120,7 +121,8 @@ export function BridgeNodes({ canEdit }: { canEdit: boolean }) {
     </details>
     <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>Node</th><th>How COREI reaches it</th><th>Bridge</th><th>State</th><th>Pool</th><th>Accounts</th><th /></tr></thead><tbody>
       {nodes.map(n => <tr key={n.id} className={n.status === 'DISABLED' ? 'muted' : ''}>
-        <td><b>{n.name}</b>{n.default_for_new && <span className="cfg-pill" title="New MT5 accounts get a route through this node"> default</span>}<br />
+        <td><b>{n.name}</b>{n.default_for_new && <span className="cfg-pill" title="New MT5 accounts get a route through this node"> default</span>}
+          {n.replaced_by && <span className="cfg-pill off" title="Another node was installed on the same machine and took over its accounts"> replaced by {nodes.find(x => x.id === n.replaced_by)?.name ?? 'another node'}</span>}<br />
           <small className="cfg-note">{LOCATIONS.find(l => l[0] === n.location)?.[1]}{n.machine ? ` · ${n.machine}` : ''}</small></td>
         <td>{n.mode === 'TUNNEL' ? <>tunnel · 127.0.0.1:{n.tunnel_port}</> : <>direct · {n.host ?? '(from enrolment)'}:{n.port}</>}<br />
           <small className="cfg-note">{n.fingerprint ? `pinned ${String(n.fingerprint).slice(0, 11)}…` : 'not enrolled'}</small></td>
@@ -150,7 +152,9 @@ export function BridgeNodes({ canEdit }: { canEdit: boolean }) {
         <Field label="Name" hint="Lower case, e.g. vps-london, office-pc. Shown on routes and in the machine's task names."><input aria-label="Node name" required pattern="[a-z0-9][a-z0-9-]{1,40}" value={form.name}
           onChange={e => setForm({ ...form, name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} /></Field>
         <Field label="Where it runs"><Choice label="Where it runs" value={form.location} options={LOCATIONS} onChange={v => setForm({ ...form, location: v, mode: v === 'WINDOWS_PC' ? 'TUNNEL' : form.mode })} /></Field>
-        <Field label="How COREI reaches it"><Choice label="How COREI reaches it" value={form.mode} options={MODES} onChange={v => setForm({ ...form, mode: v })} /></Field>
+        <Field label="How COREI reaches it" hint="A VPS or server with its own public IP and an open port → Direct. A laptop or PC at home or in an office (behind a router or a VPN) → Tunnel: it connects out, nothing to open.">
+          <Choice label="How COREI reaches it" value={form.mode} options={MODES} onChange={v => setForm({ ...form, mode: v })} /></Field>
+        {form.mode === 'DIRECT' && form.location === 'WINDOWS_PC' && <p role="alert" className="cfg-error">A PC at home or in an office is almost never reachable from outside: choose Tunnel unless it has a public IP with port 9443 open.</p>}
         <Field label="Terminals open at once" hint="The pool size. Roughly 150–300 MB memory each: 8 GB ≈ 20, 16 GB ≈ 40–60."><input aria-label="Max terminals" type="number" min={1} max={500} value={form.max_terminals}
           onChange={e => setForm({ ...form, max_terminals: e.target.value })} /></Field>
         <label><input type="checkbox" checked={!!form.default_for_new} onChange={e => setForm({ ...form, default_for_new: e.target.checked })} /> Default for new MT5 accounts (they get a route through it by themselves)</label>
@@ -187,4 +191,28 @@ export function BridgeNodes({ canEdit }: { canEdit: boolean }) {
       </form>
     </FloatingWindow>}
   </section>;
+}
+
+/** UX-02 (1.22.0): where Tunnel-mode machines open their SSH tunnel — set here (no server file edit) and tested. */
+function TunnelAddress({ canEdit }: { canEdit: boolean }) {
+  const [t, setT] = useState<Row | null>(null), [host, setHost] = useState(''), [test, setTest] = useState<Row | null>(null);
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const load = async () => { try { const r = await api('config/bridge-nodes/tunnel'); setT(r); setHost(r.source === 'SETTINGS' ? r.host : ''); } catch (e) { setError((e as Error).message); } };
+  useEffect(() => { void load(); }, []);
+  const run = async (f: () => Promise<Row>, after?: (r: Row) => void) => {
+    setBusy(true); setError('');
+    try { const r = await f(); after?.(r); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  if (!t) return error ? <p role="alert" className="cfg-error">{error}</p> : null;
+  const from = { SETTINGS: 'set here', SERVER_FILE: 'from the server file (COREI_TUNNEL_HOST)', SITE: 'the website name (works only if it is not behind Cloudflare)' }[t.source as string];
+  return <details className="cfg-more bn-tunnel"><summary>Tunnel address: <b>{t.host}</b> · {from}</summary>
+    <p className="cfg-note">Tunnel-mode machines open an SSH tunnel to this address (port {t.ssh_port}). It must reach this server directly: its public IP, or a DNS-only name. A Cloudflare-proxied name does not carry SSH.</p>
+    {canEdit && <form className="cfg-pair" onSubmit={e => { e.preventDefault(); void run(() => api('config/bridge-nodes/tunnel', 'PUT', { host: host.trim() }), r => { setT(r); setTest(null); }); }}>
+      <Field label="Tunnel address" hint="Blank: use the server file setting, else the website name. Administrators only."><input aria-label="Tunnel address" value={host} placeholder={t.server_file_host ?? t.site_host} onChange={e => setHost(e.target.value)} /></Field>
+      <div className="cfg-actions"><button disabled={busy}>Save address</button></div></form>}
+    <div className="cfg-actions"><button disabled={busy} onClick={() => void run(() => api('config/bridge-nodes/tunnel/test', 'POST'), setTest)}>Test from this server</button></div>
+    {test && <p role="status" className={test.reachable ? 'cfg-ok' : 'cfg-error'}>{test.reachable ? `SSH answers at ${test.host}:${test.ssh_port} (${(test.resolved ?? []).join(', ')}).` : test.error}
+      {test.reachable && <small className="cfg-note"> A machine outside can still be blocked by the server's firewall or the provider's.</small>}</p>}
+    {error && <p role="alert" className="cfg-error">{error}</p>}
+  </details>;
 }

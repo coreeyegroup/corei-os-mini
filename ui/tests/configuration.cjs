@@ -23,7 +23,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
- let routesDb=[];const routePuts=[];
+ let routesDb=[];const routePuts=[];let tunnel={host:'corei-os-mini.coreeye.in',source:'SITE',ssh_port:22,site_host:'corei-os-mini.coreeye.in',server_file_host:null};
  const requests=[];let n=0;
  const ok=(body,status=200)=>({ok:true,status,json:async()=>body});
  const fail=(status,detail)=>({ok:false,status,json:async()=>({detail})});
@@ -109,6 +109,8 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.includes('/operator/prefs')){if(method==='PUT'){prefs[decodeURIComponent(url.split('/prefs/')[1])]=JSON.parse(options.body).value;return ok({saved:true});}return ok(prefs);}
    if(url.endsWith('/operator/reauth')){const b=JSON.parse(options.body);reauthCalls++;if(mfa.on&&!b.code)return fail(401,{code:'MFA_REQUIRED',message:'Enter your password and the 6-digit code from your authenticator app.'});mfa.reauth=b;needReauth=false;return ok({reauthenticated:true,minutes:5});}
    if(url.includes('/config/bridge-nodes')){const body=options.body?JSON.parse(options.body):{};bnCalls.push({url,method,body});
+     if(url.endsWith('/bridge-nodes/tunnel/test'))return ok({host:tunnel.host,ssh_port:22,resolved:['187.6.164.226'],proxy:false,reachable:tunnel.host==='187.6.164.226',error:tunnel.host==='187.6.164.226'?null:'no SSH answer'});
+     if(url.endsWith('/bridge-nodes/tunnel')){if(method==='PUT'){if(body.host==='172.68.234.29')return fail(422,'172.68.234.29 is a Cloudflare proxy address');tunnel={...tunnel,host:body.host||'x',source:body.host?'SETTINGS':'SITE'};}return ok(tunnel);}
      if(method==='POST'&&url.endsWith('/config/bridge-nodes')){const nd={id:'bn'+(bnodes.length+1),...body,status:'PENDING',accounts:0,version:1,bridge_version:'',port:9443,tunnel_port:body.mode==='TUNNEL'?9450:null};bnodes.push(nd);
        return ok({...nd,instructions:{code:'ABCDE-FGHJK-LMNPQ-RSTUV',code_minutes:60,steps:[{title:'Open PowerShell as Administrator'},{title:'Download the installer',command:'Invoke-WebRequest https://x/api/bridge-enroll/files/install-corei-bridge.ps1 -OutFile C:\\corei-setup\\install-corei-bridge.ps1'},
          {title:'Install and register this machine',command:'powershell -ExecutionPolicy Bypass -File C:\\corei-setup\\install-corei-bridge.ps1 -Corei https://x -Code ABCDE-FGHJK-LMNPQ-RSTUV'}]}},201);}
@@ -899,7 +901,23 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
 
  // Bridge nodes: connect a Windows machine with a one-time code, then use it for accounts (no fingerprint or token typed).
  nav('Bridge nodes').click();await tick();await tick();
+ // UX-02 (1.22.0): the tunnel address is set and tested here; a PC on Direct is warned.
+ assert.match($('.bn-tunnel summary').textContent,/Tunnel address: corei-os-mini\.coreeye\.in · the website name/);
+ $('.bn-tunnel summary').click();await tick();
+ fill(byLabel('Tunnel address'),'172.68.234.29');await submit($('.bn-tunnel form'));await tick();
+ assert.match($('.bn-tunnel [role=alert]').textContent,/Cloudflare proxy/);
+ fill(byLabel('Tunnel address'),'187.6.164.226');await submit($('.bn-tunnel form'));await tick();
+ assert.match($('.bn-tunnel summary').textContent,/187\.6\.164\.226 · set here/);
+ [...w.document.querySelectorAll('.bn-tunnel button')].find(b=>b.textContent==='Test from this server').click();await tick();await tick();
+ assert.match($('.bn-tunnel [role=status]').textContent,/SSH answers at 187\.6\.164\.226:22/);
  button('Connect a Windows machine').click();await tick();
+ fill(byLabel('Where it runs'),'WINDOWS_PC');await tick();
+ assert.equal(byLabel('How COREI reaches it').value,'TUNNEL','a PC is guided to Tunnel');
+ fill(byLabel('How COREI reaches it'),'DIRECT');await tick();
+ assert.match($('#bn-new [role=alert]').textContent,/choose Tunnel/);
+ fill(byLabel('Where it runs'),'WINDOWS_VPS');await tick();
+ assert.equal($('#bn-new [role=alert]'),null);
+ console.log('PASS: bridge nodes: tunnel address set and tested here (proxy refused); a PC is guided to Tunnel.');
  fill(byLabel('Node name'),'VPS London');await tick();
  assert.equal(byLabel('Node name').value,'vps-london');
  await submit($('#bn-new'));await tick();await tick();
@@ -1013,7 +1031,7 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  nav('Platform mode').click();for(let i=0;i<4;i++)await tick();
  const pmPane=()=>$('[aria-label="Platform mode"]');
  assert.match(pmPane().textContent,/Production.*Real trading rules/);
- assert.match(pmPane().querySelector('[aria-label="What each mode does"]').textContent,/PasswordsAt least 2 charactersAt least 6 characters/);
+ assert.match(pmPane().querySelector('[aria-label="What each mode does"]').textContent,/PasswordsAt least 2 characters \(COREI_PASSWORD_MIN_LENGTH\)At least 15 characters/);
  assert.equal(button('Reset test data…'),undefined,'no reset in Production');
  pmAnswers.push('start testing');button('Switch to Development…').click();for(let i=0;i<4;i++)await tick();
  assert.deepEqual([modePuts[0].mode,modePuts[0].allow_live_in_development,modePuts[0].reason,modePuts[0].version],['DEVELOPMENT',false,'start testing',1]);

@@ -38,7 +38,7 @@ export default function ModeMenu({ openPage }: { openPage: () => void }) {
       <p className="mode-now"><b>{dev ? 'Development' : 'Production'}</b> · {dev ? 'gates warn only; ' + (m.allow_live_in_development ? 'LIVE allowed' : 'LIVE order sending off') : 'strict gates; LIVE through Order sending'}<br />
         <b>{solo ? 'Single user' : 'Team'}</b> · {solo ? 'you confirm your own LIVE steps' : 'a different person confirms LIVE steps'}</p>
       {admin ? <>
-        {dev ? item('Switch to Production…', 'Strict gates, 6-character passwords; type PRODUCTION', act.toProduction)
+        {dev ? item('Switch to Production…', `Strict gates, ${m.password_min_production ?? 15}-character passwords; type PRODUCTION`, act.toProduction)
              : item('Switch to Development…', 'Gates warn only; LIVE order sending turned off', act.toDevelopment)}
         {dev && (m.allow_live_in_development ? item('Stop LIVE in Development', 'Turns LIVE order sending off', act.stopLive)
                                              : item('Allow LIVE in Development…', 'Real money possible; type LIVE', act.allowLive, true))}

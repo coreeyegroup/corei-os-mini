@@ -51,8 +51,11 @@ def get(db) -> dict:
     mode = v.get('mode') if v.get('mode') in MODES else 'PRODUCTION'
     allow = bool(v.get('allow_live_in_development')) and mode == 'DEVELOPMENT'
     operating = v.get('operating') if v.get('operating') in OPERATING else 'TEAM'
+    # UX-01 (1.22.0): nobody has chosen yet (no row, or only the system's default): Production rules apply and the screen asks.
+    chosen = bool(row) and v.get('mode') in MODES and (row['updated_by'] or 'system') != 'system'
     return {'mode': mode, 'operating': operating, 'allow_live_in_development': allow, 'live_blocked': mode == 'DEVELOPMENT' and not allow,
-            'password_min': password_min_for(mode), 'reset_allowed': mode == 'DEVELOPMENT',
+            'chosen': chosen, 'password_min': password_min_for(mode), 'password_min_production': password_min_for('PRODUCTION'),
+            'reset_allowed': mode == 'DEVELOPMENT',
             'reason': v.get('reason'), 'updated_by': row['updated_by'] if row else None,
             'updated_at': row['updated_at'].isoformat() if row and row.get('updated_at') else None,
             'version': row['version'] if row else 0}
@@ -66,6 +69,14 @@ def password_min_for(mode: str) -> int:
 def current() -> dict:
     with store.transaction('read') as db:
         return get(db)
+
+
+def reauth_minutes(db) -> int:
+    """UX-05: minutes a password confirmation lasts now — Development: reauth_minutes_development (0 = none asked),
+    Production: reauth_minutes."""
+    if get(db)['mode'] == 'DEVELOPMENT':
+        return max(0, int(store.policy(db, 'reauth_minutes_development', 60)))
+    return max(1, int(store.policy(db, 'reauth_minutes', 5)))
 
 
 def is_development(db) -> bool:

@@ -1870,3 +1870,37 @@ Owner decisions kept open (no option narrowed):
   - Execution › Broker connections shows each stream: state, connected since, last update, count and problem.
 - **Not in this release:** GTT order updates (not used by COREI).
 
+## DEC-170 · Usability: first-run mode, confirmation per mode, tunnel address, one bridge per machine (release 1.22.0, 6 Dec 2026)
+- UX backlog UX-01, UX-02, UX-03 and UX-05 (from the owner's 5 Dec feedback). UX-04 (the guided operate path) is
+  1.23.0.
+- **UX-01, first-run mode.**
+  - A platform mode nobody chose (no row, or only the system default) is reported as `chosen=false`. It still runs
+    Production rules: strict gates and 15-character passwords.
+  - A bar above every screen asks once: Development or Production, one click for an administrator. It is audited with
+    the reason "First-run choice".
+  - A password confirmation refused because the password is below the current minimum now answers
+    PASSWORD_BELOW_MINIMUM. The message gives the mode, the minimum, and both fixes: change the password, or switch
+    to Development.
+  - The mode texts now give the real Production minimum: 15, not 6.
+- **UX-05, confirmation per mode.**
+  - Development: a password confirmation lasts `reauth_minutes_development` (default 60; 0 = none asked in
+    Development).
+  - Production: it lasts `reauth_minutes` (default 5).
+  - The dialog says where both are set. Production is unchanged.
+- **UX-02, bridge setup.**
+  - The tunnel's SSH address is set in Setup › Bridge nodes (administrators), without editing a server file. The
+    order of use is: that setting, then COREI_TUNNEL_HOST, then the site name.
+  - A Cloudflare address is refused.
+  - "Test from this server" resolves the address and opens port 22. It reports a proxy, a name that does not
+    resolve, or no SSH answer.
+  - A new node at "Windows PC" is guided to Tunnel, with a warning if Direct is kept.
+  - Already in 1.19.1: proxy hosts refused; switching between Direct and Tunnel.
+- **UX-03, one bridge per machine.**
+  - A node that enrols from a machine (same machine name) takes over the other working nodes of that machine. Their
+    account routes move to it; where the account already goes through it, the old route is switched off, not
+    deleted.
+  - The old nodes are switched off and marked "replaced by …". This is audited in the same transaction.
+  - The installer's answer lists what was replaced.
+  - `keep_other_nodes` keeps them, for several bridges on different ports set up on purpose.
+- Migration 086: the policy `reauth_minutes_development` and the column `cfg_bridge_nodes.replaced_by`.
+

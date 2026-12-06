@@ -104,6 +104,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
    if(url.includes('/operator/logout')){loggedOut++;return j({});}
    if(url.includes('operator/session'))return j({username:'yatheesh',roles:['ADMIN','TRADING_OPS'],must_change_password:false});
    if(url.endsWith('/config/platform-mode/operating')&&o.method==='PUT'){const b=JSON.parse(o.body);modeCalls.push(b);pmode={...pmode,operating:b.operating,version:pmode.version+1};return j(pmode);}
+   if(url.endsWith('/config/platform-mode')&&o.method==='PUT'){const b=JSON.parse(o.body);modeCalls.push(b);pmode={...pmode,mode:b.mode,chosen:true,version:pmode.version+1};overview.platform_mode={...pmode};return j(pmode);}
    if(url.endsWith('/config/platform-mode'))return j(JSON.parse(JSON.stringify(pmode)));
    if(url.includes('/api/workstation'))return j({project_id:'corei-os-mini',contract_version:2,release:'t',database_connected:true,demo_enabled:false,capabilities:[]});
    if(url.endsWith('/config/update/check')){updPosts.push('check');upd={...upd,can_update:true,blockers:[],available:{checked_at:'2026-11-27T18:00:00Z',behind:2,latest_version:'0.67.1',latest_sha:'a'.repeat(40),ci:'SUCCESS',migrations:[],commits:[{sha:'a'.repeat(40),subject:'Update in Settings',date:'2026-11-27T18:00:00Z'}]}};return j({requested:true});}
@@ -326,6 +327,18 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  assert.match(sw.document.querySelector('.test-banner').textContent,/LIVE allowed — real money possible/);
  delete overview.platform_mode;sw.dispatchEvent(new sw.Event('corei-session'));for(let i=0;i<4;i++)await tick();
  assert.equal(sw.document.querySelector('.test-banner'),null,'banner gone after switching back to Production');
+ // UX-01 (1.22.0): a mode nobody chose runs Production rules; the first-run bar asks once and saves the choice.
+ assert.equal(sw.document.querySelector('.first-run'),null,'no first-run bar when the mode was chosen or is unknown');
+ overview.platform_mode={mode:'PRODUCTION',chosen:false,allow_live_in_development:false,live_blocked:false};
+ sw.dispatchEvent(new sw.Event('corei-session'));for(let i=0;i<4;i++)await tick();
+ const fr=sw.document.querySelector('.first-run');assert.ok(fr,'first-run bar');
+ assert.match(fr.textContent,/Production rules apply.*15 characters/);
+ [...fr.querySelectorAll('button')].find(b=>/Development — build and test/.test(b.textContent)).click();for(let i=0;i<8;i++)await tick();
+ assert.deepEqual(modeCalls.at(-1),{mode:'DEVELOPMENT',allow_live_in_development:false,confirm:'DEVELOPMENT',reason:'First-run choice',version:5});
+ assert.equal(sw.document.querySelector('.first-run'),null,'asked once');
+ assert.ok(sw.document.querySelector('.test-banner'),'now in Development');
+ delete overview.platform_mode;pmode={...pmode,mode:'PRODUCTION'};sw.dispatchEvent(new sw.Event('corei-session'));for(let i=0;i<4;i++)await tick();
+ console.log('PASS: first run: the mode nobody chose is shown as Production rules and chosen in one click (audited reason).');
  tb.querySelector('[aria-label="Account yatheesh"]').click();await tick();
  [...tb.querySelectorAll('[role="menu"] button')].find(b=>b.textContent==='Sign out').click();await tick();await tick();
  assert.equal(loggedOut,1,'sign out from the account menu');

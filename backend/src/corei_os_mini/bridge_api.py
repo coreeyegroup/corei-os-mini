@@ -43,6 +43,25 @@ def list_nodes(response: Response, _: str = Depends(require_operator)):
     return {'items': nodes.list_nodes(), 'latest_bridge': nodes.LATEST_BRIDGE, 'corei_url': nodes.corei_url()}
 
 
+@router.get('/tunnel')
+def get_tunnel(response: Response, _: str = Depends(require_operator)):
+    """UX-02 (1.22.0): where tunnel-mode machines open their SSH tunnel, and where that setting comes from."""
+    _no_store(response)
+    return nodes.tunnel_host()
+
+
+@router.put('/tunnel')
+def put_tunnel(payload: dict, response: Response, user: Principal = Depends(require_role('ADMIN'))):
+    _no_store(response)
+    return nodes.set_tunnel_host(user.username, parse(nodes.TunnelIn, payload))
+
+
+@router.post('/tunnel/test')
+def test_tunnel(response: Response, _: Principal = Depends(_ops)):
+    _no_store(response)
+    return nodes.test_tunnel_host()
+
+
 @router.post('', status_code=201)
 def create_node(payload: dict, response: Response, user: Principal = Depends(_ops), __: Principal = Depends(require_reauth)):
     """A new node and its one-time enrolment code (shown once)."""
