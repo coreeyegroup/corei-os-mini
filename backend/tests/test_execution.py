@@ -744,6 +744,119 @@ class Execution(tt.Trading):
             alerts = [r['title'] for r in db.execute("SELECT title FROM cfg_alert_outbox WHERE title LIKE 'Order outcome%%'").fetchall()]
         self.assertGreaterEqual(len(alerts), 2)
 
+    def test_upstox_portfolio_stream_rings_the_look_up(self):
+        """1.21.0 (Phase 5b): an Upstox order update looks the order up at once (the same look-up as the 15 s sync, so
+        fills apply once each and nothing else writes order state); a match is by Upstox order ID or COREI's tag and
+        only on that account; an update for an order COREI did not send, or a position change, asks for a
+        reconciliation (at most once a minute per account); anything unreadable is ignored."""
+        from corei_os_mini.trading import upstox_portfolio as up
+        _c, a, b, ins = self.real_account()
+        up._last_recon.clear()
+        self.sending()
+
+        class FakeUpstox:
+            book: dict = {}
+            trades_by: dict = {}
+
+            def __init__(self, *_a, **_k):
+                pass
+
+            def place(self, order, key, product):
+                return {'order_id': 'U-9'}
+
+            def history(self, tag=None, order_id=None):
+                return FakeUpstox.book.get(order_id or tag, [])
+
+            def trades(self, order_id):
+                return FakeUpstox.trades_by.get(order_id, [])
+
+        recon: list = []
+        with patch.object(execution, 'gate', return_value=('UPSTOX', [])), patch.object(brokers, 'Upstox', FakeUpstox), \
+                patch.object(posttrade, 'reconcile', side_effect=lambda account_id, actor='reconcile', broker=None: recon.append((str(account_id), actor)) or {}):
+            o = self.place(a, ins, 'pf-1', order_type='LIMIT', limit_price=Decimal('1.07000'))
+            execution.dispatch()
+            self.assertEqual((self.order(o['id'])['state'], self.order(o['id'])['broker_order_id']), ('ACKNOWLEDGED', 'U-9'))
+            FakeUpstox.book['U-9'] = [{'order_id': 'U-9', 'status': 'complete', 'order_type': 'LIMIT', 'price': '1.07'}]
+            FakeUpstox.trades_by['U-9'] = [{'trade_id': 'T-9', 'transaction_type': 'BUY', 'quantity': '0.10', 'average_price': '1.07',
+                                            'exchange_timestamp': NOW.isoformat()}]
+            update = json.dumps({'update_type': 'order', 'order_id': 'U-9', 'status': 'complete', 'tag': 'whatever', 'filled_quantity': 10})
+            self.assertEqual(up.handle(b['id'], update)['orders'], [], 'another account never matches')
+            out = up.handle(a['id'], update)
+            self.assertEqual((out['type'], out['orders'], out['reconcile']), ('order', [o['id']], False))
+            self.assertEqual(self.order(o['id'])['state'], 'FILLED')
+            up.handle(a['id'], update)                                   # the same update again
+            with self.connect() as db:
+                fills = db.execute('SELECT count(*) AS n FROM oms_fills WHERE order_id=%s', (o['id'],)).fetchone()['n']
+            self.assertEqual(fills, 1, 'a repeated update applies nothing twice')
+            # Matched by COREI's tag while the Upstox order ID is not on record yet (an unanswered send).
+            o2 = self.place(a, ins, 'pf-2', order_type='LIMIT', limit_price=Decimal('1.06000'))
+            with self.connect() as db:
+                db.execute("UPDATE oms_orders SET state='UNKNOWN', adapter='UPSTOX', submitted_at=%s WHERE id=%s", (NOW, o2['id']))
+                tag = db.execute('SELECT broker_tag FROM oms_orders WHERE id=%s', (o2['id'],)).fetchone()['broker_tag']
+            FakeUpstox.book[tag] = [{'order_id': 'U-10', 'status': 'open', 'order_type': 'LIMIT', 'price': '1.06'}]
+            self.assertEqual(up.handle(a['id'], json.dumps({'update_type': 'order', 'order_id': 'U-10', 'tag': tag, 'status': 'open'}))['orders'], [o2['id']])
+            self.assertEqual((self.order(o2['id'])['state'], self.order(o2['id'])['broker_order_id']), ('ACKNOWLEDGED', 'U-10'))
+            # Not COREI's order, then a position change: one reconciliation within the minute.
+            self.assertTrue(up.handle(a['id'], json.dumps({'update_type': 'order', 'order_id': 'MANUAL-1', 'status': 'complete'}))['reconcile'])
+            self.assertTrue(up.handle(a['id'], json.dumps({'update_type': 'position', 'instrument_token': 'NSE_EQ|X'}))['reconcile'])
+            self.assertEqual(recon, [(str(b['id']), 'portfolio-stream'), (str(a['id']), 'portfolio-stream')],
+                             'B: not its order; A: once for the manual order and the position change (at most once a minute)')
+            self.assertIsNone(up.handle(a['id'], b'\x00not json'))
+            self.assertIsNone(up.handle(a['id'], json.dumps(['a', 'list'])))
+
+    def test_upstox_portfolio_stream_accounts_and_connection(self):
+        """Which accounts stream (an Upstox server, today's login, not switched off) and one stream end to end against
+        a local WebSocket: text updates reach the handler; status shows the stream."""
+        import base64
+        import hashlib
+        import socket
+        import struct
+        import threading
+        from corei_os_mini.trading import upstox_portfolio as up
+        c, a, _b, _ins = self.real_account()
+        with self.connect() as db:
+            self.assertEqual(up.eligible(db), [])
+            db.execute("UPDATE cfg_connections SET settings = settings || '{\"api_base_url\": \"https://api.upstox.com\"}'::jsonb WHERE id=%s", (c['id'],))
+            self.assertEqual(up.eligible(db), [], 'no login today')
+            db.execute("INSERT INTO cfg_session_tokens(account_id, ciphertext, expires_at, obtained_by) VALUES (%s, '\\x00', now() + interval '1 hour', 'alice')", (a['id'],))
+            self.assertEqual([str(x) for x in up.eligible(db)], [str(a['id'])])
+            db.execute("UPDATE cfg_connections SET settings = settings || '{\"order_updates_stream\": \"OFF\"}'::jsonb WHERE id=%s", (c['id'],))
+            self.assertEqual(up.eligible(db), [], 'switched off on the server')
+
+        srv = socket.socket()
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        seen_path = []
+
+        def serve():
+            conn, _ = srv.accept()
+            head = b''
+            while b'\r\n\r\n' not in head:
+                head += conn.recv(4096)
+            lines = head.decode().split('\r\n')
+            seen_path.append(lines[0].split()[1])
+            key = next(x.split(': ', 1)[1] for x in lines if x.lower().startswith('sec-websocket-key'))
+            acc = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+            conn.sendall(f'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n'.encode())
+            for msg in (b'{"update_type":"order","order_id":"U-77","status":"open"}', b'{"update_type":"position"}'):
+                conn.sendall(bytes([0x81, len(msg)]) + msg)
+            conn.sendall(bytes([0x88, 2]) + struct.pack('!H', 1000))
+            conn.close()
+        threading.Thread(target=serve, daemon=True).start()
+        got: list = []
+        with patch.object(up, '_authorize', return_value=(f'ws://127.0.0.1:{port}/portfolio?code=x', {})), \
+                patch.object(up, 'handle', side_effect=lambda account_id, raw, actor='portfolio-stream': got.append(json.loads(raw)['update_type']) or {}):
+            stream = up.Stream(a['id'], 'TEST')
+            stream.run_once()
+        self.assertEqual(got, ['order', 'position'])
+        self.assertEqual(seen_path, ['/portfolio?code=x'])
+        snap = up.status()
+        self.assertEqual(snap['TEST']['updates'], 2)
+        self.assertIsNotNone(snap['TEST']['last_message_at'])
+        with self.connect() as db:
+            self.assertEqual(execution.status(db)['order_update_streams']['TEST']['updates'], 2, 'shown on Execution › Connections')
+
     def test_live_orders_need_current_broker_permission(self):
         """S-1.6: what the broker itself says about trading on the account is kept (MT5 book reads: TradeAllowed;
         Upstox login: active, exchanges); a LIVE order is refused when that record is missing, older than the
