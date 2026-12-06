@@ -77,3 +77,29 @@ def test_confidence_interval_and_data_fingerprint():
     assert overfit.fingerprint(a) == overfit.fingerprint([dict(b) for b in a])
     b = _bars([1.1, 1.20001])
     assert overfit.fingerprint(a) != overfit.fingerprint(b)
+
+
+def test_factor_keys_and_ewma_correlation():
+    """S-5.2: an FX pair is long its base currency and short its quote currency; other instruments carry their quote
+    currency. EWMA correlation is +1 / −1 for series that move together / opposite."""
+    from corei_os_mini.trading import factors
+    fx = {'symbol': 'EURUSD', 'asset_class': 'FX', 'base_currency': 'EUR', 'quote_currency': 'USD', 'underlying': '', 'sector': None}
+    assert factors.factor_keys(fx) == [('ASSET_CLASS:FX', 1), ('UNDERLYING:EURUSD', 1), ('CURRENCY:EUR', 1), ('CURRENCY:USD', -1)]
+    opt = {'symbol': 'NIFTY26DEC24000CE', 'asset_class': 'OPTION', 'base_currency': 'INR', 'quote_currency': 'INR', 'underlying': 'NIFTY', 'sector': 'INDEX'}
+    assert factors.factor_keys(opt) == [('ASSET_CLASS:OPTION', 1), ('UNDERLYING:NIFTY', 1), ('CURRENCY:INR', 1), ('SECTOR:INDEX', 1)]
+    rnd = random.Random(3)
+    a = [rnd.gauss(0, 0.01) for _ in range(300)]
+    m = factors.ewma_correlation({'A': a, 'B': [x * 2 for x in a], 'C': [-x for x in a]})
+    assert abs(m['A']['B'] - 1) < 1e-9 and abs(m['A']['C'] + 1) < 1e-9 and m['A']['A'] == 1.0
+
+
+def test_option_risk_greeks_and_scenario_grid():
+    """S-5.3: a long call gains when the underlying rises and when volatility rises; the grid's centre is zero."""
+    from corei_os_mini.trading import factors
+    legs = [{'kind': 'CE', 'strike': 24000.0, 'years': 30 / 365, 'vol': 0.15, 'quantity': Decimal('2'), 'multiplier': Decimal('75'), 'price_now': None}]
+    r = factors.option_underlying(24000.0, legs, linear_units=Decimal(0))
+    assert 0.45 < r['delta_lots'] / 2 < 0.6 and r['gamma_units'] > 0 and r['vega'] > 0 and r['theta'] < 0
+    grid = {(c['spot_pct'], c['vol_pts']): c['pnl'] for c in r['grid']}
+    assert abs(grid[(0, 0)]) < 1e-6
+    assert grid[(2, 0)] > 0 > grid[(-2, 0)] and grid[(0, 5)] > 0
+    assert len(r['grid']) == 7 * 5

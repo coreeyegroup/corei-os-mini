@@ -1705,3 +1705,30 @@ Owner decisions kept open (no option narrowed):
 - **Moved to 4c:** multi-timeframe deployments (S-4.6, WS-10). They change the deployment key and the runtime, so they
   get their own release.
 
+## DEC-164 · Exposure by risk factor and options risk (release 1.17.0, 6 Dec 2026)
+- Phase 4c-1 of the solution blueprint (S-5.2, S-5.3). Phase 4c is delivered as three releases: 1.17.0 (risk),
+  1.18.0 (intelligence validation and point-in-time history), 1.19.0 (multi-timeframe deployments).
+- **Factors.** Each position belongs to:
+  - its ASSET_CLASS;
+  - its UNDERLYING (the instrument's underlying, else itself);
+  - its CURRENCY: an FX pair is long its base and short its quote currency; anything else carries its quote currency;
+  - its SECTOR, when the instrument has one (new optional `cfg_instruments.sector`).
+  Every open position of every account in a book is valued at the live mid in the firm currency. Anything that cannot
+  be valued is listed, not guessed.
+- **Correlation.** EWMA (λ = 0.94, the RiskMetrics convention) of D1 returns of the held instruments, over their shared
+  bars. It is shown only with at least 30 shared returns.
+- **Factor limits.** `MAX_FACTOR_GROSS` / `MAX_FACTOR_NET` are FIRM scope and name their factor (`risk_limits.factor`).
+  They are checked before each order with positions, every working order and this order, the worst case for net, as for
+  the existing firm limits.
+- **Options risk.** Option positions are grouped by underlying:
+  - Black-76 on the underlying's price (r = 0), with implied volatility from each option's own mid;
+  - delta in units of the underlying and in option lots, gamma, vega (per vol point) and theta (per day);
+  - a 7 × 5 grid of spot −5…+5 % by volatility −10…+10 points, by full revaluation;
+  - linear positions in the same underlying add their delta and their P&L in the grid;
+  - an option without a price, terms or a solvable volatility is listed and not counted.
+  These are model estimates; broker margin and greeks may differ.
+- **Greek limits.** `MAX_OPTION_DELTA` / `GAMMA` / `VEGA` on `UNDERLYING:<symbol>`, checked before each order with
+  working orders included. If the underlying cannot be priced, or a leg cannot, the order is refused: never
+  unchecked.
+- **Screens.** Risk › Factors & correlation; Risk › Options risk; Risk › Limits › Factor and option limits.
+
