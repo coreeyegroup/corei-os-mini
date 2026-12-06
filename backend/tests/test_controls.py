@@ -356,6 +356,17 @@ class Controls(unittest.TestCase):
         after = self.ok(self.alice.get(f"/api/config/accounts/{account['id']}"))
         self.assertNotIn('BROKER_LOGIN_NEEDED_TODAY', after['trading_blockers'])
         self.ok(self.alice.post(f"/api/config/accounts/{account['id']}/broker-login/totp", json={'totp': '12', 'pin': '654321'}), 422)
+        # 1.19.1: when the server cannot open its credential key (a settings folder locked to root), the login says so
+        # with the fix, instead of "Internal Server Error".
+        with patch.dict(os.environ, {'COREI_BROKER_KEY_FILE': str(Path(self.folder.name) / 'locked' / 'key')}):
+            refused = self.alice.post(f"/api/config/accounts/{account['id']}/broker-login/start")
+            self.assertEqual(refused.status_code, 503, refused.text)
+            self.assertIn('credential key', refused.json()['detail'])
+            self.assertIn('deploy-workstation.sh', refused.json()['detail'])
+            summary = self.ok(self.alice.get('/api/config/summary'))
+        self.assertFalse(summary['credential_storage_ready'])
+        self.assertIn('missing or unreadable', summary['credential_storage_problem'], 'the banner gives the real reason')
+        self.assertIsNone(self.ok(self.alice.get('/api/config/summary'))['credential_storage_problem'])
 
 
 if __name__ == '__main__':

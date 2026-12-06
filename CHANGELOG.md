@@ -4,6 +4,22 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.19.1] · 2026-12-06 · Agent: Claude
+- **Saved passwords and broker logins work again.**
+  - Since 5 Dec, the server could not open its credential key. The bridge-tunnel script locked the settings folder.
+    This broke every bridge route, the Upstox login ("Internal Server Error") and showed "Credential encryption is not
+    set up".
+  - The update repairs the folder, and the script no longer locks it.
+  - A key problem now says why and how to fix it, and the health check reports it.
+- **Bridge nodes.**
+  - A Cloudflare address is refused as a node's host (`my-laptop` had one, so it could never be reached).
+  - A node can switch between Direct and Tunnel without being deleted: Edit › How COREI reaches it. It gives a new
+    code for the installer, and its accounts keep it.
+- **Accounts.**
+  - Each bridge route in Connection routes has a node picker to switch the machine in place.
+  - Nodes that do not answer are labelled on their "Use bridge" button.
+- DEC-167, MW-61. No migration.
+
 ## [1.19.0] · 2026-12-06 · Agent: Claude
 - Phase 4c-3 of the solution blueprint: **one strategy on several timeframes** (S-4.6, WS-10).
   - In Strategies › Deployments, a deployment can run its version on another timeframe (for example H1 and M5 on the

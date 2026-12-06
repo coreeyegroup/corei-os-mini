@@ -2428,7 +2428,7 @@ export default function Configuration() {
         <div className="cfg-user" title={`${user.display_name || user.username} · ${user.roles.map(r => ROLE_LABEL[r]).join(', ')}`}>
           <span className="sr-only">{user.display_name || user.username} · {user.roles.map(r => ROLE_LABEL[r]).join(', ')}</span>
           <button className="link" onClick={() => setChanging(true)}>Change password</button> · <button className="link" onClick={() => setTwoFactor(true)}>Two-factor sign-in</button> · <button className="link" onClick={() => void signOut()}>Sign out</button></div></header>
-      {summary && !summary.credential_storage_ready && <p role="alert" className="cfg-error">Credential encryption is not set up on the server. Run scripts/setup-broker-accounts.sh.</p>}
+      {summary && !summary.credential_storage_ready && <p role="alert" className="cfg-error">{summary.credential_storage_problem ?? 'Credential encryption is not set up on the server. Run scripts/setup-broker-accounts.sh.'}</p>}
       {summary && summary.four_eyes_live_changes === false && <p role="alert" className="cfg-error">Four-eyes on LIVE changes is OFF: one person can change LIVE addresses and passwords. Turn it on under Order sending › Policies.</p>}
       {brokerLogin && !loginShown && <p role="status" className={brokerLogin === 'ok' ? 'cfg-ok' : 'cfg-error'}>{brokerLogin === 'ok' ? 'Broker login completed; today’s access token is stored.'
         : `Broker login failed${brokerReason ? ': ' + brokerReason : '.'}`} <button type="button" className="cfg-link" aria-label="Dismiss" onClick={() => setLoginShown(true)}>✕</button></p>}

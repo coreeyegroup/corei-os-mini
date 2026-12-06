@@ -130,6 +130,17 @@ from .integration.auth import GatewayError, log_usage, request_id as _int_reques
 
 
 
+from .credentials import CredentialStorageUnavailable as _KeyUnavailable, FIX as _KEY_FIX  # noqa: E402
+
+
+@app.exception_handler(_KeyUnavailable)
+async def _credential_key_unavailable(request: _Request, exc: _KeyUnavailable):
+    """1.19.1: saved passwords, tokens and broker logins need the credential key; say why it failed and the fix
+    (was a bare 500 "Internal Server Error")."""
+    return JSONResponse({'detail': f'The server cannot open its credential key ({exc}). {_KEY_FIX}'}, status_code=503,
+                        headers={'Cache-Control': 'no-store'})
+
+
 @app.exception_handler(GatewayError)
 async def _gateway_error(request: _Request, exc: GatewayError):
     body = {'code': exc.code, 'message': exc.message, 'request_id': _int_request_id(request), **({'detail': exc.detail} if exc.detail else {})}

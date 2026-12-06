@@ -194,8 +194,9 @@ def credential_key_check() -> tuple[str, str]:
                 f'file on this server, permissions {oct(mode)[2:]}' + ('' if mode & 0o077 == 0 else ' — readable by others, run chmod 600'))
     except FileNotFoundError:
         return 'WARN', 'not created yet (created when the first password is saved)'
-    except PermissionError:
-        return 'OK', 'present (not readable by this check)'
+    except PermissionError:   # 1.19.1: the service cannot even reach the file, so it cannot open saved passwords
+        from .credentials import FIX
+        return 'FAIL', f'the service cannot reach {key} (its folder is locked). {FIX}'
 
 
 # ---------- database overview ----------

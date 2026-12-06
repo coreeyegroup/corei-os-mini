@@ -1788,3 +1788,30 @@ Owner decisions kept open (no option narrowed):
 - **Desks.** A workspace desk keeps running the version's own timeframe and leaves timeframe overrides alone (they
   are separate runs, created in Strategies › Deployments).
 
+## DEC-167 · Credential key reachable; bridge node address and mode; route node switch (release 1.19.1, 6 Dec 2026)
+- **Incident.** From 5 Dec, every saved password, bridge token and broker login failed with "Credential key file is
+  missing or unreadable".
+  - Account routes failed with BRIDGE_NOT_CONFIGURED.
+  - The Upstox login answered "Internal Server Error".
+  - Setup said "Credential encryption is not set up".
+  - Cause: `scripts/enable-bridge-tunnels.sh` ran `install -d -m 0750 /etc/corei-os-mini`. That locked the settings
+    folder to root, so the service user could no longer reach its key. The health check reported this as OK.
+- **Fix.**
+  - The tunnel script no longer touches an existing settings folder.
+  - Every deployment repairs the folder: 0755, with the key 0600 and owned by the service user. It prints what it
+    repaired.
+  - A key failure answers 503 with the reason and the fix (it was a bare 500). Setup shows the real reason, and the
+    health check fails.
+- **Bridge node address.**
+  - A Direct node's host may not be a proxy (Cloudflare) address. This is checked on create, edit and enrolment.
+  - `my-laptop` held 162.159.124.14, a Cloudflare address, so COREI could never reach it.
+- **Mode switch.**
+  - A node switches between Direct and Tunnel on the node itself. It becomes PENDING with a new one-time code; the
+    machine runs the installer again.
+  - Its account routes are kept, and are skipped while the node is pending. This is audited.
+  - Earlier the only way was to delete the node and its routes.
+- **Accounts.**
+  - Each bridge route shows a node picker that switches the machine in place.
+  - "Use bridge …" buttons show a node that does not answer as such (for example "(unreachable)") instead of offering
+    it as a working choice.
+

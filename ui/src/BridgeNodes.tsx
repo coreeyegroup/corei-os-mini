@@ -90,9 +90,12 @@ export function BridgeNodes({ canEdit }: { canEdit: boolean }) {
   }
   async function saveEdit(e: FormEvent) {
     e.preventDefault(); if (!edit) return;
-    const r = await act(edit.id, () => api(`config/bridge-nodes/${edit.id}`, 'PUT', { location: edit.location, host: edit.host || null, port: Number(edit.port),
-      max_terminals: Number(edit.max_terminals), default_for_new: !!edit.default_for_new, enabled: edit.status !== 'DISABLED', notes: edit.notes ?? '', version: edit.version }), 'Saved.');
-    if (r) setEdit(null);
+    const switched = edit.new_mode && edit.new_mode !== edit.mode;
+    const r = await act(edit.id, () => api(`config/bridge-nodes/${edit.id}`, 'PUT', { location: edit.location, mode: edit.new_mode || edit.mode,
+      host: (edit.new_mode || edit.mode) === 'DIRECT' ? edit.host || null : null, port: Number(edit.port || 9443),
+      max_terminals: Number(edit.max_terminals), default_for_new: !!edit.default_for_new, enabled: edit.status !== 'DISABLED', notes: edit.notes ?? '', version: edit.version }),
+      switched ? 'Mode changed: run the installer on the machine with the new code.' : 'Saved.') as Row | undefined;
+    if (r) { setEdit(null); if (switched && r.instructions) setSteps({ node: r, steps: r.instructions }); }
   }
   const nodes: Row[] = data?.items ?? [];
   return <section className="bn">
@@ -173,7 +176,9 @@ export function BridgeNodes({ canEdit }: { canEdit: boolean }) {
       footer={<div className="cfg-actions"><button className="primary" form="bn-edit">Save</button><button onClick={() => setEdit(null)}>Cancel</button></div>}>
       <form id="bn-edit" className="cfg-form" onSubmit={saveEdit}>
         <Field label="Where it runs"><Choice label="Where it runs" value={edit.location} options={LOCATIONS} onChange={v => setEdit({ ...edit, location: v })} /></Field>
-        {edit.mode === 'DIRECT' && <div className="cfg-pair"><Field label="Host" hint="Its public IP or name (set from the enrolment)"><input aria-label="Node host" value={edit.host} onChange={e => setEdit({ ...edit, host: e.target.value })} /></Field>
+        <Field label="How COREI reaches it" hint="Direct needs the machine's own public IP and an open port (a VPS). A PC at home or in an office uses Tunnel. Changing it gives a new code: run the installer on the machine again; its accounts keep this node.">
+          <Choice label="How COREI reaches it" value={edit.new_mode || edit.mode} options={MODES} onChange={v => setEdit({ ...edit, new_mode: v })} /></Field>
+        {(edit.new_mode || edit.mode) === 'DIRECT' && <div className="cfg-pair"><Field label="Host" hint="Its public IP or name (set from the enrolment)"><input aria-label="Node host" value={edit.host} onChange={e => setEdit({ ...edit, host: e.target.value })} /></Field>
           <Field label="Port"><input aria-label="Node port" type="number" min={1} max={65535} value={edit.port} onChange={e => setEdit({ ...edit, port: e.target.value })} /></Field></div>}
         <Field label="Terminals open at once" hint="Change it on the machine too: run the update steps (it reads the pool size from COREI at install)."><input aria-label="Node max terminals" type="number" min={1} max={500} value={edit.max_terminals} onChange={e => setEdit({ ...edit, max_terminals: e.target.value })} /></Field>
         <label><input type="checkbox" checked={!!edit.default_for_new} onChange={e => setEdit({ ...edit, default_for_new: e.target.checked })} /> Default for new MT5 accounts</label>

@@ -23,6 +23,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
+ let routesDb=[];const routePuts=[];
  const requests=[];let n=0;
  const ok=(body,status=200)=>({ok:true,status,json:async()=>body});
  const fail=(status,detail)=>({ok:false,status,json:async()=>({detail})});
@@ -112,7 +113,10 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
        return ok({...nd,instructions:{code:'ABCDE-FGHJK-LMNPQ-RSTUV',code_minutes:60,steps:[{title:'Open PowerShell as Administrator'},{title:'Download the installer',command:'Invoke-WebRequest https://x/api/bridge-enroll/files/install-corei-bridge.ps1 -OutFile C:\\corei-setup\\install-corei-bridge.ps1'},
          {title:'Install and register this machine',command:'powershell -ExecutionPolicy Bypass -File C:\\corei-setup\\install-corei-bridge.ps1 -Corei https://x -Code ABCDE-FGHJK-LMNPQ-RSTUV'}]}},201);}
      if(url.endsWith('/attach'))return ok({added:['ICM_LIVE_1'],already:[]});
-     const one=bnodes.find(x=>url.endsWith('/'+x.id));if(one)return ok(one);
+     const one=bnodes.find(x=>url.endsWith('/'+x.id));
+     if(one&&method==='PUT'){const switched=body.mode&&body.mode!==one.mode;Object.assign(one,body,{version:one.version+1},switched?{status:'PENDING',host:null,tunnel_port:9450}:{});
+       return ok(switched?{...one,instructions:{code:'TUNNE-LCODE-ABCDE-FGHJK',code_minutes:60,steps:[{title:'Install and register this machine',command:'install-corei-bridge.ps1 -Code TUNNE-LCODE-ABCDE-FGHJK'}]}}:one);}
+     if(one)return ok(one);
      return ok({items:bnodes,latest_bridge:'0.42.0',corei_url:'https://x'});}
    if(url.endsWith('/config/health'))return ok({generated_at:new Date().toISOString(),network:{egress_ip:'203.0.113.200',clock_synchronised:true,server_time_utc:'2026-11-11T10:00:00Z'},
      controls:Object.values(controls),four_eyes_live_changes:true,pending_approvals:approvals.length,failed_alerts:0,
@@ -223,6 +227,9 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
      const rows=servers.flatMap(s=>s.access_points.map(a=>({server_name:s.server_name,company_name:s.company_name,...a})))
        .filter(r=>b.every(t=>(r.server_name+' '+r.company_name).toLowerCase().includes(t))&&q.every(t=>`${r.host}:${r.port} ${r.name}`.toLowerCase().includes(t)));
      return ok({total:rows.length,server_matches:new Set(rows.map(r=>r.server_name)).size,offset:0,items:rows.slice(0,200)});}
+   if(parts[0]==='accounts'&&parts[2]==='routes'){if(method==='PUT'){const b=JSON.parse(options.body);routePuts.push(b);const r=routesDb.find(x=>x.id===parts[3]);
+       Object.assign(r,b,{node_name:(bnodes.find(n=>n.id===b.node_id)||{}).name,version:r.version+1});return ok(r);}
+     return ok({items:routesDb,switch_after_failures:2,failback_seconds:300});}
    if(parts[0]==='accounts'&&parts[2]==='mt5-latency'){mt5Calls.push('latency');return ok(enrich('accounts',db.accounts.find(a=>a.id===parts[1])));}
    if(parts[0]==='accounts'&&parts[2]==='mt5-addresses'){mt5Calls.push('refresh');const a=db.accounts.find(x=>x.id===parts[1]);
      return ok({server_name:'ICMarketsSC-Demo',source:'DIRECTORY',published:3,added:1,awaiting_approval:0,change_request:null,not_listed:[{host:'203.0.113.10',port:443}],account:enrich('accounts',a)});}
@@ -503,6 +510,12 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  w.confirm=()=>true;$('[aria-label="Close window"]').click();await tick();
  console.log('PASS: broker directory search opens the same server picker.');
 
+ // 1.19.1 fixture: three bridge nodes (one unreachable) and a route through the broken one, read when the account opens.
+ bnodes.push({id:'nodeA',name:'vps-nys',status:'ACTIVE',mode:'DIRECT',host:'38.253.125.46',port:9443,version:1},
+   {id:'nodeB',name:'my-laptop',status:'UNREACHABLE',mode:'DIRECT',host:'162.159.124.14',port:9443,version:1,last_check:{ok:false,error:'BRIDGE_UNREACHABLE'}},
+   {id:'nodeC',name:'old-pc',status:'UNREACHABLE',mode:'TUNNEL',host:'127.0.0.1',port:9451,version:1});
+ routesDb=[{id:'r1',label:'Bridge my-laptop',method:'TERMINAL_BRIDGE',location:'WINDOWS_PC',node_id:'nodeB',node_name:'my-laptop',node_status:'UNREACHABLE',
+   node_host:'162.159.124.14',node_port:9443,priority:10,enabled:true,version:3,notes:'',last_error:'BRIDGE_UNREACHABLE: cannot reach'}];
  // Account: readiness shown; password saved write-only
  await open2('Accounts');
  button('New account (advanced)').click();await tick();
@@ -522,6 +535,17 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.ok(!w.document.body.textContent.includes('master-secret'));
  assert.ok(!$('.cfg-blockers').textContent.includes('MT5 login password not saved'));
  console.log('PASS: account readiness explains blockers; credential is write-only and cleared after save.');
+ // 1.19.1: each route shows its bridge node and switches it in place; a node that does not answer says so on its button.
+ const nodeSel=byLabel('Bridge node of Bridge my-laptop');
+ assert.equal(nodeSel.value,'nodeB');
+ assert.ok([...nodeSel.options].some(o=>o.textContent==='my-laptop · unreachable'));
+ assert.ok(vis('.cfg-routes header button').some(b=>b.textContent==='Use bridge old-pc (unreachable)'),'a broken node is not offered as if it worked');
+ assert.ok(vis('.cfg-routes header button').some(b=>b.textContent==='Use bridge vps-nys'));
+ fill(nodeSel,'nodeA');await tick();await tick();
+ assert.deepEqual([routePuts.at(-1).node_id,routePuts.at(-1).version,routePuts.at(-1).label],['nodeA',3,'Bridge my-laptop']);
+ assert.match($('.cfg-routes [role=status]').textContent,/now goes through vps-nys/);
+ bnodes.length=0;routesDb=[];
+ console.log('PASS: account routes: the bridge node is switched on the route itself; unreachable nodes are labelled.');
 
  // Account address choice: server's / fastest / own list; latency test recorded on the connection.
  assert.match($('.cfg-route').textContent,/This account will connect through/);
@@ -874,6 +898,16 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.deepEqual(bnCalls.find(c=>c.url.endsWith('/attach')).body,{account_ids:'ALL_MT5'});
  assert.match($('[role=status]').textContent,/added to 1 account/);
  console.log('PASS: bridge nodes: a machine is connected with a one-time code and copy-ready commands, then used for accounts in one click.');
+ // 1.19.1: a node on a PC behind a router moves to Tunnel mode without being deleted (its accounts keep it); the new code is shown.
+ vis('.bn .cfg-table button').find(b=>b.textContent==='Edit').click();await tick();await tick();
+ fill(byLabel('How COREI reaches it'),'TUNNEL');await tick();
+ assert.equal(byLabel('Node host'),null,'a tunnel has no host to type');
+ await submit($('#bn-edit'));await tick();await tick();
+ const modePut=bnCalls.filter(c=>c.method==='PUT').at(-1).body;
+ assert.deepEqual([modePut.mode,modePut.host],['TUNNEL',null]);
+ assert.match($('.bn-steps').textContent,/TUNNE-LCODE-ABCDE-FGHJK/);
+ button('Close (the code stays valid)').click();await tick();
+ console.log('PASS: bridge nodes: Direct ↔ Tunnel is switched on the node, with a new code for the installer.');
 
  // Users (administrator): create a user with roles.
  nav('Users & roles').click();await tick();await tick();
