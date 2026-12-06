@@ -4,6 +4,17 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.20.0] · 2026-12-06 · Agent: Claude
+- Phase 5a of the solution blueprint: **Upstox V3 live stream** (S-1.2).
+  - Upstox prices now arrive as they happen (last trade, best bid/ask, volume) instead of once a second.
+  - COREI checks the stream against a REST snapshot first. It goes back to polling by itself if the two disagree or
+    the stream fails, so the desk is never left without prices.
+  - Setup › Servers › the Upstox server › **Market data feed**: stream (default) or polling only.
+  - Market data › the source › Details shows which feed is in use.
+  - No new software packages on the server.
+- DEC-168, MW-62. No migration.
+- Next: Phase 5b, the Upstox portfolio stream (order and position updates pushed to the order book).
+
 ## [1.19.1] · 2026-12-06 · Agent: Claude
 - **Saved passwords and broker logins work again.**
   - Since 5 Dec, the server could not open its credential key. The bridge-tunnel script locked the settings folder.

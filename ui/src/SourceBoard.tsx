@@ -288,6 +288,7 @@ function SourceSection({ s, c, paused, rows, total, collapsed, cols, ctx, ws, ca
         ['Server / session', s.server_name ?? s.connection_code], ['Environment', s.environment], ['Role', String(s.purpose ?? '').replace('_', ' ').toLowerCase()],
         ['Collector', c ? `${String(c.state).toLowerCase()}${c.started_at ? ` since ${new Date(c.started_at).toLocaleString()}` : ''}` : 'not running'],
         ...(c?.route ? [['Route', String(c.route)] as [string, string]] : []),
+        ...(c?.feed ? [['Feed', ({ UPSTOX_V3_STREAM: 'Upstox V3 stream (live push)', UPSTOX_REST_POLL: 'Upstox REST polling (once a second)' } as Record<string, string>)[c.feed] ?? String(c.feed)] as [string, string]] : []),
         ...(c?.clock_skew_ms != null ? [['Reader clock', `${c.clock_skew_ms > 0 ? '+' : ''}${c.clock_skew_ms} ms vs COREI${Math.abs(c.clock_skew_ms) > 500 ? ' - off: sync it (w32tm /resync); latency corrected' : ''}`] as [string, string]] : []),
         ['Heartbeat', c ? `${ago(c.heartbeat_age_seconds)} ago` : '—'], ['Subscribed', c ? `${c.subscribed} symbols` : '—'], ['Prices collected', c ? Number(c.ticks_total).toLocaleString() : '—'],
         ['Backlog', c ? String(c.backlog) : '—'], ['Server clock', c?.server_offset_minutes != null ? `UTC${c.server_offset_minutes >= 0 ? '+' : ''}${c.server_offset_minutes / 60}` : '—'],

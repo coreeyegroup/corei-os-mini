@@ -430,6 +430,23 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.deepEqual(conn.settings.access_points.map(p=>[p.name,p.host,p.port]),[['ICMarketsSC-Demo','192.0.2.11',444],['Added manually','192.0.2.10',443]]);
  assert.ok(byLabel('Platform').disabled,'platform fixed after creation');
  console.log('PASS: MT5 connection entered manually with ordered addresses; floating window moves, resizes, maximises; platform fixed after creation.');
+ // 1.20.0: an Upstox API server chooses its market-data feed (V3 stream with polling as fallback, or polling only).
+ if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
+ button('New server (advanced)').click();await tick();
+ fill(byLabel('Provider'),db.providers[0].id);await tick();
+ fill(byLabel('Platform'),'REST_API');await tick();
+ assert.equal(byLabel('Market data feed'),null,'only for Upstox');
+ fill(byLabel('REST base URL'),'https://api.upstox.com');await tick();
+ assert.equal(byLabel('Market data feed').value,'AUTO','stream by default');
+ fill(byLabel('Market data feed'),'REST');fill(byLabel('Authentication'),'OAUTH2');await tick();
+ fill(byLabel('OAuth redirect URL'),'https://corei.example.com/api/oauth/upstox/callback');await tick();
+ const nConn=db.connections.length;
+ await submit($('.cfg-detail .cfg-form'));
+ assert.equal(db.connections.length,nConn+1,'saved');
+ assert.equal(db.connections.at(-1).settings.market_data_stream,'REST');
+ db.connections.pop();
+ if($('[aria-label="Close window"]'))$('[aria-label="Close window"]').click();await tick();
+ console.log('PASS: Upstox server: market data feed chosen (stream with polling fallback, or polling only).');
 
  // servers.dat: choose a server on the left, its addresses on the right.
  button('New server (advanced)').click();await tick();

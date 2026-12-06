@@ -240,6 +240,7 @@ class SourceWorker(threading.Thread):
         self.subscribed: set[str] = set()
         self.offset = timedelta(0)
         self.state, self.host, self.port, self.error = 'STARTING', None, None, None
+        self.feed: str | None = None   # 1.20.0: how the source delivers (e.g. UPSTOX_V3_STREAM, UPSTOX_REST_POLL)
         self.started_at = clock()
         self.ticks_total = 0
         self.last_rx: datetime | None = None
@@ -269,7 +270,7 @@ class SourceWorker(threading.Thread):
                 'subscribed': len(self.subscribed), 'ticks_total': self.ticks_total, 'lag_ms': lag, 'backlog': self.sink.backlog(),
                 'server_offset_minutes': int(self.offset.total_seconds() // 60), 'started_at': self.started_at, 'last_error': self.error,
                 'route': (self.active_route or {}).get('label'), 'route_method': (self.active_route or {}).get('method'),
-                'routes': len(self.routes), 'clock_skew_ms': round(self.clock_skew_ms) if self.clock_skew_ms is not None else None}
+                'routes': len(self.routes), 'feed': self.feed, 'clock_skew_ms': round(self.clock_skew_ms) if self.clock_skew_ms is not None else None}
 
     def _event(self, kind: str, severity: str = 'INFO', symbol: str | None = None, plan_id: Any = None, **detail) -> None:
         with self.sink.lock:
@@ -464,7 +465,9 @@ class SourceWorker(threading.Thread):
                 return None
             return ([sys.executable, '-m', 'corei_os_mini.md.upstox_reader'],
                     {'token': token, 'api_base': settings.get('api_base_url'), 'symbols': sorted(self.wanted()),
-                     'heartbeat_seconds': 5, 'poll_ms': 1000})
+                     'heartbeat_seconds': 5, 'poll_ms': 1000,
+                     # 1.20.0: AUTO streams (V3 WebSocket, checked against REST) and polls when the stream fails.
+                     'stream': str(settings.get('market_data_stream') or 'AUTO').upper()})
         if account.get('adapter') == 'TERMINAL_PUSH':
             # The COREI EA in the terminal sends; nothing to start or log in to here.
             return ['push'], {}
@@ -677,6 +680,9 @@ class SourceWorker(threading.Thread):
             self._symbol_error(m.get('s'), m.get('msg') or 'The source rejected this symbol')
         elif kind == 'error':
             self._event('ERROR', 'WARNING', symbol=m.get('s'), message=m.get('msg'))
+        elif kind == 'feed':   # 1.20.0: the source changed how it delivers (stream → polling)
+            self.feed = m.get('feed')
+            self._event('ERROR', 'WARNING', message=f"Now {str(self.feed).replace('_', ' ').lower()}: {m.get('reason') or ''}"[:300])
         return None
 
     def _symbol_error(self, symbol: str | None, message: str) -> None:
@@ -691,6 +697,7 @@ class SourceWorker(threading.Thread):
 
     def _connected(self, m: dict) -> None:
         self.state, self.host, self.port, self.error = 'CONNECTED', m.get('host'), m.get('port'), None
+        self.feed = m.get('feed')
         if self.active_route:
             account_routes.record(self.active_route['id'], True)
         self.reported_error, self.failures = None, 0

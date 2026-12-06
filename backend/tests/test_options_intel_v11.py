@@ -58,6 +58,7 @@ class Pure(unittest.TestCase):
         with mock.patch('importlib.util.find_spec', missing):
             up = next(x for x in providers.catalogue() if x['code'] == 'UPSTOX')
             self.assertFalse(up['optional']['stream_v3']['protobuf_installed'])
+            self.assertIn('no protobuf package needed', up['optional']['stream_v3']['note'])   # 1.20.0
             self.assertEqual(models.sklearn_ok()[0], False)
 
     def test_settings_rule_for(self):

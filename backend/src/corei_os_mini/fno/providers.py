@@ -46,7 +46,8 @@ class Provider:
 class Upstox(Provider):
     code, label, status = 'UPSTOX', 'Upstox API', 'BUILT'
     capabilities = {'chain': True, 'contracts': True, 'ltp': True, 'vix': True, 'futures': True, 'stream': False, 'greeks': True, 'orders': True}
-    note = 'REST chain, contract master and LTP. The V3 WebSocket (per-strike stream) is not built: it needs a protobuf decoder.'
+    note = ('REST chain, contract master and LTP. The V3 WebSocket feeds the market-data collector (1.20.0); the option chain '
+            'is not streamed per strike yet.')
     INDEX_KEYS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank', 'FINNIFTY': 'NSE_INDEX|Nifty Fin Service',
                   'MIDCPNIFTY': 'NSE_INDEX|NIFTY MID SELECT', 'NIFTYNXT50': 'NSE_INDEX|Nifty Next 50', 'SENSEX': 'BSE_INDEX|SENSEX',
                   'BANKEX': 'BSE_INDEX|BANKEX', 'SENSEX50': 'BSE_INDEX|SNSX50'}
@@ -139,8 +140,9 @@ def catalogue() -> list[dict]:
     for x in out:
         if x['code'] == 'UPSTOX':
             x['optional'] = {'stream_v3': {'ready': False, 'protobuf_installed': pb,
-                                           'note': ('protobuf is installed; the V3 stream adapter is the next build' if pb
-                                                    else 'needs the optional protobuf package on the server (pip install protobuf); until then reads use REST polling')}}
+                                           'note': ('The V3 stream is decoded in COREI itself (1.20.0, no protobuf package needed) and '
+                                                    'feeds the market-data collector; the option chain is still read by REST, not streamed '
+                                                    'per strike')}}
     out += [{'code': c, 'status': 'PLANNED', **v} for c, v in PLANNED.items()]
     return out
 
