@@ -183,7 +183,10 @@ def require_reauth(request: Request, user: Principal = Depends(current_user)) ->
     """Sensitive actions need the password re-entered within the last few minutes
     (policy reauth_minutes). Answers 428 so the screen can ask and retry."""
     token = request.cookies.get(COOKIE, '')
+    from . import platform_mode
     with store.transaction('read') as db:
+        if platform_mode.reauth_minutes(db) == 0:   # UX-05: Development with confirmations switched off
+            return user
         row = db.execute('SELECT 1 FROM cfg_sessions WHERE token_hash=%s AND reauth_until > now()', (_token_hash(token),)).fetchone()
     if not row:
         raise HTTPException(428, 'Re-enter your password to confirm this action.')
@@ -341,9 +344,13 @@ def reauthenticate(payload: Reauth, request: Request, response: Response, user: 
         elif len(payload.password) < platform_mode.get(db)['password_min']:
             store.audit(db, user.username, 'REAUTH_POLICY_BLOCKED', 'user', user.user_id, None, None,
                         'The existing password is shorter than the current environment minimum.')
-            failure = (409, 'Change your password to meet the current minimum before confirming this action.')
+            mode = platform_mode.get(db)
+            failure = (409, {'code': 'PASSWORD_BELOW_MINIMUM', 'mode': mode['mode'], 'password_min': mode['password_min'], 'message': (
+                f"This installation runs in {mode['mode'].title()} mode, where passwords need at least {mode['password_min']} characters, "
+                'and yours is shorter. Change password (top right, your name › Change password), or — while building and testing — '
+                'an administrator can switch Settings › Platform mode to Development.')})
         else:
-            minutes = int(store.policy(db, 'reauth_minutes', 5))
+            minutes = max(1, platform_mode.reauth_minutes(db))
             db.execute("UPDATE cfg_sessions SET reauth_until = now() + make_interval(mins => %s) WHERE token_hash=%s",
                        (minutes, _token_hash(token)))
             failure = None

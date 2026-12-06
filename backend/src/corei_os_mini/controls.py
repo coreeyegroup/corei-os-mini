@@ -24,7 +24,9 @@ from .config_models import AccountIn, ConnectionIn, CredentialEnvelope, Mt5Accou
 
 POLICIES = {
     'four_eyes_live_changes': ('bool', 'LIVE address additions, LIVE reactivation and LIVE credential replacement need a second person.'),
-    'reauth_minutes': ('int', 'Minutes a re-entered password stays valid for sensitive actions (1–60).'),
+    'reauth_minutes': ('int', 'Production: minutes a re-entered password stays valid for sensitive actions (1–60).'),
+    'reauth_minutes_development': ('int', 'Development: minutes a re-entered password stays valid for sensitive actions (0–480; '
+                                   '0 = no confirmation asked while in Development).'),
     'expiry_warning_days': ('int', 'Days before an account or mandate expiry that warnings and alerts start (1–90).'),
     'infra_edit_controlled_tables': ('bool', 'Let administrators edit configuration tables (providers, connections, accounts, '
                                      'deployments…) directly in the Infrastructure table editor. Edits there skip four-eyes.'),
@@ -43,7 +45,7 @@ POLICIES = {
     'password_breach_check': ('bool', 'Refuse new passwords found in known data breaches (only 5 characters of a hash of the '
                               'password leave the server). If the check service cannot be reached, the password is accepted.'),
 }
-LIMITS = {'reauth_minutes': (1, 60), 'expiry_warning_days': (1, 90), 'md_max_symbols_per_account': (1, 5000), 'md_deviation_bp': (1, 1000),
+LIMITS = {'reauth_minutes': (1, 60), 'reauth_minutes_development': (0, 480), 'expiry_warning_days': (1, 90), 'md_max_symbols_per_account': (1, 5000), 'md_deviation_bp': (1, 1000),
           'ops_retention_days': (30, 3650), 'md_disk_warn_pct': (50, 99), 'md_disk_pause_pct': (50, 99), 'md_journal_days': (1, 3650), 'md_backup_keep': (1, 365)}
 
 

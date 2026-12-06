@@ -42,6 +42,41 @@ class PlatformMode(te.Execution):
         with self.connect() as db:
             return db.execute("SELECT trading_enabled FROM cfg_execution_controls WHERE environment='LIVE'").fetchone()['trading_enabled']
 
+    def test_first_run_choice_and_confirmation_per_mode(self):
+        """UX-01 and UX-05 (1.22.0): a mode nobody chose is reported as such (it runs Production rules), so the screen
+        asks once; Development keeps a password confirmation for 60 minutes (policy reauth_minutes_development, 0 = off)
+        and Production keeps reauth_minutes; a password below the current minimum is refused with why and the fix."""
+        from corei_os_mini.api import app
+        from corei_os_mini.operator_auth import optional_reauth, require_reauth
+        m = self.ok(self.alice.get('/api/config/platform-mode'))
+        self.assertEqual((m['mode'], m['chosen'], m['password_min_production']), ('PRODUCTION', False, 15))
+        self.assertFalse(self.ok(self.alice.get('/api/config/overview'))['platform_mode']['chosen'])
+        self.assertTrue(self.mode('DEVELOPMENT')['chosen'])
+        app.dependency_overrides.pop(require_reauth, None)
+        app.dependency_overrides.pop(optional_reauth, None)
+        self.assertEqual(self.ok(self.alice.post('/api/operator/reauth', json={'password': tc.PASSWORD}))['minutes'], 60)
+        pol = {p['key']: p for p in self.ok(self.alice.get('/api/config/policies'))['items']}
+        self.assertIn('Development', pol['reauth_minutes_development']['description'])
+        self.ok(self.alice.put('/api/config/policies/reauth_minutes_development',
+                               json={'value': 0, 'version': pol['reauth_minutes_development']['version'], 'reason': 'building alone'}))
+        fresh = self.sign_in('alice')                      # a new session that never confirmed
+        def demo_sending(on, status):
+            c = {x['environment']: x for x in self.ok(fresh.get('/api/config/execution-controls'))['items']}['DEMO']
+            return self.ok(fresh.put('/api/config/execution-controls/DEMO', json={'trading_enabled': on, 'reason': 'ux test switch',
+                                                                                  'version': c['version'], 'confirm_environment': 'DEMO'}), status)
+        demo_sending(False, 200)
+        demo_sending(True, 200)                             # no confirmation asked in Development
+        self.mode('PRODUCTION', confirm='PRODUCTION')
+        demo_sending(False, 200)
+        demo_sending(True, 428)                             # Production asks again
+        with self.connect() as db:
+            db.execute("UPDATE cfg_users SET password_hash=%s WHERE username='alice'", (hash_password('short'),))
+        refused = self.ok(fresh.post('/api/operator/reauth', json={'password': 'short'}), 409)
+        self.assertEqual(refused['detail']['code'], 'PASSWORD_BELOW_MINIMUM')
+        self.assertIn('Production', refused['detail']['message'])
+        self.assertIn('Platform mode', refused['detail']['message'])
+        self.assertIn('Change password', refused['detail']['message'])
+
     def test_starts_in_production_and_only_an_administrator_switches(self):
         m = self.ok(self.alice.get('/api/config/platform-mode'))
         self.assertEqual((m['mode'], m['password_min'], m['reset_allowed']), ('PRODUCTION', 15, False))

@@ -4,6 +4,21 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.22.0] · 2026-12-06 · Agent: Claude
+- Usability, part 1 (UX-01, UX-02, UX-03, UX-05):
+  - **First run.** A new installation asks once whether it runs as Development (build and test) or Production (real
+    trading), instead of quietly using Production rules.
+  - **Passwords.** "Change your password…" now says why: the mode, the minimum, and how to fix it.
+  - **Fewer interruptions.** In Development, a password confirmation lasts 60 minutes, or can be switched off.
+    Production still asks after 5 minutes.
+  - **Bridge set-up.** In Setup › Bridge nodes:
+    - the tunnel address is set and tested;
+    - a laptop or PC is guided to Tunnel;
+    - installing a second bridge on the same machine takes over the first one's accounts, instead of silently
+      breaking them.
+- Migration 086. DEC-170, MW-64.
+- Next: 1.23.0, one guided path from set-up to a running strategy (UX-04).
+
 ## [1.21.0] · 2026-12-06 · Agent: Claude
 - Phase 5b of the solution blueprint: **Upstox order updates pushed live** (S-1.2).
   - After today's login, Upstox tells COREI the moment an order changes. COREI then looks that order up at once, so

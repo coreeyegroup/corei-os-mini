@@ -1,3 +1,4 @@
+import { FirstRunMode } from './PlatformMode';
 import { useEffect, useRef, useState } from "react";
 import Configuration from "./Configuration";
 import Infrastructure, { Health, SignIn } from "./Infrastructure";
@@ -460,6 +461,8 @@ export default function App() {
         <TopBarStatus overview={overview} signedOut={signedOut} setup={setupState} live={live} open={(v,section)=>{if(section)goto(v,section);go(v);}}/>
         <TopBarRight overview={overview} layout={layout} patch={p=>patch(p)} open={(v,section)=>{if(section)goto(v,section);go(v);}} onBell={()=>patch({bottom:true})}/>
       </header>
+      {overview?.platform_mode&&overview.platform_mode.chosen===false&&<FirstRunMode admin={(overview?.user.roles??[]).includes('ADMIN')}
+        done={()=>window.dispatchEvent(new Event('corei-session'))}/>}
       {overview?.platform_mode?.mode==='DEVELOPMENT'&&<button type="button" className="test-banner" role="status" aria-label="Test platform"
         title="Development mode: PAPER and DEMO gates only warn; passwords need 2 characters; test data can be reset. Open Platform mode."
         onClick={()=>goto('Configuration','mode')}>

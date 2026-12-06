@@ -22,7 +22,8 @@ const RULES: [string, string, string][] = [
   ['Setup gates', 'PAPER and DEMO gates only warn; LIVE gates keep their levels', 'Strict: gates block at their chosen levels'],
   ['LIVE order sending', 'Forced OFF and cannot be switched on — unless "Allow LIVE in Development" is on', 'Available through Order sending (Risk approver, password, readiness, four-eyes)'],
   ['Orders', 'Paper and DEMO', 'Paper, DEMO and LIVE'],
-  ['Passwords', 'At least 2 characters', 'At least 6 characters'],
+  ['Passwords', 'At least 2 characters (COREI_PASSWORD_MIN_LENGTH)', 'At least 15 characters'],
+  ['Password confirmation for sensitive actions', 'Lasts 60 minutes, or off (policy reauth_minutes_development)', 'Lasts 5 minutes (policy reauth_minutes)'],
   ['Test data reset', 'Available (paper accounts start fresh; history kept)', 'Not available'],
 ];
 
@@ -55,7 +56,7 @@ export function useModeActions(m: Row | null | undefined, reload: () => void) {
   };
   return {
     msg, setMsg, busy, reset,
-    toProduction: () => { const c = window.prompt('Switch to Production: gates become strict and passwords need 6 characters. Type PRODUCTION to confirm.'); if (c !== null) put('PRODUCTION', false, c.trim()); },
+    toProduction: () => { const c = window.prompt(`Switch to Production: gates become strict and passwords need ${m?.password_min_production ?? 15} characters. Type PRODUCTION to confirm.`); if (c !== null) put('PRODUCTION', false, c.trim()); },
     toDevelopment: () => { if (window.confirm('Switch to Development? PAPER and DEMO gates will only warn, and LIVE order sending will be turned OFF.')) put('DEVELOPMENT', false); },
     allowLive: () => { const c = window.prompt('Allow LIVE order sending in Development? It stays OFF until someone turns it on in Order sending, with all LIVE checks. Type LIVE to confirm.'); if (c !== null) put('DEVELOPMENT', true, c.trim()); },
     stopLive: () => put('DEVELOPMENT', false),
@@ -69,6 +70,29 @@ export function useModeActions(m: Row | null | undefined, reload: () => void) {
         r => `${r.reset.length} paper account(s) reset, ${r.skipped.length} skipped.`);
     },
   };
+}
+
+/** UX-01 (1.22.0): until someone chooses, the installation runs Production rules (15-character passwords, strict
+ *  gates) without saying so; this bar asks once. One click, audited with the reason "first-run choice". */
+export function FirstRunMode({ admin, done }: { admin: boolean; done: () => void }) {
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const choose = async (mode: 'DEVELOPMENT' | 'PRODUCTION') => {
+    setBusy(true); setError('');
+    try {
+      const m = await api('config/platform-mode');
+      await api('config/platform-mode', 'PUT', { mode, allow_live_in_development: false, confirm: mode, reason: 'First-run choice', version: m.version });
+      done();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return <div className="first-run" role="region" aria-label="Choose how this installation runs">
+    <b>How does this installation run?</b>
+    <span>Until this is chosen, Production rules apply: strict setup gates and passwords of at least 15 characters.</span>
+    {admin ? <>
+      <button disabled={busy} onClick={() => void choose('DEVELOPMENT')} title="Build and test as a user: gates warn only, short passwords, LIVE order sending off, test data can be reset">Development — build and test</button>
+      <button disabled={busy} onClick={() => void choose('PRODUCTION')} title="Real trading: strict gates, 15-character passwords; LIVE through Order sending">Production — real trading</button>
+    </> : <span>An administrator chooses this.</span>}
+    {error && <span role="alert" className="cfg-error">{error}</span>}
+  </div>;
 }
 
 export default function PlatformMode({ isAdmin }: { isAdmin: boolean }) {

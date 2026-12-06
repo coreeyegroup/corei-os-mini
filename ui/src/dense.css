@@ -933,3 +933,6 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #3b8
 .sl-detail h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
 .sl-detail .sig-eq { white-space: pre-wrap; display: block; }
 .sl-howto { margin-top: 10px; font-size: 12px; }
+/* UX-01 (1.22.0): first-run choice of platform mode */
+.first-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; background: var(--warn-bg, #3a2c00); color: var(--fg, #fff); font-size: 12px; }
+.first-run button { font-size: 12px; }
