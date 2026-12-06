@@ -34,7 +34,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/operator/session'))return ok({username:'risk-ops',display_name:'Risk',roles:['ADMIN','TRADING_OPS'],must_change_password:false});
    if(url.endsWith('/md/latest'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'XAUUSD.r',bid:2401.15,ask:2401.4,digits:2,age_seconds:0.4,score:96},
      {account_id:'a2',account_code:'ICM_B',broker_symbol:'XAUUSD',bid:2401.0,ask:2401.3,digits:2,age_seconds:'42.5',score:31}]});
-   if(url.endsWith('/md/collectors'))return ok({items:[{account_id:'a1',account_code:'VTM_A',account_name:'VT Markets gold',state:'CONNECTED',host:'198.51.100.10',port:443,lag_ms:12,subscribed:1,ticks_total:12345,backlog:0,heartbeat_age_seconds:'2.31',problem:null},
+   if(url.endsWith('/md/collectors'))return ok({items:[{account_id:'a1',account_code:'VTM_A',account_name:'VT Markets gold',state:'CONNECTED',host:'198.51.100.10',port:443,lag_ms:12,subscribed:1,ticks_total:12345,backlog:0,heartbeat_age_seconds:'2.31',problem:null,feed:'UPSTOX_V3_STREAM'},
      {account_id:'a2',account_code:'ICM_B',account_name:'IC Markets B',state:'FAILED',host:null,port:null,lag_ms:null,subscribed:0,ticks_total:0,backlog:0,heartbeat_age_seconds:3,last_error:'ServerException: OLD_VERSION',
       problem:{title:'Broker refused the connector version',detail:'The broker requires a newer MT5 version.',permanent:true,raw:'ServerException: OLD_VERSION'}}]});
    if(url.includes('/md/catalog/a1/instrument')){catalogCalls.push(body);return ok({id:'i9',symbol:'XAGUSD',name:'Silver vs US Dollar',asset_class:'METAL',market:'FX',aliases:[]});}
@@ -118,6 +118,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const sec=name=>sections().find(x=>x.querySelector('.sb-name').textContent===name);
  assert.deepEqual(sections().map(x=>x.querySelector('.sb-name').textContent),['VT Markets gold','IC Markets B']);
  assert.match(sec('VT Markets gold').querySelector('.sb-head').textContent,/VT Markets · MT5.*LIVE.*connected.*198\.51\.100\.10:443.*lag 12 ms/);
+ [...sec('VT Markets gold').querySelectorAll('button')].find(b=>b.textContent==='Details').click();await settle();
+ assert.match(sec('VT Markets gold').querySelector('.sb-details').textContent,/FeedUpstox V3 stream \(live push\)/,'1.20.0: how the source delivers');
+ [...sec('VT Markets gold').querySelectorAll('button')].find(b=>b.textContent==='Details').click();await settle();
  assert.match(sec('VT Markets gold').querySelector('tbody').textContent,/XAUUSD\.r.*collecting/);
  assert.match(sec('IC Markets B').querySelector('.mb-problem').textContent,/Broker refused the connector version/);
  assert.match(sec('IC Markets B').querySelector('tbody').textContent,/XAUUSD.*no plan/,'a priced symbol without a plan is still listed');

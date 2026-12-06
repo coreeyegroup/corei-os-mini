@@ -167,6 +167,8 @@ class RestApiSettings(_Strict):
     # Optional endpoint the broker posts tokens or order updates to (Upstox notifier webhook).
     notifier_webhook_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
     upstox_algo_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64, pattern=r'^[ -~]+$')] | None = None
+    # 1.20.0: AUTO streams the V3 WebSocket (checked against REST, polling when it fails); V3 the same; REST polls only.
+    market_data_stream: Literal['AUTO', 'V3', 'REST'] = 'AUTO'
 
     @field_validator('api_base_url', 'notifier_webhook_url')
     @classmethod

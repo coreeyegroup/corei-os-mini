@@ -1815,3 +1815,33 @@ Owner decisions kept open (no option narrowed):
   - "Use bridge …" buttons show a node that does not answer as such (for example "(unreachable)") instead of offering
     it as a working choice.
 
+## DEC-168 · Upstox V3 market-data stream (release 1.20.0, 6 Dec 2026)
+- Phase 5a of the solution blueprint (S-1.2, first in the adapter order: "Upstox V3 streams").
+- **Stream.**
+  - The Upstox reader opens the V3 WebSocket: GET `/v3/feed/market-data-feed/authorize`, then the one-time URL.
+  - It subscribes in full mode (up to 1500 instruments per request, sent as binary frames, as Upstox requires).
+  - It publishes the same quote lines as before: last trade, best bid/ask, today's volume, and the trade time as the
+    source time (only when a new trade happened).
+  - Subscribe and unsubscribe commands go to the open stream.
+- **No new dependency.**
+  - Frames are protobuf (MarketDataFeedV3.proto). COREI decodes the wire format itself, with the field numbers taken
+    from Upstox's SDK 2.31.0 schema. Unknown fields are skipped, so a newer proto does not break it.
+  - The WebSocket client is standard-library code (RFC 6455: masked client frames, fragments, ping/pong, close).
+    Reads are resumable, so a timeout in the middle of a frame loses nothing.
+  - This avoids adding the protobuf and websocket packages to the server for one adapter.
+- **Safety.**
+  - The first streamed prices are compared with one REST snapshot. If any instrument is more than 1% apart, the
+    stream is dropped and the reader polls. No price from an unchecked stream is published.
+  - If the stream never comes up (no V3 entitlement, an outage), the reader polls at once rather than wait without
+    prices.
+  - If the stream drops repeatedly (5 times in a row), it polls. The switch is announced, recorded as a source
+    event, and shown on the source.
+- **Choice.** Each Upstox server has a "Market data feed" setting:
+  - AUTO (default) or V3: stream, with polling as the fallback;
+  - REST: polling only.
+  The collector names the feed in use (Market data › source › Details › Feed).
+- **Not in this release** (next Phase 5 steps, kept open):
+  - option-chain streaming per strike and option greeks from the stream;
+  - depth beyond the best level;
+  - the portfolio stream (order, position and holding updates).
+

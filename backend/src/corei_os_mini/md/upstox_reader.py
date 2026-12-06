@@ -16,10 +16,17 @@ and measuring latency from it reported minutes of false delay. A key Upstox reje
 index) is found by asking for each key alone, reported once as `symbol_error`, and left out of the poll until it is
 subscribed again, so one bad key no longer stops the prices of every other instrument. Bars come from /v3/historical-candle (and its intraday form for today). Times are UTC; the
 token arrives on stdin only and is never printed. Run: python -m corei_os_mini.md.upstox_reader
+
+1.20.0 (DEC-168): "stream" in the first line — AUTO (default) or V3 reads the Upstox V3 WebSocket (md.upstox_stream,
+full mode: last trade, best bid/ask, volume) and REST polls as before. The first streamed prices are checked against a
+REST snapshot (more than 1% apart on any instrument: the stream is dropped); after `stream_attempts` failed connects
+in a row, or a disagreement, the reader announces {"t": "feed", "feed": "UPSTOX_REST_POLL"} and polls instead. The
+"connected" line names the feed.
 """
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import threading
 import time
@@ -27,6 +34,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
+
+from . import upstox_stream as us
 
 UTC = timezone.utc
 FRAMES = {'M1': ('minutes', 1), 'M5': ('minutes', 5), 'M15': ('minutes', 15), 'M30': ('minutes', 30),
@@ -109,6 +118,11 @@ class Reader:
         self.traded: dict[str, tuple] = {}
         self.rejected: dict[str, str] = {}   # key -> Upstox's reason; skipped until subscribed again
         self.seq = 0
+        self.mode = str(request.get('stream') or 'AUTO').upper()          # AUTO | V3 | REST
+        self.stream_attempts = max(1, int(request.get('stream_attempts') or 5))
+        self.ws: us.WebSocket | None = None
+        self.ws_lock = threading.Lock()
+        self.beat = time.monotonic()
 
     # ----- commands -----
     def commands(self) -> None:
@@ -127,6 +141,7 @@ class Reader:
                     for key in m.get('symbols') or []:
                         self.rejected.pop(key, None)   # subscribing again (or dropping) clears the rejection
                     emit({'t': 'subscribed', 'symbols': sorted(self.symbols)})
+                self.stream_send('sub' if cmd == 'subscribe' else 'unsub', list(m.get('symbols') or []))
             elif cmd == 'history':
                 threading.Thread(target=self.history, args=(m,), daemon=True).start()
         self.stop.set()
@@ -187,6 +202,109 @@ class Reader:
                     found[key.replace(':', '|', 1) if '|' not in key else key] = q
         return found
 
+    # ----- publishing (stream and polling alike) -----
+    def publish(self, quotes: dict) -> None:
+        rx = now_iso()
+        for key, q in quotes.items():
+            sig = (q['b'], q['a'], q['l'], q['v'])
+            if self.last.get(key) == sig:
+                continue
+            self.last[key] = sig
+            trade = (q['l'], q['v'])
+            if self.traded.get(key) in (None, trade):
+                q = {**q, 'st': None}   # first sight or no new trade: the trade time may be old
+            self.traded[key] = trade
+            self.seq += 1
+            emit({'t': 'q', 's': key, **q, 'rx': rx, 'n': self.seq})
+
+    def heartbeat_due(self) -> None:
+        if time.monotonic() - self.beat >= self.heartbeat:
+            self.beat = time.monotonic()
+            emit({'t': 'hb', 'utc_now': now_iso()})
+
+    # ----- V3 stream (1.20.0) -----
+    def stream_send(self, method: str, keys: list[str]) -> None:
+        with self.ws_lock:
+            if self.ws is None or not keys:
+                return
+            try:
+                for i in range(0, len(keys), 1500):            # Upstox: up to 1500 instruments per full-mode subscription
+                    self.ws.send_binary(us.request_frame(method, keys[i:i + 1500], 'full'))
+            except OSError as exc:
+                emit({'t': 'error', 'msg': f'stream: {exc}'[:300]})
+
+    def cross_check(self, quotes: dict) -> str | None:
+        """The stream's first prices against one REST snapshot: a decoding or mapping fault must not reach decisions."""
+        keys = sorted(quotes)[:50]
+        rest = self.fetch(keys)
+        for key in keys:
+            a, b = quotes[key].get('l'), (rest.get(key) or {}).get('l')
+            if a and b and abs(a - b) / b > 0.01:
+                return f'the V3 stream disagrees with REST on {key} ({a} vs {b}); polling instead'
+        return None
+
+    def stream(self) -> int | str:
+        """Stream until stopped (0), refused (4), or a reason to fall back to polling (str)."""
+        failures, checked, ever = 0, False, False
+        while not self.stop.is_set():
+            try:
+                ws = us.WebSocket.connect(us.authorize(self.client), timeout=10)
+            except Refused as exc:
+                emit({'t': 'error', 'msg': str(exc)})
+                emit({'t': 'disconnected'})
+                return 4
+            except OSError as exc:
+                failures += 1
+                if not ever or failures >= self.stream_attempts:   # never up: poll at once rather than wait without prices
+                    return f'the V3 stream is unavailable ({exc}); polling instead'
+                emit({'t': 'error', 'msg': f'stream: {exc}'[:300]})
+                self.stop.wait(min(30, 2 ** failures))
+                continue
+            ever = True
+            ws.sock.settimeout(1.0)
+            with self.ws_lock:
+                self.ws = ws
+            with self.lock:
+                keys = sorted(k for k in self.symbols if k not in self.rejected)
+            self.stream_send('sub', keys)
+            try:
+                while not self.stop.is_set():
+                    try:
+                        message = ws.recv()
+                    except socket.timeout:
+                        message = b''
+                    if message is None:
+                        raise OSError('Upstox closed the stream')
+                    if message:
+                        frame = us.decode(message)
+                        with self.lock:
+                            wanted = set(self.symbols)
+                        quotes = {k: q for k, f in frame['feeds'].items() if k in wanted and (q := us.to_quote(f))}
+                        if quotes and not checked:
+                            problem = self.cross_check(quotes)
+                            if problem:
+                                return problem
+                            checked = True
+                        if quotes:
+                            self.publish(quotes)
+                        failures = 0
+                    self.heartbeat_due()
+            except Refused as exc:
+                emit({'t': 'error', 'msg': str(exc)})
+                emit({'t': 'disconnected'})
+                return 4
+            except (OSError, ValueError) as exc:
+                failures += 1
+                if failures >= self.stream_attempts:
+                    return f'the V3 stream keeps failing ({exc}); polling instead'
+                emit({'t': 'error', 'msg': f'stream: {exc}'[:300]})
+                self.stop.wait(min(30, 2 ** failures))
+            finally:
+                with self.ws_lock:
+                    self.ws = None
+                ws.close()
+        return 0
+
     def run(self) -> int:
         try:
             with self.lock:
@@ -199,10 +317,19 @@ class Reader:
             emit({'t': 'failed', 'attempts': [{'host': 'api.upstox.com', 'port': 443, 'ok': False, 'error': f'TimeoutException: {exc}'}]})
             return 3
         utc = now_iso()
-        emit({'t': 'connected', 'host': 'api.upstox.com', 'port': 443, 'server_time': utc, 'utc_now': utc, 'client_build': None})
+        streaming = self.mode in ('AUTO', 'V3')
+        emit({'t': 'connected', 'host': 'api.upstox.com', 'port': 443, 'server_time': utc, 'utc_now': utc, 'client_build': None,
+              'feed': 'UPSTOX_V3_STREAM' if streaming else 'UPSTOX_REST_POLL'})
         emit({'t': 'subscribed', 'symbols': sorted(self.symbols)})
         threading.Thread(target=self.commands, daemon=True).start()
-        beat = time.monotonic()
+        if streaming:
+            result = self.stream()
+            if isinstance(result, int):
+                if result == 0:
+                    emit({'t': 'stopped'})
+                return result
+            emit({'t': 'error', 'msg': result[:300]})
+            emit({'t': 'feed', 'feed': 'UPSTOX_REST_POLL', 'reason': result[:300]})
         errors = 0
         while not self.stop.is_set():
             started = time.monotonic()
@@ -224,21 +351,8 @@ class Reader:
                         return 4
                     self.stop.wait(min(30, 2 ** errors))
                     continue
-                rx = now_iso()
-                for key, q in quotes.items():
-                    sig = (q['b'], q['a'], q['l'], q['v'])
-                    if self.last.get(key) == sig:
-                        continue
-                    self.last[key] = sig
-                    trade = (q['l'], q['v'])
-                    if self.traded.get(key) in (None, trade):
-                        q = {**q, 'st': None}   # first sight or no new trade: the trade time may be old
-                    self.traded[key] = trade
-                    self.seq += 1
-                    emit({'t': 'q', 's': key, **q, 'rx': rx, 'n': self.seq})
-            if time.monotonic() - beat >= self.heartbeat:
-                beat = time.monotonic()
-                emit({'t': 'hb', 'utc_now': now_iso()})
+                self.publish(quotes)
+            self.heartbeat_due()
             self.stop.wait(max(0.0, self.poll - (time.monotonic() - started)))
         emit({'t': 'stopped'})
         return 0
