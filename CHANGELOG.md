@@ -4,6 +4,17 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.17.0] · 2026-12-06 · Agent: Claude
+- Phase 4c-1 of the solution blueprint (risk across accounts and options).
+  - **Exposure by risk factor (S-5.2).** Across every account in the firm currency, by currency, asset class,
+    underlying and sector, with an EWMA correlation of what is held. Firm limits on one factor's net or gross are
+    checked before each order.
+  - **Options risk (S-5.3).** Per underlying: delta, gamma, vega and theta, and a spot × volatility grid. Limits on
+    an underlying's delta, gamma and vega are checked before each order.
+  - Screens: Risk › Factors & correlation, Risk › Options risk, Risk › Limits › Factor and option limits.
+- Migration 083. DEC-164, MW-58. Gaps: R5.
+- Next: 1.18.0 (intelligence validation, point-in-time history), then 1.19.0 (multi-timeframe deployments).
+
 ## [1.16.0] · 2026-12-06 · Agent: Claude
 - Phase 4b of the solution blueprint (learning spine: promotion and live supervision).
   - **LIVE pilot (S-4.3).** Per deployment: the largest order, and a loss cap that pauses (demotes) the strategy.

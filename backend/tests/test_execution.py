@@ -253,6 +253,70 @@ class Execution(tt.Trading):
         fx = self.place(b, ins, 'firm-6', qty='0.01')
         self.assertTrue(any('FX_RATE_MISSING' in x and 'JPY' in x for x in fx['reasons']), fx['reasons'])
 
+    def test_factor_exposure_across_accounts_and_factor_limits(self):
+        """S-5.2: positions of every account aggregate by risk factor (currency, asset class, underlying) in the firm
+        currency; a FIRM limit on one factor's net or gross refuses an order that would pass it; the risk screen shows
+        the factors and the EWMA correlation of what is held."""
+        _c, a, b, ins = self.real_account()
+        self.sending()
+        self.quote(b['id'], 1.08000, 1.08010, NOW)
+        with self.connect() as db:
+            db.execute("UPDATE tr_settings SET firm_currency='USD'")
+            for acc in (a, b):
+                db.execute("INSERT INTO pf_positions(id, account_id, instrument_id, mode, quantity, avg_price, currency) VALUES (%s,%s,%s,'BROKER',1,1.08,'USD')",
+                           (uuid4(), acc['id'], ins['id']))
+        out = self.ok(self.alice.get('/api/trading/risk/factors?mode=BROKER'))
+        eur = next(f for f in out['factors'] if f['factor'] == 'CURRENCY:EUR')
+        usd = next(f for f in out['factors'] if f['factor'] == 'CURRENCY:USD')
+        self.assertAlmostEqual(float(eur['net']), 216005.0, delta=20)
+        self.assertAlmostEqual(float(usd['net']), -216005.0, delta=20)
+        self.assertEqual(out['currency'], 'USD')
+        self.assertIn('correlation', out)
+        bad = self.alice.post('/api/trading/risk/limits', json={'scope': 'FIRM', 'kind': 'MAX_FACTOR_NET', 'value': '250000', 'reason': 'EUR cap'})
+        self.assertEqual(bad.status_code, 422, 'a factor limit names its factor')
+        self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'FIRM', 'kind': 'MAX_FACTOR_NET', 'factor': 'CURRENCY:EUR', 'value': '250000',
+                                                                   'reason': 'EUR cap'}), 201)
+        more = self.place(b, ins, 'fac-1', qty='0.50')
+        self.assertEqual(more['state'], 'REJECTED')
+        self.assertTrue(any('CURRENCY:EUR' in x for x in more['reasons']), more['reasons'])
+        less = self.place(b, ins, 'fac-2', side='SELL', qty='0.50')
+        self.assertEqual(less['state'], 'APPROVED', less['reasons'])
+
+    def test_option_risk_per_underlying_and_greek_limits(self):
+        """S-5.3: option positions grouped by underlying with delta (units and lots), gamma, vega and theta and a spot ×
+        volatility grid; a FIRM limit on an underlying's delta refuses an order that would pass it."""
+        from datetime import date
+        connection, a, _b, _ins = self.real_account()
+        self.sending()
+        expiry = (NOW + timedelta(days=30)).date()
+        with self.connect() as db:
+            db.execute("UPDATE tr_settings SET firm_currency='USD'")
+            und, opt = uuid4(), uuid4()
+            for iid, sym, cls, kw in ((und, 'NIFTYX', 'INDEX', {}), (opt, 'NIFTYX24000CE', 'OPTION', {'underlying': 'NIFTYX', 'strike': 24000, 'expiry': expiry, 'option_type': 'CE'})):
+                db.execute("INSERT INTO cfg_instruments(id, symbol, name, asset_class, base_currency, quote_currency, price_precision, quantity_precision, tick_size, "
+                           "min_quantity, quantity_step, contract_size, contract_unit, underlying, strike, expiry, option_type) "
+                           "VALUES (%s,%s,%s,%s,'USD','USD',2,0,0.05,1,1,%s,'unit',%s,%s,%s,%s)",
+                           (iid, sym, sym, cls, 75 if cls == 'OPTION' else 1, kw.get('underlying', ''), kw.get('strike'), kw.get('expiry'), kw.get('option_type', '')))
+        for iid, sym in ((und, 'NIFTYX'), (opt, 'NIFTYX24000CE')):
+            self.ok(self.alice.post('/api/config/mappings', json={'connection_id': connection['id'], 'instrument_id': str(iid), 'broker_symbol': sym, 'usage': 'BOTH'}), 201)
+        received = max(NOW, datetime.now(timezone.utc))
+        with self.connect() as db:
+            for sym, bid, ask in (('NIFTYX', 23999, 24001), ('NIFTYX24000CE', 409, 411)):
+                db.execute("INSERT INTO md_latest(account_id, broker_symbol, bid, ask, source_time, received_at, seq) VALUES (%s,%s,%s,%s,%s,%s,1)",
+                           (a['id'], sym, bid, ask, NOW, received))
+            db.execute("INSERT INTO pf_positions(id, account_id, instrument_id, mode, quantity, avg_price, currency) VALUES (%s,%s,%s,'BROKER',2,400,'USD')",
+                       (uuid4(), a['id'], opt))
+        risk = self.ok(self.alice.get('/api/trading/risk/options?mode=BROKER'))
+        u = next(x for x in risk['underlyings'] if x['underlying'] == 'NIFTYX')
+        self.assertTrue(0.8 < u['delta_lots'] < 1.3, u)                     # two calls near the money ≈ one lot of delta
+        self.assertGreater(u['vega'], 0)
+        self.assertEqual(len(u['grid']), 35)
+        self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'FIRM', 'kind': 'MAX_OPTION_DELTA', 'factor': 'UNDERLYING:NIFTYX',
+                                                                   'value': '120', 'reason': 'delta cap (units of the underlying)'}), 201)
+        more = self.place(a, {'id': str(opt)}, 'opt-1', qty='2')
+        self.assertEqual(more['state'], 'REJECTED')
+        self.assertTrue(any('MAX_OPTION_DELTA' in x and 'NIFTYX' in x for x in more['reasons']), more['reasons'])
+
     def test_firm_wide_limit_holds_under_concurrent_orders(self):
         """G16 concurrency proof: two orders in two accounts arrive at the same moment and only one fits the firm-wide
         cap; the firm-wide lock lets exactly one through, whichever order wins."""

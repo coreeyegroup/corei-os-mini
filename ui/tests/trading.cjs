@@ -239,6 +239,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/trading/research-campaigns/rc1/review')){campaignReviewed=true;return ok({id:'review'},201);}
    if(url.endsWith('/trading/research-campaigns/rc1/paper-draft')){campaignDrafted=true;return ok({strategy_code:'RC_123'},201);}
    if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now}]});
+   if(url.includes('/trading/risk/factors'))return ok({currency:'USD',book:'BROKER',problems:[],factors:[{factor:'CURRENCY:EUR',kind:'CURRENCY',net:'216005.00',gross:'216005.00',positions:2},{factor:'CURRENCY:USD',kind:'CURRENCY',net:'-216005.00',gross:'216005.00',positions:2}],
+     correlation:{timeframe:'D1',lambda:0.94,observations:120,matrix:{EURUSD:{EURUSD:1,GBPUSD:0.81},GBPUSD:{EURUSD:0.81,GBPUSD:1}}}});
+   if(url.includes('/trading/risk/options'))return ok({book:'BROKER',unpriced:['BANKX25000PE: implied volatility not solvable from its price'],underlyings:[{underlying:'NIFTYX',spot:24000,options:1,delta_units:76.4,delta_lots:1.02,gamma_units:0.03,vega:2061.5,theta:-1388.1,
+     grid:[-5,-2,-1,0,1,2,5].flatMap(sp=>[-10,-5,0,5,10].map(vp=>({spot_pct:sp,vol_pts:vp,pnl:String(sp*1000+vp*100)})))}]});
    if(url.includes('/trading/deployments/dp1/pilot')&&method==='PUT')return ok({id:'dp1'});
    if(url.endsWith('/trading/drift'))return ok({items:[{deployment_id:'dp1',strategy:'EMA_EU',version:2,symbol:'EURUSD',account_code:'VTM_A',mode:'BROKER',status:'PAUSED',pilot:{max_quantity:'0.02',max_loss:'50'},
      drift:{status:'DRIFT',live:{trades:12,win_rate_pct:25,profit_factor:0.4,avg_trade:'-3.10'},backtest:{win_rate_pct:60,profit_factor:2,avg_trade:'10'},cusum:{statistic_sd:6.2,threshold_sd:4,alarm:true},
@@ -955,6 +959,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  nav('Stress tests').click();await settle(6);
  assert.match($('.intel-table').textContent,/Everything −5%.*-540.*USD.*1 account/);
  console.log('PASS: risk: stress scenarios show the P&L of today\'s positions under each shock.');
+ nav('Factors & correlation').click();await settle(6);
+ assert.match($('[aria-label="Factor exposure"]').textContent,/CURRENCY:EUR.*216,?005\.00.*CURRENCY:USD/);
+ assert.match($('[aria-label="Correlation"]').textContent,/EURUSD.*0\.81/);
+ nav('Options risk').click();await settle(6);
+ assert.match($('[aria-label="Options risk"]').textContent,/Not counted: BANKX25000PE.*NIFTYX · spot 24000.*Delta \(units\)76\.4/);
+ assert.match($('[aria-label="Scenario grid NIFTYX"]').textContent,/\+5%.*5000.*5500.*6000/);
+ nav('Limits').click();await settle(6);
+ fill($('[aria-label="Factor limit kind"]'),'MAX_FACTOR_NET');fill($('[aria-label="Factor type"]'),'CURRENCY');fill($('[aria-label="Factor name"]'),'eur');
+ fill($('[aria-label="Factor limit value"]'),'250000');fill($('[aria-label="Factor limit reason"]'),'EUR cap across accounts');
+ await submit($('[aria-label="Add factor limit"]'));await settle(4);
+ const fl=calls.filter(c=>c.url.endsWith('/trading/risk/limits')&&c.method==='POST').pop().body;
+ assert.deepEqual([fl.scope,fl.kind,fl.factor,fl.value],['FIRM','MAX_FACTOR_NET','CURRENCY:EUR','250000']);
+ console.log('PASS: risk: exposure by factor with correlation, options greeks with a scenario grid, and a factor limit added with its factor.');
 
  await go('Portfolio');
  assert.match($('.stage-head').textContent,/›Accounts/);

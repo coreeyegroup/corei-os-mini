@@ -59,6 +59,11 @@ KINDS = {
     # G16 (1.8.0): firm-wide, every account together, in the firm's reporting currency (Risk › Trading day & firm).
     'MAX_FIRM_GROSS_EXPOSURE': 'Largest total position value of all accounts together, with working orders (firm currency)',
     'MAX_FIRM_NET_EXPOSURE': 'Largest net position value in one instrument across all accounts, with working orders (firm currency)',
+    'MAX_FACTOR_GROSS': 'Largest total value on one risk factor (a currency, asset class, underlying or sector) across all accounts (firm currency)',
+    'MAX_FACTOR_NET': 'Largest net value on one risk factor across all accounts, with working orders (firm currency)',
+    'MAX_OPTION_DELTA': 'Largest delta on one underlying, options and linear positions together (units of the underlying)',
+    'MAX_OPTION_GAMMA': 'Largest gamma on one underlying (units of the underlying per point)',
+    'MAX_OPTION_VEGA': 'Largest vega on one underlying (currency per volatility point)',
 }
 FIRM_KINDS = ('MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE')
 
@@ -69,6 +74,8 @@ UNITS = {
     'MAX_GROSS_EXPOSURE': 'account currency', 'MAX_INSTRUMENT_EXPOSURE': 'account currency', 'MAX_ORDER_NOTIONAL': 'account currency',
     'MAX_MARGIN_PCT': '% of equity', 'MAX_LEVERAGE': '× equity', 'MAX_VAR_PCT': '% of equity', 'MAX_PRICE_DEVIATION_PCT': '% from live price',
     'MAX_FIRM_GROSS_EXPOSURE': 'firm currency', 'MAX_FIRM_NET_EXPOSURE': 'firm currency',
+    'MAX_FACTOR_GROSS': 'firm currency', 'MAX_FACTOR_NET': 'firm currency', 'MAX_OPTION_DELTA': 'units of the underlying',
+    'MAX_OPTION_GAMMA': 'units per point', 'MAX_OPTION_VEGA': 'currency per vol point',
 }
 assert UNITS.keys() == KINDS.keys()
 # 0.77.0: the words a trader sees for each limit (codes stay in the audit log and the API).
@@ -78,6 +85,8 @@ PLAIN = {
     'MAX_GROSS_EXPOSURE': 'total exposure cap', 'MAX_INSTRUMENT_EXPOSURE': 'exposure cap per instrument', 'MAX_ORDER_NOTIONAL': 'largest order value',
     'MAX_MARGIN_PCT': 'margin cap', 'MAX_LEVERAGE': 'leverage cap', 'MAX_VAR_PCT': 'value-at-risk cap', 'MAX_PRICE_DEVIATION_PCT': 'price-distance check',
     'MAX_FIRM_GROSS_EXPOSURE': 'firm-wide exposure cap', 'MAX_FIRM_NET_EXPOSURE': 'firm-wide net cap per instrument',
+    'MAX_FACTOR_GROSS': 'exposure cap per risk factor', 'MAX_FACTOR_NET': 'net cap per risk factor', 'MAX_OPTION_DELTA': 'delta cap per underlying',
+    'MAX_OPTION_GAMMA': 'gamma cap per underlying', 'MAX_OPTION_VEGA': 'vega cap per underlying',
 }
 assert PLAIN.keys() == KINDS.keys()
 
@@ -160,7 +169,10 @@ class LimitIn(BaseModel):
     target_id: UUID | None = None
     kind: Literal['MAX_ORDER_QTY', 'MAX_POSITION_QTY', 'MAX_OPEN_ORDERS', 'MAX_ORDERS_PER_MINUTE', 'MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT',
                   'MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT',
-                  'MAX_PRICE_DEVIATION_PCT', 'MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE']
+                  'MAX_PRICE_DEVIATION_PCT', 'MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE',
+                  'MAX_FACTOR_GROSS', 'MAX_FACTOR_NET', 'MAX_OPTION_DELTA', 'MAX_OPTION_GAMMA', 'MAX_OPTION_VEGA']
+    # 1.17.0: the risk factor of a factor or greek limit: CURRENCY:EUR, ASSET_CLASS:FX, UNDERLYING:NIFTY, SECTOR:BANKS
+    factor: str | None = Field(None, pattern=r'^(CURRENCY|ASSET_CLASS|UNDERLYING|SECTOR):[A-Z0-9._/-]{1,40}$')
     value: Decimal = Field(ge=0, max_digits=38, decimal_places=12)
     enabled: bool = True
     note: str = Field(default='', max_length=500)
@@ -192,14 +204,21 @@ def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version:
         raise HTTPException(422, 'This limit is a percentage (0–100).')
     if data.kind in FIRM_KINDS and data.scope != 'FIRM':
         raise HTTPException(422, 'Firm-wide limits apply to the whole firm: choose the Firm scope.')
+    factor_kind = data.kind in ('MAX_FACTOR_GROSS', 'MAX_FACTOR_NET', 'MAX_OPTION_DELTA', 'MAX_OPTION_GAMMA', 'MAX_OPTION_VEGA')
+    if factor_kind and (data.scope != 'FIRM' or not data.factor):
+        raise HTTPException(422, 'A factor or option limit is firm-wide and names its factor (e.g. CURRENCY:EUR, UNDERLYING:NIFTY).')
+    if not factor_kind and data.factor:
+        raise HTTPException(422, 'Only factor and option limits take a factor.')
+    if data.kind.startswith('MAX_OPTION_') and not data.factor.startswith('UNDERLYING:'):
+        raise HTTPException(422, 'Option greek limits are per underlying: UNDERLYING:<symbol>.')
     with store.transaction('write') as db:
-        if data.kind in FIRM_KINDS and not (db.execute('SELECT firm_currency FROM tr_settings WHERE id').fetchone() or {}).get('firm_currency'):
+        if (data.kind in FIRM_KINDS or data.kind in ('MAX_FACTOR_GROSS', 'MAX_FACTOR_NET')) and not (db.execute('SELECT firm_currency FROM tr_settings WHERE id').fetchone() or {}).get('firm_currency'):
             raise HTTPException(422, 'Set the firm reporting currency first (Risk › Trading day & firm): firm-wide limits are counted in it.')
         if limit_id is None:
-            row = db.execute('INSERT INTO risk_limits(id, scope, target_id, kind, value, enabled, note, created_by, updated_by) '
-                             'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+            row = db.execute('INSERT INTO risk_limits(id, scope, target_id, kind, value, enabled, note, created_by, updated_by, factor) '
+                             'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                              (uuid4(), data.scope, str(data.target_id) if data.target_id else None, data.kind, data.value, data.enabled, data.note,
-                              actor, actor)).fetchone()
+                              actor, actor, data.factor)).fetchone()
             store.audit(db, actor, 'CREATE_RISK_LIMIT', 'risk_limit', row['id'], None, dict(row), data.reason)
         else:
             before = db.execute('SELECT * FROM risk_limits WHERE id=%s FOR UPDATE', (limit_id,)).fetchone()
@@ -668,6 +687,9 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         if not firm['problems']:
             over('MAX_FIRM_GROSS_EXPOSURE', firm['gross_after'], f"firm-wide gross exposure ({firm['currency']})")
             over('MAX_FIRM_NET_EXPOSURE', firm['net_after'], f"firm-wide net exposure in this instrument ({firm['currency']})")
+    if not reducing:   # S-5.2 / S-5.3: FIRM factor limits and option greek limits
+        from . import factors
+        reasons += factors.check(db, order, mode, qty, now)
     approved = not reasons
     if phase != 'MATCH' or approved:
         db.execute('INSERT INTO risk_decisions(id, order_id, intent_id, deployment_id, account_id, instrument_id, side, requested_qty, approved_qty, approved, reasons, inputs, at, '

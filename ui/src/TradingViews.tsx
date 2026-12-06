@@ -22,7 +22,7 @@ import { AlgorithmEquations, BlendEditor, Formulas, ResearchAll, SignalBoardLive
 import { DecisionFlow, DecisionQueue, ExecutionPolicies } from './ExecutionFlow';
 import ResearchCampaigns from './ResearchCampaigns';
 import { BacktestCompare, StrategyDashboard } from './StrategyDesk';
-import { Allocation, Attribution, BrokerBook, Connections, CopyTrading, Drift, Optimise, Routing, Stress, Unknown, VarMargin, Waiting } from './TradingExtras';
+import { Allocation, Attribution, BrokerBook, Connections, CopyTrading, Drift, Optimise, Routing, Stress, Table, Unknown, VarMargin, Waiting } from './TradingExtras';
 import { utcShort } from './userSettings';
 
 /* ---------- shared ---------- */
@@ -563,7 +563,7 @@ function Limits({ ctx }: { ctx: Ctx }) {
     return u === 'account currency' && ccy ? ccy : u; };
   const [scope, setScope] = useState('ACCOUNT'), [view, setView] = useState<'edit' | 'all'>('edit');
   // Firm-wide totals (1.8.0, G16) exist only at the Firm scope.
-  const kinds: Row = Object.fromEntries(Object.entries(allKinds).filter(([k]) => scope === 'FIRM' || !k.startsWith('MAX_FIRM_')));
+  const kinds: Row = Object.fromEntries(Object.entries(allKinds).filter(([k]) => (scope === 'FIRM' || !k.startsWith('MAX_FIRM_')) && !FACTOR_KINDS.includes(k)));
   const [picked, setPicked] = useState<string[]>([]);
   const [draft, setDraft] = useState<Record<string, { value: string; enabled: boolean }>>({});
   const [reason, setReason] = useState(''), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
@@ -636,7 +636,73 @@ function Limits({ ctx }: { ctx: Ctx }) {
         <td>{x.enabled ? pill('in force', 'ok') : pill('off', 'off')}</td><td><small>{when(x.updated_at)} · {x.updated_by}</small></td></tr>)}
       {data && !items.length && <tr><td colSpan={6} className="cfg-note">No limits yet.</td></tr>}</tbody></table>}
     <p className="cfg-note">The tightest limit of each kind applies (firm, account, strategy, instrument, deployment). Orders that reduce a position skip the position, exposure and loss limits. Breaching an account's daily-loss or drawdown limit engages its kill switch automatically.</p>
+    <FactorLimits ctx={ctx} items={items.filter(x => FACTOR_KINDS.includes(x.kind))} kinds={allKinds} units={data?.units ?? {}} reload={reload} />
   </section>;
+}
+
+const FACTOR_KINDS = ['MAX_FACTOR_GROSS', 'MAX_FACTOR_NET', 'MAX_OPTION_DELTA', 'MAX_OPTION_GAMMA', 'MAX_OPTION_VEGA'];
+
+/** 1.17.0 (S-5.2, S-5.3): firm-wide limits on one risk factor (a currency, asset class, underlying or sector) and on an
+ *  underlying's option greeks. Each names its factor, so they are listed and added here rather than in the grid. */
+function FactorLimits({ ctx, items, kinds, units, reload }: { ctx: Ctx; items: Row[]; kinds: Row; units: Row; reload: () => void }) {
+  const [f, setF] = useState<Row>({ kind: 'MAX_FACTOR_NET', type: 'CURRENCY', name: '', value: '', reason: '' }), [err, setErr] = useState(''), [msg, setMsg] = useState('');
+  const add = async (e: FormEvent) => {
+    e.preventDefault(); setErr(''); setMsg('');
+    try { await api('trading/risk/limits', 'POST', { scope: 'FIRM', kind: f.kind, factor: `${f.kind.startsWith('MAX_OPTION_') ? 'UNDERLYING' : f.type}:${f.name.trim().toUpperCase()}`,
+      value: f.value, reason: f.reason }); setMsg('Factor limit added.'); setF({ ...f, name: '', value: '', reason: '' }); reload(); }
+    catch (x) { setErr((x as Error).message); }
+  };
+  return <section aria-label="Factor and option limits"><h4>Factor and option limits (firm)</h4><Msg error={err} notice={msg} />
+    <Table cols={[['Limit', r => <><b className="rl-code">{r.kind}</b><br /><small className="cfg-note">{kinds[r.kind]}</small></>], ['Factor', r => <code>{r.factor}</code>],
+      ['Value', r => <><b>{r.value}</b> <small className="rl-unit">{units[r.kind]}</small></>], ['State', r => r.enabled ? pill('in force', 'ok') : pill('off', 'off')],
+      ['', r => ctx.canRisk ? <button onClick={async () => { const why = prompt('Reason for removing this limit (audit log)') ?? ''; if (why.trim().length < 5) return;
+        try { await api(`trading/risk/limits/${r.id}?reason=${encodeURIComponent(why)}`, 'DELETE'); reload(); } catch (x) { setErr((x as Error).message); } }}>Remove</button> : null]]}
+      rows={items} empty="No factor or option limit." rowKey={r => r.id} />
+    {ctx.canRisk && <form className="cfg-form" onSubmit={add} aria-label="Add factor limit">
+      <div className="cfg-pair"><Field label="Limit"><select aria-label="Factor limit kind" value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>
+        {FACTOR_KINDS.map(k => <option key={k} value={k}>{k} — {kinds[k] ?? ''}</option>)}</select></Field>
+        {!f.kind.startsWith('MAX_OPTION_') && <Field label="Factor type"><select aria-label="Factor type" value={f.type} onChange={e => setF({ ...f, type: e.target.value })}>
+          {[['CURRENCY', 'Currency'], ['ASSET_CLASS', 'Asset class'], ['UNDERLYING', 'Underlying'], ['SECTOR', 'Sector']].map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Field>}
+        <Field label={f.kind.startsWith('MAX_OPTION_') ? 'Underlying' : 'Factor'} hint="e.g. EUR, FX, NIFTY"><input aria-label="Factor name" required value={f.name} onChange={e => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Value" hint={String(units[f.kind] ?? '')}><input aria-label="Factor limit value" required inputMode="decimal" value={f.value} onChange={e => setF({ ...f, value: e.target.value })} /></Field></div>
+      <Field label="Reason (audit log)"><input aria-label="Factor limit reason" required minLength={5} value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
+      <div className="cfg-actions"><button className="primary">Add limit</button></div></form>}
+    <p className="cfg-note">Counted across every account in the firm currency, with working orders, before each order. An FX pair is long its base currency and short its quote currency.
+      Greek limits count options and linear positions in the same underlying (delta in units of the underlying).</p></section>;
+}
+
+/** 1.17.0 (S-5.2): exposure per risk factor across all accounts, and the EWMA correlation of what is held. */
+function Factors() {
+  const [mode, setMode] = useState('BROKER'), [data, error] = useData<Row>(`trading/risk/factors?mode=${mode}`, 60_000, [mode]);
+  const m = data?.correlation?.matrix, names = m ? Object.keys(m) : [];
+  return <section className="intel" aria-label="Factor exposure">
+    <div className="intel-bar"><Choice label="Factor book" value={mode} options={[['BROKER', 'Broker'], ['PAPER', 'Paper']]} onChange={setMode} /></div>
+    <Msg error={error} />
+    {(data?.problems ?? []).map((p: string) => <p key={p} className="cfg-error">{p}</p>)}
+    <Table cols={[['Factor', r => <code>{r.factor}</code>], ['Net', r => <span className={Number(r.net) >= 0 ? 'up' : 'down'}>{money(r.net, data?.currency)}</span>], ['Gross', r => money(r.gross, data?.currency)], ['Positions', r => r.positions]]}
+      rows={data?.factors ?? []} empty="No open positions." rowKey={r => r.factor} />
+    <h4>Correlation of held instruments (EWMA, λ {data?.correlation?.lambda}, {data?.correlation?.timeframe})</h4>
+    {m ? <table className="cfg-table compact intel-table" aria-label="Correlation"><thead><tr><th />{names.map(n => <th key={n}>{n}</th>)}</tr></thead><tbody>
+      {names.map(a => <tr key={a}><th>{a}</th>{names.map(b => <td key={b}>{m[a][b] == null ? '–' : Number(m[a][b]).toFixed(2)}</td>)}</tr>)}</tbody></table>
+      : <p className="cfg-note">{data?.correlation?.note ?? 'No correlation yet.'}</p>}
+    <p className="cfg-note">Values at the live mid in the firm currency. Options count their premium value here; their delta is under Options risk.</p></section>;
+}
+
+/** 1.17.0 (S-5.3): greeks and a spot × volatility grid per underlying. */
+function OptionsRisk() {
+  const [mode, setMode] = useState('BROKER'), [data, error] = useData<Row>(`trading/risk/options?mode=${mode}`, 60_000, [mode]);
+  return <section className="intel" aria-label="Options risk">
+    <div className="intel-bar"><Choice label="Options book" value={mode} options={[['BROKER', 'Broker'], ['PAPER', 'Paper']]} onChange={setMode} /></div>
+    <Msg error={error} />
+    {(data?.unpriced ?? []).map((p: string) => <p key={p} className="cfg-error">Not counted: {p}</p>)}
+    {(data?.underlyings ?? []).map((u: Row) => <div key={u.underlying}>
+      <h4>{u.underlying} · spot {u.spot}</h4>
+      <Kpis items={[['Delta (units)', u.delta_units.toFixed(1)], ['Delta (lots)', u.delta_lots.toFixed(2)], ['Gamma (units/pt)', u.gamma_units.toFixed(4)], ['Vega (per vol pt)', u.vega.toFixed(2)], ['Theta (per day)', u.theta.toFixed(2)]]} />
+      <table className="cfg-table compact intel-table" aria-label={`Scenario grid ${u.underlying}`}><thead><tr><th>Spot \ Vol</th>{[-10, -5, 0, 5, 10].map(v => <th key={v}>{v > 0 ? '+' : ''}{v} pts</th>)}</tr></thead><tbody>
+        {[-5, -2, -1, 0, 1, 2, 5].map(sp => <tr key={sp}><th>{sp > 0 ? '+' : ''}{sp}%</th>{[-10, -5, 0, 5, 10].map(vp => { const c = u.grid.find((g: Row) => g.spot_pct === sp && g.vol_pts === vp);
+          return <td key={vp} className={Number(c?.pnl) >= 0 ? 'up' : 'down'}>{c?.pnl}</td>; })}</tr>)}</tbody></table></div>)}
+    {data && !(data.underlyings ?? []).length && <p className="cfg-note">No priced option positions.</p>}
+    <p className="cfg-note">Black-76 on the underlying's price, implied volatility from each option's own price, no interest. A model estimate: broker margin and greeks may differ.</p></section>;
 }
 
 function Decisions() {
@@ -727,6 +793,8 @@ export function RiskView() {
     { id: 'limits', label: 'Limits', group: 'Work', hint: 'Order size and value, position, working orders, orders per minute, daily loss, drawdown, exposure, margin, leverage, VaR, price deviation — per scope.', render: ctx => <Limits ctx={ctx} /> },
     { id: 'decisions', label: 'Risk checks', group: 'Monitor', hint: 'Every pre-trade check with its result and reasons.', render: () => <Decisions /> },
     { id: 'exposure', label: 'Exposure', group: 'Monitor', hint: 'Net and gross position value per account and instrument.', render: () => <Exposure /> },
+    { id: 'factors', label: 'Factors & correlation', group: 'Monitor', hint: 'Exposure per currency, asset class, underlying and sector across all accounts; correlation of what is held.', render: () => <Factors /> },
+    { id: 'options-risk', label: 'Options risk', group: 'Monitor', hint: 'Delta, gamma, vega, theta and a spot × volatility grid per underlying.', render: () => <OptionsRisk /> },
     { id: 'var', label: 'VaR and margin', group: 'Monitor', hint: 'How much each account could lose in a bad bar, and the margin in use.', render: ctx => <VarMargin ctx={ctx} /> },
     { id: 'stress', label: 'Stress tests', group: 'Monitor', hint: 'Today\'s positions under price shocks: everything, an asset class, a currency or one symbol.', render: ctx => <Stress ctx={ctx} /> },
     { id: 'trading-day', label: 'Trading day & firm', group: 'Configure', hint: 'When the daily loss resets; the firm-wide currency; how fresh the broker’s permission must be.',

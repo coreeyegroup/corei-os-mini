@@ -1095,6 +1095,24 @@ def deployment_pilot(deployment_id: UUID, payload: dict, user: Principal = Depen
     return _j(dict(after))
 
 
+@router.get('/risk/factors')
+def risk_factors(response: Response, mode: Literal['BROKER', 'PAPER'] = 'BROKER', _: str = Depends(require_operator)):
+    """S-5.2: exposure per risk factor across every account (firm currency), and the EWMA correlation of what is held."""
+    from .trading import factors
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j({**factors.exposures(db, mode), 'correlation': factors.correlation(db, mode)})
+
+
+@router.get('/risk/options')
+def risk_options(response: Response, mode: Literal['BROKER', 'PAPER'] = 'BROKER', _: str = Depends(require_operator)):
+    """S-5.3: option greeks and a spot × volatility grid per underlying."""
+    from .trading import factors
+    _no_store(response)
+    with store.transaction('read') as db:
+        return _j(factors.option_book(db, mode))
+
+
 @router.get('/backtests/compare')
 def backtests_compare(ids: str, response: Response, _: str = Depends(require_operator)):
     """S-4.2: up to 6 runs side by side."""
