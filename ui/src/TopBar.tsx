@@ -19,6 +19,7 @@ import type { View } from './layout';
 import type { Overview } from './nav';
 import { useData } from './StageShell';
 import { fmtTime, setting, setSetting, TOPBAR_ITEMS, useSettings } from './userSettings';
+import { NextChip } from './OperatePath';
 
 type Open = (view: View, section?: string) => void;
 type Setup = { land_on_setup: boolean; done: number; total: number; target_track: string; overrides: number } | null;
@@ -64,6 +65,7 @@ export function TopBarStatus({ overview, signedOut, setup, live, open }: { overv
     {on('orders') && <button className={`chip ${live.includes('LIVE') ? 'live' : ''}`} title={overview.order_adapter === false && live.length ? 'Order sending is switched ON, but no order adapter is built: nothing can be sent yet' : 'Order sending (firm-wide switch)'} onClick={() => open('Configuration', 'controls')}>
       Orders {live.length ? `ON · ${live.join(', ')}${overview.order_adapter === false ? ' · no adapter' : ''}` : 'OFF'}</button>}
     {on('approvals') && overview.approvals > 0 && <button className="chip warn" onClick={() => open('Configuration', 'approvals')}>Approvals {overview.approvals}</button>}
+    {on('next') && <NextChip open={open} />}
     {on('setup') && setup?.total ? <button className={`chip ${setup.land_on_setup ? 'warn' : 'ok'}`} title={`Setup of the ${setup.target_track} track: ${setup.done} of ${setup.total} steps done${setup.overrides ? `; ${setup.overrides} override(s) active` : ''}`} onClick={() => open('Configuration', 'guide')}>
       Setup {setup.target_track} {setup.done}/{setup.total}{setup.overrides ? ` · ${setup.overrides} override${setup.overrides > 1 ? 's' : ''}` : ''}</button> : null}
     {on('desks') && (running + paused > 0) && <button className="chip" title="Workspaces running / paused" onClick={() => open('My Workspaces')}>▶ {running}{paused ? ` · ❚❚ ${paused}` : ''}</button>}

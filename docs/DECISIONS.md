@@ -1904,3 +1904,25 @@ Owner decisions kept open (no option narrowed):
   - `keep_other_nodes` keeps them, for several bridges on different ports set up on purpose.
 - Migration 086: the policy `reauth_minutes_development` and the column `cfg_bridge_nodes.replaced_by`.
 
+## DEC-171 · The operate path: one list from set-up to a reconciled trade (release 1.23.0, 6 Dec 2026)
+- UX-04 (owner, 5 Dec 2026): going from set-up to a running strategy needed too many screens and too much prior
+  knowledge.
+- **One list per track** (Paper, DEMO, LIVE), in Setup › Operate path:
+  1. Choose the platform mode (UX-01).
+  2. The track's set-up gates. These are reused from `setup_gates.status`, with their levels and overrides, not
+     re-implemented.
+  3. Deploy a strategy (an active deployment on the track).
+  4. The strategy runs (evaluated by the runtime in the last hour, with its last error).
+  5. First order and first fill (in 30 days).
+  6. Reconciled: every traded account reconciled in 24 h, with no open break. On Paper, COREI is the book, so this
+     step is always done.
+- **Real data only.** Every step is computed on each read and is never ticked by hand. A stopped runtime or an open
+  break reopens its step.
+- **Tracks are separate.** Paper activity never counts for DEMO or LIVE.
+- **Next.** The next step is the first not done. Every step names its screen (view and section) and opens it. All
+  steps stay visible.
+- **Next step always visible.** A top-bar chip "Next: …" for the firm's target track; it can be hidden in Settings ›
+  Top bar. Its tooltip gives what is missing and the fix, and a click opens the screen.
+- **Advanced controls kept.** Every existing screen is unchanged; the path only points at them. It is read only: it
+  never starts, sends or changes anything.
+

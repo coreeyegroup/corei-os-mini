@@ -104,6 +104,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
    if(url.includes('/operator/logout')){loggedOut++;return j({});}
    if(url.includes('operator/session'))return j({username:'yatheesh',roles:['ADMIN','TRADING_OPS'],must_change_password:false});
    if(url.endsWith('/config/platform-mode/operating')&&o.method==='PUT'){const b=JSON.parse(o.body);modeCalls.push(b);pmode={...pmode,operating:b.operating,version:pmode.version+1};return j(pmode);}
+   if(url.includes('/trading/operate'))return j({track:'DEMO',done:6,total:14,complete:false,steps:[],next:{key:'RISK',title:'Risk',detail:'No firm limits yet.',fix:'Risk › Limits',goto:{view:'Risk',section:'limits'}}});
    if(url.endsWith('/config/platform-mode')&&o.method==='PUT'){const b=JSON.parse(o.body);modeCalls.push(b);pmode={...pmode,mode:b.mode,chosen:true,version:pmode.version+1};overview.platform_mode={...pmode};return j(pmode);}
    if(url.endsWith('/config/platform-mode'))return j(JSON.parse(JSON.stringify(pmode)));
    if(url.includes('/api/workstation'))return j({project_id:'corei-os-mini',contract_version:2,release:'t',database_connected:true,demo_enabled:false,capabilities:[]});
@@ -305,6 +306,15 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const ib=sw.document.querySelector('.group.focused .stage-head .info-btn');assert.ok(ib,'stage header has ⓘ');assert.equal(sw.document.querySelector('.group.focused .st-question'),null,'no always-on stage text');
  ib.click();await tick();assert.match(sw.document.querySelector('.info-pop').textContent,/This stage answers:/);
  assert.ok(sw.document.querySelector('.app.help-icon'));
+ // UX-04 (1.23.0): the next step of the operate path is always in the top bar and opens where it is done.
+ for(let i=0;i<4;i++)await tick();
+ const nxt=sw.document.querySelector('.next-chip');assert.ok(nxt,'Next chip in the top bar');
+ assert.equal(nxt.textContent,'Next: Risk');
+ assert.match(nxt.title,/No firm limits yet.*Risk › Limits.*DEMO, 6\/14 done/);
+ let wentTo=null;const onGo=e=>{wentTo=e.detail;};sw.addEventListener('corei-goto',onGo);
+ nxt.click();await tick();sw.removeEventListener('corei-goto',onGo);
+ assert.deepEqual(wentTo&&[wentTo.view,wentTo.section],['Risk','limits']);
+ console.log('PASS: the next step of the operate path is always in the top bar and opens where it is done.');
  // Mode chip (0.69.0): shows how the platform runs and switches it with the same reason and typed word as the page.
  const chip=sw.document.querySelector('.mode-chip');assert.ok(chip,'Mode chip in the top bar');
  assert.equal(chip.textContent,'PROD · TEAM');

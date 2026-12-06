@@ -23,7 +23,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const controls={DEMO:{environment:'DEMO',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()},
                   LIVE:{environment:'LIVE',trading_enabled:false,reason:'Initial state: off',version:1,updated_by:'system',updated_at:new Date().toISOString()}};
  const searched=[],latencyCalls=[],setups=[],upstoxSetups=[],venues=[],mt5Calls=[],bnodes=[],bnCalls=[];
- let routesDb=[];const routePuts=[];let tunnel={host:'corei-os-mini.coreeye.in',source:'SITE',ssh_port:22,site_host:'corei-os-mini.coreeye.in',server_file_host:null};
+ let routesDb=[];const routePuts=[];const operateCalls=[];let tunnel={host:'corei-os-mini.coreeye.in',source:'SITE',ssh_port:22,site_host:'corei-os-mini.coreeye.in',server_file_host:null};
  const requests=[];let n=0;
  const ok=(body,status=200)=>({ok:true,status,json:async()=>body});
  const fail=(status,detail)=>({ok:false,status,json:async()=>({detail})});
@@ -96,6 +96,12 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.includes('/trading/fx-rates'))return ok({items:fxRows});
    if(url.endsWith('/trading/setup/overrides')&&method==='POST'){const b=JSON.parse(options.body);setupOverrides.push(b);return ok({id:'ov1',...b,approved_at:'2026-11-26T00:00:00Z',expires_at:'2026-11-27T00:00:00Z',requested_by:'risk-ops'},201);}
    if(url.endsWith('/trading/setup/policy')&&method==='PUT'){setupPolicyPuts.push(JSON.parse(options.body));return ok({pending:null});}
+   if(url.includes('/trading/operate')){const t=(url.match(/track=(\w+)/)||[])[1]||'DEMO';operateCalls.push(t);
+     return ok({track:t,done:2,total:4,complete:false,next:{key:'DEPLOYED',title:'Deploy a strategy',detail:'0 active',fix:'Deploy it',goto:{view:'Strategies',section:'deployments'}},
+       steps:[{key:'MODE',title:'Choose how this installation runs',done:true,detail:'Development mode',fix:'',goto:{view:'Configuration',section:'mode'}},
+              {key:'ACCOUNTS',title:'Brokers and accounts',done:true,detail:'Done',fix:'',goto:{view:'Configuration',section:'accounts'}},
+              {key:'DEPLOYED',title:'Deploy a strategy',done:false,detail:'0 active deployment(s) on '+t,fix:'Deploy an approved strategy version',goto:{view:'Strategies',section:'deployments'}},
+              {key:'FIRST_ORDER',title:'First order',done:false,detail:'0 order(s) in 30 days',fix:'Wait for a signal',goto:{view:'Execution',section:'orders'}}]});}
    if(url.includes('/trading/setup/landing'))return ok({target_track:'DEMO',land_on_setup:true,done:3,total:8,overrides:0,next:null});
    if(url.includes('/trading/setup'))return ok(setupStatus());
    if(url==='/api/workstation')return ok({project_id:'corei-os-mini',contract_version:2,release:'test',database_connected:true,demo_enabled:false,capabilities:[]});
@@ -380,6 +386,19 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  assert.deepEqual(fxRows[0].base+fxRows[0].quote+fxRows[0].rate,'USDINR84.25');
  assert.match($('[aria-label="FX rates"]').textContent,/USD\/INR.*84\.25.*RBI reference/);
  console.log('PASS: paper accounts: own currency, amount, Indian markets, % brokerage, limits; funds; account page with positions, close, history, performance, paper ticket; FX rate for INR valuation.');
+ // UX-04 (1.23.0): one operate path from set-up to a reconciled trade; the next step marked; each step opens its screen.
+ nav('Operate path').click();await tick();await tick();await tick();
+ const opSteps=()=>[...w.document.querySelectorAll('.operate-steps li')];
+ assert.deepEqual(opSteps().map(li=>li.className),['done','done','next','open']);
+ assert.match(opSteps()[2].textContent,/→Deploy a strategy next.*0 active deployment\(s\) on DEMO.*Deploy an approved strategy version/);
+ assert.equal(opSteps()[0].querySelector('.cfg-note'),null,'no fix shown for a done step');
+ let opened=null;const realDispatch=w.dispatchEvent.bind(w);w.dispatchEvent=e=>{if(e.type==='corei-goto'){opened=e.detail;return true;}return realDispatch(e);};
+ opSteps()[3].querySelector('button').click();await tick();w.dispatchEvent=realDispatch;
+ assert.deepEqual([opened.view,opened.section],['Execution','orders']);
+ [...w.document.querySelectorAll('.operate [role=group] button')].find(b=>b.textContent==='Paper').click();await tick();await tick();await tick();
+ assert.ok(operateCalls.includes('PAPER'),'the Paper track is asked for');
+ assert.match(opSteps()[2].textContent,/on PAPER/);
+ console.log('PASS: operate path: every step from set-up to a reconciled trade, the next one marked, each opening its screen, per track.');
  nav('Readiness per account').click();await tick();await tick();await tick();
  assert.match($('.cfg-health').textContent,/203\.0\.113\.200/);
  assert.match($('.cfg-health').textContent,/Next: 1 Broker/);

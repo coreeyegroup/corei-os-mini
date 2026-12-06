@@ -13,6 +13,7 @@ import './configuration.css';
 import type { View } from './layout';
 import { goto, openSetupItem, SETUP_GROUPS, setupRowOf, takeStrategyRule, useSection, type StrategyRule } from './nav';
 import { SetupGates, SetupHome } from './SetupHome';
+import { OperatePath } from './OperatePath';
 import { FxRates } from './PaperAccounts';
 import Integrations from './Integrations';
 import PlatformMode from './PlatformMode';
@@ -30,8 +31,8 @@ import { useViewVisible } from './visibility';
 import { Info } from './Info';
 
 export type Row = Record<string, any>;
-type Section = 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
-type Entity = Exclude<Section, 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'alerts' | 'database' | 'bridges'>;
+type Section = 'operate' | 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
+type Entity = Exclude<Section, 'operate' | 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'controls' | 'audit' | 'users' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'alerts' | 'database' | 'bridges'>;
 export type Navigate = (section: string, id?: string) => void;
 export type Session = { username: string; display_name: string; roles: string[]; must_change_password: boolean; password_min?: number; platform_mode?: string; account_scoped?: boolean;
   mfa_enabled?: boolean; mfa_setup_required?: boolean };
@@ -43,6 +44,7 @@ const ROLE_HINT: Record<string, string> = { ADMIN: 'Manage users and roles', TRA
   RISK_APPROVER: 'Turn order sending on or off', OBSERVER: 'Read configuration and audit log' };
 
 const SECTIONS: { id: Section; label: string; hint: string }[] = [
+  { id: 'operate', label: 'Operate path', hint: 'One list from an empty installation to a reconciled trade: the mode, set-up, deploy, run, first order, first fill, reconciled — the next step marked' },
   { id: 'guide', label: 'Setup path', hint: 'The steps from nothing to a first trade, per track (Paper, DEMO, LIVE): checked from your real data, with what to do next' },
   { id: 'gates', label: 'Gates & overrides', hint: 'How strictly each step holds actions (off · warn · soft · supervised · hard), scoped time-boxed overrides, the setup report' },
   { id: 'paper', label: 'Paper accounts', hint: 'Simulated accounts, each with its own currency, amount, markets and costs; any strategy; nothing reaches a broker' },
@@ -2446,7 +2448,7 @@ export default function Configuration() {
           {BROKER_TABS.some(([b]) => b === id) && <nav className="cfg-views" aria-label="Brokers and accounts views">
             {BROKER_TABS.map(([b, label]) => <button key={b} aria-current={id === b ? 'page' : undefined} onClick={() => navigate(b)}><span>{label}</span>
               {summary && b !== 'brokers' && <small>{summary.counts?.[b]}</small>}</button>)}</nav>}
-          {id === 'guide' ? <SetupHome />
+          {id === 'operate' ? <OperatePath /> : id === 'guide' ? <SetupHome />
         : id === 'gates' ? <SetupGates me={user.username} roles={user.roles} />
         : id === 'paper' ? <MovedTo view="Portfolio" section="paper" label="Paper accounts" />
         : id === 'fx' ? <FxRates canEdit={user.roles.includes('RISK_APPROVER')} />

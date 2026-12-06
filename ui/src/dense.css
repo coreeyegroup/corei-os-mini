@@ -936,3 +936,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #3b8
 /* UX-01 (1.22.0): first-run choice of platform mode */
 .first-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; background: var(--warn-bg, #3a2c00); color: var(--fg, #fff); font-size: 12px; }
 .first-run button { font-size: 12px; }
+/* UX-04 (1.23.0): operate path */
+.operate-steps { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.operate-steps li { display: grid; grid-template-columns: 24px 1fr auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line, #333); border-radius: 4px; }
+.operate-steps li.done { opacity: .7; }
+.operate-steps li.next { border-color: var(--warn, #c90); }
+.operate-mark { text-align: center; font-weight: 700; }
