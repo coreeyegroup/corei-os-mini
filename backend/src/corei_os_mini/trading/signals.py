@@ -195,7 +195,8 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         if (target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0):
             want = current  # already on that side: keep the position (no pyramiding)
         else:
-            raw, note = risk.size(db, dep, q['mid'], (sig.get('features') or {}).get('atr14'), D(idea['risk']) if use_idea else None)
+            raw, note = risk.size(db, dep, q['mid'], (sig.get('features') or {}).get('atr14'), D(idea['risk']) if use_idea else None,
+                                  side='BUY' if target == 'LONG' else 'SELL')
             if raw is None:
                 return _intent(db, sig, dep, target, current, None, 'REFUSED', [note])
             if use_idea and sel.size_by_confidence:

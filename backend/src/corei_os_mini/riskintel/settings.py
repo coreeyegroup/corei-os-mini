@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from decimal import Decimal
 
 from fastapi import HTTPException
 
@@ -39,6 +40,12 @@ DEFAULTS: dict = {
     'degraded_after_seconds': 60,
     'approval_timeout_minutes': 15,    # a playbook step waiting longer is escalated (CRITICAL alert)
     'backtest_days': 250,
+    # 1.29.0
+    'india_span': {'gate': False},     # True: Indian F&O margin in the gate is SPAN-style (Risk › SPAN margin) instead of notional / leverage
+    'correlation_sizing': {'on': False, 'strength': '0.5', 'floor': '0.25', 'min_corr': '0.3'},
+    'monte_carlo': {'paths': 5000, 'seed': 7, 'distribution': 'NORMAL', 'df': 5},
+    'depth': {'max_age_seconds': 10, 'participation_pct': 10},
+    'risk_graphs': {'on': True, 'timeframe': 'H1', 'bars': 300, 'on_error': 'REFUSE'},
 }
 _HHMM = re.compile(r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
 
@@ -82,6 +89,23 @@ def validate(values: dict) -> dict:
         raise HTTPException(422, 'The monitor counts as behind after 15 to 3600 seconds.')
     if not (1 <= int(v['approval_timeout_minutes']) <= 1440):
         raise HTTPException(422, 'An approval waits 1 to 1440 minutes before it is escalated.')
+    cs = v['correlation_sizing']
+    try:
+        ok = 0 <= Decimal(str(cs.get('strength', '0.5'))) <= 1 and 0 < Decimal(str(cs.get('floor', '0.25'))) <= 1 and 0 <= Decimal(str(cs.get('min_corr', '0.3'))) < 1
+    except ArithmeticError:
+        ok = False
+    if not ok:
+        raise HTTPException(422, 'Correlation sizing: strength 0–1, floor above 0 up to 1, minimum correlation 0 to below 1.')
+    mc = v['monte_carlo']
+    if not (500 <= int(mc.get('paths', 5000)) <= 20000) or mc.get('distribution', 'NORMAL') not in ('NORMAL', 'STUDENT_T') or not (3 <= int(mc.get('df', 5)) <= 30):
+        raise HTTPException(422, 'Monte Carlo: 500 to 20,000 paths, NORMAL or STUDENT_T, 3 to 30 degrees of freedom.')
+    dp = v['depth']
+    if not (1 <= int(dp.get('max_age_seconds', 10)) <= 300) or not (1 <= int(dp.get('participation_pct', 10)) <= 100):
+        raise HTTPException(422, 'Depth: fresh for 1 to 300 seconds; participation 1 to 100% of volume.')
+    rg = v['risk_graphs']
+    if rg.get('on_error', 'REFUSE') not in ('REFUSE', 'WARN') or rg.get('timeframe', 'H1') not in ('M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1') \
+            or not (50 <= int(rg.get('bars', 300)) <= 5000):
+        raise HTTPException(422, 'Risk graphs: on error REFUSE or WARN; a timeframe M1 to D1; 50 to 5000 bars.')
     if not _HHMM.match(str(v['report_time'])):
         raise HTTPException(422, 'The report time is HH:MM.')
     return v

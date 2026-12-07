@@ -132,6 +132,7 @@ class Sink:
         self.lock = threading.RLock()
         self.ticks: list[tuple] = []
         self.latest: dict[tuple, tuple] = {}
+        self.depth: dict[tuple, tuple] = {}   # 1.29.0: latest order book per (account, symbol)
         self.bars: dict[tuple, dict] = {}
         self.quality: list[dict] = []
         self.events: list[dict] = []
@@ -142,8 +143,9 @@ class Sink:
     def take(self) -> dict:
         with self.lock:
             batch = {'ticks': self.ticks, 'latest': self.latest, 'bars': list(self.bars.values()), 'quality': self.quality,
-                     'events': self.events, 'status': self.status, 'health': self.health}
+                     'events': self.events, 'status': self.status, 'health': self.health, 'depth': self.depth}
             self.ticks, self.latest, self.bars, self.quality, self.events, self.status, self.health = [], {}, {}, [], [], {}, {}
+            self.depth = {}
             return batch
 
     def put_back(self, batch: dict) -> None:
@@ -156,6 +158,8 @@ class Sink:
                 self.dropped += over
             for k, v in batch['latest'].items():
                 self.latest.setdefault(k, v)
+            for k, v in batch.get('depth', {}).items():
+                self.depth.setdefault(k, v)
             for b in batch['bars']:
                 self.bars.setdefault((b['account_id'], b['broker_symbol'], b['timeframe'], b['bar_time']), b)
             self.quality = batch['quality'] + self.quality
@@ -642,6 +646,8 @@ class SourceWorker(threading.Thread):
                 self.pending_journal.append(raw.rstrip(b'\n'))
         if kind == 'q':
             self._quote(m)
+        elif kind == 'dp':
+            self._depth(m)
         elif kind == 'hb':
             self._clock_sample(m)
         elif kind == 'connected':
@@ -763,6 +769,8 @@ class SourceWorker(threading.Thread):
                                            server_time_offset_ms=int(self.offset.total_seconds() * 1000))
         source_utc = source - self.offset if source else None
         bid, ask, last, volume = m.get('b') or None, m.get('a') or None, m.get('l') or None, m.get('v')
+        if m.get('d'):   # 1.29.0: the book came with the quote
+            self._depth(m)
         plan = st.plan
         self.ticks_total += 1
         st.errors, st.last_error = 0, None   # a price arrived: the symbol works
@@ -788,6 +796,15 @@ class SourceWorker(threading.Thread):
                 self.sink.quality.append({'account_id': self.account_id, 'broker_symbol': symbol, **r})
             for e in events:
                 self.sink.events.append({**e, 'account_id': self.account_id, 'broker_symbol': symbol, 'plan_id': plan['id']})
+
+    def _depth(self, m: dict) -> None:
+        """1.29.0: the latest visible order book of a collected symbol (written once a second with the quotes)."""
+        symbol, book = m.get('s'), m.get('d') or {}
+        if symbol not in self.plans or not (book.get('b') or book.get('s')):
+            return
+        rx = parse_time(m.get('rx')) or self.clock()
+        with self.sink.lock:
+            self.sink.depth[(self.account_id, symbol)] = (self.account_id, symbol, book.get('b') or [], book.get('s') or [], rx)
 
     OFFSET_RECHECK = 900.0  # seconds between re-measurements of a broker clock offset the source does not state
 

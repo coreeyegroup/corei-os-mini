@@ -69,8 +69,9 @@ export function RiskCockpit({ ctx }: { ctx: Ctx }) {
 
 function UtilTable({ rows }: { rows: Row[] }) {
   if (!rows.length) return <p className="cfg-note">Nothing measured yet: the monitor fills this for accounts with limits and activity (Risk › Health).</p>;
-  return <table className="cfg-table compact"><thead><tr><th>Account</th><th>Book</th><th>Limit</th><th>Now</th><th>Limit value</th><th>Used</th><th></th><th>Breach in</th><th>At</th></tr></thead>
-    <tbody>{rows.map((u: Row) => <tr key={`${u.target_id}${u.mode}${u.kind}`}><td>{u.account ?? u.target_id}</td><td>{u.mode}</td><td>{u.kind}</td><td>{num(u.value)}</td>
+  return <table className="cfg-table compact"><thead><tr><th>Scope</th><th>For</th><th>Book</th><th>Limit</th><th>Now</th><th>Limit value</th><th>Used</th><th></th><th>Breach in</th><th>At</th></tr></thead>
+    <tbody>{rows.map((u: Row) => <tr key={`${u.scope}${u.target_id}${u.mode}${u.kind}`}><td>{String(u.scope ?? 'ACCOUNT').toLowerCase()}</td>
+      <td title={u.scope !== 'ACCOUNT' && u.account_id ? 'closest account to the limit' : undefined}>{u.target_name ?? u.account ?? u.target_id}{u.scope !== 'ACCOUNT' && u.account_code ? <small> · worst: {u.account_code}</small> : null}</td><td>{u.mode}</td><td>{u.kind}</td><td>{num(u.value)}</td>
       <td>{num(u.threshold)}</td><td className={levelCls(Number(u.pct))}>{num(u.pct, 1)}%</td><td style={{ minWidth: 90 }}><Bar pct={Number(u.pct)} /></td>
       <td>{u.projection_minutes != null ? `~${u.projection_minutes} min` : '–'}</td><td>{ago(u.at)}</td></tr>)}</tbody></table>;
 }
@@ -298,6 +299,7 @@ export function RiskWhatIf() {
       {res.verdicts.map((v: Row) => <div key={v.change} className="st-card"><b>Trade {v.change}: {v.side} {v.quantity} — {v.approved ? 'passes' : 'refused'}</b>
         {v.explain && <p>{v.explain}</p>}<Reasons list={v.reasons} />{!!v.soft_warnings?.length && <Reasons list={v.soft_warnings} />}</div>)}
       <div className="st-cards">{book('Book now', res.before)}{book('Book after the passing trades', res.after)}</div>
+      {res.span && <p>Indian F&amp;O margin (SPAN-style): {money(res.span.before, 'INR')} → <b>{money(res.span.after, 'INR')}</b>{res.span.complete ? '' : ` (incomplete: ${res.span.problems.join('; ')})`}</p>}
       {!!res.limits.length && <table className="cfg-table compact"><tbody>{res.limits.map((l: Row) => <tr key={l.kind}><td>{l.plain}</td><td>now {l.now ?? '–'}</td><td>proposed {l.proposed}</td>
         <td>{l.used_pct != null ? `${l.used_pct}% used` : l.note}</td><td>{l.would_breach ? pill('would breach', 'live') : ''}</td></tr>)}</tbody></table>}
       <small className="cfg-note">{res.note}</small></>}
@@ -358,7 +360,8 @@ export function RiskModels() {
   const [res, setRes] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const run = async (e: FormEvent) => { e.preventDefault(); setErr(''); setBusy(true);
     try { setRes(await api('trading/risk/models', 'POST', { kind: f.kind, account_id: f.account_id, mode: f.mode || null, confidence: Number(f.confidence),
-      ...(f.window ? { window: Number(f.window) } : {}), ...(f.kind === 'REVERSE_STRESS' ? { loss_pct: Number(f.loss_pct) } : {}) })); reload(); }
+      ...(f.window ? { window: Number(f.window) } : {}), ...(f.kind === 'REVERSE_STRESS' ? { loss_pct: Number(f.loss_pct) } : {}),
+      ...(f.kind === 'MONTE_CARLO' ? { paths: Number(f.paths ?? 5000), seed: Number(f.seed ?? 7), distribution: f.distribution ?? 'NORMAL' } : {}) })); reload(); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
   const show = (r: Row): ReactNode => r.error ? <p className="cfg-error">{r.error}</p> : <>
     <Kpis items={Object.entries(r).filter(([k, v]) => typeof v !== 'object' && !['kind', 'note', 'inputs_hash'].includes(k)).slice(0, 12).map(([k, v]) => [k.replace(/_/g, ' '), String(v)])} />
@@ -370,13 +373,17 @@ export function RiskModels() {
     <small>Inputs hash {r.inputs_hash}: the same book and data reproduce this figure.</small></>;
   return <section className="intel"><Msg error={error || err} />
     <p className="cfg-note">Compare VaR methods and test them: <b>parametric</b> vs historical, a <b>backtest</b> of the VaR against the book's hypothetical daily P&amp;L (Kupiec test,
-      Basel traffic light at 99%), <b>stressed</b> VaR (the worst window in the history), <b>reverse stress</b> (what move loses X%) and <b>gap</b> risk.</p>
+      Basel traffic light at 99%), <b>stressed</b> VaR (the worst window in the history), <b>reverse stress</b> (what move loses X%), <b>gap</b> risk and
+      <b> Monte Carlo</b> (correlated paths from the sample covariance, normal or fat-tailed, seeded so the figure can be reproduced).</p>
     <form className="cfg-form" onSubmit={run}>
-      <label>Model <select value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>{['PARAMETRIC', 'BACKTEST', 'STRESSED', 'REVERSE_STRESS', 'GAP'].map(k => <option key={k}>{k}</option>)}</select></label>
+      <label>Model <select value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>{['PARAMETRIC', 'BACKTEST', 'STRESSED', 'REVERSE_STRESS', 'GAP', 'MONTE_CARLO'].map(k => <option key={k}>{k}</option>)}</select></label>
       <label>Account <select value={f.account_id} onChange={e => setF({ ...f, account_id: e.target.value })} required><option value="">— choose —</option>{(acc?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code}</option>)}</select></label>
       <label>Book <select value={f.mode} onChange={e => setF({ ...f, mode: e.target.value })}><option value="">all</option><option>PAPER</option><option>BROKER</option></select></label>
       <label>Confidence <select value={f.confidence} onChange={e => setF({ ...f, confidence: e.target.value })}>{['95', '97.5', '99', '99.5'].map(c => <option key={c}>{c}</option>)}</select></label>
       <label>Window (bars) <input value={f.window} onChange={e => setF({ ...f, window: e.target.value })} placeholder="default" /></label>
+      {f.kind === 'MONTE_CARLO' && <><label>Paths <input value={f.paths ?? '5000'} onChange={e => setF({ ...f, paths: e.target.value })} /></label>
+        <label>Distribution <select value={f.distribution ?? 'NORMAL'} onChange={e => setF({ ...f, distribution: e.target.value })}><option value="NORMAL">normal</option><option value="STUDENT_T">Student-t (fat tails)</option></select></label>
+        <label>Seed <input value={f.seed ?? '7'} onChange={e => setF({ ...f, seed: e.target.value })} /></label></>}
       {f.kind === 'REVERSE_STRESS' && <label>Loss % of equity <input value={f.loss_pct} onChange={e => setF({ ...f, loss_pct: e.target.value })} /></label>}
       <button disabled={busy || !f.account_id}>{busy ? 'Running…' : 'Run'}</button></form>
     {res && <div className="st-card"><b>{res.kind}</b>{show(res)}</div>}
@@ -400,12 +407,24 @@ export function RiskConcentration() {
 
 export function RiskBrokersLiquidity() {
   const [b, e1] = useData<Row>('trading/risk/brokers', 30_000), [l, e2] = useData<Row>('trading/risk/liquidity', 30_000);
-  return <section className="intel"><Msg error={e1 || e2} />
+  const [dp, e3] = useData<Row>('trading/risk/depth', 10_000);
+  const lv = (x: string[][], cls: string) => x.slice(0, 5).map((v, i) => <div key={i} className={cls}><span>{v[0]}</span> <small>{v[1]}</small></div>);
+  return <section className="intel"><Msg error={e1 || e2 || e3} />
+    <h4>Order book and time to exit (what is held)</h4>
+    <p className="cfg-note">From the collector's order-book depth (Upstox: 5 levels) or the depth API. “Exit walk” = closing the whole position into today's visible book:
+      the share it would take, the average price and the slippage. “Time to exit” = minutes of recent one-minute volume at {dp?.settings?.participation_pct ?? 10}% participation.
+      Depth older than {dp?.settings?.max_age_seconds ?? 10} s is not used. Limits: MAX_DEPTH_SHARE_PCT and MAX_EXIT_MINUTES.</p>
+    <table className="cfg-table compact"><thead><tr><th>Symbol</th><th>Book</th><th>Units</th><th>Bids</th><th>Asks</th><th>Exit share</th><th>Avg price</th><th>Slippage bps</th><th>Time to exit</th></tr></thead>
+      <tbody>{(dp?.items ?? []).map((x: Row, i: number) => <tr key={i}><td>{x.symbol}</td><td>{x.mode}</td><td>{num(x.units)}</td>
+        <td>{x.book ? lv(x.book.bids, 'up') : <small>no fresh depth</small>}</td><td>{x.book ? lv(x.book.asks, 'down') : ''}</td>
+        <td className={Number(x.exit_walk?.share_pct) > 50 ? 'warn' : ''}>{x.exit_walk ? `${x.exit_walk.share_pct}%` : '–'}{x.exit_walk && Number(x.exit_walk.unfilled) > 0 ? <small> · {x.exit_walk.unfilled} beyond the book</small> : null}</td>
+        <td>{x.exit_walk?.avg_price ?? '–'}</td><td>{x.exit_walk?.slippage_bps ?? '–'}</td>
+        <td>{x.exit_time?.minutes != null ? `${x.exit_time.minutes} min` : <small>{x.exit_time?.problem}</small>}</td></tr>)}</tbody></table>
     <h4>Exposure per broker (counterparty)</h4>
     <table className="cfg-table compact"><thead><tr><th>Broker</th><th>Currency</th><th>Gross</th><th>Net</th><th>Accounts</th></tr></thead><tbody>{(b?.items ?? []).map((x: Row) =>
       <tr key={`${x.broker}${x.currency}`}><td>{x.broker}</td><td>{x.currency}</td><td>{money(x.gross)}</td><td>{money(x.net)}</td><td>{x.accounts.join(', ')}</td></tr>)}</tbody></table>
     <h4>Liquidity of what is held</h4>
-    <p className="cfg-note">Spread now against its 30-day normal at our fills, and the slippage paid. “Wide” = more than twice normal. Order-book depth is not collected yet.</p>
+    <p className="cfg-note">Spread now against its 30-day normal at our fills, and the slippage paid. “Wide” = more than twice normal.</p>
     <table className="cfg-table compact"><thead><tr><th>Symbol</th><th>Spread now %</th><th>Normal %</th><th>Ratio</th><th>Avg slippage</th><th>Fills 30 d</th><th></th></tr></thead><tbody>{(l?.items ?? []).map((x: Row) =>
       <tr key={`${x.account_id}${x.symbol}`}><td>{x.symbol}</td><td>{x.spread_pct_now ?? '–'}</td><td>{x.spread_pct_normal ?? '–'}</td><td>{x.spread_ratio ?? '–'}</td><td>{x.avg_slippage ?? '–'}</td><td>{x.fills_30d}</td>
         <td>{x.flag && pill(x.flag, 'warn')}</td></tr>)}</tbody></table></section>;
@@ -478,9 +497,77 @@ export function RiskSettings({ ctx }: { ctx: Ctx }) {
         onChange={e => patch('ops_signals', { ...(cur.ops_signals ?? {}), [s]: e.target.value })}><option>NONE</option><option>REDUCING</option><option>HALTED</option></select></label>)}
       <label><input type="checkbox" checked={!!cur.behaviour?.on} onChange={e => patch('behaviour', { ...(cur.behaviour ?? {}), on: e.target.checked })} /> Behaviour guard (always on in Retail)</label>
       <label><input type="checkbox" checked={!!cur.event_block?.on} onChange={e => patch('event_block', { ...(cur.event_block ?? {}), on: e.target.checked })} /> Block new risk around high-impact events</label>
+      <label><input type="checkbox" checked={!!cur.india_span?.gate} onChange={e => patch('india_span', { ...(cur.india_span ?? {}), gate: e.target.checked })} /> Indian F&amp;O margin in the gate: SPAN-style (else notional ÷ leverage)</label>
+      <label><input type="checkbox" checked={!!cur.correlation_sizing?.on} onChange={e => patch('correlation_sizing', { ...(cur.correlation_sizing ?? {}), on: e.target.checked })} /> Size new strategy positions by correlation with the book</label>
+      <label><input type="checkbox" checked={cur.risk_graphs?.on !== false} onChange={e => patch('risk_graphs', { ...(cur.risk_graphs ?? {}), on: e.target.checked })} /> Run my risk-check graphs in the gate</label>
+      <label>A risk graph that cannot run <select value={cur.risk_graphs?.on_error ?? 'REFUSE'} onChange={e => patch('risk_graphs', { ...(cur.risk_graphs ?? {}), on_error: e.target.value })}><option value="REFUSE">refuses (fail closed)</option><option value="WARN">warns</option></select></label>
+      <label>Depth fresh for (s) <input type="number" min={1} max={300} value={cur.depth?.max_age_seconds ?? 10} onChange={e => patch('depth', { ...(cur.depth ?? {}), max_age_seconds: Number(e.target.value) })} /></label>
+      <label>Exit participation (% of volume) <input type="number" min={1} max={100} value={cur.depth?.participation_pct ?? 10} onChange={e => patch('depth', { ...(cur.depth ?? {}), participation_pct: Number(e.target.value) })} /></label>
       <details><summary>All settings (JSON: no-trade windows, square-off times, behaviour thresholds, event window, adaptive look-back)</summary>
         <textarea rows={18} style={{ width: '100%', fontFamily: 'monospace' }} value={current} onChange={e => setText(e.target.value)} aria-label="Risk settings JSON" />
         <small className="cfg-note">no_trade_windows: [{'{'}"start":"HH:MM","end":"HH:MM","zone":"Asia/Kolkata","days":[1,2,3,4,5]{'}'}] · square_off: [{'{'}"scope":"ACCOUNT","target_id":"…","time":"15:15","zone":"Asia/Kolkata"{'}'}]</small></details>
       <label>Reason <input value={reason} onChange={e => setReason(e.target.value)} required minLength={5} /></label>
       <button disabled={!ctx.canRisk || reason.trim().length < 5}>Save</button></form></section>;
+}
+
+/* ---------- 1.29.0: SPAN margin (India F&O) ---------- */
+
+export function RiskSpan({ ctx }: { ctx: Ctx }) {
+  const [acc] = useData<Row>('config/accounts', 0);
+  const [account, setAccount] = useState(''), [mode, setMode] = useState('');
+  const q = account ? `?account_id=${account}${mode ? `&mode=${mode}` : ''}` : '';
+  const [d, error, reload] = useData<Row>(`trading/risk/span${q}`, 30_000, [q]);
+  const [edit, setEdit] = useState<Row | null>(null), [err, setErr] = useState(''), [msg, setMsg] = useState(''), [open, setOpen] = useState('');
+  const save = async (e: FormEvent) => { e.preventDefault(); if (!edit) return; setErr(''); setMsg('');
+    try { await api('trading/risk/span/params', 'PUT', edit); setMsg(`Saved ${edit.underlying}.`); setEdit(null); reload(); } catch (x) { setErr((x as Error).message); } };
+  const m: Row | undefined = d?.margin;
+  return <section className="intel"><Msg error={error || err} notice={msg} />
+    <p className="cfg-note">Indian index and stock F&amp;O margined the way the clearing corporation does it: the whole position of an underlying is revalued under 16 scenarios
+      (price ±⅓, ⅔ and the full scan range, volatility up and down, two extreme moves counted at 35%), the worst loss is the SPAN margin (at least the short-option minimum),
+      plus exposure margin. Black-76 on the forward and ATM volatility of the latest option-chain read. In the pre-trade gate: {d?.gate ? <b>on</b> : <b>off</b>} (Risk settings ›
+      india_span.gate); limit MAX_SPAN_MARGIN_PCT works either way. <b>Parameters marked ILLUSTRATIVE are not the exchange's</b> — load the values from the NSE/BSE SPAN risk parameter file.
+      Your broker's margin is the binding figure.</p>
+    <div className="intel-bar"><label>Account <select value={account} onChange={e => setAccount(e.target.value)}><option value="">— choose —</option>{(acc?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code}</option>)}</select></label>
+      <label>Book <select value={mode} onChange={e => setMode(e.target.value)}><option value="">all</option><option>PAPER</option><option>BROKER</option></select></label></div>
+    {m && <><Kpis items={[['F&O margin (INR)', money(m.total, 'INR')], ['Underlyings', m.underlyings.length], ['Complete', m.complete ? 'yes' : 'no', m.problems.join('; '), m.complete ? '' : 'warn']]} />
+      <table className="cfg-table compact"><thead><tr><th>Underlying</th><th>Forward</th><th>Vol %</th><th>Scan risk</th><th>Short-option min</th><th>SPAN</th><th>Exposure</th><th>Total</th><th>Params</th><th></th></tr></thead>
+        <tbody>{m.underlyings.map((u: Row) => <tr key={u.underlying}><td>{u.underlying}</td>{u.complete ? <><td>{u.forward}</td><td>{u.vol_pct}</td><td>{money(u.scan_risk)}</td><td>{money(u.short_option_minimum)}</td>
+          <td>{money(u.span)}</td><td>{money(u.exposure_margin)}</td><td><b>{money(u.total)}</b></td><td>{pill(u.params_source, u.params_source === 'ILLUSTRATIVE' ? 'warn' : 'ok')} v{u.params_version}</td>
+          <td><button onClick={() => setOpen(open === u.underlying ? '' : u.underlying)}>{open === u.underlying ? 'Hide' : 'Scenarios'}</button></td></> : <td colSpan={9} className="cfg-error">{u.problem}</td>}</tr>)}</tbody></table>
+      {m.underlyings.filter((u: Row) => u.underlying === open && u.complete).map((u: Row) => <div key={u.underlying} className="st-card"><b>{u.underlying}: 16 scenarios (worst #{u.worst_scenario})</b>
+        <table className="cfg-table compact"><tbody>{u.scenarios.map((x: Row) => <tr key={x.scenario} className={x.scenario === u.worst_scenario ? 'down' : ''}><td>#{x.scenario}</td><td>price {x.price_move_pct}%</td><td>vol {x.vol}</td><td>{money(x.pnl)}</td></tr>)}</tbody></table>
+        <small>Legs: {u.legs.map((l: Row) => `${l.symbol} ${l.quantity}`).join(', ')} · net option value {money(u.net_option_value)}</small></div>)}</>}
+    <h4>Parameters per underlying</h4>
+    <table className="cfg-table compact"><thead><tr><th>Underlying</th><th>Price scan %</th><th>Vol scan %</th><th>Short-option min %</th><th>Exposure %</th><th>Extreme ×/cover</th><th>Default vol %</th><th>Source</th><th></th></tr></thead>
+      <tbody>{(d?.params ?? []).map((p: Row) => <tr key={p.underlying}><td>{p.underlying === '*' ? 'any other' : p.underlying}</td><td>{p.price_scan_pct}</td><td>{p.vol_scan_pct}</td><td>{p.short_option_min_pct}</td>
+        <td>{p.exposure_pct}</td><td>{p.extreme_multiple} / {p.extreme_cover}</td><td>{p.default_vol_pct}</td><td>{pill(p.source, p.source === 'ILLUSTRATIVE' ? 'warn' : 'ok')} v{p.version}</td>
+        <td>{ctx.canRisk && <button onClick={() => setEdit({ underlying: p.underlying, price_scan_pct: p.price_scan_pct, vol_scan_pct: p.vol_scan_pct, short_option_min_pct: p.short_option_min_pct,
+          exposure_pct: p.exposure_pct, extreme_multiple: p.extreme_multiple, extreme_cover: p.extreme_cover, default_vol_pct: p.default_vol_pct, source: p.source === 'ILLUSTRATIVE' ? '' : p.source, reason: '' })}>Edit</button>}</td></tr>)}</tbody></table>
+    {ctx.canRisk && !edit && <button onClick={() => setEdit({ underlying: '', price_scan_pct: '10', vol_scan_pct: '5', short_option_min_pct: '4', exposure_pct: '3.5', extreme_multiple: '2', extreme_cover: '0.35', default_vol_pct: '25', source: '', reason: '' })}>Add an underlying</button>}
+    {edit && <form className="cfg-form" onSubmit={save} aria-label="SPAN parameters">
+      {(['underlying', 'price_scan_pct', 'vol_scan_pct', 'short_option_min_pct', 'exposure_pct', 'extreme_multiple', 'extreme_cover', 'default_vol_pct', 'source', 'reason'] as const).map(k =>
+        <label key={k}>{k.replace(/_/g, ' ')} <input value={edit[k] ?? ''} onChange={e => setEdit({ ...edit, [k]: e.target.value })} required={k !== 'extreme_multiple' && k !== 'extreme_cover' && k !== 'default_vol_pct'} /></label>)}
+      <small className="cfg-note">Source: where the numbers come from (e.g. “NSE SPAN file 2026-12-08”).</small>
+      <div className="intel-bar"><button>Save</button><button type="button" onClick={() => setEdit(null)}>Cancel</button></div></form>}
+  </section>;
+}
+
+/* ---------- 1.29.0: correlation ---------- */
+
+export function RiskCorrelation() {
+  const [acc] = useData<Row>('config/accounts', 0);
+  const [account, setAccount] = useState('');
+  const [d, error] = useData<Row>(account ? `trading/risk/correlation?account_id=${account}` : null, 60_000, [account]);
+  const names = d?.matrix ? Object.keys(d.matrix) : [];
+  const shade = (v: string | null) => { const x = Number(v); return v == null ? undefined : { background: x >= 0 ? `rgba(200,60,60,${Math.min(0.6, Math.abs(x) * 0.6)})` : `rgba(60,140,200,${Math.min(0.6, Math.abs(x) * 0.6)})` }; };
+  return <section className="intel"><Msg error={error} />
+    <p className="cfg-note">How the positions of one account move together (EWMA correlation, λ 0.94). Diversification ratio = stand-alone risks added up ÷ the book's risk
+      (1 = everything moves as one). With Risk settings › correlation_sizing.on, a new strategy position that doubles up on what is held is sized down
+      (1 − strength × weighted correlation, never below the floor, never enlarged).</p>
+    <label>Account <select value={account} onChange={e => setAccount(e.target.value)}><option value="">— choose —</option>{(acc?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code}</option>)}</select></label>
+    {d && <><Kpis items={[['Positions', d.positions], ['Shared returns', d.observations ?? '–'], ['Diversification ratio', d.diversification_ratio ?? '–'], ['Book risk (1 bar)', d.portfolio_vol ?? '–']]} />
+      {d.note && <p className="cfg-note">{d.note}</p>}
+      {d.matrix && <table className="cfg-table compact"><thead><tr><th></th>{names.map(n => <th key={n}>{n}</th>)}</tr></thead>
+        <tbody>{names.map(a => <tr key={a}><th>{a}</th>{names.map(b => <td key={b} style={shade(d.matrix[a][b])}>{d.matrix[a][b] ?? '–'}</td>)}</tr>)}</tbody></table>}</>}
+  </section>;
 }

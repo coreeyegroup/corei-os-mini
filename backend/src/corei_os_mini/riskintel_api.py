@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import config_store as store
 from .config_api import parse
 from .operator_auth import Principal, current_user, require_operator, require_role
-from .riskintel import analytics, cases, explain, models, monitor, playbooks, profile, settings, states, whatif
+from .riskintel import analytics, cases, correlation, depth, explain, models, monitor, playbooks, profile, settings, span, states, whatif
 from .trading_api import _j, _no_store
 
 router = APIRouter(prefix='/api/trading/risk', tags=['risk-intelligence'])
@@ -40,13 +40,17 @@ class Decision(Reason):
 
 class ModelIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    kind: Literal['PARAMETRIC', 'BACKTEST', 'STRESSED', 'REVERSE_STRESS', 'GAP']
+    kind: Literal['PARAMETRIC', 'BACKTEST', 'STRESSED', 'REVERSE_STRESS', 'GAP', 'MONTE_CARLO']
     account_id: UUID
     mode: Book | None = None
     confidence: float | None = Field(default=None, ge=90, le=99.9)
     window: int | None = Field(default=None, ge=30, le=1000)
     bars: int | None = Field(default=None, ge=60, le=2000)
     loss_pct: float | None = Field(default=None, gt=0, le=100)
+    paths: int | None = Field(default=None, ge=500, le=20000)
+    seed: int | None = Field(default=None, ge=1, le=2_000_000_000)
+    distribution: Literal['NORMAL', 'STUDENT_T'] | None = None
+    df: int | None = Field(default=None, ge=3, le=30)
 
 
 class SettingsIn(BaseModel):
@@ -70,7 +74,13 @@ def cockpit(response: Response, mode: Book | None = None, _: str = Depends(requi
 def utilisation(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
     return _read(lambda db: {'items': [store.clean(r) for r in db.execute(
-        'SELECT u.*, a.code AS account FROM risk_utilisation u LEFT JOIN cfg_accounts a ON a.id=u.target_id ORDER BY u.pct DESC').fetchall()]})
+        '''SELECT u.*, a.code AS account, CASE u.scope WHEN 'ACCOUNT' THEN a.code WHEN 'INSTRUMENT' THEN (SELECT symbol FROM cfg_instruments WHERE id=u.target_id)
+                    WHEN 'STRATEGY' THEN (SELECT code FROM cfg_strategies WHERE id=u.target_id) WHEN 'DESK' THEN (SELECT name FROM ws_workspaces WHERE id=u.target_id)
+                    WHEN 'BROKER' THEN (SELECT name FROM cfg_providers WHERE id=u.target_id) WHEN 'USER' THEN (SELECT username FROM cfg_users WHERE id=u.target_id)
+                    WHEN 'DEPLOYMENT' THEN (SELECT s.code || ' · ' || i.symbol FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id
+                                            JOIN cfg_instruments i ON i.id=d.instrument_id WHERE d.id=u.target_id) END AS target_name,
+               (SELECT code FROM cfg_accounts WHERE id=u.account_id) AS account_code
+           FROM risk_utilisation u LEFT JOIN cfg_accounts a ON a.id=u.target_id ORDER BY u.pct DESC''').fetchall()]})
 
 
 @router.get('/events')
@@ -330,6 +340,43 @@ def health(response: Response, _: str = Depends(require_operator)):
 @router.post('/monitor/run')
 def monitor_run(user: Principal = Depends(_ops_or_risk)):
     return _j(monitor.tick(f'manual:{user.username}'))
+
+
+# ----- 1.29.0: SPAN margin, order-book depth, correlation -----
+
+@router.get('/span')
+def span_get(response: Response, account_id: UUID | None = None, mode: Book | None = None, _: str = Depends(require_operator)):
+    _no_store(response)
+    with store.transaction('read') as db:
+        out = {'params': span.params(db), 'gate': bool((settings.get(db).get('india_span') or {}).get('gate'))}
+        if account_id:
+            r = span.compute(db, account_id, mode)
+            r.pop('total_exact', None)
+            out['margin'] = r
+        return _j(out)
+
+
+@router.put('/span/params')
+def span_params(payload: dict, user: Principal = Depends(_risk)):
+    return _j(span.save_params(user.username, parse(span.ParamsIn, payload)))
+
+
+@router.get('/depth')
+def depth_view(response: Response, _: str = Depends(require_operator)):
+    _no_store(response)
+    return _read(lambda db: {'items': depth.view(db), 'settings': settings.get(db).get('depth')})
+
+
+@router.post('/depth', status_code=201)
+def depth_post(payload: dict, user: Principal = Depends(require_role('TRADING_OPS'))):
+    """Order-book depth from a source the collector does not read (an MT5 market book, a gateway client)."""
+    return _j(depth.post(user.username, parse(depth.DepthIn, payload)))
+
+
+@router.get('/correlation')
+def correlation_view(response: Response, account_id: UUID, mode: Book | None = None, _: str = Depends(require_operator)):
+    _no_store(response)
+    return _read(lambda db: correlation.book(db, account_id, mode))
 
 
 @router.get('/settings')

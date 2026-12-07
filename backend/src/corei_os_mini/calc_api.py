@@ -290,6 +290,10 @@ class BindIn(BaseModel):
     code: str = Field(pattern=CODE)
     version: int | None = Field(None, ge=1)
     parameters: dict[str, float] = Field(default_factory=dict)
+    # 1.29.0, risk checks only: ENFORCE refuses in the pre-trade gate, ADVISORY warns; bars timeframe and count
+    mode: Literal['ENFORCE', 'ADVISORY'] | None = None
+    timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] | None = None
+    bars: int | None = Field(None, ge=50, le=5000)
     reason: str = Field(min_length=5, max_length=500)
 
 
@@ -299,9 +303,14 @@ _risk = require_role('RISK_APPROVER')
 @router.post('/bindings', status_code=201)
 def create_binding(body: BindIn, user: Principal = Depends(_risk)):
     if body.kind not in cstore.LIVE_KINDS:
-        raise HTTPException(409, f"Binding a {body.kind.lower().replace('_', ' ')} arrives with its phase; today a graph can score a signal definition.")
+        raise HTTPException(409, f"Binding a {body.kind.lower().replace('_', ' ')} arrives with its phase; today a graph can score a signal definition, size a run or check risk.")
     with store.transaction('write') as db:
-        return T.to_jsonable(cstore.bind(db, user.username, body.kind, body.target, body.code, body.version, body.parameters, body.reason))
+        params: dict = dict(body.parameters)
+        if body.kind == 'RISK_CHECK':
+            params |= {'mode': body.mode or 'ENFORCE', **({'timeframe': body.timeframe} if body.timeframe else {}), **({'bars': body.bars} if body.bars else {})}
+        elif body.mode or body.timeframe or body.bars:
+            raise HTTPException(422, 'mode, timeframe and bars apply to a risk check binding only.')
+        return T.to_jsonable(cstore.bind(db, user.username, body.kind, body.target, body.code, body.version, params, body.reason))
 
 
 @router.delete('/bindings/{binding_id}')

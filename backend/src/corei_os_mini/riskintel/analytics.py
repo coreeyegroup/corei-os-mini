@@ -112,7 +112,12 @@ def attribution(db, mode: str | None = None, since: datetime | None = None) -> l
 def cockpit(db, mode: str | None = None) -> dict:
     from . import monitor, playbooks, settings, states
     cfg = settings.get(db)
-    util = [store.clean(r) for r in db.execute("""SELECT u.*, a.code AS account FROM risk_utilisation u LEFT JOIN cfg_accounts a ON a.id=u.target_id
+    util = [store.clean(r) for r in db.execute("""SELECT u.*, a.code AS account, CASE u.scope WHEN 'ACCOUNT' THEN a.code WHEN 'INSTRUMENT' THEN (SELECT symbol FROM cfg_instruments WHERE id=u.target_id)
+                    WHEN 'STRATEGY' THEN (SELECT code FROM cfg_strategies WHERE id=u.target_id) WHEN 'DESK' THEN (SELECT name FROM ws_workspaces WHERE id=u.target_id)
+                    WHEN 'BROKER' THEN (SELECT name FROM cfg_providers WHERE id=u.target_id) WHEN 'USER' THEN (SELECT username FROM cfg_users WHERE id=u.target_id)
+                    WHEN 'DEPLOYMENT' THEN (SELECT s.code || ' · ' || i.symbol FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id
+                                            JOIN cfg_instruments i ON i.id=d.instrument_id WHERE d.id=u.target_id) END AS target_name,
+               (SELECT code FROM cfg_accounts WHERE id=u.account_id) AS account_code FROM risk_utilisation u LEFT JOIN cfg_accounts a ON a.id=u.target_id
                                                   WHERE %s::text IS NULL OR u.mode=%s ORDER BY u.pct DESC""", (mode, mode)).fetchall()]
     exp = portfolio.exposure(db, None, mode)
     accounts = []

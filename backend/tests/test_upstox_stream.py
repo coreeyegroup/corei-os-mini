@@ -74,6 +74,8 @@ class Decode(unittest.TestCase):
         frame = response(1, {EQ: equity_full(), IDX: index_full()}, extra=s(99, 'a field from a newer proto is skipped'))
         out = us.decode(frame)
         self.assertEqual((out['type'], out['ts']), ('live_feed', 1765000000000))
+        book = out['feeds'][EQ].pop('book')   # 1.29.0: every level, best first
+        self.assertEqual((len(book), book[0]), (2, {'bid': 1420.4, 'bid_qty': 300, 'ask': 1420.6, 'ask_qty': 250}))
         self.assertEqual(out['feeds'][EQ], {'ltp': 1420.5, 'ltt': 1765000000123, 'ltq': 5, 'cp': 1400.0, 'bid': 1420.4, 'bid_qty': 300,
                                             'ask': 1420.6, 'ask_qty': 250, 'vtt': 123456, 'oi': 0.0})
         self.assertEqual(out['feeds'][IDX], {'ltp': 24850.25, 'ltt': 1765000000456, 'ltq': 0, 'cp': 24700.0})
@@ -92,7 +94,10 @@ class Decode(unittest.TestCase):
 
     def test_quote_from_feed(self):
         feed = us.decode(response(1, {EQ: equity_full()}))['feeds'][EQ]
-        self.assertEqual(us.to_quote(feed), {'b': 1420.4, 'a': 1420.6, 'l': 1420.5, 'v': 123456, 'st': '2025-12-06T05:46:40.123000+00:00'})
+        q = us.to_quote(feed)
+        book = q.pop('d')   # 1.29.0: the book for liquidity risk
+        self.assertEqual((book['b'][0], book['s'][0], len(book['b'])), ([1420.4, 300, None], [1420.6, 250, None], 2))
+        self.assertEqual(q, {'b': 1420.4, 'a': 1420.6, 'l': 1420.5, 'v': 123456, 'st': '2025-12-06T05:46:40.123000+00:00'})
         self.assertEqual(us.to_quote({'ltp': 0.0, 'ltt': 0}), None, 'an empty feed is no quote')
         self.assertEqual(us.to_quote({'ltp': 5.0, 'ltt': 0, 'bid': 0.0, 'ask': 0.0})['b'], None, 'zero depth is no price')
 

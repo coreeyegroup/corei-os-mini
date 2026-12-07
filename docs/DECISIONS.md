@@ -2113,3 +2113,25 @@ Design choices:
 - Scenario additions are labelled illustrative, not historical data.
 Not done: Monte Carlo VaR, order-book depth, live utilisation of desk/strategy limits, SPAN.
 
+## DEC-178 · Risk intelligence part 2: SPAN, Monte Carlo, depth, scope utilisation, correlation sizing, enforced risk graphs (1.29.0)
+Source: the owner's instruction of 8 Dec 2026 (01:14 IST) to build the items left open by 1.28.0.
+- **SPAN-style margin** is COREI's own estimate.
+  - Seeded parameters are labelled ILLUSTRATIVE, and every result names its parameter source and version.
+  - It replaces notional ÷ leverage in the gate only when `india_span.gate` is on (off by default: the owner turns it
+    on after loading the exchange's values). MAX_SPAN_MARGIN_PCT works either way.
+  - The broker's margin stays the binding figure.
+  - Not modelled: calendar-spread charge, inter-commodity credit, net option value credit, delivery margin.
+- **Monte Carlo** draws come from a seeded generator and are converted to Decimal before any money is computed. The
+  statistics are Decimal.
+- **Depth:**
+  - The latest book per symbol only (no history).
+  - Stale or missing depth refuses under a hard depth limit (fail closed).
+  - Units = quantity × contract size, compared with the source's volume units.
+- **Scope utilisation** shows, per scope, the account closest to the limit, measured the way the gate measures it.
+- **Correlation sizing** only shrinks (it is never above 1). It is off by default (owner setting).
+- **Risk graphs:**
+  - ENFORCE is the default for new bindings. Existing bindings are ADVISORY until a Risk approver re-binds them.
+  - A failing graph refuses by default.
+  - Graphs run only for new risk (never for reducing orders) and can only add a refusal.
+- **Projection of time to breach:** capped at one week (beyond that: none).
+

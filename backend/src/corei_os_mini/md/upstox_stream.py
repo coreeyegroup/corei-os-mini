@@ -111,11 +111,11 @@ def _market_full(buf: bytes) -> dict:
         if num == 1 and wire == 2:
             out.update(_ltpc(val))  # type: ignore[arg-type]
         elif num == 2 and wire == 2 and 'bid' not in out and 'ask' not in out:
-            for qn, qw, qv in fields(val):  # type: ignore[arg-type]
-                if qn == 1 and qw == 2:       # the best level is the first bidAskQuote
-                    q = _quote(qv)  # type: ignore[arg-type]
-                    out.update({k: q.get(k, 0 if k.endswith('qty') else 0.0) for k in ('bid', 'bid_qty', 'ask', 'ask_qty')})
-                    break
+            levels = [_quote(qv) for qn, qw, qv in fields(val) if qn == 1 and qw == 2]  # type: ignore[arg-type]
+            if levels:                        # the best level is the first bidAskQuote
+                q = levels[0]
+                out.update({k: q.get(k, 0 if k.endswith('qty') else 0.0) for k in ('bid', 'bid_qty', 'ask', 'ask_qty')})
+                out['book'] = levels          # 1.29.0: every level, for liquidity risk
         elif num == 6 and wire == 0:
             out['vtt'] = _int64(val)  # type: ignore[arg-type]
         elif num == 7 and wire == 1:
@@ -186,7 +186,12 @@ def to_quote(feed: dict) -> dict | None:
         return None
     ltt = feed.get('ltt') or 0
     st = datetime.fromtimestamp(ltt / 1000, timezone.utc).isoformat() if ltt > 0 else None
-    return {'b': bid, 'a': ask, 'l': last, 'v': feed.get('vtt'), 'st': st}
+    out = {'b': bid, 'a': ask, 'l': last, 'v': feed.get('vtt'), 'st': st}
+    book = feed.get('book') or []
+    if book:   # 1.29.0: [[price, quantity, orders], …] per side, best first
+        out['d'] = {'b': [[x['bid'], x.get('bid_qty'), None] for x in book if x.get('bid') and x.get('bid_qty')],
+                    's': [[x['ask'], x.get('ask_qty'), None] for x in book if x.get('ask') and x.get('ask_qty')]}
+    return out
 
 
 def request_frame(method: str, keys: list[str], mode: str = 'full') -> bytes:

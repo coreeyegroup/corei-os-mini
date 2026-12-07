@@ -19,9 +19,10 @@ PURPOSES: dict[str, dict[str, str]] = {
     'STRATEGY_RULE': {'output': 'output.rule', 'label': 'Strategy rule', 'doc': 'A target per bar — LONG, SHORT, FLAT or HOLD — with a strength and a reason (Stage 4).'},
     'SIZING': {'output': 'output.sizing', 'label': 'Sizing', 'doc': 'An order quantity (exact decimal) and how it was worked out (Stage 5).'},
     'PROTECTIVE': {'output': 'output.protective', 'label': 'Protective levels', 'doc': 'Stop and target prices (exact decimal) (Stage 4).'},
-    'RISK_CHECK': {'output': 'output.risk_check', 'label': 'Risk check', 'doc': 'Advisory (1.25.0, G-13): drafted, tested and recorded for review; the pre-trade engine does not run it yet. '
-                                                                    'The built-in limits always run and are the only checks that block an order (Stage 5).',
-                   'enforced': False},
+    'RISK_CHECK': {'output': 'output.risk_check', 'label': 'Risk check', 'doc': 'Enforced (1.29.0, G-13): an approved graph bound to the firm, an account, a run, '
+                                                                    'a strategy, a desk or an instrument runs in the pre-trade gate for new risk and refuses when it says so '
+                                                                    '(binding mode ENFORCE; ADVISORY only warns). It can only add a refusal; the built-in limits always run (Stage 5).',
+                   'enforced': True},
     'ALLOCATION': {'output': 'output.allocation', 'label': 'Allocation', 'doc': 'Weights that sum to 1 (Stage 6).'},
     'MEASURE': {'output': 'output.measure', 'label': 'Measure', 'doc': 'A named number for a portfolio, execution or post-trade view (Stages 6–8).'},
 }

@@ -35,7 +35,7 @@ from .run import GraphInvalid, compile_graph, definition_hash
 
 BIND_PURPOSE = {'SIGNAL_DEFINITION': 'SIGNAL', 'DEPLOYMENT': 'STRATEGY_RULE', 'FEATURE': 'FEATURE', 'RISK_CHECK': 'RISK_CHECK',
                 'SIZING': 'SIZING', 'MEASURE': 'MEASURE'}
-LIVE_KINDS = {'SIGNAL_DEFINITION', 'SIZING'}   # bindings the engine runs today (SIZING from 1.16.0); the others are recorded for later phases
+LIVE_KINDS = {'SIGNAL_DEFINITION', 'SIZING', 'RISK_CHECK'}   # bindings the engine runs (SIZING from 1.16.0, RISK_CHECK from 1.29.0); the others are recorded for later phases
 
 
 def _jsonable(d: dict) -> dict:
@@ -235,6 +235,21 @@ def bind(db, actor: str, kind: str, target: str, code: str, n: int | None, param
             pass
         if not is_dep and not db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (target,)).fetchone():
             raise HTTPException(404, f'There is no deployment or strategy {target} to size.')
+    if kind == 'RISK_CHECK':   # 1.29.0: enforced in the pre-trade gate; the target says where it applies
+        if str(parameters.get('mode', 'ENFORCE')).upper() not in ('ENFORCE', 'ADVISORY'):
+            raise HTTPException(422, 'A risk check binding is ENFORCE (refuses) or ADVISORY (warns).')
+        found = target == 'FIRM' or bool(db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s UNION SELECT 1 FROM cfg_instruments WHERE symbol=%s',
+                                                    (target, target)).fetchone())
+        if not found:
+            try:
+                from uuid import UUID as _U
+                t = str(_U(target))
+                found = bool(db.execute('SELECT 1 FROM cfg_accounts WHERE id=%s UNION SELECT 1 FROM cfg_deployments WHERE id=%s '
+                                        'UNION SELECT 1 FROM ws_workspaces WHERE id=%s', (t, t, t)).fetchone())
+            except ValueError:
+                pass
+        if not found:
+            raise HTTPException(404, f'A risk check applies to FIRM, an account, a run, a desk (id), a strategy (code) or an instrument (symbol); {target} is none of these.')
     if kind == 'SIGNAL_DEFINITION':
         d = db.execute('SELECT code, kind, parameters FROM sig_definitions WHERE code = %s', (target,)).fetchone()
         if d is None:

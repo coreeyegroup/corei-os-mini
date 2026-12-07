@@ -233,6 +233,10 @@ function Workbench({ ctx, purposes, intro }: WbProps) {
   const bindTargets: string[] = bindings?.targets?.SIGNAL_DEFINITION ?? [];
   const [bindTarget, setBindTarget] = useState('');
   const bind = () => act(`${bindTarget} is now scored by ${code} v${ver}.`, () => api('calc/bindings', 'POST', { kind: 'SIGNAL_DEFINITION', target: bindTarget, code, version: ver, reason }));
+  // 1.29.0: an approved risk check is enforced in the pre-trade gate where it is bound (or only warns, if advisory)
+  const [rcTarget, setRcTarget] = useState('FIRM'), [rcMode, setRcMode] = useState('ENFORCE'), [rcTf, setRcTf] = useState('H1');
+  const bindRisk = () => act(`${code} v${ver} now ${rcMode === 'ENFORCE' ? 'refuses orders' : 'warns'} on ${rcTarget}.`,
+    () => api('calc/bindings', 'POST', { kind: 'RISK_CHECK', target: rcTarget.trim(), code, version: ver, mode: rcMode, timeframe: rcTf, reason }));
   const unbind = (b: Row) => act(`${b.target} is back on its library formula.`, () => api(`calc/bindings/${b.id}?reason=${encodeURIComponent(reason.trim().length >= 5 ? reason : 'back to the library formula')}`, 'DELETE'));
   const createNew = async () => {
     if (!fresh) return;
@@ -346,7 +350,12 @@ function Workbench({ ctx, purposes, intro }: WbProps) {
           {status === 'APPROVED' && def?.purpose === 'SIGNAL' && ctx.canRisk && <div className="cg-bind"><select aria-label="Use for signal" value={bindTarget} onChange={e => setBindTarget(e.target.value)}>
             <option value="">Use for signal…</option>{bindTargets.map(t => <option key={t}>{t}</option>)}</select>
             <button disabled={!bindTarget || needReason} onClick={() => void bind()}>Put to use</button></div>}
-          {myBindings.map(b => <div key={b.id} className="cg-bound"><small>Scores <b>{b.target}</b> · v{b.version} · since {String(b.created_at).slice(0, 10)}</small>
+          {status === 'APPROVED' && def?.purpose === 'RISK_CHECK' && ctx.canRisk && <div className="cg-bind">
+            <input aria-label="Risk check applies to" title="FIRM, an account id, a run id, a desk id, a strategy code or an instrument symbol" value={rcTarget} onChange={e => setRcTarget(e.target.value)} />
+            <select aria-label="Risk check mode" value={rcMode} onChange={e => setRcMode(e.target.value)}><option value="ENFORCE">enforce (refuses)</option><option value="ADVISORY">advisory (warns)</option></select>
+            <select aria-label="Risk check bars" value={rcTf} onChange={e => setRcTf(e.target.value)}>{['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(t => <option key={t}>{t}</option>)}</select>
+            <button disabled={!rcTarget.trim() || needReason} onClick={() => void bindRisk()}>Put to use</button></div>}
+          {myBindings.map(b => <div key={b.id} className="cg-bound"><small>{b.kind === 'RISK_CHECK' ? `${String(b.parameters?.mode ?? 'ENFORCE').toLowerCase()} on` : 'Scores'} <b>{b.target}</b> · v{b.version} · since {String(b.created_at).slice(0, 10)}</small>
             {ctx.canRisk && <button onClick={() => void unbind(b)}>Stop</button>}</div>)}
           {needReason && (editing || status === 'DRAFT' || status === 'PROPOSED') && <small className="cfg-note">Saving, proposing and approving need a reason.</small>}
         </div>

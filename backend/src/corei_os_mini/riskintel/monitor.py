@@ -123,53 +123,134 @@ def losing_streak(db, account_id: str, mode: str, since: datetime) -> int:
     return n
 
 
+def _record(db, scope: str, target_id: str, mode: str, kind: str, value: Decimal, row: dict, now: datetime, day: str, deferred: list,
+            account_id: str | None = None) -> int:
+    """Upsert one utilisation row; on a higher ladder level write the event and run the matching playbooks. → events."""
+    from ..trading import risk
+    threshold = D(row['value'])
+    if threshold <= 0:
+        return 0
+    pct = (value / threshold * 100).quantize(Decimal('0.01'))
+    ladder = sorted(int(D(x)) for x in (row.get('warn_levels') or [50, 80, 95]))
+    level = 100 if pct >= 100 else max((w for w in ladder if pct >= w), default=0)
+    prev = db.execute('SELECT * FROM risk_utilisation WHERE scope=%s AND target_id=%s AND mode=%s AND kind=%s', (scope, target_id, mode, kind)).fetchone()
+    projection = None
+    if prev and value > D(prev['value']):
+        dt = (now - prev['at']).total_seconds() / 60
+        if dt > 0:
+            speed = (value - D(prev['value'])) / Decimal(str(dt))
+            if speed > 0 and value < threshold:
+                minutes = (threshold - value) / speed
+                # beyond a week the projection means "not on this pace" (and a crawl would overflow the column: seen live in 1.28.0)
+                projection = int(minutes) if minutes <= PROJECTION_MAX else None
+    db.execute("""INSERT INTO risk_utilisation(scope, target_id, mode, kind, value, threshold, pct, level, limit_id, projection_minutes, at, account_id)
+                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                  ON CONFLICT (scope, target_id, mode, kind) DO UPDATE SET value=EXCLUDED.value, threshold=EXCLUDED.threshold,
+                    pct=EXCLUDED.pct, level=EXCLUDED.level, limit_id=EXCLUDED.limit_id, projection_minutes=EXCLUDED.projection_minutes,
+                    at=EXCLUDED.at, account_id=EXCLUDED.account_id""",
+               (scope, target_id, mode, kind, value, threshold, pct, level, row['id'], projection, now, account_id))
+    if not (level > (prev['level'] if prev else 0) and level > 0):
+        return 0
+    event = 'BREACH' if level >= 100 else 'WARNING'
+    msg = f"{risk.PLAIN.get(kind, kind)} at {pct.normalize()}% of its limit ({value.quantize(Decimal('0.01')).normalize()} of {threshold.normalize()})" \
+        + (f' ({scope.lower()})' if scope != 'ACCOUNT' else '')
+    db.execute('INSERT INTO risk_events(id, kind, level, scope, target_id, limit_kind, value, threshold, pct, message, data) '
+               'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+               (uuid4(), event, 'CRITICAL' if level >= 100 else ('WARN' if level >= 80 else 'INFO'), scope, target_id, kind, value, threshold,
+                pct, msg, Jsonb({'mode': mode, 'level': level, 'projection_minutes': projection, 'account_id': account_id})))
+    ctx = {'event': event, 'kind': kind, 'level': level, 'mode': mode, 'message': msg}
+    for pb in playbooks.match(db, event, kind, level, scope):
+        playbooks.run(db, pb, f'{event}:{kind}:{scope}:{target_id}:{mode}:{level}:{day}:{pb["code"]}', scope, target_id, ctx, deferred)
+    return 1
+
+
+RUN_SCOPES = ('STRATEGY', 'DEPLOYMENT', 'DESK')
+PROJECTION_MAX = 7 * 24 * 60   # minutes
+SCOPE_KINDS = ('MAX_DAILY_LOSS', 'MAX_GROSS_EXPOSURE', 'MAX_OPEN_POSITIONS', 'MAX_TRADES_PER_DAY', 'MAX_POSITION_QTY')
+
+
+def _scope_accounts(db, scope: str, target_id: str) -> dict[str, list[str]]:
+    """{account_id: [deployment ids]} under a non-account scope (deployment ids only for run scopes)."""
+    if scope in RUN_SCOPES:
+        sql = {'STRATEGY': 'SELECT id, account_id FROM cfg_deployments WHERE strategy_id=%s',
+               'DEPLOYMENT': 'SELECT id, account_id FROM cfg_deployments WHERE id=%s',
+               'DESK': 'SELECT d.id, d.account_id FROM ws_runs r JOIN cfg_deployments d ON d.id=r.deployment_id WHERE r.workspace_id=%s'}[scope]
+        out: dict[str, list[str]] = {}
+        for r in db.execute(sql, (target_id,)).fetchall():
+            out.setdefault(str(r['account_id']), []).append(str(r['id']))
+        return out
+    sql = {'INSTRUMENT': "SELECT DISTINCT account_id FROM pf_positions WHERE instrument_id=%s AND quantity <> 0 UNION "
+                         "SELECT DISTINCT account_id FROM oms_orders WHERE instrument_id=%s AND created_at > now() - interval '1 day'",
+           'BROKER': 'SELECT a.id AS account_id FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE c.provider_id=%s AND %s IS NOT NULL',
+           'USER': "SELECT DISTINCT account_id FROM oms_orders WHERE created_by=(SELECT username FROM cfg_users WHERE id=%s) "
+                   "AND created_at > now() - interval '2 days' AND %s IS NOT NULL"}[scope]
+    return {str(r['account_id']): [] for r in db.execute(sql, (target_id, target_id)).fetchall()}
+
+
+def scope_measure(db, scope: str, target_id: str, account_id: str, deps: list[str], mode: str, kind: str, now: datetime) -> Decimal | None:
+    """The figure the pre-trade gate compares with this scope's limit for one account (run scopes: their own runs)."""
+    from ..trading import governance
+    day_start = portfolio.trading_day_start(db, now)
+    if kind == 'MAX_DAILY_LOSS':
+        if scope in RUN_SCOPES:
+            return governance.run_day_loss(db, deps, account_id, day_start)
+        return max(-portfolio.day_pnl(db, account_id, day_start, mode), ZERO)
+    if kind == 'MAX_POSITION_QTY':
+        if scope != 'INSTRUMENT':
+            return None
+        r = db.execute('SELECT COALESCE(sum(quantity), 0) AS q FROM pf_positions WHERE account_id=%s AND instrument_id=%s AND mode=%s',
+                       (account_id, target_id, mode)).fetchone()
+        return abs(D(r['q']))
+    if scope in RUN_SCOPES and kind in ('MAX_GROSS_EXPOSURE', 'MAX_OPEN_POSITIONS'):
+        rows = [p for p in portfolio.positions(db, account_id, mode=mode) if p.get('deployment_id') and str(p['deployment_id']) in deps]
+        if kind == 'MAX_OPEN_POSITIONS':
+            return Decimal(len({str(p['instrument_id']) for p in rows if D(p['quantity'])}))
+        return sum((abs(p['notional_account']) for p in rows if p['notional_account'] is not None), ZERO)
+    if scope in RUN_SCOPES and kind == 'MAX_TRADES_PER_DAY':
+        return Decimal(db.execute("SELECT count(*) AS n FROM oms_orders WHERE deployment_id = ANY(%s) AND account_id=%s AND mode=%s AND created_at >= %s "
+                                  "AND source <> 'FLATTEN'", (deps, account_id, mode, day_start)).fetchone()['n'])
+    v = measure(db, account_id, mode, now, {kind})
+    return v.get(kind)
+
+
 def _utilisation(db, now: datetime, deferred: list) -> int:
     from ..trading import risk
     events = 0
     day = portfolio.trading_day_start(db, now).date().isoformat()
     seen = set()
-    for account_id, mode in _accounts(db):
+    active = _accounts(db)
+    for account_id, mode in active:
         lim = {k: v for k, v in risk.applicable(db, _scopes(db, account_id)).items() if k in WATCHED}
         if not lim:
             continue
-        values = measure(db, account_id, mode, now, set(lim))
-        for kind, value in values.items():
-            row = lim[kind]
-            threshold = D(row['value'])
-            if threshold <= 0:
-                continue
-            pct = (value / threshold * 100).quantize(Decimal('0.01'))
-            ladder = sorted(int(x) for x in (row.get('warn_levels') or [50, 80, 95]))
-            level = 100 if pct >= 100 else max((w for w in ladder if pct >= w), default=0)
-            prev = db.execute('SELECT * FROM risk_utilisation WHERE scope=%s AND target_id=%s AND mode=%s AND kind=%s',
-                              ('ACCOUNT', account_id, mode, kind)).fetchone()
-            projection = None
-            if prev and value > D(prev['value']):
-                dt = (now - prev['at']).total_seconds() / 60
-                if dt > 0:
-                    speed = (value - D(prev['value'])) / Decimal(str(dt))
-                    if speed > 0 and value < threshold:
-                        projection = int((threshold - value) / speed)
-            db.execute("""INSERT INTO risk_utilisation(scope, target_id, mode, kind, value, threshold, pct, level, limit_id, projection_minutes, at)
-                          VALUES ('ACCOUNT', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                          ON CONFLICT (scope, target_id, mode, kind) DO UPDATE SET value=EXCLUDED.value, threshold=EXCLUDED.threshold,
-                            pct=EXCLUDED.pct, level=EXCLUDED.level, limit_id=EXCLUDED.limit_id, projection_minutes=EXCLUDED.projection_minutes,
-                            at=EXCLUDED.at""",
-                       (account_id, mode, kind, value, threshold, pct, level, row['id'], projection, now))
-            seen.add((account_id, mode, kind))
-            if level > (prev['level'] if prev else 0) and level > 0:
-                event = 'BREACH' if level >= 100 else 'WARNING'
-                msg = f"{risk.PLAIN.get(kind, kind)} at {pct.normalize()}% of its limit ({value.quantize(Decimal('0.01')).normalize()} of {threshold.normalize()})"
-                db.execute('INSERT INTO risk_events(id, kind, level, scope, target_id, limit_kind, value, threshold, pct, message, data) '
-                           "VALUES (%s,%s,%s,'ACCOUNT',%s,%s,%s,%s,%s,%s,%s)",
-                           (uuid4(), event, 'CRITICAL' if level >= 100 else ('WARN' if level >= 80 else 'INFO'), account_id, kind, value, threshold,
-                            pct, msg, Jsonb({'mode': mode, 'level': level, 'projection_minutes': projection})))
-                events += 1
-                ctx = {'event': event, 'kind': kind, 'level': level, 'mode': mode, 'message': msg}
-                for pb in playbooks.match(db, event, kind, level, 'ACCOUNT'):
-                    playbooks.run(db, pb, f'{event}:{kind}:ACCOUNT:{account_id}:{mode}:{level}:{day}:{pb["code"]}', 'ACCOUNT', account_id, ctx, deferred)
-    for r in db.execute("SELECT scope, target_id, mode, kind FROM risk_utilisation WHERE scope='ACCOUNT'").fetchall():
-        if (str(r['target_id']), r['mode'], r['kind']) not in seen:   # limit removed or account idle: drop the row
+        for kind, value in measure(db, account_id, mode, now, set(lim)).items():
+            events += _record(db, 'ACCOUNT', account_id, mode, kind, value, lim[kind], now, day, deferred)
+            seen.add(('ACCOUNT', account_id, mode, kind))
+    # 1.29.0 (RI-17): limits set on a strategy, run, desk, instrument, broker or user — the worst account under each.
+    modes = {}
+    for a, m in active:
+        modes.setdefault(a, []).append(m)
+    for row in db.execute("SELECT * FROM risk_limits WHERE enabled AND hard AND expires_at IS NULL AND (effective_from IS NULL OR effective_from <= now()) "
+                          "AND scope IN ('STRATEGY','DEPLOYMENT','DESK','INSTRUMENT','BROKER','USER') AND kind = ANY(%s)", (list(SCOPE_KINDS),)).fetchall():
+        tid = str(row['target_id'])
+        best: dict[str, tuple] = {}
+        for account_id, deps in _scope_accounts(db, row['scope'], tid).items():
+            for mode in modes.get(account_id, []):
+                v = scope_measure(db, row['scope'], tid, account_id, deps, mode, row['kind'], now)
+                if v is None:
+                    continue
+                if mode not in best or v > best[mode][0]:
+                    best[mode] = (v, account_id)
+        for mode, (v, account_id) in best.items():
+            key = (row['scope'], tid, mode, row['kind'])
+            if key in seen:   # two limits of one kind on one scope (factor or source variants): the tighter one shows
+                cur = db.execute('SELECT threshold FROM risk_utilisation WHERE scope=%s AND target_id=%s AND mode=%s AND kind=%s', key).fetchone()
+                if cur and D(cur['threshold']) <= D(row['value']):
+                    continue
+            events += _record(db, row['scope'], tid, mode, row['kind'], v, dict(row), now, day, deferred, account_id)
+            seen.add(key)
+    for r in db.execute('SELECT scope, target_id, mode, kind FROM risk_utilisation').fetchall():
+        if (r['scope'], str(r['target_id']), r['mode'], r['kind']) not in seen:   # limit removed or idle: drop the row
             db.execute('DELETE FROM risk_utilisation WHERE scope=%s AND target_id=%s AND mode=%s AND kind=%s',
                        (r['scope'], r['target_id'], r['mode'], r['kind']))
     return events

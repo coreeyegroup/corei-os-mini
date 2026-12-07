@@ -76,6 +76,9 @@ KINDS = {
     'MAX_RISK_PER_TRADE_PCT': 'Largest loss to the stop of one order, as % of equity',
     'MAX_HOLDING_MINUTES': 'Longest a position may stay open (minutes); the monitor closes it',
     'MAX_STRESS_LOSS_PCT': 'Largest loss in any stress scenario, as % of equity (monitored)',
+    'MAX_DEPTH_SHARE_PCT': 'Order size as % of the visible order book on the other side (needs depth data)',
+    'MAX_EXIT_MINUTES': 'Minutes to exit the position at the set share of traded volume',
+    'MAX_SPAN_MARGIN_PCT': 'SPAN-style margin of the Indian F&O book, as % of equity',
 }
 FIRM_KINDS = ('MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE')
 
@@ -92,6 +95,7 @@ UNITS = {
     'MIN_SECONDS_BETWEEN_TRADES': 'seconds', 'MAX_CONCENTRATION_PCT': '% of gross', 'MAX_BROKER_EXPOSURE': 'account currency',
     'MAX_SPREAD_PCT': '% of price', 'MAX_ES_PCT': '% of equity', 'MAX_RISK_PER_TRADE_PCT': '% of equity',
     'MAX_HOLDING_MINUTES': 'minutes', 'MAX_STRESS_LOSS_PCT': '% of equity',
+    'MAX_DEPTH_SHARE_PCT': '% of visible depth', 'MAX_EXIT_MINUTES': 'minutes', 'MAX_SPAN_MARGIN_PCT': '% of equity',
 }
 assert UNITS.keys() == KINDS.keys()
 # 0.77.0: the words a trader sees for each limit (codes stay in the audit log and the API).
@@ -107,6 +111,7 @@ PLAIN = {
     'MIN_SECONDS_BETWEEN_TRADES': 'cool-down between trades', 'MAX_CONCENTRATION_PCT': 'concentration cap', 'MAX_BROKER_EXPOSURE': 'exposure cap per broker',
     'MAX_SPREAD_PCT': 'spread check', 'MAX_ES_PCT': 'expected-shortfall cap', 'MAX_RISK_PER_TRADE_PCT': 'risk per trade',
     'MAX_HOLDING_MINUTES': 'holding-time limit', 'MAX_STRESS_LOSS_PCT': 'stress-loss cap',
+    'MAX_DEPTH_SHARE_PCT': 'order-book share cap', 'MAX_EXIT_MINUTES': 'time-to-exit cap', 'MAX_SPAN_MARGIN_PCT': 'F&O margin cap',
 }
 assert PLAIN.keys() == KINDS.keys()
 
@@ -198,7 +203,8 @@ class LimitIn(BaseModel):
                   'MAX_PRICE_DEVIATION_PCT', 'MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE',
                   'MAX_FACTOR_GROSS', 'MAX_FACTOR_NET', 'MAX_OPTION_DELTA', 'MAX_OPTION_GAMMA', 'MAX_OPTION_VEGA',
                   'MAX_OPEN_POSITIONS', 'MAX_TRADES_PER_DAY', 'MAX_LOSING_STREAK', 'MIN_SECONDS_BETWEEN_TRADES', 'MAX_CONCENTRATION_PCT',
-                  'MAX_BROKER_EXPOSURE', 'MAX_SPREAD_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_HOLDING_MINUTES', 'MAX_STRESS_LOSS_PCT']
+                  'MAX_BROKER_EXPOSURE', 'MAX_SPREAD_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_HOLDING_MINUTES', 'MAX_STRESS_LOSS_PCT',
+                  'MAX_DEPTH_SHARE_PCT', 'MAX_EXIT_MINUTES', 'MAX_SPAN_MARGIN_PCT']
     # 1.28.0 (risk intelligence): warning ladder, soft (warn only), adaptive tightening, temporary and scheduled limits.
     warn_levels: list[Decimal] = Field(default_factory=lambda: [Decimal(50), Decimal(80), Decimal(95)], max_length=5)
     hard: bool = True
@@ -240,7 +246,8 @@ def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version:
         raise HTTPException(422, 'A firm-wide limit has no target; every other scope needs one.')
     if any(not (0 < w <= 100) for w in data.warn_levels):
         raise HTTPException(422, 'Warning levels are percentages of the limit (above 0, at most 100).')
-    if data.kind in ('MAX_DRAWDOWN_PCT', 'MAX_VAR_PCT', 'MAX_CONCENTRATION_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_STRESS_LOSS_PCT') and data.value > 100:
+    if data.kind in ('MAX_DRAWDOWN_PCT', 'MAX_VAR_PCT', 'MAX_CONCENTRATION_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_STRESS_LOSS_PCT',
+                     'MAX_DEPTH_SHARE_PCT') and data.value > 100:
         raise HTTPException(422, 'This limit is a percentage (0–100).')
     if data.kind in FIRM_KINDS and data.scope != 'FIRM':
         raise HTTPException(422, 'Firm-wide limits apply to the whole firm: choose the Firm scope.')
@@ -347,7 +354,7 @@ def applicable(db, scopes: dict, source: str | None = None, soft: bool = False) 
 
 # ---------- sizing ----------
 
-def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decimal | None = None) -> tuple[Decimal | None, str]:
+def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decimal | None = None, side: str | None = None) -> tuple[Decimal | None, str]:
     """Order quantity for a new position of a deployment, before rounding to the lot step; (None, reason) if not possible.
     stop_distance (0.73.0): a trade idea's own entry-to-stop distance, used by RISK_PCT instead of ATR × multiple.
     1.16.0: an approved SIZING graph bound to the deployment (or its strategy code) decides instead (C-06); a LIVE pilot
@@ -359,6 +366,13 @@ def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decima
         if st['size_factor'] is not None and st['size_factor'] < 1:
             qty = qty * Decimal(str(st['size_factor']))
             why = f"{why} · cut to {st['size_factor']:.0%} by the risk state"
+    if qty is not None and side and dep.get('account_id'):   # 1.29.0 (RI-06): correlation with what is already held
+        from ..riskintel import correlation as _corr
+        book_mode = 'PAPER' if str(dep.get('mode') or '').upper() == 'PAPER' else 'BROKER'
+        f, info = _corr.factor(db, dep['account_id'], dep['instrument_id'], side, book_mode)
+        if f < 1:
+            qty = qty * f
+            why = f"{why} · × {f.normalize()} for correlation {info['weighted_correlation']} with the book"
     cap = D((dep.get('pilot') or {}).get('max_quantity'))
     if qty is not None and cap is not None and qty > cap:
         return cap, f'{why} · capped by the pilot at {cap.normalize()}'
@@ -697,6 +711,13 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                          (str(order['account_id']), now - timedelta(minutes=1), now)).fetchone()['n']
     if phase == 'ADMIT':
         over('MAX_ORDERS_PER_MINUTE', Decimal(per_min + 1), 'orders this minute')
+    if phase == 'ADMIT' and not reducing and not flatten:   # 1.29.0: the owner's approved risk-check graphs (G-13), enforced
+        from ..riskintel import graphs as _graphs
+        g_refuse, g_warn, g_trace = _graphs.evaluate(db, order, deployment, ins, quote, current)
+        reasons += g_refuse
+        soft_warn += g_warn
+        if g_trace:
+            inputs['risk_graphs'] = g_trace
     if phase == 'ADMIT' and not reducing and not flatten:   # 1.28.0 behaviour, breadth and spread limits
         if 'MAX_TRADES_PER_DAY' in need:
             n = db.execute("SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND mode=%s AND created_at >= %s AND source <> 'FLATTEN' "
@@ -721,6 +742,24 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
             n = db.execute('SELECT count(DISTINCT instrument_id) AS n FROM pf_positions WHERE account_id=%s AND mode=%s AND quantity <> 0',
                            (str(order['account_id']), mode)).fetchone()['n']
             over('MAX_OPEN_POSITIONS', Decimal(n + 1), 'open positions')
+        if ('MAX_DEPTH_SHARE_PCT' in need or 'MAX_EXIT_MINUTES' in need) and quote is not None:   # 1.29.0: order-book liquidity
+            from ..riskintel import depth as _depth
+            if 'MAX_DEPTH_SHARE_PCT' in need:
+                dp = _depth.latest(db, order['account_id'], order['instrument_id'])
+                if dp is None:
+                    (reasons if 'MAX_DEPTH_SHARE_PCT' in lim else soft_warn).append(
+                        'DEPTH_UNAVAILABLE: no fresh order-book depth for this instrument (Risk › Brokers & liquidity)')
+                else:
+                    wk = _depth.walk(dp, order['side'], qty * (D(ins.get('contract_size')) or Decimal(1)))
+                    inputs['depth'] = {k: wk[k] for k in ('visible', 'share_pct', 'avg_price', 'slippage_bps', 'levels_used')}
+                    over('MAX_DEPTH_SHARE_PCT', D(wk['share_pct']), 'share of the visible book on the other side %')
+            if 'MAX_EXIT_MINUTES' in need:
+                ex = _depth.exit_minutes(db, order['account_id'], order['instrument_id'], (abs(current + signed)) * (D(ins.get('contract_size')) or Decimal(1)))
+                if ex.get('minutes') is None:
+                    (reasons if 'MAX_EXIT_MINUTES' in lim else soft_warn).append(f"EXIT_TIME_UNAVAILABLE: {ex.get('problem')}")
+                else:
+                    inputs['exit_minutes'] = ex['minutes']
+                    over('MAX_EXIT_MINUTES', D(ex['minutes']), 'minutes to exit the position at the participation rate')
         if 'MAX_SPREAD_PCT' in need and quote is not None and quote.get('mid'):
             over('MAX_SPREAD_PCT', (D(quote['ask']) - D(quote['bid'])) / D(quote['mid']) * 100, 'spread %')
     valuation = None
@@ -729,7 +768,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         over('MAX_POSITION_QTY', projected, 'position')
         loss_kinds = ('MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT')
         money_kinds = ('MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT',
-                       'MAX_CONCENTRATION_PCT', 'MAX_BROKER_EXPOSURE', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT')
+                       'MAX_CONCENTRATION_PCT', 'MAX_BROKER_EXPOSURE', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_SPAN_MARGIN_PCT')
         eq = portfolio.equity(db, order['account_id'], mode) if any(k in need for k in loss_kinds + money_kinds) else None
         if eq is not None:
             valuation = {'book': mode, 'complete': eq['complete'], 'unvalued': eq['unvalued'], 'currency': eq['currency']}
@@ -809,13 +848,27 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                         else:
                             over('MAX_BROKER_EXPOSURE', bg + pending + grow_here, 'gross exposure at this broker')
                     equity_now = eq['equity']
-                    if any(k in lim for k in ('MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT')) and equity_now <= 0:
+                    if any(k in lim for k in ('MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_SPAN_MARGIN_PCT')) and equity_now <= 0:
                         reasons.append('EQUITY_NOT_POSITIVE: margin, leverage and VaR limits cannot be checked')
                     elif equity_now > 0:
                         m = margin(db, order['account_id'], extra=(order['instrument_id'], signed, quote['mid']), mode=mode)
                         lev_after = (gross + pending + grow_here) / equity_now
                         inputs.update({'margin_after': str(m['used_after']), 'leverage_after': str(lev_after)})
-                        over('MAX_MARGIN_PCT', m['used_after_exact'] / equity_now * 100, 'margin in use %')
+                        if m['used_after_exact'] is None:
+                            if 'MAX_MARGIN_PCT' in need:
+                                reasons.append('MARGIN_UNAVAILABLE: the F&O margin cannot be computed (no forward or no INR rate); see Risk › SPAN margin')
+                        else:
+                            over('MAX_MARGIN_PCT', m['used_after_exact'] / equity_now * 100, 'margin in use %')
+                        if 'MAX_SPAN_MARGIN_PCT' in need:   # 1.29.0: SPAN-style margin of the Indian F&O book after the order
+                            from ..riskintel import span as _span
+                            if _span.is_fno(ins):
+                                sp = _span.compute(db, order['account_id'], mode, [(order['instrument_id'], signed)])
+                                r_inr = fx_rate(db, 'INR', eq['currency'])
+                                if not sp['complete'] or r_inr is None:
+                                    reasons.append('SPAN_UNAVAILABLE: ' + ('; '.join(sp['problems']) or 'no INR rate'))
+                                else:
+                                    inputs['span_after'] = sp['total']
+                                    over('MAX_SPAN_MARGIN_PCT', sp['total_exact'] * r_inr / equity_now * 100, 'SPAN margin % of equity')
                         over('MAX_LEVERAGE', lev_after, 'leverage')
                         if 'MAX_VAR_PCT' in need or 'MAX_ES_PCT' in need:
                             from . import var
@@ -964,25 +1017,48 @@ def margin(db, account_id, extra: tuple | None = None, mode: str | None = None) 
     snapshot exists, is reported beside it."""
     acc = db.execute('SELECT leverage, base_currency FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
     lev = Decimal(acc['leverage']) if acc and acc['leverage'] else Decimal(1)
+    # 1.29.0 (RI-09): with Risk settings › india_span.gate on, Indian F&O positions are margined SPAN-style (portfolio
+    # scenarios + exposure margin) instead of notional / leverage. Everything else keeps notional / leverage.
+    from ..riskintel import settings as _ris, span as _span
+    use_span = bool((_ris.get(db).get('india_span') or {}).get('gate'))
     used = ZERO
     net: dict = {}
     for p in portfolio.positions(db, account_id, mode=mode):
-        if p['notional_account'] is None:
+        net[str(p['instrument_id'])] = net.get(str(p['instrument_id']), ZERO) + D(p['quantity'])
+        if p['notional_account'] is None or (use_span and _span.is_fno(instrument(db, p['instrument_id']))):
             continue
         used += p['notional_account'] / lev
-        net[str(p['instrument_id'])] = net.get(str(p['instrument_id']), ZERO) + D(p['quantity'])
     after = used
+    extra_fno = False
     if extra:
         iid, signed, price = extra
         ins = instrument(db, iid)
-        rate = fx_rate(db, ins.get('quote_currency'), acc['base_currency'] if acc else 'USD') or Decimal(1)
-        contract = D(ins.get('contract_size')) or Decimal(1)
-        cur = net.get(str(iid), ZERO)
-        grow = abs(cur + signed) - abs(cur)  # only the growing part of the position needs more margin
-        after = used + grow * D(price) * contract * rate / lev
+        extra_fno = use_span and _span.is_fno(ins)
+        if not extra_fno:
+            rate = fx_rate(db, ins.get('quote_currency'), acc['base_currency'] if acc else 'USD') or Decimal(1)
+            contract = D(ins.get('contract_size')) or Decimal(1)
+            cur = net.get(str(iid), ZERO)
+            grow = abs(cur + signed) - abs(cur)  # only the growing part of the position needs more margin
+            after = used + grow * D(price) * contract * rate / lev
+    span_now = span_after = None
+    if use_span:
+        rate = fx_rate(db, 'INR', acc['base_currency'] if acc else 'INR')
+        s0 = _span.compute(db, account_id, mode)
+        s1 = _span.compute(db, account_id, mode, [(extra[0], extra[1])]) if extra_fno else s0
+        if s0['underlyings'] or s1['underlyings']:
+            if rate is None or not s1['complete']:
+                span_after = None
+                after = None
+            else:
+                span_now, span_after = s0['total_exact'] * rate, s1['total_exact'] * rate
+                used += span_now
+                after = after + span_after
     broker = portfolio.broker_money(db, account_id)
-    return {'leverage': lev, 'used': used.quantize(Decimal('0.01')), 'used_after': max(after, ZERO).quantize(Decimal('0.01')),
-            'used_after_exact': max(after, ZERO),
+    return {'leverage': lev, 'used': used.quantize(Decimal('0.01')),
+            'used_after': max(after, ZERO).quantize(Decimal('0.01')) if after is not None else None,
+            'used_after_exact': max(after, ZERO) if after is not None else None,
+            'span': {'now': str(span_now.quantize(Decimal('0.01'))) if span_now is not None else None,
+                     'after': str(span_after.quantize(Decimal('0.01'))) if span_after is not None else None} if use_span else None,
             'broker_margin': broker.get('margin') if broker else None, 'broker_free': broker.get('margin_free') if broker else None}
 
 
