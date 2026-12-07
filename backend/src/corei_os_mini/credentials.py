@@ -12,6 +12,7 @@ Key providers (S-8.2, 1.13.0):
   COMMAND: COREI_BROKER_KEY_COMMAND, a command (run without a shell, 15 s limit) that prints the 32-byte key in
     base64 — e.g. a Vault or cloud-KMS CLI call, or ssh to a key host — so the key need not sit on this server's disk.
     Fetched once per process and kept in memory; a new key takes effect on restart. Its output is never logged.
+Must never: store, log or return a secret in plain text, or reuse a nonce.
 """
 from __future__ import annotations
 

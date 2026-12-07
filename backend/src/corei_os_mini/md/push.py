@@ -12,6 +12,7 @@ The response is plain text, one command per line, so the EA (MQL5) parses it wit
     subscribe EURUSD,XAUUSD
     unsubscribe GBPUSD
     history <job id> <symbol> <timeframe> <from server time> <to server time>
+Must never: accept a push without a valid token, or treat pushed prices as trading permission.
 """
 from __future__ import annotations
 

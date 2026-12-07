@@ -1,5 +1,7 @@
 """HTTP API for an MT5 account's routes (DEC-69), mounted at /api/config/accounts/{account_id}/routes.
-Reading needs a signed-in operator; changes need Trading operations; a token is write-only and needs a fresh password."""
+Reading needs a signed-in operator; changes need Trading operations; a token is write-only and needs a fresh password.
+Must never: skip the account-scope check, or fail over an order whose outcome is unknown.
+"""
 from __future__ import annotations
 
 import secrets

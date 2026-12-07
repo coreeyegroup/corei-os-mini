@@ -13,6 +13,7 @@ Messages used (FIX 4.4): Logon A, Heartbeat 0, TestRequest 1, ResendRequest 2 (a
 Reject 3, SequenceReset 4, Logout 5, MarketDataRequest V, MarketDataSnapshotFullRefresh W,
 MarketDataIncrementalRefresh X, MarketDataRequestReject Y, BusinessMessageReject j. Times are UTC (SendingTime 52).
 The password arrives on stdin only and is never printed. Run: python -m corei_os_mini.md.fix_reader [--session]
+Must never: send orders, or log logon passwords.
 """
 from __future__ import annotations
 

@@ -35,6 +35,9 @@ export const GLOSSARY: Term[] = [
   { term: 'Runtime switch', meaning: 'Pauses the evaluation of every deployment (no new signals); working orders stay.', where: 'Strategies › Runtime switch', notThis: 'Kill switch' },
   { term: 'Capital event', meaning: 'A dated change of an account\'s capital: initial, reset, deposit or withdrawal. Deposits and withdrawals never count as profit, loss or drawdown.', where: 'Portfolio › Paper accounts' },
   { term: 'Backup feed', meaning: 'A second price source for a deployment, read only while the primary is stale.', where: 'Strategies › Deployments' },
+  { term: 'Timeframe override', meaning: 'A deployment runs its approved version on another timeframe; same rules and parameters, evidence must be on that timeframe (required by institutional profiles).', where: 'Strategies › Deployments › Timeframe', notThis: 'Copy to timeframe' },
+  { term: 'Copy to timeframe', meaning: 'A new strategy holding a draft copy of the version on another timeframe, so its parameters can differ; it earns its own evidence and approval.', where: 'Strategies › Strategies & evidence', notThis: 'Timeframe override' },
+  { term: 'Drill', meaning: 'An end-to-end scenario on Paper that injects a fault (partial fill, lost outcome, restart) through the order engine and proves the safe behaviour.', where: 'Configuration › Operate path', notThis: 'End-to-end evidence' },
   { term: 'Track', meaning: 'Where the guidance leads: Paper, DEMO or LIVE.', where: 'Configuration › Operate path' },
   { term: 'Calculation graph', meaning: 'A calculation drawn as connected steps; an approved graph can score a signal, size, protect or (advisory) check risk.', where: 'Calculation graphs in each stage', notThis: 'Strategy rules' },
 ];

@@ -4,6 +4,7 @@ Owns: four-eyes change requests (list, approve, reject, withdraw), switchable po
 per-user preferences, facts written by adapters (connection status, account facts read
 at login, symbol specifications), CSV import/export of accounts and the health summary.
 Every write is audited in the same transaction.
+Must never: lift a control without an audited reason, or enable LIVE by default.
 """
 from __future__ import annotations
 

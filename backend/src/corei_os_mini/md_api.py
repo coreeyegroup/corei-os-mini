@@ -1,7 +1,9 @@
 """HTTP routes for market data (/api/md): collection plans, size estimate, switches,
 live prices, quality and broker comparison, events, backfill jobs, bars, archive files
 and backups. Reading needs a signed-in operator; changes need Trading ops; switches
-and activating LIVE trading feeds follow the controls (reason, four-eyes)."""
+and activating LIVE trading feeds follow the controls (reason, four-eyes).
+Must never: let a non-operator change collection, or return a credential.
+"""
 from __future__ import annotations
 
 from uuid import UUID

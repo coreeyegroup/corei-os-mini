@@ -54,7 +54,7 @@ never narrow a market, provider, feature or setting without the owner's explicit
 - LIVE is off by default; do not change live configuration or enable LIVE trading.
 - Every protected change is audited in the same transaction.
 - No secrets in code, fixtures, logs, screenshots or docs.
-- Every source file starts with a header docstring (why, purpose, must-never, dependencies, consumers).
+- Every source file starts with a header docstring (why, purpose, must-never, dependencies, consumers). `scripts/release_check.py` fails when a backend file has no "Must never:" line (1.27.0).
 - Claims are backed by tests; say what was not verified.
 
 ## 5. Deploying (owner's Ubuntu server)

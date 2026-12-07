@@ -2,6 +2,7 @@
 
 Templates are examples, not validated profitable strategies. They are not
 approved versions and cannot be deployed through this API.
+Must never: write anything; templates are read-only.
 """
 from __future__ import annotations
 

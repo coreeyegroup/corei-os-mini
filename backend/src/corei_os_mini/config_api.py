@@ -2,6 +2,7 @@
 
 Owns: request parsing, safe validation messages (input values, and therefore secrets,
 are never echoed) and route layout. All rules and persistence live in config_store.
+Must never: skip sign-in, role or account-scope checks, or return a stored secret.
 """
 from __future__ import annotations
 
@@ -224,6 +225,20 @@ async def measure_account_latency(account_id: UUID, response: Response, actor: s
     await run_in_threadpool(store.refresh_latency_if_stale, account['connection_id'], actor, True)
     with store.transaction('read') as db:
         return store.get_record(db, 'accounts', account_id)
+
+
+@router.get('/instruments/{instrument_id}/broker-hours')
+def broker_hours(instrument_id: UUID, _: Principal = Depends(current_user)):
+    """1.27.0 (G-MD-04): the broker's own sessions for this instrument, per mapped symbol, as the MT5 terminal last
+    reported them (read only; applying them to the instrument is the operator's save)."""
+    with store.transaction('read') as db:
+        rows = db.execute("""SELECT m.broker_symbol, c.code AS connection_code, a.code AS account_code, k.trading_hours
+                              FROM cfg_symbol_mappings m JOIN cfg_connections c ON c.id=m.connection_id
+                              JOIN cfg_accounts a ON a.connection_id=m.connection_id
+                              JOIN md_symbol_catalog k ON k.account_id=a.id AND k.broker_symbol=m.broker_symbol
+                             WHERE m.instrument_id=%s AND k.trading_hours IS NOT NULL ORDER BY c.code, a.code""", (instrument_id,)).fetchall()
+    return {'items': [store.clean(dict(r)) for r in rows],
+            'note': 'Sessions are in the broker server\'s time with its UTC offset at the last push (re-read after a daylight-saving change).'}
 
 
 @router.get('/adapters')

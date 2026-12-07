@@ -2,6 +2,7 @@
 
 Uses COREI's existing indicator formulas. No DB, broker, risk or order access.
 Only closed bars supplied by the caller are evaluated.
+Must never: place orders or write state; a preview is deterministic and read-only.
 """
 from __future__ import annotations
 

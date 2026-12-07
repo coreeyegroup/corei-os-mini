@@ -1,6 +1,8 @@
 """Client for the COREI MT5 terminal bridge (connectors/mt5-bridge): TLS with the bridge's certificate
 pinned by SHA-256 fingerprint, a shared token, then the same newline-JSON protocol as the direct reader.
-The password travels once, over TLS, in the first line; nothing here stores it."""
+The password travels once, over TLS, in the first line; nothing here stores it.
+Must never: disable TLS verification, log the bridge token, or send an order outside the order engine.
+"""
 from __future__ import annotations
 
 import hashlib

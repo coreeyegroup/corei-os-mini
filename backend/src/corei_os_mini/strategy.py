@@ -1,3 +1,9 @@
+"""The demo strategy of the original paper workflow: a deterministic decision from synthetic integer prices.
+
+Must never: read the machine clock or place an order.
+Dependencies: contracts.
+Consumers: workflow.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass

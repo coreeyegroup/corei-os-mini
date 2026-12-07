@@ -1,4 +1,7 @@
-"""Persistent, read-only strategy evaluations with one committed unit per instrument."""
+"""Persistent, read-only strategy evaluations with one committed unit per instrument.
+
+Must never: place orders or activate anything; scans are read-only evaluations.
+"""
 from __future__ import annotations
 
 import asyncio

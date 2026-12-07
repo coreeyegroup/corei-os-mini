@@ -14,9 +14,11 @@ active, already holds a position, or the environment word was not typed for a br
 the deployment's version, read back from the database alone — what a restart relies on) and, on Paper, checks the
 paper book instead of passing by definition. RISK_REFUSAL engages a DEPLOYMENT kill switch (audited, with this run in
 the reason, which also raises the normal kill-switch alert), sends a BUY signal, requires a refusal with a reason and
-zero orders, then releases the switch it engaged (never one that was already on). Partial fills and an uncertain
-(UNKNOWN) broker outcome cannot be forced safely on a real account: they are covered by the order-engine tests and by
-the owner's DEMO drill in docs/GAP_REGISTER.md (CR-19).
+zero orders, then releases the switch it engaged (never one that was already on).
+1.27.0 (CR-19): three drills on Paper deployments, which inject a fault through the order engine's own paths:
+PARTIAL_FILL, UNKNOWN_OUTCOME and RESTART (see _drill). On a broker track they are refused before anything is sent:
+forcing a partial fill or a lost answer on a real account is not safe; there FLOW, reconciliation and the owner's
+DEMO drill cover them.
 Must never: run on LIVE (a LIVE pilot is the owner's own decision, order by order); trade over an existing position;
 cancel or amend anything (a broker order left working is reported with its ID for the operator); bypass risk or order
 sending (it goes through them like any signal).
@@ -45,13 +47,15 @@ FRESH_SECONDS = 120
 FILL_WAIT_SECONDS = 90
 GAP = 'E2E-FLOW'
 GAP_REFUSAL = 'E2E-RISK-REFUSAL'
+DRILLS = ('PARTIAL_FILL', 'UNKNOWN_OUTCOME', 'RESTART')
+GAPS = {'FLOW': GAP, 'RISK_REFUSAL': GAP_REFUSAL, 'PARTIAL_FILL': 'E2E-PARTIAL-FILL', 'UNKNOWN_OUTCOME': 'E2E-UNKNOWN-OUTCOME', 'RESTART': 'E2E-RESTART'}
 
 
 class CheckIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     deployment_id: UUID
     confirm: str = ''
-    scenario: Literal['FLOW', 'RISK_REFUSAL'] = 'FLOW'   # 1.26.0 (CR-19)
+    scenario: Literal['FLOW', 'RISK_REFUSAL', 'PARTIAL_FILL', 'UNKNOWN_OUTCOME', 'RESTART'] = 'FLOW'   # CR-19 (1.26.0, 1.27.0)
 
 
 def _track(dep: dict) -> str:
@@ -117,12 +121,15 @@ class _Run:
         with store.transaction('write') as db:
             db.execute('UPDATE tr_e2e_runs SET outcome=%s, finished_at=now() WHERE id=%s', (outcome, str(self.id)))
             if outcome == 'PASSED' and dep:
-                what = ('price, signal, risk, order, fill, position, close, flat, lineage, reconciled' if scenario == 'FLOW'
-                        else 'deliberate kill switch, signal refused with a reason, zero orders sent, switch released')
+                what = {'FLOW': 'price, signal, risk, order, fill, position, close, flat, lineage, reconciled',
+                        'RISK_REFUSAL': 'deliberate kill switch, signal refused with a reason, zero orders sent, switch released',
+                        'PARTIAL_FILL': 'half filled, rest cancelled, position equals the filled part, closed flat, book reconciled',
+                        'UNKNOWN_OUTCOME': 'lost outcome never re-sent, blind cancel refused, duplicate intent refused, audited resolution',
+                        'RESTART': 'working order and trail read back after a state drop, replayed intent refused as a duplicate'}[scenario]
                 db.execute("""INSERT INTO gov_evidence(id, claim, gap_ids, kind, environment, artifact, observed_on, verified_by, note)
                               VALUES (%s,%s,%s,%s,%s,%s,current_date,%s,%s)""",
                            (uuid4(), f"End-to-end {scenario.lower().replace('_', ' ')} passed on {track}: {dep['strategy_code']} {dep['instrument_symbol']} — {what}"[:500],
-                            [GAP if scenario == 'FLOW' else GAP_REFUSAL], 'TEST' if track == 'PAPER' else 'DEMO_RUN', track,
+                            [GAPS[scenario]], 'TEST' if track == 'PAPER' else 'DEMO_RUN', track,
                             f'e2e-check:{self.id}', self.actor, 'Recorded by the end-to-end check'))
             store.audit(db, self.actor, 'FINISH_E2E_CHECK', 'e2e_check', self.id, None, {'outcome': outcome, 'steps': len(self.steps)})
 
@@ -209,6 +216,8 @@ def run(run_id, actor: str) -> None:
             return r.finish('FAILED')
         if scenario == 'RISK_REFUSAL':
             return _refusal(r, dep, track)
+        if scenario in DRILLS:
+            return _drill(r, dep, track, scenario, q)
         order = _signal(r, dep, 'BUY', 'OPEN_SIGNAL')
         opened = order
         if not order or not _fill(r, order, 'OPEN_FILL'):
@@ -309,3 +318,113 @@ def _refusal(r: _Run, dep: dict, track: str) -> None:
             risk.release(r.actor, switch['id'], f'End-to-end check {r.id}: refusal scenario finished')
             r.step('RELEASED', True, 'the kill switch this check engaged is released (audited)', t0)
     r.finish('PASSED' if all(s['ok'] for s in r.steps) else 'FAILED', dep, track, 'RISK_REFUSAL')
+
+
+def _drill_order(db, r: _Run, dep: dict, q: dict, qty: Decimal, tag: str) -> dict:
+    """A resting paper BUY limit 1% under the market, placed through oms.place (risk included) for this deployment."""
+    from . import oms
+    from .common import instrument
+    ins = instrument(db, dep['instrument_id'])
+    tick = Decimal(str(ins.get('tick_size') or '0.00001'))
+    limit = ((Decimal(str(q['bid'])) * Decimal('0.99')) / tick).to_integral_value() * tick
+    return oms.place(db, account_id=dep['account_id'], instrument_id=dep['instrument_id'], side='BUY', quantity=qty, order_type='LIMIT',
+                     limit_price=limit, mode='PAPER', deployment=dep, seed=f'e2e:{r.id}:{tag}', actor=r.actor, source='MANUAL')
+
+
+def _drill(r: _Run, dep: dict, track: str, scenario: str, q: dict) -> None:
+    """PARTIAL_FILL, UNKNOWN_OUTCOME, RESTART on a Paper deployment, through the order engine's own functions."""
+    from . import oms
+    from .common import D, instrument
+    t0 = time.monotonic()
+    if track != 'PAPER':
+        r.step('DRILL', False, f'{scenario.lower().replace("_", " ")} injects a fault, so it runs on Paper deployments only (nothing was sent). '
+                               'On DEMO use FLOW and the reconciliation drill.', t0)
+        return r.finish('FAILED')
+    with store.transaction('read') as db:
+        ins = instrument(db, dep['instrument_id'])
+    step = D(ins.get('quantity_step') or ins.get('min_quantity') or 1)
+    unit = max(step, D(ins.get('min_quantity') or step))
+    if scenario == 'PARTIAL_FILL':
+        with store.transaction('write') as db:
+            o = _drill_order(db, r, dep, q, unit * 2, 'partial')
+            if not r.step('ORDER', o['state'] == 'ACKNOWLEDGED', f"resting BUY limit {o.get('limit_price')} for {D(o['quantity']).normalize()} ({o['state'].lower()})", t0, order=str(o['id'])):
+                return r.finish('FAILED')
+            t0 = time.monotonic()
+            o = db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(o['id']),)).fetchone()
+            o = oms._fill(db, dict(o), unit, D(o['limit_price']), q, 'paper', datetime.now(timezone.utc), detail={'drill': 'partial fill'})
+            pos = _position(db, dep)
+        if not r.step('PARTIAL', o['state'] == 'PARTIALLY_FILLED' and pos == unit, f"{D(o['filled_qty']).normalize()} of {D(o['quantity']).normalize()} filled; position {pos.normalize()}", t0):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        c = oms.cancel(r.actor, o['id'], f'End-to-end check {r.id}: cancel the unfilled rest')
+        with store.transaction('read') as db:
+            pos = _position(db, dep)
+        if not r.step('REST_CANCELLED', c['state'] == 'CANCELLED' and pos == unit, f"rest cancelled ({c['state'].lower()}); position stays {pos.normalize()}", t0):
+            return r.finish('FAILED')
+        order = _signal(r, dep, 'FLAT', 'CLOSE_SIGNAL')
+        if not order or not _fill(r, order, 'CLOSE_FILL'):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        from .operate import paper_book_breaks
+        with store.transaction('read') as db:
+            pos, book = _position(db, dep), paper_book_breaks(db)
+        ok = pos == 0 and not book['breaks']
+        r.step('RECONCILED', ok, f"position {pos.normalize()}; paper book {book['checked']} checked, {len(book['breaks'])} differ", t0)
+    elif scenario == 'UNKNOWN_OUTCOME':
+        with store.transaction('write') as db:
+            o = _drill_order(db, r, dep, q, unit, 'unknown')
+            if not r.step('ORDER', o['state'] == 'ACKNOWLEDGED', f"resting BUY limit {o.get('limit_price')} ({o['state'].lower()})", t0, order=str(o['id'])):
+                return r.finish('FAILED')
+            t0 = time.monotonic()
+            row = db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(o['id']),)).fetchone()
+            o = oms._move(db, dict(row), 'UNKNOWN', 'paper', {'drill': 'the venue answer was lost'})
+        r.step('LOST_ANSWER', o['state'] == 'UNKNOWN', 'the order\'s outcome is now unknown (as after a timeout or disconnect)', t0)
+        t0 = time.monotonic()
+        with store.transaction('write') as db:
+            again = _drill_order(db, r, dep, q, unit, 'unknown')
+            n = db.execute('SELECT count(*) AS n FROM oms_orders WHERE client_order_id=%s', (o['client_order_id'],)).fetchone()['n']
+            oms.match(db, datetime.now(timezone.utc))
+            still = db.execute('SELECT state FROM oms_orders WHERE id=%s', (str(o['id']),)).fetchone()['state']
+        if not r.step('NOT_RESENT', again.get('duplicate') and n == 1 and still == 'UNKNOWN',
+                      f'repeat of the same intent refused as a duplicate; 1 order with this client ID; matching left it {still.lower()}', t0):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        try:
+            oms.cancel(r.actor, o['id'], 'blind cancel attempt (must be refused)')
+            refused = False
+        except HTTPException:
+            refused = True
+        if not r.step('BLIND_CANCEL_REFUSED', refused, 'a cancel without knowing the outcome is refused', t0):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        res = oms.resolve(r.actor, o['id'], oms.ResolveIn(outcome='NOT_FILLED', reason=f'End-to-end check {r.id}: venue confirms not filled'))
+        with store.transaction('read') as db:
+            audited = db.execute("SELECT count(*) AS n FROM cfg_audit_log WHERE action='RESOLVE_UNKNOWN_ORDER' AND entity_id=%s", (str(o['id']),)).fetchone()['n']
+            pos = _position(db, dep)
+        r.step('RESOLVED', res['state'] == 'CANCELLED' and audited == 1 and pos == 0,
+               f"resolved by a person: {res['state'].lower()}, audited, position {pos.normalize()}", t0)
+    else:   # RESTART
+        with store.transaction('write') as db:
+            o = _drill_order(db, r, dep, q, unit, 'restart')
+        if not r.step('ORDER', o['state'] == 'ACKNOWLEDGED', f"resting BUY limit {o.get('limit_price')} ({o['state'].lower()})", t0, order=str(o['id'])):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        with store.transaction('read') as db:   # COREI keeps order state only in the database: a fresh connection is a restart
+            back = db.execute('SELECT o.state, o.client_order_id, o.deployment_id, o.limit_price, '
+                              "(SELECT count(*) FROM oms_order_events e WHERE e.order_id=o.id) AS events FROM oms_orders o WHERE o.id=%s",
+                              (str(o['id']),)).fetchone()
+        if not r.step('READ_BACK', back and back['state'] == 'ACKNOWLEDGED' and str(back['deployment_id']) == str(dep['id']) and back['events'] > 0,
+                      f"after the state drop the order is {back['state'].lower()} with {back['events']} event(s) and its deployment", t0):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        with store.transaction('write') as db:
+            again = _drill_order(db, r, dep, q, unit, 'restart')
+            n = db.execute('SELECT count(*) AS n FROM oms_orders WHERE client_order_id=%s', (back['client_order_id'],)).fetchone()['n']
+        if not r.step('REPLAY_REFUSED', again.get('duplicate') and n == 1, 'replaying the intent after the restart creates no second order', t0):
+            return r.finish('FAILED')
+        t0 = time.monotonic()
+        c = oms.cancel(r.actor, o['id'], f'End-to-end check {r.id}: tidy up the drill order')
+        with store.transaction('read') as db:
+            pos = _position(db, dep)
+        r.step('TIDIED', c['state'] == 'CANCELLED' and pos == 0, f"drill order {c['state'].lower()}; position {pos.normalize()}", t0)
+    r.finish('PASSED' if all(x['ok'] for x in r.steps) else 'FAILED', dep, track, scenario)

@@ -70,7 +70,11 @@ def hours_open(hours: dict | None, t: datetime) -> bool:
         return True
     from datetime import time as _time
     from zoneinfo import ZoneInfo
-    local = t.astimezone(ZoneInfo(hours.get('zone') or 'UTC'))
+    if hours.get('offset_minutes') is not None:   # 1.27.0 (G-MD-04): broker server time (fixed offset at the push)
+        from datetime import timedelta, timezone as _tz
+        local = t.astimezone(_tz(timedelta(minutes=int(hours['offset_minutes']))))
+    else:
+        local = t.astimezone(ZoneInfo(hours.get('zone') or 'UTC'))
     now, day = local.time(), local.isoweekday()
     for w in hours['windows']:
         o, c = _time.fromisoformat(w['open']), _time.fromisoformat(w['close'])

@@ -71,14 +71,19 @@ function ReadinessStrip({ track }: { track: string }) {
 }
 
 const STEP_NAMES: Record<string, string> = { START: 'Start', PRICE: 'Fresh price, market open', OPEN_SIGNAL: 'BUY signal → risk → order', OPEN_FILL: 'Order filled',
-  POSITION: 'Position opened', CLOSE_SIGNAL: 'FLAT signal → risk → order', CLOSE_FILL: 'Close filled', FLAT: 'Flat again', LINEAGE: 'Trail: signal → order → fill → version', RECONCILED: 'Reconciled', KILL_SWITCH: 'Kill switch on', REFUSED: 'Signal refused, nothing sent', RELEASED: 'Kill switch released', ERROR: 'Error' };
+  POSITION: 'Position opened', CLOSE_SIGNAL: 'FLAT signal → risk → order', CLOSE_FILL: 'Close filled', FLAT: 'Flat again', LINEAGE: 'Trail: signal → order → fill → version', RECONCILED: 'Reconciled', KILL_SWITCH: 'Kill switch on', REFUSED: 'Signal refused, nothing sent', RELEASED: 'Kill switch released', ERROR: 'Error',
+  DRILL: 'Drill on Paper only', ORDER: 'Resting drill order', PARTIAL: 'Half filled', REST_CANCELLED: 'Rest cancelled, position kept', LOST_ANSWER: 'Outcome lost (UNKNOWN)',
+  NOT_RESENT: 'Never re-sent, duplicate refused', BLIND_CANCEL_REFUSED: 'Blind cancel refused', RESOLVED: 'Resolved by a person, audited', READ_BACK: 'Read back after restart',
+  REPLAY_REFUSED: 'Replayed intent refused', TIDIED: 'Drill order cancelled' };   // drills: 1.27.0 (CR-19)
+
+type Scenario = 'FLOW' | 'RISK_REFUSAL' | 'PARTIAL_FILL' | 'UNKNOWN_OUTCOME' | 'RESTART';
 
 /** 1.24.0: one recorded run of the whole flow on a deployment, through the strategy path (signal → risk → order). */
 function E2ECheck() {
   const [deps] = useData<Row>('config/deployments?status=ACTIVE', 60_000);
   const [runs, , reloadRuns] = useData<Row>('trading/e2e-checks', 0);
   const [pick, setPick] = useState(''), [word, setWord] = useState(''), [run, setRun] = useState<Row | null>(null);
-  const [scenario, setScenario] = useState<'FLOW' | 'RISK_REFUSAL'>('FLOW');   // 1.26.0 (CR-19)
+  const [scenario, setScenario] = useState<Scenario>('FLOW');   // CR-19 (1.26.0, 1.27.0)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const active = ((deps?.items ?? []) as Row[]).filter(d => d.mode === 'PAPER' || d.environment !== 'LIVE');
   const chosen = active.find(d => d.id === pick);
@@ -101,15 +106,19 @@ function E2ECheck() {
         <option value="">Choose an active deployment…</option>
         {active.map(d => <option key={d.id} value={d.id}>{d.strategy_code} v{d.version_number} · {d.instrument_symbol} · {d.account_code} · {d.mode === 'PAPER' ? 'Paper' : d.environment}</option>)}
       </select></label>
-      <label>Scenario <select aria-label="Scenario" value={scenario} onChange={e => setScenario(e.target.value as 'FLOW' | 'RISK_REFUSAL')}>
+      <label>Scenario <select aria-label="Scenario" value={scenario} onChange={e => setScenario(e.target.value as Scenario)}>
         <option value="FLOW">Full flow: open, close, lineage, reconciled</option>
         <option value="RISK_REFUSAL">Risk refusal: kill switch on, signal refused, zero orders</option>
+        <option value="PARTIAL_FILL">Drill (Paper): partial fill, rest cancelled, closed</option>
+        <option value="UNKNOWN_OUTCOME">Drill (Paper): lost outcome, never re-sent, resolved</option>
+        <option value="RESTART">Drill (Paper): restart, state read back, no second order</option>
       </select></label>
       {track && track !== 'PAPER' && <label>Type {track} <input aria-label="Type the environment" value={word} onChange={e => setWord(e.target.value)} placeholder={track} /></label>}
       <button className="primary" disabled={busy || !pick || (track !== 'PAPER' && word.trim().toUpperCase() !== track)} onClick={() => void start()}>Run the check</button>
     </div>
     {track && track !== 'PAPER' && scenario === 'FLOW' && <p className="cfg-note">This sends a real minimum-size order and its close to the {track} broker account, during market hours.</p>}
-    {scenario === 'RISK_REFUSAL' && <p className="cfg-note">Engages a kill switch on this deployment (audited; your normal kill-switch alert is sent), checks that the strategy's signal is refused with a reason and that no order leaves COREI, then releases the switch. Partial fills and an uncertain broker outcome are drilled on DEMO by hand (Gap register CR-19).</p>}
+    {scenario === 'RISK_REFUSAL' && <p className="cfg-note">Engages a kill switch on this deployment (audited; your normal kill-switch alert is sent), checks that the strategy's signal is refused with a reason and that no order leaves COREI, then releases the switch. Partial fills, a lost outcome and a restart have their own Paper drills below.</p>}
+    {['PARTIAL_FILL', 'UNKNOWN_OUTCOME', 'RESTART'].includes(scenario) && <p className="cfg-note">A drill injects a fault through the order engine on a Paper deployment (a resting limit order 1% from the market) and leaves it flat with nothing working. On DEMO and LIVE it is refused before anything is sent.</p>}
     {error && <p role="alert" className="cfg-error">{error}</p>}
     {run && <div className="e2e-run" aria-label="Check result">
       <b>{run.outcome === 'RUNNING' ? 'Running…' : run.outcome === 'PASSED' ? 'Passed' : 'Failed'}</b> · {run.strategy_code} {run.symbol} · {run.account_code} · {run.track}
@@ -118,7 +127,7 @@ function E2ECheck() {
     {((runs?.items ?? []) as Row[]).length > 0 && <table className="cfg-table"><thead><tr><th>Started</th><th>Deployment</th><th>Track</th><th>Result</th><th>Stopped at</th></tr></thead>
       <tbody>{((runs!.items) as Row[]).slice(0, 10).map(r => { const failed = ((r.steps ?? []) as Row[]).find(s => !s.ok);
         return <tr key={r.id} onClick={() => setRun(r)}><td>{String(r.started_at).slice(0, 16).replace('T', ' ')}</td><td>{r.strategy_code} {r.symbol} · {r.account_code}</td>
-          <td>{r.track}{r.scenario && r.scenario !== 'FLOW' ? ' · refusal' : ''}</td><td>{r.outcome.toLowerCase()}</td><td>{failed ? `${STEP_NAMES[failed.key] ?? failed.key}: ${failed.detail}` : '—'}</td></tr>; })}</tbody></table>}
+          <td>{r.track}{r.scenario && r.scenario !== 'FLOW' ? ` · ${String(r.scenario).toLowerCase().replace('_', ' ')}` : ''}</td><td>{r.outcome.toLowerCase()}</td><td>{failed ? `${STEP_NAMES[failed.key] ?? failed.key}: ${failed.detail}` : '—'}</td></tr>; })}</tbody></table>}
   </details>;
 }
 

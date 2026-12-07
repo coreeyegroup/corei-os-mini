@@ -72,6 +72,7 @@ EVENTS: dict[str, str] = {
     'connection.failed': 'A broker connection or login failed',
     'system.alert': 'Any other workstation alert',
     'webhook.test': 'Test delivery',
+    'ask.request': 'Request/response (1.27.0): COREI asks a question and reads the answer from the HTTP response ({"answer": …}); advice only',
 }
 # Existing workstation alert events (cfg_alert_channels.events) → integration events.
 ALERT_EVENT_MAP = {'TRADING': 'order.event', 'KILL_SWITCH': 'risk.kill_switch', 'APPROVAL_NEEDED': 'approval.needed',

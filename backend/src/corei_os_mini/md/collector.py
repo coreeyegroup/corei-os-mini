@@ -24,6 +24,7 @@ is re-measured from the median of recent ticks every 15 minutes, not fixed by th
 Run: python -m corei_os_mini.md.collector
 Environment: COREI_DATABASE_URL, COREI_MD_ROOT (default /var/lib/corei-os-mini/market-data),
 COREI_MT5_CATALOG_PARSER (the reader).
+Must never: place orders, or overwrite stored ticks; it only collects and appends.
 """
 from __future__ import annotations
 

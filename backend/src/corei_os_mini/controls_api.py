@@ -1,6 +1,7 @@
 """HTTP routes for institutional controls, mounted under /api/config before the generic
 /{entity} routes: health board, approvals (four-eyes), policies, alerts, network,
 CSV import/export, archive, credential-use log and symbol specifications.
+Must never: skip the role and re-authentication checks a control change needs.
 """
 from __future__ import annotations
 

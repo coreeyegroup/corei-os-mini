@@ -2055,3 +2055,35 @@ old behaviour stays available (usually as the default), and every choice is audi
 - **Gateway (CR-35).** SSE quote stream and backtests (≤ 400 days per run, own runs only, account scope enforced).
 - Not done in this release: converting stored price columns (CR-12 option), partial/UNKNOWN/restart E2E scenarios
   (CR-19), broker-read session hours (G-MD-04), further file splits (CR-30), timeframe copy vs override (CR-16).
+
+## DEC-176 · Owner decisions of 7 Dec 2026 and the verification build (release 1.27.0)
+Source: the owner's answers of 7 Dec 2026 (12:36 IST) to the eight owner items of the counselling report, and the
+instruction to build the six "no decision needed" items. Every choice below keeps the other options available.
+- **CR-01 — soft freeze (option C).** Until the first DEMO trade is reconciled, releases carry fixes, verification and
+  the agreed build list only; new features wait. The owner is still clearing an order error ("probably an internal
+  limit setting"), to be looked at with him.
+- **CR-07 — definition of done and starting choices, as recommended; nothing narrowed.**
+  - Done means, per level (Paper → DEMO → LIVE pilot): one strategy-originated order traced end to end (FLOW with
+    LINEAGE); one risk-refused order with zero dispatch (RISK_REFUSAL); an uncertain outcome resolved without a
+    duplicate and a restart survived (Paper drills now, the DEMO run next); reconciliation clean against a real broker
+    account; an off-site restore rehearsed; at least two brokers and two accounts covered.
+  - Starting choices (defaults, all adjustable): XAUUSD on the VT Markets MT5 DEMO through the terminal bridge; one
+    simple tested rule (EMA crossover, M15) approved by a second person; pre-live = Paper drills, then 10 DEMO trading
+    days with clean daily reconciliation; risk = Professional profile, minimum lot (0.01), at most one open position,
+    daily loss about 1% of equity, kill switch tested once.
+- **CR-08, CR-09, CR-24, CR-33 — owner actions** (DEMO route proof; off-site backup later; Upstox algo-ID and rate
+  limit by e-mail; load test later).
+- **CR-12 — option A**: exact NUMERIC views now; converting the stored columns stays available for later.
+- **CR-23 — keep every option** (own, own + family, registered clients); registration may come later.
+Built in 1.27.0:
+- **CR-19 Paper drills** (migration 097): PARTIAL_FILL, UNKNOWN_OUTCOME, RESTART through the order engine's own
+  functions, refused on broker tracks (forcing faults on a real account is unsafe; DEMO uses FLOW and reconciliation).
+- **CR-16** timeframe override vs copy to timeframe: advisory TIMEFRAME_OVERRIDE; evidence-profile option
+  `require_timeframe_evidence` (on for INSTITUTIONAL only, so no existing desk is blocked); one shared activation rule
+  for Strategies › Deployments and desk starts (it also brings CR-15's explicit-size rule to desk starts).
+- **CR-30** splits: workspace_plan.py and venue_setup.py (lazy re-exports keep every import and patch working).
+- **CR-29** header rule enforced by release_check.
+- **CR-35 / IG-G1** COREI asks CORE-AI (migration 098): signed, scrubbed of secret-named keys, recorded, advice only.
+- **G-MD-04** broker session hours (migration 099): COREI_Push EA 1.02 sends SymbolInfoSessionTrade with the server
+  offset; the operator applies them to an instrument. The offset is the one at the push; re-read after a DST change.
+- **CR-20** older register rows re-verified against the code.

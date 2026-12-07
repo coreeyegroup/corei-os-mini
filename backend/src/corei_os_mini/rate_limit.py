@@ -8,6 +8,7 @@ Scope and limits: one limiter per connection inside the workstation process. The
 (uvicorn, one worker) that owns dispatch, amend and cancel, so this covers every COREI order path; a second process
 sending orders would need a shared (database) limiter first. Orders sent outside COREI are not counted.
 Consumers: trading.brokers.throttle (the dispatcher, amend and cancel paths).
+Must never: let an order exceed the connection's rate limit, or drop it silently (it is refused with a reason).
 """
 from __future__ import annotations
 

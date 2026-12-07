@@ -1,4 +1,7 @@
-"""Optional read-only market-data interface for separate research applications."""
+"""Optional read-only market-data interface for separate research applications.
+
+Must never: write anything or place an order; it is read-only.
+"""
 import hmac
 import os
 from datetime import datetime, timezone

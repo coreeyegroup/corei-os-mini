@@ -8,6 +8,7 @@
 Each catalogue row carries a suggested COREI instrument name (XAUUSD.r -> XAUUSD, "Nifty 50" -> NIFTY50) so
 the same instrument links across sources. collect() turns picked rows into collection plans, optionally
 creating the instrument and its symbol mapping, and starts them.
+Must never: change a symbol mapping without the operator choosing it.
 """
 from __future__ import annotations
 
@@ -135,7 +136,7 @@ def _num(v: Any) -> Decimal | None:
 
 COLS = ('broker_symbol', 'display_symbol', 'description', 'asset_class', 'exchange', 'segment', 'instrument_type', 'base_currency',
         'quote_currency', 'digits', 'tick_size', 'lot_size', 'volume_min', 'volume_step', 'contract_size', 'expiry', 'strike',
-        'underlying', 'suggested_instrument', 'isin')
+        'underlying', 'suggested_instrument', 'isin', 'trading_hours')
 
 
 def _replace(account_id: UUID, source: str, rows: list[dict]) -> int:
@@ -160,6 +161,23 @@ def _row(**kw: Any) -> dict:
     return out
 
 
+def broker_hours(raw: dict) -> dict | None:
+    """MT5 sessions [[ISO day, "HH:MM", "HH:MM"], …] in server time → instrument trading hours (offset form).
+    24:00 closes become 23:59 (a window ends inside its day; the next day's session starts at 00:00)."""
+    sessions, offset = raw.get('Sessions'), raw.get('ServerOffsetMin')
+    if not isinstance(sessions, list) or not sessions or not isinstance(offset, (int, float)):
+        return None
+    windows = []
+    for item in sessions:
+        try:
+            day, o, c = int(item[0]), str(item[1]), str(item[2])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if 1 <= day <= 7 and o != c:
+            windows.append({'days': [day], 'open': o, 'close': '23:59' if c == '24:00' else c})
+    return {'offset_minutes': int(offset), 'windows': windows, 'source': 'MT5 terminal (SymbolInfoSessionTrade, server time)'} if windows else None
+
+
 def store_mt5(account_id: UUID, result: dict) -> int:
     """After an MT5 login: every symbol name the server lists, with the rules read for each."""
     from ..broker_session import _pick, symbol_spec
@@ -174,7 +192,9 @@ def store_mt5(account_id: UUID, result: dict) -> int:
         base, profit = (_pick(raw, 'CurrencyBase', 'BaseCurrency') or '', _pick(raw, 'CurrencyProfit', 'ProfitCurrency') or '') if raw else ('', '')
         digits = (spec or {}).get('digits')
         core = suggest_mt5(name)
-        rows.append(_row(broker_symbol=name, display_symbol=name, description=desc, asset_class=mt5_class(name, path), segment=path.replace('\\', ' › '),
+        hours = broker_hours(raw) if raw else None   # 1.27.0 (G-MD-04): the terminal's SymbolInfoSessionTrade, when sent
+        rows.append(_row(trading_hours=json.dumps(hours) if hours else None,
+                         broker_symbol=name, display_symbol=name, description=desc, asset_class=mt5_class(name, path), segment=path.replace('\\', ' › '),
                          instrument_type='CFD', base_currency=str(base) or (core[:3] if len(core) == 6 else ''), quote_currency=str(profit) or (core[3:6] if len(core) == 6 else ''),
                          digits=digits, tick_size=Decimal(1).scaleb(-int(digits)) if digits is not None else None,
                          volume_min=_num((spec or {}).get('volume_min')), volume_step=_num((spec or {}).get('volume_step')),

@@ -1,6 +1,8 @@
 """Plain-language reasons for broker and collector errors, with the next step.
 Used by the screens (problem cards) and by the collector (back off on errors that
-retrying cannot fix)."""
+retrying cannot fix).
+Must never: hide the original error text, or include a secret in an explanation.
+"""
 from __future__ import annotations
 
 import re

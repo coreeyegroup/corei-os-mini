@@ -7,6 +7,7 @@ WARNING/CRITICAL severity also queue alerts (MARKET_DATA or DATA_INTEGRITY).
 Automatic backfill after an outage remembers failures: a plan whose last N automatic jobs for a timeframe failed
 (policy md_backfill_max_failures, default 3) waits before the next try, doubling from 15 minutes up to 6 hours, and
 a plan whose symbol the source does not list is never backfilled automatically. Manual backfill is unchanged.
+Must never: use binary floating point for order values (prices are stored as received; the order path converts to Decimal), or delete rows outside retention.
 """
 from __future__ import annotations
 

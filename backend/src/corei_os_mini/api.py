@@ -1,3 +1,9 @@
+"""The FastAPI application: mounts every router, starts the background loops and serves the workstation UI.
+
+Must never: skip operator sign-in on a protected route, start LIVE trading, or expose stack traces with secrets.
+Dependencies: every *_api router, operator_auth, the md collector and intelligence loops.
+Consumers: uvicorn (systemd corei-os-mini-workstation).
+"""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager

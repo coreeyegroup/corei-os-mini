@@ -1,3 +1,9 @@
+"""Validated contracts for market-data mappings and observations of the demo workflow.
+
+Must never: accept a price without its source and time, or unknown fields.
+Dependencies: contracts.
+Consumers: the demo workflow and its tests.
+"""
 from __future__ import annotations
 
 from datetime import datetime

@@ -14,6 +14,7 @@ Every signed-in user can read configuration and the audit log.
 Bootstrap: while no user exists, the server login from COREI_OPERATOR_USER /
 COREI_OPERATOR_PASSWORD_HASH may sign in once; it becomes the first ADMIN with all
 roles. After that the database is the only authority.
+Must never: store a password in plain text, log a session token, or grant a role without an administrator.
 """
 from __future__ import annotations
 

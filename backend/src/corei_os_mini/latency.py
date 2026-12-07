@@ -7,6 +7,7 @@ no MT5 handshake, no login, no data sent. Three attempts per address; the best
 Safety: only public internet addresses are tested. Hosts that resolve to private,
 loopback, link-local, multicast or reserved addresses are refused, so this cannot be
 used to probe the COREI server's own network. One test runs at a time per process.
+Must never: send anything but a TCP connect (no login, no data).
 """
 from __future__ import annotations
 

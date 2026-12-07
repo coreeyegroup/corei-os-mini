@@ -44,3 +44,18 @@ def test_instrument_trading_hours_windows():
     import pytest
     with pytest.raises(Exception):
         TradingHours.model_validate({'zone': 'Mars/Base', 'windows': [{'open': '01:00', 'close': '02:00'}]})
+
+
+def test_broker_hours_from_the_mt5_terminal():
+    """G-MD-04 (1.27.0): MT5 SymbolInfoSessionTrade (server time + offset) becomes instrument trading hours."""
+    from datetime import datetime, timezone
+    from corei_os_mini.md.catalog import broker_hours
+    from corei_os_mini.trading.reference import hours_open
+    from corei_os_mini.config_models import TradingHours
+    raw = {'Sessions': [[1, '01:05', '24:00'], [2, '00:00', '24:00'], [5, '00:00', '23:55']], 'ServerOffsetMin': 120}
+    h = TradingHours.model_validate(broker_hours(raw)).model_dump()
+    assert h['offset_minutes'] == 120 and len(h['windows']) == 3
+    assert not hours_open(h, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)), 'Monday 01:00 server time: before 01:05'
+    assert hours_open(h, datetime(2026, 12, 6, 23, 10, tzinfo=timezone.utc)), 'Monday 01:10 server time'
+    assert not hours_open(h, datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)), 'Wednesday: no session sent'
+    assert broker_hours({'Sessions': [], 'ServerOffsetMin': 0}) is None and broker_hours({}) is None
