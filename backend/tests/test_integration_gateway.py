@@ -125,7 +125,7 @@ class Gateway(te.Execution):
         caps = self.ok(self.get(ro, '/capabilities'))
         status = {s['scope']: s for s in caps['scopes']}
         self.assertEqual(status['orders.live_request']['status'], 'UNAVAILABLE')
-        self.assertEqual(status['market_data.stream']['status'], 'UNAVAILABLE')
+        self.assertEqual(status['market_data.stream']['status'], 'AVAILABLE')   # 1.26.0 (CR-35)
         self.assertEqual(caps['market_data']['datasets']['open_interest'], 'UNAVAILABLE')
         self.assertEqual(caps['orders']['live'], 'UNAVAILABLE')
         self.ok(self.alice.post('/api/config/integrations', json={'code': 'bad', 'name': 'Bad', 'scopes': ['orders.live_request'], 'reason': 'try live'}), 422)
@@ -148,6 +148,26 @@ class Gateway(te.Execution):
         q = self.ok(self.get(key, '/market-data/quotes', params={'instruments': 'EURUSD'}))
         self.assertEqual(q['items'][0]['quote']['bid'], '1.08')
         self.assertEqual(q['items'][0]['quote']['kind'], 'POLLED_OBSERVATION')
+        # CR-35 (1.26.0): the same quote as a Server-Sent Events stream, with the same scope; backtests need their own permission.
+        self.err(self.get(key, '/market-data/stream', params={'instruments': 'EURUSD', 'max_seconds': 5}), 403, 'PERMISSION_DENIED')
+        self.err(self.post(key, '/backtests', {}), 403, 'PERMISSION_DENIED')
+        _s, sk = self.connection('streamer', scopes=['market_data.read', 'market_data.stream', 'strategies.backtest'],
+                                 access={'accounts': {'ids': [a['id']]}, 'instruments': {'ids': [ins['id']]}, 'strategies': {'all': True}})
+        r = self.get(sk, '/market-data/stream', params={'instruments': 'EURUSD', 'max_seconds': 5})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.headers['content-type'].startswith('text/event-stream'))
+        events = [blk for blk in r.text.split('\n\n') if blk.startswith('event: quote')]
+        self.assertEqual(len(events), 1, 'an unchanged quote is pushed once')
+        self.assertEqual(json.loads(events[0].split('data: ', 1)[1])['quote']['bid'], '1.08')
+        self.assertIn('event: end', r.text)
+        other = '00000000-0000-0000-0000-000000000001'
+        self.err(self.post(sk, '/backtests', {'account_id': other, 'broker_symbol': 'EURUSD', 'algorithm': 'EMA_CROSSOVER',
+                                              'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 5},
+                                              'range_from': '2026-01-01T00:00:00Z', 'range_to': '2026-01-02T00:00:00Z'}), 403, 'ACCOUNT_NOT_ALLOWED')
+        self.err(self.post(sk, '/backtests', {'account_id': a['id'], 'broker_symbol': 'EURUSD', 'algorithm': 'EMA_CROSSOVER',
+                                              'parameters': {'timeframe': 'M5', 'fast': 3, 'slow': 5},
+                                              'range_from': '2024-01-01T00:00:00Z', 'range_to': '2026-01-02T00:00:00Z'}), 422, 'RANGE_TOO_LONG')
+        self.err(self.get(sk, f'/backtests/{other}'), 404, 'BACKTEST_NOT_FOUND')
 
     # ---------- market data snapshot ----------
 

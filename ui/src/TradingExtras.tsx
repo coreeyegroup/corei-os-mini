@@ -12,10 +12,12 @@ import { Formulas } from './SignalLibrary';
 import { goto, openAccountView, openOrder, useAccountView } from './nav';
 import StageShell, { ago, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
 
-export function Table({ cols, rows, empty, rowKey }: { cols: [string, (r: Row) => ReactNode][]; rows: Row[]; empty: string; rowKey?: (r: Row, i: number) => string }) {
+/** 1.26.0 (CR-39): `loading` (data not yet received) is shown as "Loading…", never as the empty message, so an empty
+ * list is only ever said when the server answered with nothing. */
+export function Table({ cols, rows, empty, rowKey, loading = false }: { cols: [string, (r: Row) => ReactNode][]; rows: Row[]; empty: string; rowKey?: (r: Row, i: number) => string; loading?: boolean }) {
   return <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr>{cols.map(([h]) => <th key={h}>{h}</th>)}</tr></thead><tbody>
     {rows.map((r, i) => <tr key={rowKey ? rowKey(r, i) : r.id ?? i}>{cols.map(([h, f]) => <td key={h}>{f(r)}</td>)}</tr>)}
-    {!rows.length && <tr><td colSpan={cols.length} className="cfg-note">{empty}</td></tr>}</tbody></table></div>;
+    {!rows.length && <tr><td colSpan={cols.length} className="cfg-note" aria-busy={loading || undefined}>{loading ? 'Loading…' : empty}</td></tr>}</tbody></table></div>;
 }
 const signed = (v: any, ccy?: string) => <span className={Number(v) >= 0 ? 'up' : 'down'}>{money(v, ccy)}</span>;
 const useAccounts = () => { const [a] = useData<Row>('config/accounts', 0); return (a?.items ?? []) as Row[]; };
@@ -81,7 +83,7 @@ export function Stress({ ctx }: { ctx: Ctx }) {
       ['By account', s => s.by_account.length ? <details><summary>{s.by_account.length} account{s.by_account.length === 1 ? '' : 's'}</summary>
         {s.by_account.map((a: Row) => <div key={a.account_id}><small>{a.account}</small> {money(a.pnl, a.currency)}</div>)}</details> : '–'],
       ['', s => ctx.canRisk && <>{<button onClick={() => setF({ ...s, reason: '' })}>Edit</button>}{!s.builtin && <button onClick={() => del(s)}>Delete</button>}</>]]}
-      rows={data?.scenarios ?? []} empty="No scenarios." />
+      rows={data?.scenarios ?? []} loading={!data} empty="No scenarios." />
     {(data?.missing?.length ?? 0) > 0 && <p className="cfg-error">Not valued (no price or FX rate): {data!.missing.join('; ')}</p>}
     <p className="cfg-note">Each position takes the most specific shock that matches it (symbol, then asset class, then quote currency, then everything). Built-in scenarios can be edited but not deleted.</p></section>;
 }
@@ -136,7 +138,7 @@ export function Optimise({ ctx }: { ctx: Ctx }) {
       <p className="cfg-note">Results are advice: a person makes a new strategy version with the chosen parameters (Strategies › Strategies & evidence), which is then approved and backtested as usual.</p></>}
     <h4>Earlier runs</h4>
     <Table cols={[['When', r => <small>{when(r.created_at)}</small>], ['Algorithm', r => r.algorithm], ['History', r => `${r.broker_symbol} ${r.timeframe} · ${r.account_code}`], ['Combinations', r => r.combinations],
-      ['Best', r => <code>{JSON.stringify(r.best?.parameters ?? {})}</code>], ['Walk-forward', r => r.robustness?.verdict ?? '—'], ['By', r => r.created_by]]} rows={list?.items ?? []} empty="No optimisation yet." />
+      ['Best', r => <code>{JSON.stringify(r.best?.parameters ?? {})}</code>], ['Walk-forward', r => r.robustness?.verdict ?? '—'], ['By', r => r.created_by]]} rows={list?.items ?? []} loading={!list} empty="No optimisation yet." />
   </section>;
 }
 
@@ -162,7 +164,7 @@ export function Drift({ ctx }: { ctx?: Ctx }) {
       ['Pilot', r => r.pilot ? <small>max {r.pilot.max_quantity ?? '–'} per order · loss cap {r.pilot.max_loss ?? '–'}</small> : '–'],
       ['Why', r => <small>{(r.drift.reasons ?? []).join('; ')}</small>],
       ...(ctx?.canRisk ? [['', (r: Row) => <button onClick={() => { setPilotFor(r); setP({ max_quantity: r.pilot?.max_quantity ?? '', max_loss: r.pilot?.max_loss ?? '', reason: '' }); }}>Pilot…</button>] as [string, (r: Row) => any]] : [])]}
-      rows={data?.items ?? []} empty="No active or paused deployment." rowKey={r => r.deployment_id} />
+      rows={data?.items ?? []} loading={!data} empty="No active or paused deployment." rowKey={r => r.deployment_id} />
     {pilotFor && <form className="cfg-form" aria-label="Pilot" onSubmit={e => void savePilot(e)}>
       <h4>Pilot · {pilotFor.strategy} · {pilotFor.symbol} · {pilotFor.account_code}</h4>
       <p className="cfg-note">Each order is capped at the quantity; the strategy is paused when its loss from now passes the cap (quote currency). Empty = no cap.</p>
@@ -186,7 +188,7 @@ export function Attribution() {
     <Msg error={error} />
     {data?.rows && <Kpis items={[['Realised P&L', signed(data.total, data.currency)], ['Groups', data.rows.length]]} />}
     <Table cols={[['', r => r.label], ['Realised', r => signed(r.realised, data?.currency)], ['Share of the result', r => <div className="st-bar"><span style={{ width: `${Math.min(100, Math.abs(Number(r.share_pct)))}%` }} className={Number(r.realised) >= 0 ? 'up' : 'down'} /> {r.share_pct}%</div>],
-      ['Fills', r => r.fills], ['Win rate', r => r.win_rate_pct != null ? `${r.win_rate_pct}%` : '–']]} rows={data?.rows ?? []} empty="No fills in this period." rowKey={r => String(r.label)} />
+      ['Fills', r => r.fills], ['Win rate', r => r.win_rate_pct != null ? `${r.win_rate_pct}%` : '–']]} rows={data?.rows ?? []} loading={!data} empty="No fills in this period." rowKey={r => String(r.label)} />
     {(data?.missing_fx?.length ?? 0) > 0 && <p className="cfg-error">No FX rate for {data!.missing_fx.join(', ')}: those fills are counted but not converted.</p>}</section>;
 }
 
@@ -232,7 +234,7 @@ export function Allocation({ ctx }: { ctx: Ctx }) {
       ['Drawdown', r => `${r.drawdown_pct ?? 0}%${r.max_drawdown_pct ? ` / ${r.max_drawdown_pct}%` : ''}`], ['Weight', r => r.weight],
       ['Deployments', r => <small>{r.deployments.map((d: Row) => `${d.strategy} ${d.symbol} ×${Number(d.weight)}`).join(' · ') || '–'}</small>],
       ['', r => ctx.canRisk && <><button onClick={() => setF({ ...r, reason: '' })}>Edit</button><button onClick={() => { const reason = window.prompt(`Delete ${r.name}? Reason:`); if (reason) void api(`trading/portfolio/partitions/${r.id}?reason=${encodeURIComponent(reason)}`, 'DELETE').then(reload).catch(fail); }}>Delete</button></>]]}
-      rows={data?.items ?? []} empty="No partitions: deployments size from the whole account." />
+      rows={data?.items ?? []} loading={!data} empty="No partitions: deployments size from the whole account." />
     {ctx.canRisk && <>
       <h4>Assign a deployment</h4>
       <div className="intel-bar"><select aria-label="Assign deployment" value={assign?.id ?? ''} onChange={e => { const d = (deps?.items ?? []).find((x: Row) => x.id === e.target.value); setAssign(d ? { id: d.id, account_id: d.account_id, partition_id: d.partition_id ?? '', weight: d.weight ?? '1', reason: '' } : null); }}>
@@ -283,7 +285,7 @@ export function CopyTrading({ ctx }: { ctx: Ctx }) {
       ['Mode', r => r.mode.toLowerCase()], ['Options', r => <small>{[r.reverse && 'reverse', r.max_qty && `max ${r.max_qty}`, r.symbols?.length && r.symbols.join(',')].filter(Boolean).join(' · ') || '–'}</small>],
       ['State', r => r.enabled ? pill('on', 'ok') : pill('off', 'off')], ['Copies', r => r.copies],
       ['', r => ctx.canRisk && <><button onClick={() => setF({ ...r, symbols: (r.symbols ?? []).join(', '), reason: '' })}>Edit</button><button onClick={() => { const reason = window.prompt('Remove this link? Reason:'); if (reason) void api(`trading/portfolio/copy-links/${r.id}?reason=${encodeURIComponent(reason)}`, 'DELETE').then(reload).catch(x => setErr((x as Error).message)); }}>Remove</button></>]]}
-      rows={data?.items ?? []} empty="No copy links." />
+      rows={data?.items ?? []} loading={!data} empty="No copy links." />
     <p className="cfg-note">Each master fill becomes one follower order in the same moment, through the follower's own risk check, kill switches and order sending. Copies are never copied again; two accounts cannot copy each other.</p></section>;
 }
 
@@ -339,7 +341,7 @@ export function Unknown({ ctx, open }: { ctx: Ctx; open: (id: string) => void })
     <Table cols={[['Sent', o => <small>{when(o.submitted_at ?? o.created_at)}</small>], ['Account', o => o.account_code], ['Order', o => `${o.side} ${o.quantity} ${o.symbol}`], ['Tag at the broker', o => <code>{o.broker_tag ?? '–'}</code>],
       ['Look-ups', o => `${o.checks ?? 0}${o.last_check_at ? ` · last ${ago(o.last_check_at)}` : ''}${o.last_check?.nothing_at_broker ? ' · nothing found' : ''}`],
       ['', o => <>{(ctx.canOps || ctx.canRisk) && <button onClick={() => look(o)}>Look up now</button>}<button onClick={() => open(o.id)}>Open / resolve</button></>]]}
-      rows={data?.items ?? []} empty="No order with an unknown outcome." />
+      rows={data?.items ?? []} loading={!data} empty="No order with an unknown outcome." />
     <p className="cfg-note">The order was sent and no answer came back. COREI looks it up at the broker by its tag every few seconds (open orders, positions and 7 days of deals) and applies what it finds.
       It is never sent again. If the broker shows nothing, check the terminal and resolve the order by hand (Risk approver).</p></section>;
 }
@@ -363,7 +365,7 @@ export function Connections({ ctx }: { ctx: Ctx }) {
       <p className="cfg-note">Upstox pushes each order change; COREI looks the order up at once (the same look-up as every 15 s), so a fill or a rejection shows in about a second. The stream never changes an order by itself. Upstox accounts stream after today's login.</p></>}
     <h4>Configured broker order routes</h4>
     <Table cols={[['Account', r => <b>{r.account_code}</b>], ['Environment', r => pill(r.environment, r.environment === 'LIVE' ? 'live' : 'demo')], ['Platform', r => r.platform],
-      ['Adapter', r => r.adapter ? pill(r.adapter.replace('_', ' '), 'ok') : pill('none', 'off')], ['Why not', r => <Reasons list={r.reasons} />]]} rows={data?.accounts ?? []} empty="No accounts." rowKey={r => r.account_id} />
+      ['Adapter', r => r.adapter ? pill(r.adapter.replace('_', ' '), 'ok') : pill('none', 'off')], ['Why not', r => <Reasons list={r.reasons} />]]} rows={data?.accounts ?? []} loading={!data} empty="No accounts." rowKey={r => r.account_id} />
     <p className="cfg-note">MT5 demo and live orders use the official terminal through a Windows bridge (0.43 or later). Upstox uses the live order API with today’s login and requires separate broker eligibility and account approval. FIX provides market data. Orders also require account trading permission, instrument mapping and an enabled environment.</p></section>;
 }
 
@@ -454,7 +456,7 @@ function PtOverview({ ctx }: { ctx: Ctx }) {
       ['Result', r => <>{reconResult(r)}{r.detail?.error && <div className="cfg-error">{r.detail.error}</div>}</>],
       ['Open breaks now', r => <button onClick={() => openAccountView('breaks', r.account_id)}>{r.breaks} · Review</button>],
       ['Actions', r => <>{(ctx.canOps || ctx.canRisk) && <button disabled={!!busy} onClick={() => void run(r)}>{busy === r.account_id ? 'Checking…' : 'Reconcile now'}</button>}</>]]}
-      rows={ov?.accounts ?? []} empty={error ? 'Account comparison status is unavailable.' : ov ? 'No accounts configured.' : 'Loading reconciliation status…'} rowKey={r => r.account_id} />
+      rows={ov?.accounts ?? []} loading={!ov} empty={error ? 'Account comparison status is unavailable.' : ov ? 'No accounts configured.' : 'Loading reconciliation status…'} rowKey={r => r.account_id} />
     <p className="cfg-note">Broker runs compare net positions, link deals to COREI fills, compare matched working orders by presence, side, symbol and remaining quantity,
       check the broker balance against the cash ledger (anchor + every broker deal + recorded movements), the broker's charges against the fee schedule, and that every COREI fill has a broker deal.</p>
   </section>;
@@ -498,7 +500,7 @@ function Breaks({ ctx }: { ctx: Ctx }) {
         {['NOT_IN_COREI', 'POSITION_MISMATCH'].includes(b.kind) && <button disabled={!!busy} onClick={() => void act(b, 'ADOPT_POSITION', 'Record the broker position in COREI without sending an order')}>Adopt position</button>}
         <button disabled={!!busy} onClick={() => void act(b, 'ACCEPT', 'Accept as a known discrepancy')}>Accept as known</button>
         <button disabled={!!busy} onClick={() => void act(b, 'RESOLVE', 'Close this break with an operator note')}>Mark resolved</button></>]]}
-      rows={data?.items ?? []} empty={error ? 'Breaks could not be loaded.' : !data ? 'Loading breaks…' : state === 'OPEN' ? 'No open breaks. The latest run shows the coverage for each account.' : 'No breaks match this view.'} />
+      rows={data?.items ?? []} loading={!data} empty={error ? 'Breaks could not be loaded.' : !data ? 'Loading breaks…' : state === 'OPEN' ? 'No open breaks. The latest run shows the coverage for each account.' : 'No breaks match this view.'} />
     <p className="cfg-note"><b>Position mismatch / missing at broker / not in COREI</b>: net positions differ (COREI's magic number on MT5). <b>Fill missing</b>: the broker has a deal for a COREI order that COREI has not applied.
       <b> External trade</b>: a deal or position placed outside COREI. <b>Internal</b>: a COREI position differs from its own fills.
       <b> Balance differs</b>: the broker's balance is not explained by the cash ledger — find the movement on the broker statement and record it under Cash ledger.
@@ -553,7 +555,7 @@ function Runs() {
   return <section className="intel"><Msg error={error} />
     <Table cols={[['When', r => <small>{when(r.at)}</small>], ['Account', r => r.account_code], ['Coverage', reconCoverage], ['Result', reconResult],
       ['Checks', r => r.checked], ['Open breaks', r => <button onClick={() => openAccountView('breaks', r.account_id)}>{r.breaks} at run · Review current</button>],
-      ['New or error', r => <small>{[r.detail?.error, ...(r.detail?.new ?? [])].filter(Boolean).join(' · ')}</small>], ['By', r => r.actor]]} rows={data?.items ?? []} empty={error ? 'Run history is unavailable.' : data ? 'No reconciliation runs yet.' : 'Loading run history…'} />
+      ['New or error', r => <small>{[r.detail?.error, ...(r.detail?.new ?? [])].filter(Boolean).join(' · ')}</small>], ['By', r => r.actor]]} rows={data?.items ?? []} loading={!data} empty={error ? 'Run history is unavailable.' : data ? 'No reconciliation runs yet.' : 'Loading run history…'} />
     <p className="cfg-note">MT5 reads up to 90 days of deals to reach the last verified point. Upstox reads only the current IST day. Cached deals linked to COREI orders remain eligible for checks.</p>
   </section>;
 }
@@ -571,7 +573,7 @@ function Tca() {
     <Table cols={[['', r => <b>{r.label}</b>], ['Orders', r => r.orders ?? '–'], ['Fill rate', r => r.fill_rate_pct != null ? `${r.fill_rate_pct}%` : '–'], ['Refused', r => r.reject_rate_pct != null ? `${r.reject_rate_pct}%` : '–'],
       ['Fills', r => r.fills], ['Avg slippage', r => r.avg_slippage_bps != null ? `${r.avg_slippage_bps} bp` : '–'], ['Slippage cost', r => money(r.slippage_cost)], ['Better / worse', r => `${r.price_improved} / ${r.worse_than_arrival}`],
       ['Latency avg · p95 · max', r => r.latency_avg_ms != null ? `${r.latency_avg_ms} · ${r.latency_p95_ms} · ${r.latency_max_ms} ms` : '–'], ['Commission', r => money(r.commission)]]}
-      rows={data?.rows ?? []} empty="No fills in this period." rowKey={r => String(r.label)} />
+      rows={data?.rows ?? []} loading={!data} empty="No fills in this period." rowKey={r => String(r.label)} />
     <p className="cfg-note">{data?.note} Latency is from SUBMITTED to the fill. Commission comes from the broker's deals (real MT5 accounts).</p></section>;
 }
 
@@ -588,7 +590,7 @@ function Journal() {
       ['Instrument', t => <>{t.symbol} <small className="cfg-note">{t.mode.toLowerCase()}</small></>], ['Side', t => <b className={t.side === 'LONG' ? 'up' : 'down'}>{t.side}</b>], ['Size', t => t.max_qty],
       ['Entry → exit', t => `${num(t.avg_entry, 5)} → ${t.avg_exit != null ? num(t.avg_exit, 5) : '…'}`], ['P&L', t => signed(t.realised, t.currency)], ['Costs', t => num(t.costs)],
       ['Best / worst move', t => t.mfe != null ? `+${num(t.mfe, 5)} / −${num(t.mae, 5)}` : '–'], ['Held', t => `${t.duration_minutes} min`]]}
-      rows={data?.trips ?? []} empty="No trades in this period." rowKey={(t, i) => `${t.account}${t.symbol}${t.opened_at}${i}`} />
+      rows={data?.trips ?? []} loading={!data} empty="No trades in this period." rowKey={(t, i) => `${t.account}${t.symbol}${t.opened_at}${i}`} />
     <p className="cfg-note">A trade runs from flat to flat in one book (account × instrument × strategy × paper/real); a reversal closes it and opens the next. Best and worst move are the price's excursion while open (M1 bars).</p></section>;
 }
 
@@ -627,7 +629,7 @@ function AuditTrail() {
     <Msg error={error} />
     <Table cols={[['Time', e => <small>{when(e.at)}</small>], ['Order', e => <><button onClick={() => openOrder(e.order_id)}><code>{e.client_order_id.slice(0, 14)}…</code></button><br /><small className="cfg-note">{e.side} {e.quantity} {e.symbol} · {e.account_code} · {e.mode.toLowerCase()}</small></>],
       ['Change', e => <>{e.state_from ? <small>{e.state_from.toLowerCase()} → </small> : null}{statePill(e.state_to)}</>], ['By', e => e.actor], ['Detail', e => <small className="st-detail">{JSON.stringify(e.detail)}</small>]]}
-      rows={data?.items ?? []} empty="No order events match." />
+      rows={data?.items ?? []} loading={!data} empty="No order events match." />
     <p className="cfg-note">Order events are append-only (the database refuses changes). Settings, limits, kill switches, partitions, copy links, releases and break decisions are in Setup › Audit log.</p></section>;
 }
 

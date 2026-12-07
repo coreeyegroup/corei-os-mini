@@ -159,6 +159,73 @@ def quotes(instruments: str = Query(..., max_length=2000, description='Comma-sep
             'missing': [m for m in out['missing_datasets'] if m['dataset'] == 'latest_quote'], 'at': out['snapshot_at']}
 
 
+@router.get('/market-data/stream')
+def quote_stream(instruments: str = Query(..., max_length=2000, description='Comma-separated symbols or ids'),
+                 max_seconds: int = Query(300, ge=5, le=3600), c: Client = Depends(client)):
+    """CR-35 / IG-G2 (1.26.0): Server-Sent Events. Each changed quote is one `quote` event (the same body as
+    /market-data/quotes items); a `heartbeat` every 15 s keeps proxies open; the stream ends after max_seconds."""
+    need(c, 'market_data.stream', 'market_data.read')
+    import time as _time
+    from fastapi.responses import StreamingResponse
+    names = [x.strip() for x in instruments.split(',') if x.strip()][:50]
+    req = snap.SnapshotIn(instruments=names, include=['latest_quote', 'data_quality'], timeframes=['M1'], format='NORMALIZED')
+
+    def events():
+        last: dict[str, str] = {}
+        start = beat = _time.monotonic()
+        yield 'retry: 3000\n\n'
+        while _time.monotonic() - start < max_seconds:
+            with store.transaction('read') as db:
+                out = snap.build(db, c, req)
+            for i in out['items']:
+                body = json.dumps({'instrument': i['instrument'], 'source': i.get('source'), 'quote': i.get('latest_quote'),
+                                   'data_quality': i.get('data_quality')}, default=str)
+                key = json.dumps(i['instrument'], default=str, sort_keys=True)
+                q = i.get('latest_quote') or {}   # pushed when the price or its source time changes, not when only its age grows
+                seen = json.dumps({k: q.get(k) for k in ('bid', 'ask', 'last', 'source_time', 'received_at')}, default=str)
+                if last.get(key) != seen:
+                    last[key] = seen
+                    yield f'event: quote\ndata: {body}\n\n'
+            if _time.monotonic() - beat >= 15:
+                beat = _time.monotonic()
+                yield f'event: heartbeat\ndata: {{"at": "{datetime.now(timezone.utc).isoformat()}"}}\n\n'
+            _time.sleep(1)
+        yield 'event: end\ndata: {"reason": "max_seconds"}\n\n'
+
+    return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
+# ---------- backtests (CR-35 / IG-G5, 1.26.0) ----------
+
+@router.post('/backtests', status_code=201)
+def gateway_backtest(body: dict, c: Client = Depends(client)):
+    """One backtest on the collected history of an account this connection may see (same engine and evidence record
+    as the workstation; recorded with the connection as the actor)."""
+    need(c, 'strategies.backtest')
+    from pydantic import ValidationError
+    from ..trading import backtest as bt
+    try:
+        data = bt.BacktestIn.model_validate(body)
+    except ValidationError as exc:
+        raise GatewayError(422, 'INVALID_REQUEST', exc.errors()[0]['msg']) from None
+    allowed = c.ids('accounts')
+    if allowed is not None and str(data.account_id) not in allowed:
+        raise GatewayError(403, 'ACCOUNT_NOT_ALLOWED', 'This connection may not use that account.')
+    if (data.range_to - data.range_from).days > 400:
+        raise GatewayError(422, 'RANGE_TOO_LONG', 'At most 400 days per gateway backtest; split the range.')
+    return store.clean(bt.run(c.actor, data))
+
+
+@router.get('/backtests/{backtest_id}')
+def gateway_backtest_get(backtest_id: UUID, c: Client = Depends(client)):
+    need(c, 'strategies.backtest')
+    with store.transaction('read') as db:
+        row = db.execute('SELECT * FROM tr_backtests WHERE id=%s AND created_by=%s', (backtest_id, c.actor)).fetchone()
+    if not row:
+        raise GatewayError(404, 'BACKTEST_NOT_FOUND', 'No such backtest for this connection.')
+    return store.clean(dict(row))
+
+
 @router.get('/market-data/candles')
 def candles(instrument: str, timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] = 'H1', limit: int = Query(200, ge=1, le=5000),
             start: datetime | None = None, end: datetime | None = None, feed: str = 'ACTIVE_REFERENCE', c: Client = Depends(client)):
@@ -852,6 +919,8 @@ ENDPOINT_SCOPES: dict[tuple[str, str], list[str]] = {
     ('get', P + '/system'): ['system.read'], ('get', P + '/auth/test'): [], ('get', P + '/capabilities'): ['capabilities.read'],
     ('get', P + '/accounts'): ['accounts.read'], ('get', P + '/instruments'): ['instruments.read'],
     ('get', P + '/market-data/quotes'): ['market_data.read'], ('get', P + '/market-data/candles'): ['market_data.history'],
+    ('get', P + '/market-data/stream'): ['market_data.stream', 'market_data.read'],
+    ('post', P + '/backtests'): ['strategies.backtest'], ('get', P + '/backtests/{backtest_id}'): ['strategies.backtest'],
     ('post', P + '/market-data/snapshot'): ['market_data.snapshot', 'market_intelligence.read (for indicators, regime, levels, events)'],
     ('get', P + '/market-intelligence'): ['market_intelligence.read'], ('get', P + '/market-intelligence/screener'): ['market_intelligence.screen'],
     ('get', P + '/strategies'): ['strategies.read'], ('post', P + '/strategies/scan'): ['strategies.scan'],

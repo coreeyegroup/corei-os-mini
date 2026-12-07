@@ -14,11 +14,11 @@ class DatabaseEditor(Base):
         c = self.client
         tables = {t['name'] for t in c.get('/api/admin/db/tables').json()['items']}
         self.assertIn('cfg_providers', tables)
-        r = c.post('/api/admin/db/tables', json={'name': 'scratch_notes', 'reason': R})
+        r = c.post('/api/admin/db/tables', json={'apply': 'APPLY', 'name': 'scratch_notes', 'reason': R})
         self.assertEqual(r.status_code, 201, r.text)
-        r = c.post('/api/admin/db/tables/scratch_notes/columns', json={'name': 'note', 'type': 'text', 'reason': R})
+        r = c.post('/api/admin/db/tables/scratch_notes/columns', json={'apply': 'APPLY', 'name': 'note', 'type': 'text', 'reason': R})
         self.assertEqual(r.status_code, 200, r.text)
-        r = c.post('/api/admin/db/tables/scratch_notes/columns', json={'name': 'qty', 'type': 'integer', 'nullable': False, 'default': '0', 'reason': R})
+        r = c.post('/api/admin/db/tables/scratch_notes/columns', json={'apply': 'APPLY', 'name': 'qty', 'type': 'integer', 'nullable': False, 'default': '0', 'reason': R})
         self.assertEqual(r.status_code, 200, r.text)
         row = c.post('/api/admin/db/tables/scratch_notes/rows', json={'values': {'note': 'first', 'qty': '3'}, 'reason': R}).json()
         self.assertEqual((row['note'], row['qty']), ('first', 3))
@@ -27,22 +27,47 @@ class DatabaseEditor(Base):
         self.assertIn('The database refused', r.json()['detail'])
         r = c.patch('/api/admin/db/tables/scratch_notes/rows', json={'key': {'id': row['id']}, 'values': {'note': 'edited'}, 'reason': R})
         self.assertEqual(r.json()['note'], 'edited')
-        r = c.patch('/api/admin/db/tables/scratch_notes/columns/note', json={'rename_to': 'memo', 'reason': R})
+        r = c.patch('/api/admin/db/tables/scratch_notes/columns/note', json={'apply': 'APPLY', 'rename_to': 'memo', 'reason': R})
         self.assertIn('memo', [x['name'] for x in r.json()['columns']])
         listing = c.get('/api/admin/db/tables/scratch_notes/rows?q=edit').json()
         self.assertEqual((listing['total'], listing['rows'][0]['memo']), (1, 'edited'))
-        r = c.post('/api/admin/db/tables/scratch_notes/columns/qty/drop', json={'confirm': 'qty', 'reason': R})
+        r = c.post('/api/admin/db/tables/scratch_notes/columns/qty/drop', json={'apply': 'APPLY', 'confirm': 'qty', 'reason': R})
         self.assertEqual(r.status_code, 422, 'typed table.column needed')
-        r = c.post('/api/admin/db/tables/scratch_notes/columns/qty/drop', json={'confirm': 'scratch_notes.qty', 'reason': R})
+        r = c.post('/api/admin/db/tables/scratch_notes/columns/qty/drop', json={'apply': 'APPLY', 'confirm': 'scratch_notes.qty', 'reason': R})
         self.assertNotIn('qty', [x['name'] for x in r.json()['columns']])
         r = c.post('/api/admin/db/tables/scratch_notes/rows/delete', json={'key': {'id': row['id']}, 'reason': R})
         self.assertEqual(r.status_code, 200)
-        r = c.post('/api/admin/db/tables/scratch_notes/drop', json={'confirm': 'scratch_notes', 'reason': R})
+        r = c.post('/api/admin/db/tables/scratch_notes/drop', json={'apply': 'APPLY', 'confirm': 'scratch_notes', 'reason': R})
         self.assertEqual(r.status_code, 204)
         self.assertEqual(c.get('/api/admin/db/tables/scratch_notes/rows').status_code, 404)
         with self.connect() as db:
             actions = [x['action'] for x in db.execute("SELECT action FROM cfg_audit_log WHERE entity='db:scratch_notes' ORDER BY id").fetchall()]
         self.assertEqual(actions, ['DB_CREATE_TABLE', 'DB_ADD_COLUMN', 'DB_ADD_COLUMN', 'DB_INSERT', 'DB_UPDATE', 'DB_CHANGE_COLUMN', 'DB_DROP_COLUMN', 'DB_DELETE', 'DB_DROP_TABLE'])
+
+    def test_structure_change_in_production_drafts_a_migration(self):
+        """CR-11 (1.26.0): AUTO in Production drafts a checked migration file and changes nothing; APPLY stays available."""
+        c = self.client
+        r = c.post('/api/admin/db/tables', json={'name': 'draft_only', 'reason': R})
+        self.assertEqual(r.status_code, 201, r.text)
+        m = r.json()['migration']
+        self.assertTrue(m['checked'])
+        self.assertRegex(m['filename'], r'^\d{3}_create_draft_only\.sql$')
+        self.assertIn('CREATE TABLE "draft_only"', m['sql'])
+        self.assertEqual(c.get('/api/admin/db/tables/draft_only/rows').status_code, 404, 'nothing created')
+        r = c.post('/api/admin/db/tables', json={'name': 'applied_now', 'reason': R, 'apply': 'APPLY'})
+        self.assertNotIn('migration', r.json())
+        self.assertEqual(c.get('/api/admin/db/tables/applied_now/rows').status_code, 200)
+        bad = c.post('/api/admin/db/tables/applied_now/columns', json={'name': 'x', 'type': 'integer', 'nullable': False, 'default': 'abc', 'reason': R})
+        self.assertEqual(bad.status_code, 422, 'a draft that would not run is refused with the database\'s reason')
+        ok = c.post('/api/admin/db/tables/applied_now/columns', json={'name': 'note', 'type': 'text', 'reason': R}).json()
+        self.assertNotIn('note', [x['name'] for x in ok['columns']], 'checked, then rolled back')
+        self.assertIn('ADD COLUMN "note" text', ok['migration']['sql'])
+        d = c.post('/api/admin/db/tables/applied_now/drop', json={'confirm': 'applied_now', 'reason': R})
+        self.assertEqual((d.status_code, d.json()['migration']['filename'][3:]), (200, '_drop_applied_now.sql'))
+        self.assertEqual(c.get('/api/admin/db/tables/applied_now/rows').status_code, 200, 'still there')
+        with self.connect() as db:
+            n = db.execute("SELECT count(*) AS n FROM cfg_audit_log WHERE action='DB_MIGRATION_DRAFTED'").fetchone()['n']
+        self.assertEqual(n, 3)
 
     def test_secrets_masked_and_not_writable(self):
         c = self.client

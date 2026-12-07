@@ -27,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 from .. import config_store as store
 from .common import D, ZERO, account_currency, fx_rate, instrument, quote
 
@@ -170,10 +172,17 @@ def equity(db, account_id, mode: str | None = None) -> dict:
             unreal += p['unrealised_account']
     eq = D(cap['starting_capital']) + realised + unreal
     if mode:
-        # 1.24.1: the peak counts from the last capital change only — equity recorded under an earlier starting capital
+        # 1.24.1: the peak counts from the last capital reset only — equity recorded under an earlier starting capital
         # (100,000 before a change to 1,000) is not a peak of this book (it read as a 98.99% drawdown on the live site).
-        since = cap.get('updated_at') if cap.get('version') else None
-        row = db.execute('SELECT max(equity) AS m FROM pf_equity WHERE account_id=%s AND book=%s AND (%s::timestamptz IS NULL OR at >= %s)',
+        # 1.26.0 (CR-10): the reset is the last INITIAL/RESET capital event; each earlier equity point is moved by the
+        # deposits and withdrawals made after it, so money in or out is never read as a gain, a loss or a drawdown.
+        reset = db.execute("SELECT max(effective_at) AS at FROM pf_capital_events WHERE account_id=%s AND kind IN ('INITIAL', 'RESET')",
+                           (str(account_id),)).fetchone()
+        since = (reset and reset['at']) or (cap.get('updated_at') if cap.get('version') else None)
+        row = db.execute("""SELECT max(e.equity + COALESCE((SELECT sum(CASE c.kind WHEN 'DEPOSIT' THEN c.amount ELSE -c.amount END)
+                                                         FROM pf_capital_events c WHERE c.account_id = e.account_id
+                                                          AND c.kind IN ('DEPOSIT', 'WITHDRAWAL') AND c.effective_at > e.at), 0)) AS m
+                              FROM pf_equity e WHERE e.account_id=%s AND e.book=%s AND (%s::timestamptz IS NULL OR e.at >= %s)""",
                          (str(account_id), mode, since, since)).fetchone()
         peak = max(D(row['m']) if row and row['m'] is not None else eq, eq, D(cap['starting_capital']))
     else:
@@ -355,18 +364,45 @@ def snapshot(db, at: datetime | None = None) -> int:
     return len(ids)
 
 
-def set_capital(actor: str, account_id, amount: Decimal, reason: str) -> dict:
+CAPITAL_KINDS = ('RESET', 'DEPOSIT', 'WITHDRAWAL')
+
+
+def record_capital_event(db, actor: str, account_id, kind: str, amount: Decimal, capital_after: Decimal, currency: str, reason: str) -> None:
+    """One dated, insert-only capital event (1.26.0, CR-10). Called in the transaction that changes pf_accounts."""
+    db.execute('INSERT INTO pf_capital_events(account_id, kind, amount, capital_after, currency, reason, created_by) '
+               'VALUES (%s,%s,%s,%s,%s,%s,%s)', (str(account_id), kind, amount, capital_after, currency, reason, actor))
+
+
+def set_capital(actor: str, account_id, amount: Decimal, reason: str, kind: str = 'RESET') -> dict:
+    """RESET (the default, as before): start the book again at `amount`. DEPOSIT / WITHDRAWAL (1.26.0): money in or out,
+    which moves capital and the drawdown peak by the same amount instead of restarting the book."""
+    if kind not in CAPITAL_KINDS:
+        raise HTTPException(422, f'kind must be one of {", ".join(CAPITAL_KINDS)}.')
     with store.transaction('write') as db:
         before = db.execute('SELECT * FROM pf_accounts WHERE account_id=%s FOR UPDATE', (str(account_id),)).fetchone()
-        ccy = account_currency(db, account_id)
+        ccy = before['currency'] if before else account_currency(db, account_id)
+        current = D(before['starting_capital']) if before else D(capital(db, account_id)['starting_capital'])
+        new = amount if kind == 'RESET' else current + amount if kind == 'DEPOSIT' else current - amount
+        if new <= 0:
+            raise HTTPException(422, f'A withdrawal of {amount} would leave {new} {ccy}: capital must stay above zero. '
+                                     'Use a reset to start the book again at a new amount.')
         if before:
             db.execute('UPDATE pf_accounts SET starting_capital=%s, peak_equity=NULL, version=version+1, updated_by=%s, updated_at=now() WHERE account_id=%s',
-                       (amount, actor, str(account_id)))
+                       (new, actor, str(account_id)))
         else:
-            db.execute('INSERT INTO pf_accounts(account_id, starting_capital, currency, updated_by) VALUES (%s,%s,%s,%s)', (str(account_id), amount, ccy, actor))
+            db.execute('INSERT INTO pf_accounts(account_id, starting_capital, currency, updated_by) VALUES (%s,%s,%s,%s)', (str(account_id), new, ccy, actor))
+        record_capital_event(db, actor, account_id, kind if before or kind != 'RESET' else 'INITIAL',
+                             amount, new, ccy, reason)
         after = db.execute('SELECT * FROM pf_accounts WHERE account_id=%s', (str(account_id),)).fetchone()
-        store.audit(db, actor, 'SET_PAPER_CAPITAL', 'account', account_id, dict(before) if before else None, dict(after), reason)
+        store.audit(db, actor, 'SET_PAPER_CAPITAL' if kind == 'RESET' else f'CAPITAL_{kind}', 'account', account_id,
+                    dict(before) if before else None, dict(after), reason)
         return store.clean(after)
+
+
+def capital_events(db, account_id) -> list[dict]:
+    """The dated capital history of an account, newest first."""
+    return [store.clean(r) for r in db.execute('SELECT * FROM pf_capital_events WHERE account_id=%s ORDER BY effective_at DESC, created_at DESC',
+                                               (str(account_id),)).fetchall()]
 
 
 def performance(db, since: datetime | None = None) -> list[dict]:

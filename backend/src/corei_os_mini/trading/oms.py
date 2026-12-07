@@ -359,7 +359,8 @@ def protect(db, now: datetime) -> dict:
             ins = instrument(db, r['instrument_id'])
             market = markets.market_for(ins.get('market'), q['broker_symbol'], '', ins.get('asset_class') or '')
             max_age = int(settings(db).get('max_quote_age_seconds') or 60)
-            if not markets.is_open(market, now) or risk.paper_quote_problem(db, q, now, max_age):
+            from . import reference   # 1.26.0 (CR-21): exchange holidays too, not only the weekday session
+            if not reference.is_open(db, market, now, r['instrument_id']) or risk.paper_quote_problem(db, q, now, max_age):
                 continue
         long = D(r['quantity']) > 0
         px = q['bid'] if long else q['ask']

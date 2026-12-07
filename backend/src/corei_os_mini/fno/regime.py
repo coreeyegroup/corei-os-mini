@@ -24,6 +24,15 @@ PLAYBOOK = {
     'EVENT': 'a scheduled event falls inside the holding horizon: no new directional trade before it; long premium only if IV is not already rich',
 }
 
+# 1.26.0 (CR-37): the options regimes mapped to the platform's general regimes (intel.regime: TREND_UP, TREND_DOWN,
+# RANGE, TRANSITION, WARMING_UP), so a strategy, filter or report can use one vocabulary across instruments, while the
+# options screens keep their finer label. `volatility` adds what the general regime carries separately.
+GENERAL = {
+    'TREND_UP': ('TREND_UP', None), 'TREND_DOWN': ('TREND_DOWN', None), 'RANGE': ('RANGE', None),
+    'BREAKOUT_PENDING': ('TRANSITION', 'LOW'), 'VOL_EXPANSION': ('TRANSITION', 'HIGH'), 'PIN': ('RANGE', None),
+    'MIXED': ('TRANSITION', None), 'EVENT': ('TRANSITION', 'HIGH'),
+}
+
 
 def classify(f: dict) -> dict:
     why, need = [], []
@@ -37,7 +46,8 @@ def classify(f: dict) -> dict:
             need.append(k)
 
     def out(reg: str, conf: float) -> dict:
-        return {'regime': reg, 'confidence': int(max(0, min(100, round(conf)))), 'playbook': PLAYBOOK[reg], 'why': why, 'missing': need}
+        return {'regime': reg, 'general_regime': GENERAL[reg][0], 'general_volatility': GENERAL[reg][1],
+                'confidence': int(max(0, min(100, round(conf)))), 'playbook': PLAYBOOK[reg], 'why': why, 'missing': need}
 
     # 0 event (1.1.0): a high- or medium-impact event from the calendar inside the holding horizon
     if f.get('event_in_horizon') and f.get('event_impact') in ('HIGH', 'MEDIUM'):

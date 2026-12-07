@@ -18,6 +18,7 @@ HOST = 'corei-os-mini.coreeye.in'
 SERVICE = 'corei-os-mini-workstation'
 COLLECTOR = 'corei-os-mini-collector'
 NIGHTLY = 'corei-os-mini-md-nightly'
+INTEL = 'corei-os-mini-intel'   # 1.26.0 (CR-34): optional, off unless COREI_INTEL_SERVICE=on
 PORT = 18786
 MD_ROOT = Path('/var/lib/corei-os-mini/market-data')
 ENV_FILE = Path('/etc/corei-os-mini/workstation.env')
@@ -121,6 +122,20 @@ Type=oneshot
 {common}ExecStart={python} -m corei_os_mini.md.jobs nightly
 TimeoutStartSec=6h
 ''',
+        INTEL + '.service': f'''[Unit]
+Description=COREI-OS-MINI intelligence engine (optional separate service; the API keeps a standby loop)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+{common}ExecStart={python} -m corei_os_mini.intel.service
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+''',
         NIGHTLY + '.timer': '''[Unit]
 Description=Nightly COREI-OS-MINI market-data jobs (02:30 IST)
 
@@ -139,6 +154,15 @@ WantedBy=timers.target
     run('systemctl', 'enable', COLLECTOR, NIGHTLY + '.timer')
     run('systemctl', 'restart', COLLECTOR)
     run('systemctl', 'start', NIGHTLY + '.timer')
+    # 1.26.0 (CR-34): the intelligence engine as its own service only when asked; one lease keeps a single engine running
+    # (the API's loop stays as standby and takes over if this service stops).
+    if (env_value('COREI_INTEL_SERVICE') or 'off').lower() == 'on':
+        run('systemctl', 'enable', INTEL)
+        run('systemctl', 'restart', INTEL)
+        print('Intelligence engine: separate service', INTEL, 'running (API loop on standby).')
+    else:
+        subprocess.run(['systemctl', 'disable', '--now', INTEL], check=False, capture_output=True)
+        print('Intelligence engine: inside the API (set COREI_INTEL_SERVICE=on in', ENV_FILE, 'to run it as its own service).')
     print('Market data: collector', COLLECTOR, 'running; nightly jobs at 02:30 IST;',
           'backups to ' + backup_dir if backup_dir and len(writable) > 1 else 'backups OFF until COREI_BACKUP_DIR is set in ' + str(ENV_FILE))
 

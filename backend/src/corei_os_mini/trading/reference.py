@@ -53,12 +53,38 @@ def holidays(db, market: str | None, start: date, end: date) -> frozenset[date]:
     return frozenset(days)
 
 
-def is_open(db, market: str | None, t: datetime) -> bool:
+def is_open(db, market: str | None, t: datetime, instrument_id=None) -> bool:
+    """The market's session and holidays; and (1.26.0, CR-21) the instrument's own trading hours when it has them."""
+    if instrument_id is not None and not instrument_hours_open(db, instrument_id, t):
+        return False
     if not market:
         return True
     from zoneinfo import ZoneInfo
     local = t.astimezone(ZoneInfo(md_markets.MARKETS[market].zone)).date() if market in md_markets.MARKETS else t.date()
     return md_markets.is_open(market, t, holidays(db, market, local, local))
+
+
+def hours_open(hours: dict | None, t: datetime) -> bool:
+    """True when t falls in one of the windows (no hours set: open). A window closing before it opens runs past midnight."""
+    if not hours or not hours.get('windows'):
+        return True
+    from datetime import time as _time
+    from zoneinfo import ZoneInfo
+    local = t.astimezone(ZoneInfo(hours.get('zone') or 'UTC'))
+    now, day = local.time(), local.isoweekday()
+    for w in hours['windows']:
+        o, c = _time.fromisoformat(w['open']), _time.fromisoformat(w['close'])
+        days = w.get('days') or [1, 2, 3, 4, 5, 6, 7]
+        if o <= c and day in days and o <= now < c:
+            return True
+        if o > c and ((day in days and now >= o) or ((day - 2) % 7 + 1 in days and now < c)):
+            return True
+    return False
+
+
+def instrument_hours_open(db, instrument_id, t: datetime) -> bool:
+    row = db.execute('SELECT trading_hours FROM cfg_instruments WHERE id=%s', (str(instrument_id),)).fetchone()
+    return hours_open((row or {}).get('trading_hours'), t)
 
 
 def _ratio_rows(db, instrument_id, before: date):

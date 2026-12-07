@@ -53,6 +53,11 @@ def validate_parameters(algorithm: str, parameters: object) -> dict:
         from .trading.algorithms import resolve_graph
         with store.transaction('read') as db:
             parameters = resolve_graph(db, parameters if isinstance(parameters, dict) else {})
+    if algorithm == 'SIGNAL_BLEND' and isinstance(parameters, dict) and any(   # 1.26.0 (CR-31): pin named signal definitions
+            isinstance(c, dict) and c.get('definition') and c.get('definition_version') is None for c in parameters.get('components') or []):
+        from .trading.algorithms import resolve_blend_definitions
+        with store.transaction('read') as db:
+            parameters = resolve_blend_definitions(db, parameters)
     try:
         return spec['model'].model_validate(parameters).model_dump(mode='json')
     except ValidationError as exc:
@@ -128,6 +133,9 @@ class DeploymentIn(_Strict):
     timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] | None = None
     # 1.25.0 (G-06): the backtest this deployment is based on (None = COREI matches one for version, instrument, timeframe).
     evidence_backtest_id: UUID | None = None
+    # 1.26.0 (CR-22): a backup price feed (another symbol mapping of the same instrument) and when to switch to it.
+    backup_data_mapping_id: UUID | None = None
+    failover_after_seconds: int | None = Field(None, ge=30, le=86400)
 
 
 class Versioned(_Strict):
@@ -417,7 +425,18 @@ def _with_readiness(db, rows: list[dict]) -> list[dict]:
     params = {v['id']: v for v in db.execute('SELECT id, algorithm, parameters FROM cfg_strategy_versions WHERE id = ANY(%s)',
                                              (list({r['strategy_version_id'] for r in rows}),)).fetchall()}
     return [{**store.clean(r), 'blockers': readiness(r, accounts[r['account_id']], controls),
-             'evidence': evidence_link(r, runs.get(r.get('evidence_backtest_id')), params.get(r['strategy_version_id']))} for r in rows]
+             'evidence': evidence_link(r, runs.get(r.get('evidence_backtest_id')), params.get(r['strategy_version_id'])),
+             # 1.26.0 (CR-15): advisories never block by themselves; a profile can make SIZE_DEFAULT block activation.
+             'advisories': (['SIZE_DEFAULT'] if r.get('sizing_source') == 'DEFAULT' else []) + _feed_advisory(db, r)} for r in rows]
+
+
+def _feed_advisory(db, row: dict) -> list[str]:
+    """DATA_ON_BACKUP while an active deployment reads its backup price feed (1.26.0, CR-22)."""
+    if not row.get('backup_data_mapping_id') or row.get('status') != 'ACTIVE':
+        return []
+    from .trading.common import deployments, feed_in_use
+    dep = (deployments(db, None, row['id']) or [None])[0]
+    return ['DATA_ON_BACKUP'] if dep and feed_in_use(db, dep) == 'BACKUP' else []
 
 
 def evidence_link(row: dict, run: dict | None, version: dict | None) -> dict:
@@ -439,6 +458,14 @@ def evidence_link(row: dict, run: dict | None, version: dict | None) -> dict:
             'at': run['created_at'].isoformat(), 'deviations': deviations,
             'detail': 'Trades what was tested.' if not deviations else
                       'Differs from its evidence run: ' + ', '.join(d.replace('_', ' ').lower() for d in deviations) + '.'}
+
+
+def _sizing_source(data: DeploymentIn, before: dict | None = None) -> str:
+    """EXPLICIT when the request named a size (or the deployment already had one chosen and the size is unchanged)."""
+    if 'sizing' in data.model_fields_set:
+        same = before is not None and dict(before.get('sizing') or {}) == data.sizing.model_dump(mode='json')
+        return before.get('sizing_source') or 'EXPLICIT' if same else 'EXPLICIT'
+    return 'DEFAULT'
 
 
 def _resolve_evidence(db, data: DeploymentIn, before: dict | None = None) -> tuple[str | None, str | None]:
@@ -501,6 +528,12 @@ def _check_links(db, data: DeploymentIn) -> None:
         raise HTTPException(422, 'The market-data source must be a symbol mapping of the same instrument.')
     if mapping['usage'] == 'TRADING':
         raise HTTPException(422, 'The chosen symbol mapping is for trading only. Choose one used for market data.')
+    if data.backup_data_mapping_id:
+        backup = db.execute('SELECT instrument_id, usage FROM cfg_symbol_mappings WHERE id=%s', (data.backup_data_mapping_id,)).fetchone()
+        if data.backup_data_mapping_id == data.data_mapping_id:
+            raise HTTPException(422, 'The backup feed must be a different symbol mapping from the primary.')
+        if not backup or backup['instrument_id'] != data.instrument_id or backup['usage'] == 'TRADING':
+            raise HTTPException(422, 'The backup feed must be a market-data symbol mapping of the same instrument.')
     own = db.execute("SELECT parameters->>'timeframe' AS tf FROM cfg_strategy_versions WHERE id=%s", (data.strategy_version_id,)).fetchone()
     if data.timeframe and data.timeframe == own['tf']:
         data.timeframe = None   # the version's own timeframe is no override (one key per run)
@@ -523,12 +556,12 @@ def create_deployment(payload: dict, response: Response, user: Principal = Depen
         ev_id, ev_source = _resolve_evidence(db, data)
         row = db.execute('INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id, '
                          'allocation_weight_bps, note, proposed_by, mode, sizing, signal_expiry_bars, protect, realign, timeframe, '
-                         'evidence_backtest_id, evidence_source) '
-                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+                         'evidence_backtest_id, evidence_source, sizing_source, backup_data_mapping_id, failover_after_seconds) '
+                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), data.strategy_id, data.strategy_version_id, data.instrument_id, data.account_id,
                           data.data_mapping_id, data.allocation_weight_bps, data.note, user.username, data.mode,
                           Jsonb(data.sizing.model_dump()), data.signal_expiry_bars, Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe,
-                          ev_id, ev_source)).fetchone()
+                          ev_id, ev_source, _sizing_source(data), data.backup_data_mapping_id, data.failover_after_seconds)).fetchone()
         store.audit(db, user.username, 'PROPOSE', 'deployment', row['id'], None, row)
         return _deployment(db, row['id'])
 
@@ -553,13 +586,14 @@ def update_deployment(deployment_id: UUID, payload: dict, response: Response, us
         _duplicate(db, data, deployment_id)
         ev_id, ev_source = _resolve_evidence(db, data, before)
         after = db.execute("UPDATE cfg_deployments SET strategy_id=%s, instrument_id=%s, account_id=%s, strategy_version_id=%s, data_mapping_id=%s, allocation_weight_bps=%s, note=%s, "
-                           "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, timeframe=%s, evidence_backtest_id=%s, evidence_source=%s, "
+                           "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, timeframe=%s, evidence_backtest_id=%s, evidence_source=%s, sizing_source=%s, backup_data_mapping_id=%s, failover_after_seconds=%s, "
                            "status='PROPOSED', proposed_by=%s, activated_by=NULL, activated_at=NULL, version=version+1, updated_at=now() "
                            'WHERE id=%s RETURNING *', (data.strategy_id, data.instrument_id, data.account_id,
                                                        data.strategy_version_id, data.data_mapping_id, data.allocation_weight_bps,
                                                        data.note, data.mode, Jsonb(data.sizing.model_dump()), data.signal_expiry_bars,
                                                        Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe,
-                                                       ev_id, ev_source, user.username, deployment_id)).fetchone()
+                                                       ev_id, ev_source, _sizing_source(data, before), data.backup_data_mapping_id,
+                                                       data.failover_after_seconds, user.username, deployment_id)).fetchone()
         store.audit(db, user.username, 'UPDATE', 'deployment', deployment_id, before, after,
                     ' · '.join(x for x in (reason, 'Returned to PROPOSED; needs activation' if before['status'] == 'ACTIVE' else '') if x))
         return _deployment(db, deployment_id)
@@ -594,6 +628,11 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
             from . import platform_mode
             if current['environment'] == 'LIVE' and not platform_mode.second_person_ok(db, before['proposed_by'], user.username):
                 raise HTTPException(422, 'On LIVE accounts a different person must activate the deployment than the one who proposed it.')
+            from .trading import governance as _gov
+            if current.get('sizing_source') == 'DEFAULT' and _gov.evidence_policy(db).get('require_explicit_size'):
+                raise HTTPException(422, 'Choose the size before activating: this deployment still uses the default size '
+                                         f"({(current.get('sizing') or {}).get('method', 'FIXED_QTY')} {(current.get('sizing') or {}).get('quantity', '1')}). "
+                                         'Your evidence profile requires an explicit size.')
             from .trading import setup_gates
             setup_gates.enforce(db, 'activating a deployment', 'PAPER' if before['mode'] == 'PAPER' else current['environment'],
                                 accounts=[before['account_id']], instruments=[before['instrument_id']], strategies=[before['strategy_id']])

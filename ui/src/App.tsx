@@ -28,6 +28,7 @@ import SettingsView from "./SettingsView";
 import { SecondaryBar } from "./SecondaryBar";
 import { TopBarStatus, TopBarRight } from "./TopBar";
 import { setting, useSettings } from "./userSettings";
+import { rolePins, useLayoutSync } from "./layoutSync";
 import { helpInline, Info, installNoteToggle } from "./Info";
 import { installStripScroll } from "./stripScroll";
 import { MenuBar, CommandPalette, ResizeHandle, type Command } from "./WorkbenchControls";
@@ -142,6 +143,19 @@ export default function App() {
       ),
     );
   const patch = (p: Partial<Layout>) => setLayout((x) => ({ ...x, ...p }));
+  // 1.26.0 (CR-38, P-E): the layout can follow the account; a role layout pins that role's pages (never hides any).
+  useLayoutSync({ layout, appearance, pinned }, (snap) => {
+    try { setLayout(initialLayout(JSON.stringify(snap.layout))); } catch { /* keep this browser's layout */ }
+    try { setAppearance(restoreAppearance(JSON.stringify(snap.appearance))); } catch { /* keep */ }
+    if (Array.isArray(snap.pinned)) setPinned(views.filter((v) => snap.pinned.includes(v)));
+  }, !!launch.detached);
+  const role = setting<string>('workbench.role');
+  const lastRole = useRef(role);
+  useEffect(() => {
+    if (role === lastRole.current) return;
+    lastRole.current = role;
+    if (role && role !== 'NONE') setPinned((p) => views.filter((v) => rolePins(role, p, views).includes(v)));
+  }, [role]);
   useEffect(() => {
     try {
       if (launch.detached) return; // Detached workspaces must not overwrite the main layout.

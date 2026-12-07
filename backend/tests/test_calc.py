@@ -613,6 +613,8 @@ def test_every_registry_formula_is_a_formula_graph_that_works_out():
             assert fg.get(t), f'{fid} feeds an unknown calculation {t}'
         if f['graph']:
             assert f['graph'] in BUILTINS, f'{fid} links a graph that does not exist'
+    # 1.26.0 (CR-25): one catalogue — every written formula carries the id of its worked graph.
+    assert all(e['graph_id'] and fg.get(e['graph_id']) for es in formulas.catalogue().values() for e in es)
     flow = fg.flow()
     assert [s['name'] for s in flow['stages']] == fg.STAGES and len(flow['nodes']) == len(fg._BY_ID) and len(flow['edges']) > 40
     # The numbers are the platform's: % of equity at an ATR stop.

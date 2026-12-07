@@ -89,6 +89,8 @@ class FundsIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     amount: Decimal = Field(gt=0, max_digits=20, decimal_places=2)
     reason: str = Field(min_length=5, max_length=500)
+    # 1.26.0 (CR-10): RESET starts the book again (the default, as before); DEPOSIT / WITHDRAWAL move money in or out.
+    kind: Literal['RESET', 'DEPOSIT', 'WITHDRAWAL'] = 'RESET'
 
 
 class CloneIn(BaseModel):
@@ -231,6 +233,8 @@ def create(actor: str, data: PaperIn, cloned_from=None) -> dict:
                          (uuid4(), cid, data.code, data.name, f'PAPER-{data.code}'[:64], data.currency)).fetchone()
         db.execute('INSERT INTO pf_accounts(account_id, starting_capital, currency, updated_by) VALUES (%s,%s,%s,%s)',
                    (acc['id'], data.amount, data.currency, actor))
+        from . import portfolio   # 1.26.0 (CR-10): the first capital is the first dated event
+        portfolio.record_capital_event(db, actor, acc['id'], 'INITIAL', data.amount, data.amount, data.currency, 'Paper account created')
         db.execute("""INSERT INTO pf_paper_accounts(account_id, scope, asset_classes, markets, instruments, commission_per_lot, commission_pct,
                           min_commission, slippage_ticks, price_source_id, cloned_from, notes, updated_by)
                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -273,7 +277,7 @@ def set_funds(actor: str, account_id: UUID, data: FundsIn) -> dict:
     with store.transaction('read') as db:
         if not is_paper(db, account_id):
             raise HTTPException(404, 'Paper account not found.')
-    portfolio.set_capital(actor, account_id, data.amount, data.reason)
+    portfolio.set_capital(actor, account_id, data.amount, data.reason, data.kind)
     with store.transaction('read') as db:
         return _public(db, account_id)
 

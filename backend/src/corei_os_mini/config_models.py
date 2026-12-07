@@ -331,7 +331,7 @@ class AccountIn(_Strict):
     expires_on: date | None = None
     password_changed_on: date | None = None
     # Whose money: OWN, FIRM (Coreeye Group) or CLIENT (needs a mandate reference).
-    relationship: Literal['OWN', 'FIRM', 'CLIENT'] = 'OWN'
+    relationship: Literal['OWN', 'FAMILY', 'FIRM', 'CLIENT'] = 'OWN'   # FAMILY: 1.26.0 (CR-23)
     mandate_reference: Text(200) = ''
     mandate_expires_on: date | None = None
     # Other systems known to use this login (MT5 terminal, EA, copier).
@@ -357,6 +357,28 @@ def _places(value: Decimal) -> int:
     return max(0, -exponent) if isinstance(exponent, int) else 0
 
 
+class HoursWindow(_Strict):
+    days: Annotated[list[Annotated[int, Field(ge=1, le=7)]], Field(min_length=1, max_length=7)] = [1, 2, 3, 4, 5]
+    open: Annotated[str, StringConstraints(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')]
+    close: Annotated[str, StringConstraints(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')]
+
+
+class TradingHours(_Strict):
+    """1.26.0 (CR-21): an instrument's own hours (a broker CFD session, a daily break); both these and the market must be open."""
+    zone: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = 'UTC'
+    windows: Annotated[list[HoursWindow], Field(min_length=1, max_length=14)]
+
+    @field_validator('zone')
+    @classmethod
+    def known_zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo
+        try:
+            ZoneInfo(value)
+        except Exception:  # noqa: BLE001 - any lookup failure means an unknown zone
+            raise ValueError('unknown time zone (use an IANA name such as Europe/London or Asia/Kolkata)') from None
+        return value
+
+
 class InstrumentIn(_Strict):
     symbol: Annotated[str, Upper, StringConstraints(pattern=r'^[A-Z0-9][A-Z0-9._/-]{0,31}$')]
     name: Name
@@ -371,6 +393,7 @@ class InstrumentIn(_Strict):
     contract_size: Amount
     contract_unit: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
     trading_session: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ''
+    trading_hours: TradingHours | None = None   # 1.26.0 (CR-21): None = the market's session only
     status: Status = 'ACTIVE'
     # Where it trades and, for derivatives, the contract (Indian F&O, MCX…). market decides the hours that apply.
     exchange: Annotated[str, Upper, StringConstraints(pattern=r'^[A-Z0-9_]{0,20}$')] = ''

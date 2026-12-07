@@ -508,7 +508,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
     # explicit market were treated as always open.
     market = markets.market_for(ins.get('market'), quote['broker_symbol'] if quote else '', platform, ins.get('asset_class') or '')
     from . import reference
-    if not reference.is_open(db, market, now):   # sessions and the market's closed days (S-3.1)
+    if not reference.is_open(db, market, now, order.get('instrument_id')):   # sessions, closed days (S-3.1), instrument hours (CR-21)
         reasons.append(f'MARKET_CLOSED: {market} is closed now')
     if quote is None:
         reasons.append('NO_PRICE: no live price for this instrument')

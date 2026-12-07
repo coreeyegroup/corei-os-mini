@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import Callable, Literal
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..intel import indicators as ind
@@ -224,6 +225,33 @@ class BlendComponent(BaseModel):
     kind: str = Field(description='A signal formula from the Stage 3 library (EMA_TREND, RSI_REVERSION, …)')
     parameters: dict = Field(default_factory=dict, description='Its parameters (blank: the library defaults)')
     weight: float = Field(1.0, ge=-10, le=10, description='Weight in the combined score (negative inverts the signal)')
+    # 1.26.0 (CR-31, SI-C8): blend a tuned library definition by its code. When the version is saved, the definition's
+    # formula and parameters are copied in and its version number pinned, so a later re-tune of the definition never
+    # changes an approved strategy silently (create a new version to adopt it).
+    definition: str | None = Field(None, pattern=r'^[A-Z0-9_]{2,40}$', description='A signal definition code (pins its formula and parameters)')
+    definition_version: int | None = Field(None, ge=1, description='Set by COREI: the definition version that was pinned')
+
+
+def resolve_blend_definitions(db, parameters: dict) -> dict:
+    """Copy each named signal definition (code) into its blend component: kind, parameters and version (CR-31)."""
+    out = dict(parameters)
+    comps = []
+    for c in out.get('components') or []:
+        c = dict(c)
+        code = c.get('definition')
+        if code and c.get('definition_version') is None:
+            row = db.execute("""SELECT d.kind, d.parameters, d.version, b.id AS bound FROM sig_definitions d
+                                LEFT JOIN calc_bindings b ON b.kind='SIGNAL_DEFINITION' AND b.target=d.code AND b.active
+                                WHERE d.code=%s""", (code,)).fetchone()
+            if not row:
+                raise HTTPException(422, f'Signal definition {code} does not exist (Signals › Signal library).')
+            if row['bound']:
+                raise HTTPException(422, f'{code} is scored by a calculation graph. Blend its graph through a GRAPH strategy, '
+                                         'or blend the formula kind with its parameters.')
+            c.update(kind=row['kind'], parameters=dict(row['parameters'] or {}), definition_version=row['version'])
+        comps.append(c)
+    out['components'] = comps
+    return out
 
 
 class BlendGate(BaseModel):

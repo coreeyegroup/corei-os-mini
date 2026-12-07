@@ -15,7 +15,7 @@ import { useViewVisible } from './visibility';
 import FloatingWindow from './FloatingWindow';
 import StageShell, { DeploymentFilter, ago, key, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
 import { useRecordField } from './workspaceLinks';
-import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, watchTicketScope, useScanEvidence } from './nav';
+import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, saveTicketDraft, watchTicketScope, useScanEvidence } from './nav';
 import GraphWorkbench from './calc/GraphWorkbench';
 import { AlgoBlotter, AlgoTicket } from './ExecutionAlgos';
 import { AlgorithmEquations, BlendEditor, Formulas, ResearchAll, SignalBoardLive, SignalCorrelation, SignalDashboard, SignalExplain, SignalFlips, SignalLibrary, SignalResearch, SignalTimeframes } from './SignalLibrary';
@@ -426,7 +426,7 @@ export function StrategiesView() {
     { id: 'checks', label: 'Checks and decision', group: 'Configure', hint: 'The checks every strategy signal passes, and how signals become a decision.',
       render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['max_quote_age_seconds', 'max_spread_atr_pct', 'block_on_event', 'min_strength', 'decision_mode', 'agree_count']} /> },
     { id: 'drift-settings', label: 'Drift settings', group: 'Configure', hint: 'When live results count as drift.', render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['drift_min_trades', 'drift_tolerance_pct', 'drift_action', 'drift_cusum_k', 'drift_cusum_h']} /> },
-    { id: 'algorithms', label: 'Algorithms', group: 'Configure', hint: 'The rule sets a version can use, each with its equation, strength formula and parameters.', render: () => <AlgorithmEquations /> },
+    { id: 'algorithms', label: 'Strategy rules', group: 'Configure', hint: 'The rule sets a version can use, each with its equation, strength formula and parameters.', render: () => <AlgorithmEquations /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every algorithm’s rule, sizing (fixed, value, % of equity at an ATR stop), protective exits, backtest fills and metrics, walk-forward and drift.', render: () => <Formulas stage="Strategies" /> },
     { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Strategy rules, sizing and stop/target as graphs (n8n-style): draft, check on stored bars, propose and approve; an approved rule graph runs as a strategy (Strategies › Strategies & evidence › algorithm Calculation graph).', render: ctx => <GraphWorkbench ctx={ctx} purposes={['STRATEGY_RULE', 'SIZING', 'PROTECTIVE']} /> },
     { id: 'runtime-settings', label: 'Runtime switch', group: 'Configure', hint: 'Pause or resume every strategy at once.',
@@ -681,7 +681,7 @@ function Factors() {
     <Msg error={error} />
     {(data?.problems ?? []).map((p: string) => <p key={p} className="cfg-error">{p}</p>)}
     <Table cols={[['Factor', r => <code>{r.factor}</code>], ['Net', r => <span className={Number(r.net) >= 0 ? 'up' : 'down'}>{money(r.net, data?.currency)}</span>], ['Gross', r => money(r.gross, data?.currency)], ['Positions', r => r.positions]]}
-      rows={data?.factors ?? []} empty="No open positions." rowKey={r => r.factor} />
+      rows={data?.factors ?? []} loading={!data} empty="No open positions." rowKey={r => r.factor} />
     <h4>Correlation of held instruments (EWMA, λ {data?.correlation?.lambda}, {data?.correlation?.timeframe})</h4>
     {m ? <table className="cfg-table compact intel-table" aria-label="Correlation"><thead><tr><th />{names.map(n => <th key={n}>{n}</th>)}</tr></thead><tbody>
       {names.map(a => <tr key={a}><th>{a}</th>{names.map(b => <td key={b}>{m[a][b] == null ? '–' : Number(m[a][b]).toFixed(2)}</td>)}</tr>)}</tbody></table>
@@ -1075,6 +1075,10 @@ function Ticket({ ctx }: { ctx: Ctx }) {
     loadScope();
     return watchTicketScope(loadScope);
   }, [visible]);
+  useEffect(() => {   // 1.26.0 (CR-36): keep the draft (and its idempotency key) across a refresh of this tab
+    if (out || !f.account_id || !f.instrument_id || (f.mode !== 'PAPER' && f.mode !== 'BROKER')) return;
+    saveTicketDraft({ ...f, ticket_key: k } as never);
+  }, [f, k, out]);
   const acct = accounts.find((a: Row) => a.id === f.account_id);
   const validInstrument = instruments.some((i: Row) => i.id === f.instrument_id);
   const validAccounts = f.route === 'NONE' ? !!acct : f.route_accounts.length > 0 && f.route_accounts.every((id: string) => accounts.some((a: Row) => a.id === id));
@@ -1087,7 +1091,7 @@ function Ticket({ ctx }: { ctx: Ctx }) {
     setBusy(true);
     try { const o = await api('trading/orders', 'POST', { ...f, account_id: f.route === 'NONE' ? f.account_id : null, route_accounts: f.route === 'NONE' ? [] : f.route_accounts,
       limit_price: f.order_type === 'LIMIT' ? f.limit_price : null, stop_price: f.order_type === 'STOP' ? f.stop_price : null, stop_loss: f.stop_loss || null, take_profit: f.take_profit || null, ticket_key: k });
-      setOut(o); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
+      setOut(o); saveTicketDraft(null); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
   if (!ctx.canOps) return <p className="cfg-note">Trading operations place orders.</p>;
   const newTicket = () => { setK(key()); setOut(null); setErr(''); setConfirm(false); };
   const set = (patch: Row) => { setF({ ...f, ...patch }); setConfirm(false); if (out) newTicket(); };
@@ -1195,7 +1199,7 @@ export function OrdersView() {
     { id: 'flow', label: 'From strategies', group: 'Overview', hint: 'Every decision coming from the strategies: signal → decision → risk → order → fill, with what waits for you.', render: ctx => <DecisionFlow ctx={ctx} /> },
     { id: 'queue', label: 'Decision queue', group: 'Work', hint: 'Decisions waiting for a trader: execute (full or smaller, market or limit) or decline — one or all.', render: ctx => <DecisionQueue ctx={ctx} /> },
     { id: 'orders', label: 'Orders', group: 'Work', hint: 'Every order with its full history: open one to see each step, the risk check and the fills.', render: ctx => <Blotter ctx={ctx} /> },
-    { id: 'algos', label: 'Algorithms', group: 'Work', hint: 'Work an order over time as child orders: TWAP, VWAP, POV or iceberg, with a price cap; progress, average against arrival in bp, pause, resume, cancel.', render: ctx => <AlgoDesk ctx={ctx} /> },
+    { id: 'algos', label: 'Execution algorithms', group: 'Work', hint: 'Work an order over time as child orders: TWAP, VWAP, POV or iceberg, with a price cap; progress, average against arrival in bp, pause, resume, cancel.', render: ctx => <AlgoDesk ctx={ctx} /> },
     { id: 'ticket', label: 'Order ticket', group: 'Work', hint: 'Place a paper or real order by hand, on one account or routed; same risk check.', render: ctx => <Ticket ctx={ctx} /> },
     { id: 'waiting', label: 'Waiting', group: 'Work', hint: 'Real orders waiting for a second person (four-eyes) or for the dispatcher.', render: ctx => <WithDetail ctx={ctx} section="waiting" body={open => <Waiting ctx={ctx} open={open} />} /> },
     { id: 'unknown', label: 'Unknown', group: 'Work', hint: 'Orders sent with no answer: looked up at the broker, never sent again.', render: ctx => <WithDetail ctx={ctx} section="unknown" body={open => <Unknown ctx={ctx} open={open} />} /> },
@@ -1265,7 +1269,7 @@ function Validation({ ctx }: { ctx: Ctx }) {
     <h4>Stages</h4>
     <Table cols={[['Intelligence', r => r.intelligence.toLowerCase()], ['Subject', r => r.subject], ['Stage', r => pill(r.stage.toLowerCase(), r.stage === 'GATING' ? 'ok' : r.stage === 'ADVISORY' ? 'warn' : 'off')],
       ['Evidence supports', r => r.evidence_supports?.toLowerCase() ?? '–'], ['Validated', r => r.validated_at ? when(r.validated_at) : '–'], ['Set by', r => `${r.set_by} · ${r.reason}`]]}
-      rows={st?.items ?? []} empty="Nothing validated yet." rowKey={r => r.intelligence + r.subject} />
+      rows={st?.items ?? []} loading={!st} empty="Nothing validated yet." rowKey={r => r.intelligence + r.subject} />
     <p className="cfg-note">On LIVE, a signal-blend strategy needs every signal it uses at Gating. Market-engine and execution intelligence have no validator yet: they stay shadow or advisory.</p></section>;
 }
 

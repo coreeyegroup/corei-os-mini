@@ -11,6 +11,7 @@
  * Dependencies: userSettings, nav.goto, StageShell.useData. Consumers: App (view "Settings").
  * Architectural position: UI preferences.
  */
+import { GLOSSARY, searchGlossary } from './glossary';
 import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 import { goto, useSection } from './nav';
 import type { View } from './layout';
@@ -42,7 +43,7 @@ const FIRM: [string, string, View, string, string][] = [
   ['VaR settings', 'Value-at-risk method, horizon and confidence.', 'Risk', 'var-settings', 'Risk approver'],
   ['Audit log', 'Every change with who, when and why.', 'Configuration', 'audit', 'Read: everyone'],
 ];
-export const CATS = ['Appearance', 'Layout', 'Time & region', 'Trading', 'Startup', 'Top bar', 'Keyboard shortcuts', 'Firm settings', 'Platform mode', 'Software update', 'About'];
+export const CATS = ['Appearance', 'Layout', 'Time & region', 'Trading', 'Startup', 'Top bar', 'Keyboard shortcuts', 'Firm settings', 'Platform mode', 'Software update', 'Glossary', 'About'];
 export const catId = (c: string) => c.toLowerCase().replace(/[^a-z]+/g, '-');
 const SCOPE_LABEL = { BROWSER: 'this browser', ACCOUNT: 'my account', FIRM: 'firm' } as const;
 
@@ -98,7 +99,7 @@ export default function SettingsView(p: Props) {
       .map(([k, label, min, max, def]) => ({ cat: 'Layout', id: k, label, description: `${min}–${max} px.`, modified: l[k] !== def, reset: () => p.setLayout({ [k]: def }),
         control: <><input aria-label={label} type="range" min={min} max={max} value={l[k]} onChange={e => p.setLayout({ [k]: Number(e.target.value) })} /><output>{l[k]} px</output></> })),
   ];
-  const counts = useMemo(() => Object.fromEntries(CATS.map(c => [c, c === 'Keyboard shortcuts' ? p.shortcuts.filter(s => s.shortcut).length : c === 'Firm settings' ? FIRM.length : c === 'About' || c === 'Software update' || c === 'Platform mode' ? 1
+  const counts = useMemo(() => Object.fromEntries(CATS.map(c => [c, c === 'Keyboard shortcuts' ? p.shortcuts.filter(s => s.shortcut).length : c === 'Firm settings' ? FIRM.length : c === 'Glossary' ? GLOSSARY.length : c === 'About' || c === 'Software update' || c === 'Platform mode' ? 1
     : browser.filter(b => b.cat === c).length + SETTINGS.filter(s => s.category === c).length])), [p.shortcuts]); // eslint-disable-line react-hooks/exhaustive-deps
   const show = (c: string) => query ? true : c === cat;
   const modifiedCount = SETTINGS.filter(s => isModified(s.id)).length + browser.filter(b => b.modified).length;
@@ -120,6 +121,8 @@ export default function SettingsView(p: Props) {
             ...(c === 'Firm settings' ? FIRM.filter(f => hit(f[0], f[1], c)).map(([label, d, view, section, who]) =>
               <Row_ key={label} id={section} label={label} description={`${d} Changed by: ${who}.`} scope="FIRM"><button onClick={() => goto(view, section)}>Open ↗</button></Row_>) : []),
             ...(c === 'Platform mode' && hit('platform mode development production team single user solo live reset', c) ? [<div key="mode" className="set-update"><PlatformMode isAdmin={p.roles.includes('ADMIN')} /></div>] : []),
+            ...(c === 'Glossary' ? searchGlossary(query).map(t => <Row_ key={t.term} id={`glossary-${t.term}`} label={t.term}
+              description={`${t.meaning} Where: ${t.where}.${t.notThis ? ` Not to be confused with: ${t.notThis}.` : ''}${t.formerly ? ` Formerly: ${t.formerly}.` : ''}`} scope="FIRM"><span /></Row_>) : []),
             ...(c === 'Software update' && hit('software update upgrade version github release', c) ? [<div key="update" className="set-update"><UpdatePanel isAdmin={p.roles.includes('ADMIN')} /></div>] : []),
             ...(c === 'About' && hit('about version schema server update', c) ? [<div key="about" className="set-row set-about"><div className="set-title"><b>COREI-OS-MINI</b></div>
               <p className="set-desc">Version {about?.release ?? '—'} · schema {about?.schema ?? '—'} · build {about?.commit ?? '—'}. Your roles: {p.roles.join(', ') || '—'}.</p>

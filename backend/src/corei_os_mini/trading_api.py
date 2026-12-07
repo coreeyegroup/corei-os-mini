@@ -179,6 +179,15 @@ def operate_path(response: Response, track: Literal['PAPER', 'DEMO', 'LIVE'] | N
         return _j(operate.path(db, track))
 
 
+@router.get('/readiness')
+def readiness_summary(response: Response, track: Literal['PAPER', 'DEMO', 'LIVE'] | None = None, _: Principal = Depends(current_user)):
+    """P-A (1.26.0): one readiness engine — setup gates, operate path, pre-LIVE policy and deployments in one list."""
+    _no_store(response)
+    from .trading import readiness_engine
+    with store.transaction('read') as db:
+        return _j(readiness_engine.summary(db, track))
+
+
 @router.get('/setup/report')
 def setup_report(response: Response, _: Principal = Depends(current_user)):
     _no_store(response)
@@ -796,7 +805,7 @@ def algorithm_list(response: Response, _: str = Depends(require_operator)):
 @router.get('/formulas')
 def formula_list(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
-    return {'stages': formulas.all_formulas()}
+    return {'stages': formulas.catalogue()}   # 1.26.0 (CR-25): each entry carries graph_id (its worked graph)
 
 
 # ----- Stage 3: the signal library -----
@@ -1186,7 +1195,9 @@ def backtests_compare(ids: str, response: Response, _: str = Depends(require_ope
     except ValueError:
         raise HTTPException(422, 'ids: comma-separated run ids.') from None
     with store.transaction('read') as db:
-        return {'items': _j(backtest.compare(db, wanted))}
+        items = backtest.compare(db, wanted)
+        raw = [backtest.detail(db, UUID(i['id'])) for i in items]
+        return {'items': _j(items), 'differences': _j(backtest.differences(items, raw))}   # 1.26.0 (CR-32)
 
 
 @router.get('/backtests/{run_id}')
@@ -1642,12 +1653,21 @@ class CapitalIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     amount: Decimal = Field(gt=0, max_digits=20, decimal_places=2)
     reason: str = Field(min_length=5, max_length=500)
+    kind: Literal['RESET', 'DEPOSIT', 'WITHDRAWAL'] = 'RESET'   # 1.26.0 (CR-10)
 
 
 @router.put('/portfolio/accounts/{account_id}/capital')
 def set_capital(account_id: UUID, payload: dict, user: Principal = Depends(_risk)):
     data = parse(CapitalIn, payload)
-    return _j(portfolio.set_capital(user.username, account_id, data.amount, data.reason))
+    return _j(portfolio.set_capital(user.username, account_id, data.amount, data.reason, data.kind))
+
+
+@router.get('/portfolio/accounts/{account_id}/capital-events')
+def capital_events(account_id: UUID, user: Principal = Depends(current_user)):
+    """1.26.0 (CR-10): the dated capital history (initial, resets, deposits, withdrawals), newest first."""
+    with store.transaction('read') as db:
+        scoped_accounts(user, account_id)   # 404 outside the user's account grants
+        return _j(portfolio.capital_events(db, account_id))
 
 
 class FlattenIn(BaseModel):

@@ -101,7 +101,14 @@ export type TicketScope = {
   limit_price?: string; stop_price?: string; stop_loss?: string; take_profit?: string;
   time_in_force?: 'GTC' | 'DAY' | 'IOC'; reason?: string; ticket_key?: string; origin?: TicketOrigin;
 };
-let ticketHandoff: TicketScope | null = null;
+// 1.26.0 (CR-36): the ticket draft (with its idempotency key) is also kept in this tab's session storage, so a refresh
+// keeps the draft; re-sending after a refresh reuses the same key and is refused as a duplicate, never sent twice.
+const TICKET_DRAFT = 'corei-os-mini.ticket-draft.v1';
+let ticketHandoff: TicketScope | null = (() => { try { return JSON.parse(sessionStorage.getItem(TICKET_DRAFT) || 'null'); } catch { return null; } })();
+export function saveTicketDraft(d: TicketScope | null) {
+  ticketHandoff = d;
+  try { if (d) sessionStorage.setItem(TICKET_DRAFT, JSON.stringify(d)); else sessionStorage.removeItem(TICKET_DRAFT); } catch { /* storage unavailable */ }
+}
 
 function notifyTicket() {
   ticketHandoff = null;
@@ -121,7 +128,7 @@ export function watchTicketScope(change: () => void) {
 
 export function openScopedTicket(scope: TicketScope) {
   writeRecordContext('Execution', 'ticket', { account: scope.account_id, instrument: scope.instrument_id, mode: scope.mode });
-  ticketHandoff = scope;
+  saveTicketDraft(scope);
   goto('Execution', 'ticket');
   window.dispatchEvent(new Event('corei-ticket-scope'));
 }
@@ -240,7 +247,10 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Configuration', section: 'approvals', label: 'Approvals', group: 'Controls', keywords: 'four eyes review' },
   { view: 'Configuration', section: 'reference', label: 'Reference data', group: 'Setup', keywords: 'holiday calendar corporate action split dividend fee schedule commission swap cost market session' },
   { view: 'Configuration', section: 'capabilities', label: 'Provider capabilities', group: 'Setup', keywords: 'adapter broker capability matrix contract' },
-  { view: 'Configuration', section: 'evidence', label: 'Evidence register', group: 'Controls', keywords: 'readiness proof drill test run gap' },
+  { view: 'Configuration', section: 'evidence', label: 'Readiness evidence', group: 'Controls', keywords: 'evidence register readiness proof drill test run gap' },
+  { view: 'Strategies', section: 'algorithms', label: 'Strategy rules', group: 'Strategies', keywords: 'algorithms rule sets equations ema crossover blend' },
+  { view: 'Execution', section: 'algos', label: 'Execution algorithms', group: 'Execution', keywords: 'algorithms twap vwap pov iceberg child orders' },
+  { view: 'Settings', section: 'glossary', label: 'Glossary', group: 'Help', keywords: 'words meaning terms definitions evidence signal workspace desk' },
   { view: 'Configuration', section: 'controls', label: 'Order sending & policies', group: 'Controls', keywords: 'kill switch trading on off' },
   { view: 'Configuration', section: 'alerts', label: 'Alert channels', group: 'Controls', keywords: 'email telegram webhook' },
   { view: 'Configuration', section: 'users', label: 'Users & roles', group: 'Controls' },
@@ -248,7 +258,7 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Configuration', section: 'database', label: 'Database', group: 'Controls', keywords: 'postgres postgresql table row column sql edit delete' },
   { view: 'Operations', label: 'Monitor', group: 'System', keywords: 'status health attention' },
   { view: 'Infrastructure', section: 'health', label: 'System health', group: 'System', keywords: 'server postgres disk services' },
-  { view: 'Infrastructure', section: 'tables', label: 'Database tables', group: 'System', keywords: 'postgres excel edit rows' },
+  { view: 'Infrastructure', section: 'tables', label: 'Database console (tables & structure)', group: 'System', keywords: 'postgres excel edit rows columns migration structure database tables' },
   { view: 'Infrastructure', section: 'history', label: 'History query', group: 'System', keywords: 'duckdb parquet' },
   { view: 'Infrastructure', section: 'sql', label: 'SQL console', group: 'System' },
   { view: 'Infrastructure', section: 'database', label: 'Database sessions', group: 'System' },
@@ -414,3 +424,14 @@ export function takeNew(kind: NewWorkspace['kind']): NewWorkspace | null {
 }
 /* The research layouts as the page holds them (saved or not), for the explorer; null until the page has loaded them. */
 export const layoutsShown: { items: { number: number; name: string; template?: string; mode?: string; symbol?: string; saved: boolean }[] | null; active: number | null } = { items: null, active: null };
+
+/** P-C (1.26.0): one home per record. Where the same record is shown on two pages, both stay (each in the context
+ * it serves) and the other page names the home — the place that owns the full record, its history and its actions. */
+export const HOMES: Record<string, { view: string; section: string; label: string }> = {
+  'Strategies:performance': { view: 'Portfolio', section: 'attribution', label: 'Portfolio › Performance' },
+  'Configuration:paper': { view: 'Portfolio', section: 'paper', label: 'Portfolio › Paper accounts' },
+  'Configuration:deployments': { view: 'Strategies', section: 'deployments', label: 'Strategies › Deployments' },
+  'Configuration:strategies': { view: 'Strategies', section: 'registry', label: 'Strategies › Strategies & evidence' },
+  'Configuration:database': { view: 'Infrastructure', section: 'tables', label: 'Infrastructure › Tables (database console)' },
+};
+export const homeOf = (view: string, section: string) => HOMES[`${view}:${section}`];

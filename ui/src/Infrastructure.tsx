@@ -7,6 +7,7 @@ import { api, Field, needsCode } from './Configuration';
 import { publishSections, takeTable, useSection } from './nav';
 import { SubWorkspace } from './SubWorkspace';
 import { Info } from './Info';
+import { DatabaseConsole } from './DatabaseEditor';
 import './configuration.css';
 import './infrastructure.css';
 
@@ -15,7 +16,7 @@ type Session = { username: string; roles: string[] };
 type Tab = 'health' | 'tables' | 'history' | 'sql' | 'database' | 'edits';
 const TABS: { id: Tab; label: string; admin?: boolean; hint: string }[] = [
   { id: 'health', label: 'Health', hint: 'Database, services, host, clock, network and broker tools.' },
-  { id: 'tables', label: 'Tables', admin: true, hint: 'View, filter, sort and edit PostgreSQL tables like a spreadsheet.' },
+  { id: 'tables', label: 'Tables', admin: true, hint: 'One database console: a spreadsheet of rows, and an editor for rows, columns and tables (in Production, structure changes become a checked migration file).' },
   { id: 'history', label: 'History', admin: true, hint: 'Archived market data (Parquet files with fingerprints), read-only with DuckDB.' },
   { id: 'sql', label: 'SQL console', admin: true, hint: 'Read-only queries: one statement, 5-second limit.' },
   { id: 'database', label: 'Database', admin: true, hint: 'Server facts and live sessions.' },
@@ -47,7 +48,7 @@ export default function Infrastructure() {
       <PublishTabs list={tabs} />
       <SubWorkspace view="Infrastructure" label="Infrastructure" tab={current.id} setTab={id => setTab(id as Tab)} items={tabs.map(t => ({ id: t.id, label: t.label, hint: t.hint }))}
         render={id => id === 'health' ? <div className="cfg-pane"><Health /></div>
-          : id === 'tables' ? <Tables />
+          : id === 'tables' ? <DatabaseConsole grid={<Tables />} />
           : id === 'history' ? <div className="cfg-pane"><History /></div>
           : id === 'sql' ? <div className="cfg-pane"><Console /></div>
           : id === 'database' ? <div className="cfg-pane"><Database /></div>

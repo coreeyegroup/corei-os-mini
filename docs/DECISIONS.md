@@ -2012,3 +2012,46 @@ option. Each point names its counselling row (CR-n in `GAP_REGISTER.md`).
   `release_check.py` reports source files without a "Must never" header line, without failing yet (CR-29).
 - Not changed (owner decisions, CR-07, CR-11, CR-12, CR-15, CR-23): definition of done, the database console in
   Production, exact price storage, mandatory size at proposal, Indian multi-account scope.
+
+## DEC-175 · Complete the options without narrowing them (release 1.26.0, 7 Dec 2026)
+Source: the owner's approval of 7 Dec 2026 of CR-11, CR-12, CR-15, CR-23 and simplifications P-A, P-C, P-D, P-E, P-F,
+P-G, with the instruction "do not narrow the options; user friendly, flexible, adaptable, scalable", plus CR-10, 17,
+19, 21, 22, 25, 30–32, 34–39 and 42. Rule applied to every item: a new choice is added beside the old behaviour, the
+old behaviour stays available (usually as the default), and every choice is audited.
+- **Capital as dated events (CR-10, migration 090).** INITIAL, RESET, DEPOSIT, WITHDRAWAL rows, insert-only. Drawdown
+  runs from the last INITIAL or RESET and is not moved by deposits or withdrawals; a withdrawal may not take capital to
+  zero or below. Before: one overwritten amount.
+- **Explicit size (CR-15, migration 091).** `sizing_source` DEFAULT or EXPLICIT; SIZE_DEFAULT is an advisory. The
+  evidence profile option `require_explicit_size` (on for INSTITUTIONAL, off for the others, any firm may change it)
+  refuses activation on the default size. Not mandatory for everyone: retail keeps a one-click start.
+- **Scan by version (CR-17).** Latest approved (default), newest including drafts, or pinned version ids.
+- **Why backtests differ (CR-32)** and **pinned blend definitions (CR-31)**: Compare lists each differing input with a
+  verdict; a signal blend stores the definition version it was built from.
+- **End-to-end scenarios (CR-19, migration 092).** FLOW gains a lineage step and the paper book check; RISK_REFUSAL
+  engages a deployment kill switch, proves nothing leaves COREI, then releases it.
+- **Sessions (CR-21, migrations 096).** Exchange holidays in paper fills, signals and the clock; optional per-instrument
+  trading hours (zone + windows, overnight windows allowed) checked together with the market session. NULL = as before.
+- **Backup feed (CR-22, migration 093).** A second mapping for the same instrument read only while the primary is
+  stale (default 180 s, 30–86 400); orders still go to the deployment's own account.
+- **Indian account scope (CR-23, migration 094).** Firm policy `india_account_scope`: OWN_ONLY, OWN_AND_FAMILY
+  (default), CLIENTS_REGISTERED (needs registration type and number; each client account keeps its mandate). Applies
+  only to TRADING on an Indian (SEBI) provider; READ_ONLY monitoring of any account is always allowed. The policy records
+  the firm's decision; it is not legal advice — the owner confirms it with compliance.
+- **Exact prices (CR-12, migration 095).** Chosen: exact NUMERIC views and `md_exact()` over the stored doubles, and the
+  order path's existing Decimal-at-tick conversion. Not chosen now: rewriting md_ticks/md_bars/md_latest as NUMERIC
+  (rewrites every partition; 19 readers would move to Decimal arithmetic). It stays an available option.
+- **Database structure changes (CR-11, P-F).** `apply` AUTO (default: migration file in Production, apply in
+  Development), APPLY, MIGRATION. A draft is executed and rolled back, so the file is known to run, then audited
+  (DB_MIGRATION_DRAFTED). Both editors are one console (Infrastructure › Tables: spreadsheet and editor modes).
+- **One readiness engine (P-A).** `GET /api/trading/readiness` composes setup gates, operate path, pre-LIVE policy and
+  deployment readiness into one list with one state vocabulary; it owns no rule, so it cannot disagree with them.
+- **One home per record (P-C)**, **glossary (P-D, CR-27, CR-42)**, **role layouts and layout sync (P-E, CR-38)**:
+  every duplicate view stays and names its home; 25 terms with former names kept in search; a role layout only pins;
+  the layout may follow the account (default: this browser, as before).
+- **Documentation map (P-G).** `docs/README.md` says which document is authority, direction or history.
+- **Formula catalogue (CR-25), ticket drafts (CR-36), loading state (CR-39), options vocabulary and fees (CR-37).**
+- **Optional intelligence service (CR-34).** `corei-os-mini-intel`, off unless COREI_INTEL_SERVICE=on; one lease
+  (`intelligence-engine`) guarantees a single engine; the API loop stays as hot standby.
+- **Gateway (CR-35).** SSE quote stream and backtests (≤ 400 days per run, own runs only, account scope enforced).
+- Not done in this release: converting stored price columns (CR-12 option), partial/UNKNOWN/restart E2E scenarios
+  (CR-19), broker-read session hours (G-MD-04), further file splits (CR-30), timeframe copy vs override (CR-16).
