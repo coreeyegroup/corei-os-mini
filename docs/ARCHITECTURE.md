@@ -21,7 +21,7 @@ record and hands one thing to the next. Setup feeds every stage; Monitor and the
 | 2 | Market intelligence | What state is each market in? | features, regimes, screens | `intel/` | Intelligence |
 | 3 | Signal intelligence | Is there a trade? | signals, intents | `trading/signals.py` | Signals |
 | 4 | Strategy intelligence | Which rules run where, are they working? | versions, deployments, runtime, backtests, optimisations, drift | `strategy_registry.py`, `trading/algorithms.py`, `runtime.py`, `backtest.py`, `optimise.py`, `strategy_health.py` | Strategies |
-| 5 | Risk intelligence | Allowed? How big? Exposure? What could we lose? | limits, kill switches, decisions, stress scenarios | `trading/risk.py`, `var.py` | Risk |
+| 5 | Risk intelligence | Allowed? How big? Exposure? What could we lose? How close are we? What happens next? | limits, kill switches, trading states, utilisation, risk events, playbooks and actions, cases, profiles, budgets, model runs, reports, stress scenarios | `trading/risk.py`, `var.py`, `riskintel/*` (monitor, states, playbooks, whatif, models, analytics) | Risk |
 | 6 | Portfolio intelligence | What do we hold, what is it worth, how is capital split? | positions, equity, partitions, copy links | `trading/portfolio.py`, `partitions.py`, `copytrade.py` | Portfolio |
 | 7 | Execution intelligence | How does an order reach the broker, what happened? | orders, order events, fills | `trading/oms.py`, `execution.py`, `brokers.py`, `routing.py` | Orders |
 | 8 | Post-trade | Does our record match the broker's? What did it cost? | broker book and deals, breaks, recon runs | `trading/posttrade.py` | Post-trade |

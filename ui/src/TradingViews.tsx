@@ -6,6 +6,7 @@
  * Purpose: each stage's Overview / Work / Monitor / Configure sections over /api/trading.
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
+import { LimitOptions, RiskApprovals, RiskAttribution, RiskBrokersLiquidity, RiskCases, RiskCockpit, RiskConcentration, RiskExplain, RiskHealth, RiskModels, RiskPlaybooks, RiskProfileBudgets, RiskReports, RiskSettings, RiskStates, RiskUtilisation, RiskWhatIf } from './RiskIntel';
 import { PaperAccounts } from './PaperAccounts';
 import { StrategyWorkflow, openWorkflow } from './StrategyWorkflow';
 import { StrategyLibrary } from './StrategyLibrary';
@@ -30,7 +31,9 @@ import { utcShort } from './userSettings';
 function Lists() {
   const [accounts] = useData<Row>('config/accounts', 0), [instruments] = useData<Row>('config/instruments', 0);
   const [strategies] = useData<Row>('config/strategies', 0), [deployments] = useData<Row>('config/deployments', 0);
+  const [desks] = useData<Row>('trading/desks', 0), [providers] = useData<Row>('config/providers', 0), [users] = useData<Row>('admin/users', 0);   // users: administrators only
   return { accounts: accounts?.items ?? [], instruments: instruments?.items ?? [], strategies: strategies?.items ?? [], deployments: deployments?.items ?? [],
+    desks: desks?.items ?? [], providers: providers?.items ?? [], users: users?.items ?? [],
     ticketListsReady: !!accounts && !!instruments };
 }
 const depName = (d: Row) => `${d.strategy_code} v${d.version_number} · ${d.instrument_symbol} · ${d.account_code}`;
@@ -438,6 +441,8 @@ export function StrategiesView() {
 /* ---------- Stage 5 · Risk ---------- */
 
 const SCOPES: [string, string][] = [['FIRM', 'Firm (everything)'], ['ACCOUNT', 'Account'], ['STRATEGY', 'Strategy'], ['INSTRUMENT', 'Instrument'], ['DEPLOYMENT', 'Deployment']];
+// 1.28.0: limits also per desk, broker and user (kill switches keep their scopes; trading states cover all eight).
+const LIMIT_SCOPES: [string, string][] = [...SCOPES, ['DESK', 'Desk'], ['BROKER', 'Broker'], ['USER', 'User']];
 
 
 function RiskOverview({ ctx }: { ctx: Ctx }) {
@@ -526,7 +531,9 @@ function KillSwitches({ ctx }: { ctx: Ctx }) {
 function targetsOf(scope: string, l: ReturnType<typeof Lists>): [string, string, string][] {
   return scope === 'ACCOUNT' ? l.accounts.map((a: Row) => [a.id, `${a.code}${a.name && a.name !== a.code ? ' · ' + a.name : ''}`, `${a.connection_name ?? a.connection_code ?? 'Server'} · ${a.environment}`])
     : scope === 'STRATEGY' ? l.strategies.map((x: Row) => [x.id, x.code, 'Strategies']) : scope === 'INSTRUMENT' ? l.instruments.map((i: Row) => [i.id, i.symbol, i.asset_class ?? 'Instruments'])
-    : scope === 'DEPLOYMENT' ? l.deployments.map((d: Row) => [d.id, depName(d), d.account_code ?? 'Deployments']) : [];
+    : scope === 'DEPLOYMENT' ? l.deployments.map((d: Row) => [d.id, depName(d), d.account_code ?? 'Deployments'])
+    : scope === 'DESK' ? l.desks.map((d: Row) => [d.id, d.name, 'Desks']) : scope === 'BROKER' ? l.providers.map((p: Row) => [p.id, p.name ?? p.code, 'Brokers'])
+    : scope === 'USER' ? l.users.map((u: Row) => [u.id, u.username, 'Users']) : [];
 }
 
 /** Searchable list of targets grouped by server; tick one, many or a whole group; click a name to pick only it.
@@ -606,7 +613,7 @@ function Limits({ ctx }: { ctx: Ctx }) {
     <div className="intel-bar rl-bar">
       <div role="tablist" aria-label="Limits view" className="rl-views">{([['edit', 'Set limits'], ['all', `All limits (${items.length})`]] as const).map(([v, t]) =>
         <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{t}</button>)}</div>
-      {view === 'edit' && <div role="radiogroup" aria-label="Limits for" className="rl-scopes">{SCOPES.map(([v, t]) =>
+      {view === 'edit' && <div role="radiogroup" aria-label="Limits for" className="rl-scopes">{LIMIT_SCOPES.map(([v, t]) =>
         <button key={v} type="button" role="radio" aria-checked={scope === v} onClick={() => { setScope(v); setPicked([]); }}>{t.replace(' (everything)', '')}</button>)}</div>}
     </div>
     <Msg error={error || err} notice={msg} />
@@ -789,7 +796,25 @@ function Exposure() {
 
 export function RiskView() {
   const sections: Section[] = [
+    // 1.28.0 risk intelligence: the cockpit first; every earlier section is kept.
+    { id: 'cockpit', label: 'Risk cockpit', group: 'Overview', hint: 'Utilisation of every watched limit, trading states, approvals, cases and the monitor on one screen.', render: ctx => <RiskCockpit ctx={ctx} /> },
     { id: 'overview', label: 'Dashboard', group: 'Overview', hint: 'Review active controls, today’s refusals and account exposure.', render: ctx => <RiskOverview ctx={ctx} /> },
+    { id: 'states', label: 'Trading states', group: 'Work', hint: 'Caution, reducing, halted or flatten per firm, account, strategy, instrument, run, desk, broker or user.', render: ctx => <RiskStates ctx={ctx} /> },
+    { id: 'approvals', label: 'Approvals', group: 'Work', hint: 'Playbook steps waiting for a Risk approver, and every step taken.', render: ctx => <RiskApprovals ctx={ctx} /> },
+    { id: 'playbooks', label: 'Playbooks', group: 'Work', hint: 'What happens on a warning, breach or signal: notify, cut size, reduce only, cancel, halt, flatten, open a case.', render: ctx => <RiskPlaybooks ctx={ctx} /> },
+    { id: 'limit-options', label: 'Limit options', group: 'Work', hint: 'Warning ladder, warn-only, adaptive to volatility, start and end times, manual or strategy orders.', render: ctx => <LimitOptions ctx={ctx} /> },
+    { id: 'profile', label: 'Profiles & budgets', group: 'Work', hint: 'Retail, professional or institutional limit sets; risk budgets allocated firm → desk → strategy.', render: ctx => <RiskProfileBudgets ctx={ctx} /> },
+    { id: 'whatif', label: 'What-if', group: 'Work', hint: 'Check a trade, a basket or a limit change against the real gate before doing it.', render: () => <RiskWhatIf /> },
+    { id: 'cases', label: 'Cases', group: 'Work', hint: 'Every breach and halt as a case: owner, cause, lessons.', render: ctx => <RiskCases ctx={ctx} /> },
+    { id: 'utilisation', label: 'Utilisation', group: 'Monitor', hint: 'How close each limit is, with the warning ladder and the projected time to breach.', render: () => <RiskUtilisation /> },
+    { id: 'explain', label: 'Explain a refusal', group: 'Monitor', hint: 'Each refusal in plain words, with what to do next.', render: () => <RiskExplain /> },
+    { id: 'concentration', label: 'Concentration', group: 'Monitor', hint: 'HHI, effective number of positions and the share of each.', render: () => <RiskConcentration /> },
+    { id: 'brokers', label: 'Brokers & liquidity', group: 'Monitor', hint: 'Exposure per broker (counterparty); spread against normal and slippage of what is held.', render: () => <RiskBrokersLiquidity /> },
+    { id: 'models', label: 'Risk models', group: 'Monitor', hint: 'Parametric vs historical VaR, VaR backtest (Kupiec, traffic light), stressed VaR, reverse stress, gap risk.', render: () => <RiskModels /> },
+    { id: 'risk-attribution', label: 'Risk attribution', group: 'Monitor', hint: 'Realised and open P&L per strategy and manual trading.', render: () => <RiskAttribution /> },
+    { id: 'reports', label: 'Risk reports', group: 'Monitor', hint: 'Daily and on-demand reports: breaches, states, refusals, cases, attribution.', render: ctx => <RiskReports ctx={ctx} /> },
+    { id: 'risk-settings', label: 'Risk settings', group: 'Configure', hint: 'Risk mode, monitor, degraded behaviour, operational signals, behaviour guard, no-trade windows, square-off, events, reports.', render: ctx => <RiskSettings ctx={ctx} /> },
+    { id: 'health', label: 'Monitor health', group: 'Configure', hint: 'Is the continuous risk monitor running and current?', render: ctx => <RiskHealth ctx={ctx} /> },
     { id: 'kill', label: 'Kill switches', group: 'Work', hint: 'Stop new orders for the firm, an account, a strategy, an instrument or one deployment.', render: ctx => <KillSwitches ctx={ctx} /> },
     { id: 'limits', label: 'Limits', group: 'Work', hint: 'Order size and value, position, working orders, orders per minute, daily loss, drawdown, exposure, margin, leverage, VaR, price deviation — per scope.', render: ctx => <Limits ctx={ctx} /> },
     { id: 'decisions', label: 'Risk checks', group: 'Monitor', hint: 'Every pre-trade check with its result and reasons.', render: () => <Decisions /> },
@@ -806,7 +831,7 @@ export function RiskView() {
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every pre-trade check: limits, loss and drawdown, exposure, margin and leverage, price deviation, stale price, VaR, ES and stress.', render: () => <Formulas stage="Risk" /> },
     { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Draft and test risk graphs. These bindings are recorded for review. The pre-trade engine enforces its built-in checks.', render: ctx => <GraphWorkbench ctx={ctx} purposes={['RISK_CHECK']} /> },
   ];
-  return <StageShell view="Risk" sections={sections} defaultSection="overview" />;
+  return <StageShell view="Risk" sections={sections} defaultSection="cockpit" />;
 }
 
 /* ---------- Stage 6 · Portfolio ---------- */

@@ -19,6 +19,7 @@ SERVICE = 'corei-os-mini-workstation'
 COLLECTOR = 'corei-os-mini-collector'
 NIGHTLY = 'corei-os-mini-md-nightly'
 INTEL = 'corei-os-mini-intel'   # 1.26.0 (CR-34): optional, off unless COREI_INTEL_SERVICE=on
+RISK = 'corei-os-mini-risk'     # 1.28.0: optional risk monitor service, off unless COREI_RISK_SERVICE=on
 PORT = 18786
 MD_ROOT = Path('/var/lib/corei-os-mini/market-data')
 ENV_FILE = Path('/etc/corei-os-mini/workstation.env')
@@ -136,6 +137,20 @@ TimeoutStopSec=30
 [Install]
 WantedBy=multi-user.target
 ''',
+        RISK + '.service': f'''[Unit]
+Description=COREI-OS-MINI risk monitor (optional separate service; the API keeps a standby loop)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+{common}ExecStart={python} -m corei_os_mini.riskintel.monitor
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+''',
         NIGHTLY + '.timer': '''[Unit]
 Description=Nightly COREI-OS-MINI market-data jobs (02:30 IST)
 
@@ -163,6 +178,14 @@ WantedBy=timers.target
     else:
         subprocess.run(['systemctl', 'disable', '--now', INTEL], check=False, capture_output=True)
         print('Intelligence engine: inside the API (set COREI_INTEL_SERVICE=on in', ENV_FILE, 'to run it as its own service).')
+    # 1.28.0: the risk monitor likewise — inside the API by default, its own service on request (one lease, one holder).
+    if (env_value('COREI_RISK_SERVICE') or 'off').lower() == 'on':
+        run('systemctl', 'enable', RISK)
+        run('systemctl', 'restart', RISK)
+        print('Risk monitor: separate service', RISK, 'running (API loop on standby).')
+    else:
+        subprocess.run(['systemctl', 'disable', '--now', RISK], check=False, capture_output=True)
+        print('Risk monitor: inside the API (set COREI_RISK_SERVICE=on in', ENV_FILE, 'to run it as its own service).')
     print('Market data: collector', COLLECTOR, 'running; nightly jobs at 02:30 IST;',
           'backups to ' + backup_dir if backup_dir and len(writable) > 1 else 'backups OFF until COREI_BACKUP_DIR is set in ' + str(ENV_FILE))
 

@@ -386,3 +386,10 @@ button.link { background: none; border: none; padding: 0; text-decoration: under
 .wc-prices { min-width: 0; padding: .25rem .5rem; }
 .wc-prices summary { cursor: pointer; width: fit-content; }
 .wc-prices .cfg-scroll { max-height: 12rem; }
+
+/* 1.28.0: closable workspace tabs */
+.dk-tabs .dk-tab { display: inline-flex; align-items: center; gap: 0; }
+.dk-tabs .dk-tab > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.dk-tabs .dk-tab-close { padding: 0 6px; min-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; opacity: .65; line-height: 1; }
+.dk-tabs .dk-tab-close:hover, .dk-tabs .dk-tab-close:focus-visible { opacity: 1; }
+.dk-tabs .dk-tabs-hidden { opacity: .8; font-style: italic; }

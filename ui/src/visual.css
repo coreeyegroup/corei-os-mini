@@ -517,3 +517,8 @@ td.warn { color: var(--warn, #c90); }
 .pp-ul button { height: 20px; padding: 0 8px; font-size: 11px; border-radius: 10px; }
 .pp-ul button.on { border-color: var(--accent); color: var(--accent); }
 .od-exps { display: grid; gap: 2px; margin: 4px 0 6px; } .od-exps .od-row b { min-width: 96px; } .od-exp { min-width: 260px; }
+
+/* 1.28.0: option chain expiry chooser (weekly / monthly / rolling rules, previous / next) */
+.oc-expiry { display: inline-flex; gap: 4px; align-items: center; }
+.oc-expiry > button { padding: 0 7px; min-width: 0; }
+.oc-panel-expiry { padding: 4px 0; }
