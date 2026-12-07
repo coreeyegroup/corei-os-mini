@@ -2135,7 +2135,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok(/Environment[\s\S]*What happens to a decision[\s\S]*Accounts[\s\S]*F&O plan/.test($$('.dk-col')[2].textContent),'every Custom output stays, the F&O plan added');
   // 0.92.1: exchange time, ribbon, F&O first in Input, steps 7–8 on the page, chart in IST
   {const rb=$('[aria-label="F&O market ribbon"]').textContent;
-   assert.match(rb,/\d\d:\d\d:\d\d IST/,'a live IST clock');assert.match(rb,/market open.*PCR 1\.12.*Max pain 26,000.*ATM IV 13\.4%.*IV rank 72.*VIX 12\.8.*Walls 25,700–26,300.*Expiry 5 d/,'ribbon figures');
+   assert.match(rb,/\d\d:\d\d:\d\d IST/,'a live IST clock');assert.match(rb,/market open.*PCR 1\.12.*Max pain 26,000.*ATM IV 13\.4%.*IV rank 72.*VIX 12\.8.*Walls 25,700–26,300.*Expiry (\d+ d|TODAY)/,'ribbon figures');
    assert.ok($('.dk-col').firstElementChild.nextElementSibling===$('[aria-label="F&O input"]')||$('.dk-col legend').nextElementSibling===$('[aria-label="F&O input"]'),'F&O input comes first');
    assert.match($('[aria-label="F&O step 7 now"]').textContent,/RANGE.*sell.*neutral/i,'step 7 in its card');
    assert.match($('[aria-label="F&O step 8 now"]').textContent,/iron condor.*BUY 25700 PE.*PLAN 2 lot/i,'step 8 in its card');

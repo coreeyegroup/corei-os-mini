@@ -5,7 +5,8 @@ methods (historical, parametric), backtest the VaR against what the book would h
 failures test, Basel traffic light), look at a stressed window, ask "what move breaks us?" (reverse stress) and how
 much a gap through the stop would cost. Every run is stored with its inputs hash so a figure can be reproduced.
 Purpose: series(account, mode, bars) (the current book's daily P&L on past returns), parametric(), backtest(),
-stressed(), reverse_stress(), gap_risk(), run(kind) storing risk_model_runs, history.
+stressed(), reverse_stress(), gap_risk(), monte_carlo() (1.29.0: correlated paths, normal or Student-t, seeded),
+run(kind) storing risk_model_runs, history.
 Must never: use binary floating point for money (Decimal throughout); present a figure without the data window and
 the bar count it rests on; call an illustrative scenario a historical one.
 Dependencies: trading.var / portfolio / common. Consumers: trading_api (Risk › Models), riskintel.analytics.
@@ -29,6 +30,7 @@ Z = {Decimal('90'): Decimal('1.2816'), Decimal('95'): Decimal('1.6449'), Decimal
      Decimal('99.5'): Decimal('2.5758')}
 CHI2_95 = Decimal('3.841')
 C2 = Decimal('0.01')
+ONE = Decimal(1)
 
 
 def series(db, account_id, mode: str | None, bars: int) -> dict:
@@ -150,6 +152,55 @@ def gap_risk(db, s: dict, account_id, mode: str | None) -> dict:
     return {'positions': out, 'note': 'Loss if the worst single bar in the history repeated as a gap (a stop may not fill at its price).'}
 
 
+def _cholesky(cov: list[list[Decimal]]) -> list[list[Decimal]] | None:
+    n = len(cov)
+    L = [[ZERO] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1):
+            s = sum((L[i][k] * L[j][k] for k in range(j)), ZERO)
+            if i == j:
+                d = cov[i][i] - s
+                if d <= 0:
+                    d = Decimal('1e-18')   # a singular book (two identical series): nudged, reported below
+                L[i][j] = d.sqrt()
+            else:
+                L[i][j] = (cov[i][j] - s) / L[j][j] if L[j][j] else ZERO
+    return L
+
+
+def monte_carlo(s: dict, conf: Decimal, paths: int, seed: int, dist: str = 'NORMAL', df: int = 5) -> dict:
+    """Correlated one-bar returns from the sample mean and covariance (Cholesky), normal or Student-t (fat tails, same
+    covariance), the book's P&L on each path, VaR and ES. Seeded: the same inputs give the same figure. The random draws
+    come from Python's generator and are turned into Decimal before any money is computed."""
+    import random
+    book = [b for b in s['book'] if b['value'] is not None]
+    ids = [b['instrument_id'] for b in book]
+    series = [[s['rets'][i][t] for t in s['times']] for i in ids]
+    n = len(s['times'])
+    if n < 30:
+        return {'error': f'only {n} shared bars: Monte Carlo needs at least 30'}
+    means = [sum(x, ZERO) / n for x in series]
+    cov = [[sum(((series[a][k] - means[a]) * (series[b][k] - means[b]) for k in range(n)), ZERO) / (n - 1) for b in range(len(ids))] for a in range(len(ids))]
+    L = _cholesky(cov)
+    rng = random.Random(seed)
+    scale = ((Decimal(df) - 2) / Decimal(df)).sqrt() if dist == 'STUDENT_T' and df > 2 else ONE   # unit variance
+    vals = [b['value'] for b in book]
+    pnl = []
+    for _ in range(paths):
+        z = [Decimal(repr(rng.gauss(0.0, 1.0))) for _ in ids]
+        if dist == 'STUDENT_T':
+            w = (Decimal(df) / Decimal(repr(rng.gammavariate(df / 2, 2.0)))).sqrt() * scale
+            z = [x * w for x in z]
+        r = [means[a] + sum((L[a][k] * z[k] for k in range(a + 1)), ZERO) for a in range(len(ids))]
+        pnl.append(sum((vals[a] * r[a] for a in range(len(ids))), ZERO))
+    v, es = _hist_var(pnl, conf)
+    hv, hes = _hist_var(s['pnl'], conf)
+    return {'mc_var': str(v.quantize(C2)), 'mc_es': str(es.quantize(C2)), 'historical_var': str(hv.quantize(C2)), 'historical_es': str(hes.quantize(C2)),
+            'paths': paths, 'seed': seed, 'distribution': dist, 'df': df if dist == 'STUDENT_T' else None, 'positions': len(ids),
+            'worst_path': str(min(pnl).quantize(C2)),
+            'note': 'Monte Carlo on the sample covariance of the shared bars; Student-t adds fat tails with the same covariance.'}
+
+
 def run(actor: str, kind: str, account_id, mode: str | None, params: dict) -> dict:
     conf = D(params.get('confidence') or 99)
     with store.transaction('write') as db:
@@ -168,8 +219,15 @@ def run(actor: str, kind: str, account_id, mode: str | None, params: dict) -> di
             result = reverse_stress(s, eq, D(params.get('loss_pct') or 10))
         elif kind == 'GAP':
             result = gap_risk(db, s, account_id, mode)
+        elif kind == 'MONTE_CARLO':
+            from . import settings as _st
+            mc = _st.get(db).get('monte_carlo') or {}
+            result = monte_carlo(s, conf, int(params.get('paths') or mc.get('paths', 5000)), int(params.get('seed') or mc.get('seed', 7)),
+                                 str(params.get('distribution') or mc.get('distribution', 'NORMAL')), int(params.get('df') or mc.get('df', 5)))
+            if result.get('error'):
+                return {'kind': kind, 'error': result['error']}
         else:
-            raise HTTPException(422, 'Model is PARAMETRIC, BACKTEST, STRESSED, REVERSE_STRESS or GAP.')
+            raise HTTPException(422, 'Model is PARAMETRIC, BACKTEST, STRESSED, REVERSE_STRESS, GAP or MONTE_CARLO.')
         result |= {'bars': len(s['pnl']), 'timeframe': s['timeframe'], 'from': s['times'][0].isoformat() if s['times'] else None,
                    'to': s['times'][-1].isoformat() if s['times'] else None, 'confidence': str(conf), 'equity': str(eq.quantize(C2))}
         h = hashlib.sha256(json.dumps({'k': kind, 'p': params, 'book': [(b['instrument_id'], str(b.get('quantity'))) for b in s['book']],

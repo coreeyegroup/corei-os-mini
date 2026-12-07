@@ -93,7 +93,8 @@ def ensure_partitions(db, days: Iterable[date]) -> None:
 def write(batch: dict) -> None:
     """batch: ticks [tuple], latest {key: tuple}, bars [dict], quality [dict], events [dict], status {account_id: dict}."""
     ticks, latest, bars, quality, events, status, health = (batch.get(k) for k in ('ticks', 'latest', 'bars', 'quality', 'events', 'status', 'health'))
-    if not any((ticks, latest, bars, quality, events, status, health)):
+    depth = batch.get('depth')
+    if not any((ticks, latest, bars, quality, events, status, health, depth)):
         return
     with store.transaction('write') as db:
         if ticks:
@@ -108,6 +109,10 @@ def write(batch: dict) -> None:
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (account_id, broker_symbol) DO UPDATE SET bid=EXCLUDED.bid, ask=EXCLUDED.ask,
                     last=EXCLUDED.last, source_time=EXCLUDED.source_time, received_at=EXCLUDED.received_at, seq=EXCLUDED.seq''', list(latest.values()))
             db.execute("SELECT pg_notify('md_latest', %s)", (str(len(latest)),))
+        if depth:   # 1.29.0: order-book depth for liquidity risk
+            from ..riskintel import depth as _depth
+            for account_id, symbol, bids, asks, rx in depth.values():
+                _depth.save(db, account_id, symbol, bids, asks, 'COLLECTOR', rx)
         if bars:
             save_bars(db, bars)
         if quality:

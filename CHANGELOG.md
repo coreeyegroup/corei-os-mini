@@ -4,6 +4,55 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.29.0] · 2026-12-08 · Agent: Claude
+- **Risk intelligence, part 2** (DEC-178, MW-72). Six items that were open after 1.28.0 are now built, and a bug found
+  on the live server is fixed. Nothing removed. Migration 101.
+  - **India F&O margin, SPAN-style** (RI-09). For each underlying:
+    - the whole position is revalued under the 16 standard scenarios (price moves of ±1/3, 2/3 and 3/3 of the scan
+      range, volatility up and down, and two extreme moves counted at 35%);
+    - the largest loss, floored by the short-option minimum, plus exposure margin, is the margin;
+    - prices use Black-76 in Decimal on the forward and ATM volatility of the latest option-chain read.
+
+    Parameters are set per underlying and versioned. The seeded values are labelled ILLUSTRATIVE until the owner loads
+    the exchange's SPAN file. New screen: Risk › SPAN margin. New limit: MAX_SPAN_MARGIN_PCT. The setting
+    `india_span.gate` makes the order check use SPAN instead of notional ÷ leverage (off by default). What-if shows F&O
+    margin before and after.
+  - **Monte Carlo VaR** (RI-07). Correlated paths are drawn from the sample covariance (Cholesky), with a normal or
+    Student-t distribution. Runs are seeded, so the same inputs give the same figure. VaR and ES are shown beside the
+    historical figures.
+  - **Order-book depth** (RI-18). The Upstox reader now keeps every book level (5 on REST and the V3 stream). The
+    collector stores the latest book per symbol in `md_depth`; other sources can post it to
+    `POST /api/trading/risk/depth`. Two new limits:
+    - MAX_DEPTH_SHARE_PCT: the order's share of the visible book on the other side;
+    - MAX_EXIT_MINUTES: minutes to exit at a set participation in recent one-minute volume.
+
+    Missing or stale depth refuses (a warn-only limit warns instead). Brokers & liquidity shows the book, the exit walk
+    (share, average price, slippage) and the time to exit for every holding.
+  - **Live utilisation of desk, strategy, run, instrument, broker and user limits** (RI-17). The monitor measures each
+    one the way the order check does and shows the account closest to the limit. Warnings, breaches and playbooks fire
+    on those scopes too.
+  - **Correlation-aware sizing** (RI-06):
+    - The pieces: an EWMA correlation matrix (Decimal), a diversification ratio and Risk › Correlation.
+    - What it does: with `correlation_sizing.on`, a new strategy position that doubles up on what is held is cut by
+      1 − strength × weighted correlation (with a floor). A hedge is never enlarged.
+  - **Custom risk graphs enforced** (RI-08 / G-13). An approved RISK_CHECK graph can be bound to the firm, an account,
+    a run, a desk, a strategy or an instrument, and now runs in the order check for new risk.
+    - ENFORCE refuses; ADVISORY warns.
+    - A graph that cannot run refuses by default (setting `risk_graphs.on_error`).
+    - Bindings made before this release were set to ADVISORY, so nothing started refusing on its own.
+    - The graph workbench has a "Put to use" control for risk checks.
+- **Fix (seen live on 1.28.0):** about 15% of monitor runs failed with "integer out of range". A limit approached at a
+  crawl gave a time to breach too large for the column. Projections beyond a week now read "not on this pace".
+- **Adaptive limits are tested:** volatility ×2 halves the limit; a calm market never loosens it.
+- **UI test:** the option-ribbon check no longer depends on today's date (it failed on 2026-12-08 on main too).
+- Tests: `test_risk_intelligence_2` (10 tests). Upstox reader and stream decoder tests updated for the book. Full backend
+  and UI suites pass.
+- Verified on the live site (1.28.0): Risk cockpit and Monitor health are present; workspace tabs have a close button;
+  the option chain has the weekly / monthly / rolling expiry chooser in the bar and the panel.
+- Not verified: the depth feed and SPAN figures on the owner's server (they need live Upstox data and an option-chain
+  read). The SPAN figures are not the exchange's until its parameters are loaded; the broker's margin is binding.
+  Collector depth storage is covered through the API path, not with a live reader.
+
 ## [1.28.0] · 2026-12-07 · Agent: Claude
 - **Risk intelligence, end to end** (DEC-177, MW-71). Risk was a yes/no gate at order time plus reports; it now watches
   continuously, warns before a limit, responds in graded steps, explains itself, tests its own models and keeps a case

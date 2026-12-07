@@ -114,9 +114,15 @@ def run(actor: str, data: WhatIfIn) -> dict:
                                    'proposed': str(lc.value), 'used_pct': str((v / lc.value * 100).quantize(Decimal('0.1'))) if v is not None else None,
                                    'would_breach': bool(v is not None and v > lc.value),
                                    'note': None if v is not None else 'not measured continuously for this kind; checked at order time'})
+        from . import span as _span   # 1.29.0: Indian F&O margin before and after, SPAN-style
+        s0 = _span.compute(db, data.account_id, data.mode)
+        s1 = _span.compute(db, data.account_id, data.mode, extras)
+        span_view = {'before': s0['total'], 'after': s1['total'], 'complete': s1['complete'], 'problems': s1['problems']} \
+            if (s0['underlyings'] or s1['underlyings']) else None
         eq = portfolio.equity(db, data.account_id, data.mode)
         result = {'account': acc['code'], 'currency': acc['base_currency'], 'mode': data.mode, 'equity': str(D(eq['equity']).quantize(Decimal('0.01'))),
                   'verdicts': verdicts, 'all_pass': all(v['approved'] for v in verdicts), 'before': before, 'after': after, 'limits': limits_out,
+                  'span': span_view,
                   'note': 'Simulated with the real pre-trade gate and rolled back: nothing was kept or sent.'}
         if data.save_as:
             row = db.execute('INSERT INTO risk_whatifs(id, name, created_by, input, result) VALUES (%s,%s,%s,%s,%s) RETURNING id',

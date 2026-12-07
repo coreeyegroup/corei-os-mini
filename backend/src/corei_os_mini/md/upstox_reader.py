@@ -104,7 +104,13 @@ def parse_quote(item: dict) -> dict | None:
             source = datetime.fromisoformat(str(item['timestamp'])).astimezone(UTC)
         except ValueError:
             source = None
-    return {'b': bid, 'a': ask, 'l': last, 'v': item.get('volume'), 'st': source.isoformat() if source else None}
+    out = {'b': bid, 'a': ask, 'l': last, 'v': item.get('volume'), 'st': source.isoformat() if source else None}
+    # 1.29.0: the full visible book (5 levels on Upstox) for liquidity risk; price, quantity, orders per level, best first
+    lv = lambda side: [[x.get('price'), x.get('quantity'), x.get('orders')] for x in (depth.get(side) or []) if x.get('price') and x.get('quantity')]
+    book = {'b': lv('buy'), 's': lv('sell')}
+    if book['b'] or book['s']:
+        out['d'] = book
+    return out
 
 
 class Reader:
@@ -116,6 +122,7 @@ class Reader:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.last: dict[str, tuple] = {}
+        self.books: dict[str, dict] = {}   # last order book sent per key (1.29.0)
         self.traded: dict[str, tuple] = {}
         self.rejected: dict[str, str] = {}   # key -> Upstox's reason; skipped until subscribed again
         self.seq = 0
@@ -208,8 +215,16 @@ class Reader:
         rx = now_iso()
         for key, q in quotes.items():
             sig = (q['b'], q['a'], q['l'], q['v'])
+            book = q.pop('d', None)
+            fresh_book = book is not None and self.books.get(key) != book   # 1.29.0: order-book depth for liquidity risk
+            if fresh_book:
+                self.books[key] = book
             if self.last.get(key) == sig:
+                if fresh_book:   # the book moved but not the top: depth alone
+                    emit({'t': 'dp', 's': key, 'd': book, 'rx': rx})
                 continue
+            if fresh_book:
+                q = {**q, 'd': book}
             self.last[key] = sig
             trade = (q['l'], q['v'])
             if self.traded.get(key) in (None, trade):

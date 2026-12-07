@@ -6,7 +6,7 @@
  * Purpose: each stage's Overview / Work / Monitor / Configure sections over /api/trading.
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
-import { LimitOptions, RiskApprovals, RiskAttribution, RiskBrokersLiquidity, RiskCases, RiskCockpit, RiskConcentration, RiskExplain, RiskHealth, RiskModels, RiskPlaybooks, RiskProfileBudgets, RiskReports, RiskSettings, RiskStates, RiskUtilisation, RiskWhatIf } from './RiskIntel';
+import { LimitOptions, RiskApprovals, RiskAttribution, RiskBrokersLiquidity, RiskCases, RiskCockpit, RiskConcentration, RiskCorrelation, RiskExplain, RiskHealth, RiskModels, RiskPlaybooks, RiskProfileBudgets, RiskReports, RiskSettings, RiskSpan, RiskStates, RiskUtilisation, RiskWhatIf } from './RiskIntel';
 import { PaperAccounts } from './PaperAccounts';
 import { StrategyWorkflow, openWorkflow } from './StrategyWorkflow';
 import { StrategyLibrary } from './StrategyLibrary';
@@ -810,7 +810,9 @@ export function RiskView() {
     { id: 'explain', label: 'Explain a refusal', group: 'Monitor', hint: 'Each refusal in plain words, with what to do next.', render: () => <RiskExplain /> },
     { id: 'concentration', label: 'Concentration', group: 'Monitor', hint: 'HHI, effective number of positions and the share of each.', render: () => <RiskConcentration /> },
     { id: 'brokers', label: 'Brokers & liquidity', group: 'Monitor', hint: 'Exposure per broker (counterparty); spread against normal and slippage of what is held.', render: () => <RiskBrokersLiquidity /> },
-    { id: 'models', label: 'Risk models', group: 'Monitor', hint: 'Parametric vs historical VaR, VaR backtest (Kupiec, traffic light), stressed VaR, reverse stress, gap risk.', render: () => <RiskModels /> },
+    { id: 'span', label: 'SPAN margin', group: 'Monitor', hint: 'Indian F&O margin, SPAN-style: 16 scenarios, short-option minimum and exposure margin, with editable parameters.', render: ctx => <RiskSpan ctx={ctx} /> },
+    { id: 'correlation', label: 'Correlation', group: 'Monitor', hint: 'How positions move together, diversification ratio, and correlation-aware sizing.', render: () => <RiskCorrelation /> },
+    { id: 'models', label: 'Risk models', group: 'Monitor', hint: 'Parametric vs historical VaR, Monte Carlo VaR, VaR backtest (Kupiec, traffic light), stressed VaR, reverse stress, gap risk.', render: () => <RiskModels /> },
     { id: 'risk-attribution', label: 'Risk attribution', group: 'Monitor', hint: 'Realised and open P&L per strategy and manual trading.', render: () => <RiskAttribution /> },
     { id: 'reports', label: 'Risk reports', group: 'Monitor', hint: 'Daily and on-demand reports: breaches, states, refusals, cases, attribution.', render: ctx => <RiskReports ctx={ctx} /> },
     { id: 'risk-settings', label: 'Risk settings', group: 'Configure', hint: 'Risk mode, monitor, degraded behaviour, operational signals, behaviour guard, no-trade windows, square-off, events, reports.', render: ctx => <RiskSettings ctx={ctx} /> },
@@ -829,7 +831,7 @@ export function RiskView() {
         + 'Examples: Asia/Kolkata 09:00 for an Indian desk, America/New_York 17:00 for the FX rollover, UTC 00:00 for crypto. Default UTC 00:00.'} /> },
     { id: 'var-settings', label: 'VaR settings', group: 'Configure', hint: 'Confidence, horizon and look-back of the VaR.', render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['var_confidence', 'var_timeframe', 'var_lookback_bars']} /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every pre-trade check: limits, loss and drawdown, exposure, margin and leverage, price deviation, stale price, VaR, ES and stress.', render: () => <Formulas stage="Risk" /> },
-    { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Draft and test risk graphs. These bindings are recorded for review. The pre-trade engine enforces its built-in checks.', render: ctx => <GraphWorkbench ctx={ctx} purposes={['RISK_CHECK']} /> },
+    { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Draft, test, approve and put to use your own risk checks: an approved graph bound to the firm, an account, a run, a desk, a strategy or an instrument refuses new risk in the pre-trade gate (or only warns, if advisory).', render: ctx => <GraphWorkbench ctx={ctx} purposes={['RISK_CHECK']} /> },
   ];
   return <StageShell view="Risk" sections={sections} defaultSection="cockpit" />;
 }
