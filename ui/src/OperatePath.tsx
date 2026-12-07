@@ -32,7 +32,7 @@ function Steps({ track, setTrack }: { track: string; setTrack: (t: string) => vo
     <div className="intel-bar">
       <span role="group" aria-label="Track">{TRACKS.map(([t, label]) =>
         <button key={t} aria-pressed={p.track === t} onClick={() => setTrack(t)}>{label}</button>)}</span>
-      <b>{p.done} of {p.total} done</b>
+      <b>{p.done} of {p.total} done</b>{p.overridden > 0 && <span className="cfg-pill warn">{p.overridden} by override</span>}
       <button onClick={reload}>Check again</button>
     </div>
     <p className="cfg-note">From an empty installation to a reconciled trade on {p.track === 'PAPER' ? 'paper' : `a ${p.track} account`}. Every step is checked from your real data each time; nothing is ticked by hand.
@@ -40,9 +40,10 @@ function Steps({ track, setTrack }: { track: string; setTrack: (t: string) => vo
     <ol className="operate-steps">
       {(p.steps as Row[]).map((s, i) => {
         const next = p.next?.key === s.key;
-        return <li key={s.key} className={s.done ? 'done' : next ? 'next' : 'open'} aria-current={next ? 'step' : undefined}>
-          <span className="operate-mark" aria-hidden="true">{s.done ? '✓' : next ? '→' : i + 1}</span>
-          <div><b>{s.title}</b>{next && <span className="cfg-pill warn"> next</span>}
+        const overridden = s.state === 'OVERRIDDEN';   // 1.25.0 (G-05): done by override, not by meeting the gate
+        return <li key={s.key} className={overridden ? 'done overridden' : s.done ? 'done' : next ? 'next' : 'open'} aria-current={next ? 'step' : undefined}>
+          <span className="operate-mark" aria-hidden="true">{overridden ? '!' : s.done ? '✓' : next ? '→' : i + 1}</span>
+          <div><b>{s.title}</b>{next && <span className="cfg-pill warn"> next</span>}{overridden && <span className="cfg-pill warn"> overridden</span>}
             <br /><small>{s.detail}</small>
             {!s.done && s.fix && <><br /><small className="cfg-note">{s.fix}</small></>}</div>
           <button onClick={() => goto(s.goto.view as View, s.goto.section)}>Open →</button>

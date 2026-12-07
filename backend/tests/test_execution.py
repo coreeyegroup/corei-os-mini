@@ -865,7 +865,9 @@ class Execution(tt.Trading):
         first = self.ok(self.alice.get(url, params={'track': 'PAPER'}))
         keys = [st['key'] for st in first['steps']]
         self.assertEqual(keys[0], 'MODE')
-        self.assertEqual(keys[-6:], ['DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED', 'E2E_CHECK'])
+        self.assertEqual(keys[-7:], ['DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'STRATEGY_ORDER', 'RECONCILED', 'E2E_CHECK'])
+        self.assertTrue(all(st['state'] in ('DONE', 'OPEN', 'OVERRIDDEN') for st in first['steps']))
+        self.assertEqual(first['overridden'], 0)
         self.assertIn('MARKET_DATA', keys, 'the set-up gates are part of the path, not repeated logic')
         self.assertEqual((first['track'], first['next']['key']), ('PAPER', 'MODE'))
         self.assertTrue(all(st['goto']['view'] and st['goto']['section'] for st in first['steps']), 'every step says where to act')
@@ -887,8 +889,20 @@ class Execution(tt.Trading):
         self.assertTrue(st['DEPLOYED']['done'], st['DEPLOYED'])
         self.assertTrue(st['FIRST_ORDER']['done'])
         self.assertTrue(st['FIRST_FILL']['done'])
-        self.assertTrue(st['RECONCILED']['done'], 'paper has no broker to reconcile against')
+        self.assertTrue(st['RECONCILED']['done'], st['RECONCILED'])   # 1.25.0: the paper position equals the sum of its fills
+        self.assertIn('match the sum of their fills', st['RECONCILED']['detail'])
+        self.assertFalse(st['STRATEGY_ORDER']['done'], 'a hand-made ticket proves the route, not the strategy (G-05)')
+        self.assertIn('do not count', st['STRATEGY_ORDER']['detail'])
         self.assertFalse(st['RUNNING']['done'], 'the runtime has not evaluated it yet')
+        with self.connect() as db:   # a lost fill: the paper book no longer matches → RECONCILED reopens
+            db.execute("UPDATE pf_positions SET quantity = quantity + 1 WHERE mode='PAPER'")
+        broken = {x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'PAPER'}))['steps']}['RECONCILED']
+        self.assertFalse(broken['done'])
+        self.assertTrue(broken['breaks'])
+        with self.connect() as db:
+            db.execute("UPDATE pf_positions SET quantity = quantity - 1 WHERE mode='PAPER'")
+            db.execute("UPDATE oms_orders SET source='RUNTIME' WHERE mode='PAPER'")   # as if the runtime had created it
+        self.assertTrue({x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'PAPER'}))['steps']}['STRATEGY_ORDER']['done'])
         with self.connect() as db:
             dep = db.execute("SELECT id FROM cfg_deployments WHERE status='ACTIVE' LIMIT 1").fetchone()['id']
             db.execute("INSERT INTO tr_runtime_state(deployment_id, timeframe, last_run_at) VALUES (%s,'M5',now()) "

@@ -9,12 +9,15 @@ Purpose:
     LIVE also needs the paper checks. A recorded exception (a reason, a risk approver) replaces the backtest checks only
     where the profile allows it.
   - risk_minimum(db, environment): the limits each DEMO trading account must have (LIVE keeps readiness.live_policy);
-    enforced when DEMO order sending is switched on and when a workspace starts on DEMO; at the dispatcher only when the
-    profile says so (INSTITUTIONAL).
+    enforced when DEMO order sending is switched on and when a workspace starts on DEMO; at the dispatcher when the
+    profile says so (PROFESSIONAL and INSTITUTIONAL since 1.25.0).
   - preset(...): limit values for a profile as a share of an account's equity; apply_preset only creates or tightens a
     limit, never loosens one.
   - run_losses(...): today's P&L of runs (deployments), for strategy- and run-scoped loss limits.
   - clone_to_timeframe(...): a copy of a strategy on another timeframe, as a new draft that earns its own evidence.
+  - 1.25.0: the evidence names its scope (instrument, symbol, timeframe, how many runs of these parameters and how many
+    were net positive) and approval records it; the DEFLATED_SHARPE check (profile value min_dsr) refuses a result that
+    may be the luck of many trials. LIVE checks are per instrument and timeframe on every path (deployment and desk).
 Must never: approve, activate or change a limit by itself (callers decide); loosen a limit; count a backtest of other
 parameters, another algorithm or another timeframe as evidence; use binary floating point for a money or limit value.
 Dependencies: config_store, trading.portfolio, trading.risk, trading.common. Consumers: strategy_registry (approve),
@@ -42,17 +45,19 @@ Profile = Literal['NONE', 'RETAIL', 'PROFESSIONAL', 'INSTITUTIONAL']
 EVIDENCE_PROFILES: dict[str, dict] = {
     # NONE: no gate (a sandbox or a single-person test install); approval still records whatever evidence exists.
     'NONE': {'require_backtest': False, 'min_trades': 0, 'min_history_days': 0, 'require_costs': False, 'require_net_positive': False,
-             'require_oos': False, 'max_drawdown_pct': None, 'live_paper_days': 0, 'live_paper_trades': 0, 'allow_exception': True},
+             'require_oos': False, 'max_drawdown_pct': None, 'live_paper_days': 0, 'live_paper_trades': 0, 'allow_exception': True, 'min_dsr': None},
     # min_trades / min_history_days: the backtest; require_costs: spread or commission charged; require_net_positive:
     # net P&L after costs > 0; require_oos: the last 30% of trades still net ≥ 0; max_drawdown_pct: backtest drawdown cap;
     # live_paper_days / live_paper_trades: paper record of this version before it may run on LIVE; allow_exception: a
-    # risk approver may approve without the backtest checks, with a recorded reason.
+    # risk approver may approve without the backtest checks, with a recorded reason. min_dsr (1.25.0, G-03): the deflated
+    # Sharpe ratio of the evidence backtest (probability that the true Sharpe beats the best of the trials run on these
+    # parameters, Bailey & López de Prado) must reach this value; None = not required.
     'RETAIL': {'require_backtest': True, 'min_trades': 20, 'min_history_days': 30, 'require_costs': False, 'require_net_positive': True, 'require_oos': False,
-               'max_drawdown_pct': '30', 'live_paper_days': 3, 'live_paper_trades': 5, 'allow_exception': True},
+               'max_drawdown_pct': '30', 'live_paper_days': 3, 'live_paper_trades': 5, 'allow_exception': True, 'min_dsr': None},
     'PROFESSIONAL': {'require_backtest': True, 'min_trades': 30, 'min_history_days': 90, 'require_costs': True, 'require_net_positive': True, 'require_oos': True,
-                     'max_drawdown_pct': '20', 'live_paper_days': 10, 'live_paper_trades': 10, 'allow_exception': True},
+                     'max_drawdown_pct': '20', 'live_paper_days': 10, 'live_paper_trades': 10, 'allow_exception': True, 'min_dsr': '0.50'},
     'INSTITUTIONAL': {'require_backtest': True, 'min_trades': 50, 'min_history_days': 180, 'require_costs': True, 'require_net_positive': True, 'require_oos': True,
-                      'max_drawdown_pct': '15', 'live_paper_days': 20, 'live_paper_trades': 30, 'allow_exception': False},
+                      'max_drawdown_pct': '15', 'live_paper_days': 20, 'live_paper_trades': 30, 'allow_exception': False, 'min_dsr': '0.90'},
 }
 OOS_SHARE = Decimal('0.3')
 
@@ -69,6 +74,7 @@ class EvidencePolicy(BaseModel):
     live_paper_days: int | None = Field(None, ge=0, le=3650)
     live_paper_trades: int | None = Field(None, ge=0, le=100000)
     allow_exception: bool | None = None
+    min_dsr: Decimal | None = Field(None, ge=0, le=1, max_digits=4, decimal_places=3)
 
 
 # ---------- risk minimums (limits as a share of equity) ----------
@@ -91,7 +97,9 @@ DEMO_NEEDED = {
     'PROFESSIONAL': (('MAX_DAILY_LOSS',), ('MAX_ORDER_NOTIONAL', 'MAX_ORDER_QTY'), ('MAX_POSITION_QTY', 'MAX_GROSS_EXPOSURE')),
     'INSTITUTIONAL': (('MAX_ORDER_NOTIONAL',), ('MAX_DAILY_LOSS',), ('MAX_POSITION_QTY', 'MAX_GROSS_EXPOSURE'), ('MAX_DRAWDOWN_PCT',)),
 }
-DISPATCH_ENFORCED = {'NONE': False, 'RETAIL': False, 'PROFESSIONAL': False, 'INSTITUTIONAL': True}
+# 1.25.0 (G-14): PROFESSIONAL also re-checks the DEMO minimum at every dispatch, so a limit removed after switch-on
+# stops the next DEMO order instead of lapsing; RETAIL keeps the switch-on check only (override enforce_demo_at_dispatch).
+DISPATCH_ENFORCED = {'NONE': False, 'RETAIL': False, 'PROFESSIONAL': True, 'INSTITUTIONAL': True}
 
 
 class RiskPolicy(BaseModel):
@@ -209,6 +217,12 @@ def evidence(db, version_id, instrument_id=None, timeframe: str | None = None) -
             _check('DRAWDOWN', dd is not None and dd <= D(pol['max_drawdown_pct']), f'{dd}%', f"≤ {pol['max_drawdown_pct']}%",
                    'Reduce risk per trade or add a stop.', pol.get('max_drawdown_pct') not in (None, '')),
         ]
+        dsr = D(((m.get('overfit') or {}).get('dsr')))
+        trials = int((m.get('overfit') or {}).get('trials') or 1)
+        checks.append(_check('DEFLATED_SHARPE', dsr is not None and dsr >= D(pol.get('min_dsr') or 0),
+                             f'{dsr} after {trials} trial(s)' if dsr is not None else 'not measured (too few returns)',
+                             f"≥ {pol.get('min_dsr')}", 'The result may be luck from trying many settings: test on more history, '
+                             'or with fewer parameter trials.', pol.get('min_dsr') not in (None, '')))
     # Paper record of this exact version (fills of its paper runs).
     paper = db.execute("""SELECT count(*) FILTER (WHERE f.realised_pnl <> 0) AS closed, min(f.at) AS first, max(f.at) AS last
                           FROM oms_fills f JOIN cfg_deployments d ON d.id=f.deployment_id
@@ -230,6 +244,12 @@ def evidence(db, version_id, instrument_id=None, timeframe: str | None = None) -
              else 'PAPER_PROVEN' if backtest_ok and paper_ok else 'BACKTESTED' if backtest_ok else 'DRAFT')
     return {'version_id': str(v['id']), 'strategy_code': v['strategy_code'], 'number': v['number'], 'timeframe': tf, 'state': v['state'],
             'stage': stage, 'policy': pol, 'checks': checks, 'live_checks': live, 'ok_for_approval': backtest_ok, 'ok_for_live': backtest_ok and paper_ok,
+            # 1.25.0 (G-03): what this evidence covers and how it was chosen, so an approval never silently stands for
+            # another instrument or for the best of several tries.
+            'scope': {'instrument_id': str(bt['instrument_id']) if bt and bt['instrument_id'] else None,
+                      'broker_symbol': bt['broker_symbol'] if bt else None, 'timeframe': tf,
+                      'runs_of_these_parameters': len(same),
+                      'runs_net_positive': sum(1 for r in same if (D((r['metrics'] or {}).get('net_pnl')) or ZERO) > 0)},
             'backtest': ({'id': str(bt['id']), 'at': bt['created_at'].isoformat(), 'range': [bt['range_from'].isoformat(), bt['range_to'].isoformat()],
                           'metrics': bt['metrics'], 'broker_symbol': bt['broker_symbol'],
                           'instrument_id': str(bt['instrument_id']) if bt['instrument_id'] else None} if bt else None),
@@ -239,7 +259,7 @@ def evidence(db, version_id, instrument_id=None, timeframe: str | None = None) -
 def approval_evidence(db, version_id, actor: str, exception: str | None) -> tuple[dict, str | None]:
     """What approval records, or a 422 naming every unmet check. An exception needs a reason and a profile that allows it."""
     ev = evidence(db, version_id)
-    snapshot = {'stage': ev['stage'], 'policy': ev['policy'], 'checks': ev['checks'], 'backtest': ev['backtest'], 'by': actor,
+    snapshot = {'stage': ev['stage'], 'policy': ev['policy'], 'checks': ev['checks'], 'backtest': ev['backtest'], 'scope': ev['scope'], 'by': actor,
                 'at': datetime.now(timezone.utc).isoformat()}
     if ev['ok_for_approval']:
         return snapshot, None

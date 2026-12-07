@@ -807,7 +807,11 @@ def plan(db, cfg: Config, desk_id=None) -> dict:
             check('Risk', 'FAIL', 'The pre-LIVE policy is not met', '; '.join(u['detail'] for u in live['unmet']),
                   'Meet each rule (Risk › Limits, Execution, Setup › Users and Alerts) or record an exception where allowed.', 'Risk')
         from . import governance
-        gaps = [g for g in (governance.live_evidence_gap(db, v['id']) for v in chosen.values()) if g]
+        # 1.25.0 (G-04): the same per-instrument, per-timeframe evidence as activating one deployment on LIVE.
+        from ..strategy_registry import applicable
+        gaps = list(dict.fromkeys(g for v in chosen.values() for i in data
+                                  if applicable(v.get('applies_to'), instruments[i]['symbol'])
+                                  for g in [governance.live_evidence_gap(db, v['id'], i, v['timeframe'])] if g))
         if gaps:
             check('Processing', 'FAIL', 'Strategies without LIVE evidence', '; '.join(gaps),
                   'Run them on Paper until the paper record is met (Strategies › Evidence).', 'Strategies')
@@ -1103,7 +1107,7 @@ def _activate(db, dep_id, actor: str, reason: str, env: str | None, *, resume: b
                 'fix': 'Ask a different Risk approver to retry the held LIVE run.'}
     if env == 'LIVE':
         from . import governance
-        gap = governance.live_evidence_gap(db, current['strategy_version_id'])
+        gap = governance.live_evidence_gap(db, current['strategy_version_id'], current['instrument_id'], current.get('timeframe'))
         if gap:
             return {'why': gap, 'fix': 'Complete the required Paper record in Strategies › Evidence.'}
     if resume and env in ('DEMO', 'LIVE'):
@@ -1138,12 +1142,15 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
         sel = {**base_sel, 'confirm': r.get('confirm', []),
                'decision': dc.model_dump(mode='json') if dc.route != 'STRATEGY' or dc.ai.role != 'OFF' else None}
         if r['action'] == 'CREATE':
+            from . import governance   # 1.25.0 (G-06): a desk's deployment also records its evidence run
+            ev = governance.evidence(db, r['version_id'], str(r['instrument_id']))['backtest'] if r.get('version_id') else None
             row = dict(db.execute("""INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id,
-                                         note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, selection, status)
-                                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PROPOSED') RETURNING *""",
+                                         note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, selection, status,
+                                         evidence_backtest_id, evidence_source)
+                                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PROPOSED',%s,%s) RETURNING *""",
                                   (uuid4(), r['strategy_id'], r['version_id'], r['instrument_id'], r['account_id'], r['data_mapping_id'],
                                    f"Workspace: {desk['name']}"[:1000], desk['config_by'], mode, Jsonb(sizing), cfg.processing.signal_expiry_bars,
-                                   Jsonb(protect), Jsonb(execution), Jsonb(sel))).fetchone())
+                                   Jsonb(protect), Jsonb(execution), Jsonb(sel), ev['id'] if ev else None, 'MATCHED' if ev else None)).fetchone())
             store.audit(db, actor, 'PROPOSE', 'deployment', row['id'], None, row, f"Created by workspace {desk['name']}")
             db.execute("INSERT INTO ws_runs(workspace_id, deployment_id, role, added_by) VALUES (%s,%s,'OWNED',%s)", (str(desk['id']), str(row['id']), actor))
             out['created'].append(str(row['id']))

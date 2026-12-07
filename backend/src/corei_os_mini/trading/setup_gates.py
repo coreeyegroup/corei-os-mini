@@ -303,7 +303,10 @@ def _compute(db, track: str) -> dict[str, list[dict]]:
 
     # 6 Strategies on evidence; 7 paper record.
     versions: dict[str, dict] = {}
+    pair_instruments: dict[str, set] = {}   # 1.25.0 (G-04): LIVE evidence per instrument the strategy runs on
     for _a, _i, sid, vid in use['pairs']:
+        if _i:
+            pair_instruments.setdefault(sid, set()).add(str(_i))
         if vid:
             v = db.execute("""SELECT v.id, v.number, v.state, v.evidence, v.approval_exception, s.code FROM cfg_strategy_versions v
                               JOIN cfg_strategies s ON s.id=v.strategy_id WHERE v.id=%s""", (vid,)).fetchone()
@@ -318,8 +321,9 @@ def _compute(db, track: str) -> dict[str, list[dict]]:
             items['EVIDENCE'].append(_item('EVIDENCE', f"{v['code']}: no approved version" + (f" (v{v['number']} is {v['state'].lower()})" if v['id'] else '') + '.',
                                            'Strategies › backtest the version, then Evidence & approve.', strategy=sid, labels={'strategy': v['code']}))
         elif track != 'PAPER':
-            gap = governance.live_evidence_gap(db, v['id'])
-            if gap:
+            gaps = [g for i in sorted(pair_instruments.get(sid) or [None], key=str)
+                    for g in [governance.live_evidence_gap(db, v['id'], i)] if g]
+            for gap in gaps:
                 items['PAPER_RECORD'].append(_item('PAPER_RECORD', gap, 'Run it on a Paper workspace until its paper record meets the profile.',
                                                    strategy=sid, labels={'strategy': v['code']}))
 

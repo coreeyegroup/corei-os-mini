@@ -3,7 +3,7 @@
  * holds, what it last decided and how that decision reaches execution — and control it from the same row.
  * Purpose: StrategyDashboard (KPIs; one card per deployment: status, mode, handoff, timeframe and last bar, position and
  * P&L, live statistics, drift, the last signal and the last decision; pause / resume, change handoff, open its signals,
- * decisions or execution queue), BacktestCompare (up to four saved backtests side by side: metrics and equity curves).
+ * decisions or execution queue), BacktestCompare (up to six saved backtests side by side: metrics and equity curves).
  * Must never: change a deployment without its version and a reason (the backend audits every change). */
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
@@ -124,10 +124,10 @@ export function BacktestCompare() {
   const best = (k: string) => { const vs = runs.map(r => Number(r.metrics?.[k])); if (runs.some(r => r.metrics?.[k] == null) || vs.some(isNaN)) return -1; const want = k === 'max_drawdown_pct' ? Math.min(...vs) : Math.max(...vs); return vs.indexOf(want); };
   const colors = ['var(--accent)', 'var(--ready)', 'var(--warn, #c80)', 'var(--danger)'];
   return <section className="intel">
-    <div className="intel-bar"><select aria-label="Add a backtest to compare" value="" onChange={e => e.target.value && pick.length < 4 && !pick.includes(e.target.value) && setPick([...pick, e.target.value])}>
-      <option value="">{pick.length >= 4 ? 'Four chosen (remove one to add)' : 'Add a backtest…'}</option>{items.map(b => <option key={b.id} value={b.id}>{label(b)}</option>)}</select>
+    <div className="intel-bar"><select aria-label="Add a backtest to compare" value="" onChange={e => e.target.value && pick.length < 6 && !pick.includes(e.target.value) && setPick([...pick, e.target.value])}>
+      <option value="">{pick.length >= 6 ? 'Six chosen (remove one to add)' : 'Add a backtest…'}</option>{items.map(b => <option key={b.id} value={b.id}>{label(b)}</option>)}</select>
       {pick.length > 0 && <button onClick={() => setPick([])}>Clear</button>}
-      <small className="cfg-note">Up to four saved backtests side by side — the best value of each row is marked.</small></div>
+      <small className="cfg-note">Up to six saved backtests side by side (the same limit as the server, G-40) — the best value of each row is marked.</small></div>
     <Msg error={err} />
     {!items.length && list && <p className="cfg-note">No saved backtests yet (Backtest panel above).</p>}
     {runs.length > 0 && <>

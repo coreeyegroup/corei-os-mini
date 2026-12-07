@@ -1964,3 +1964,51 @@ Owner decisions kept open (no option narrowed):
   - Migration 088 adds `md_collector_status.feed`, and the collector writes it.
   - The 1.20.0 screen test used invented data, which is how this was missed. The new test goes through the database.
 
+
+## DEC-174 · Evidence spine and honest guidance (release 1.25.0, 7 Dec 2026)
+Source: the whole-project counselling of 7 Dec 2026 (project doc `claude/ai-counselling-report-2026-12-07.md`). Its
+central finding: every stage records its own part well, but nothing bound a running deployment to the research that
+justified it, and some guidance could show green without proof. This release binds the chain without removing any
+option. Each point names its counselling row (CR-n in `GAP_REGISTER.md`).
+- **UTC is the time base of every database session (CR-41).**
+  - `persistence._connect` adds `-c TimeZone=UTC` to the URL's own options (a search_path in the URL is kept).
+  - Why: with PostgreSQL in Asia/Kolkata, sessions returned +05:30 times and evaluated `::date` / `current_date` in
+    IST. In that setting 13 tests failed, including the outage backfill storing no broker bars.
+  - CI now sets the test database to Asia/Kolkata, so a session that forgets the pin fails in CI.
+  - Display in local time stays a screen concern; the trading-day time zone setting is unchanged.
+- **Approval names what its evidence covers (CR-03).**
+  - The evidence and the approval snapshot carry `scope`: instrument, symbol, timeframe, how many backtests of these
+    exact parameters exist and how many were net positive. An approval can no longer silently stand for "the newest of
+    several tries on another instrument".
+  - New check DEFLATED_SHARPE, value `min_dsr`: the deflated Sharpe ratio (already computed since 1.15.0) must reach
+    it. PROFESSIONAL 0.50, INSTITUTIONAL 0.90, RETAIL and NONE off. It is a profile value, so the owner can override it
+    (Strategies › Evidence policy). Versions approved before 1.25.0 stay approved.
+- **LIVE evidence is per instrument and timeframe on every path (CR-04).** Activating a deployment already checked the
+  instrument and timeframe; a desk plan, a desk's LIVE start and the setup gates now pass them too.
+- **A deployment stores its evidence run (CR-06, migration 089).**
+  - `evidence_backtest_id` with `evidence_source`:
+    - CHOSEN: the proposer chose it ("From this run" in the strategy workflow, or the evidence run carried by
+      "Propose Paper deployment");
+    - MATCHED: COREI found the newest run of this version on this instrument and timeframe;
+    - BACKFILLED: linked by the migration for deployments that existed before.
+  - A run of another version is refused.
+  - Every read shows the deviations (no run, another instrument, timeframe or parameters). They are advisory on Paper
+    and DEMO; LIVE keeps its own gate.
+  - Drift compares with this run first, then with a run on the same instrument, and says which baseline it used.
+- **The Operate path says what is proven (CR-05).**
+  - A gate passed by override shows OVERRIDDEN (amber), and the page counts overrides.
+  - New step STRATEGY_ORDER: a filled order that the strategy created itself (source RUNTIME or REALIGN). Tickets, the
+    end-to-end check's manual signal, flatten and protection orders do not count.
+  - On Paper, RECONCILED compares each paper position with the signed sum of its fills; it no longer passes by definition.
+- **Manual signals use governed time (CR-18).** A manual signal (and so the end-to-end check) is stamped with the
+  deployment's last closed bar. Its expiry still runs from when it was made. With no recent bar, the clock is used and
+  the explanation says so.
+- **DEMO minimum at dispatch for PROFESSIONAL (CR-14).** A limit removed after DEMO switch-on now stops the next DEMO
+  order. RETAIL keeps the switch-on check; the override `enforce_demo_at_dispatch` still sets either way.
+- **Risk graphs are labelled advisory (CR-13).** The pre-trade engine does not run them yet; the built-in limits are the
+  only blocking checks. Enforcing them stays a proposal.
+- **Compare up to six runs on the screen (CR-40)**, as the server already allowed.
+- **The gap register opens with a current-status table (CR-20, CR-43).** Stale rows were corrected (G-P2-04, IG-G3).
+  `release_check.py` reports source files without a "Must never" header line, without failing yet (CR-29).
+- Not changed (owner decisions, CR-07, CR-11, CR-12, CR-15, CR-23): definition of done, the database console in
+  Production, exact price storage, mandatory size at proposal, Indian multi-account scope.

@@ -72,7 +72,8 @@ export function StrategyWorkflow({ ctx }: { ctx: Ctx }) {
           <p>{!runnable ? 'This strategy or version is retired.' : version.state !== 'APPROVED' ? 'Approval required before proposing a deployment from this workflow.' :
             evidence?.ok_for_live ? 'Paper evidence checks passed. Live activation follows deployment and risk checks.' : 'Paper deployment is available. Review the evidence for remaining live requirements.'}</p>
           {runnable && version.state === 'APPROVED' && ctx.user.roles?.includes('TRADING_OPS') &&
-            <button onClick={() => openStrategyVersion('deploy', strategy.id, id, scope.length === 1 ? scope[0] : undefined)}>Propose Paper deployment</button>}
+            <button onClick={() => openStrategyVersion('deploy', strategy.id, id, scope.length === 1 ? scope[0] : undefined, evidence?.backtest?.id)}
+              title="Carries the evidence backtest, its instrument and timeframe into the proposal">Propose Paper deployment</button>}
           {deployments?.items.map((item: Row) => <p key={item.id}>
             <button className="link" onClick={() => openDeployment('runtime', { id: item.id, label: item.instrument_symbol })}>
               {item.instrument_symbol} · {item.account_code} · {item.mode === 'PAPER' ? 'Paper' : `Broker ${item.environment}`} · {item.status}
@@ -81,11 +82,13 @@ export function StrategyWorkflow({ ctx }: { ctx: Ctx }) {
       </ol>
       {!!runs?.items.length && <div className="cfg-scroll"><table className="cfg-table compact">
         <caption>Backtests for v{version.number}</caption>
-        <thead><tr><th>Run</th><th>Data source</th><th>Trades</th><th>Net P&L</th><th>Drawdown</th></tr></thead>
+        <thead><tr><th>Run</th><th>Data source</th><th>Trades</th><th>Net P&L</th><th>Drawdown</th><th>Deploy</th></tr></thead>
         <tbody>{runs.items.map((run: Row) => <tr key={run.id}>
           <td><button className="link" onClick={() => openStrategyVersion('backtest', code, id, undefined, run.id)}>{when(run.created_at)}</button></td>
           <td>{run.account_code} · {run.broker_symbol}</td><td>{run.metrics.trades}</td>
           <td>{money(run.metrics.net_pnl, run.metrics.currency)}</td><td>{run.metrics.max_drawdown_pct}%</td>
+          <td>{runnable && version.state === 'APPROVED' && ctx.user.roles?.includes('TRADING_OPS')
+            ? <button className="link" onClick={() => openStrategyVersion('deploy', strategy.id, id, undefined, run.id)}>From this run</button> : '—'}</td>
         </tr>)}</tbody>
       </table></div>}
     </>}

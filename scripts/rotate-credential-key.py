@@ -52,9 +52,10 @@ def database_url(env_file: Path) -> str:
 
 def rotate(url: str, old: bytes, new: bytes, dry_run: bool) -> int:
     import psycopg
+    import psycopg.conninfo
     count = 0
     new_id = credentials.key_id(new)
-    with psycopg.connect(url) as db:
+    with psycopg.connect(url, options=((psycopg.conninfo.conninfo_to_dict(url).get('options') or '') + ' -c TimeZone=UTC').strip()) as db:
         for table, id_column, column in TABLES:
             exists = db.execute('SELECT to_regclass(%s)', (table,)).fetchone()[0]
             if not exists:

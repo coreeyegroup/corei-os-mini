@@ -4,6 +4,59 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.25.0] · 2026-12-07 · Agent: Claude
+- **Evidence spine and honest guidance**, from the whole-project counselling of 7 Dec. No feature, provider, mode or
+  setting was removed. Rows CR-n are in `docs/GAP_REGISTER.md` (current-status table at the top).
+  - **UTC database sessions (CR-41).**
+    - Every connection now runs in UTC, whatever the server's time zone.
+    - Why: with PostgreSQL in Asia/Kolkata, as on an Indian host, 13 tests failed, among them the outage backfill
+      storing no broker bars.
+    - CI now runs the whole suite with the database in Asia/Kolkata.
+  - **Evidence says what it covers (CR-03).**
+    - Strategies › Evidence shows the instrument, symbol and timeframe of the evidence run, and how many runs of these
+      parameters exist (and how many were net positive). The approval records the same.
+    - New check: deflated Sharpe ratio (PROFESSIONAL 0.50, INSTITUTIONAL 0.90; RETAIL off).
+  - **LIVE evidence per instrument and timeframe on desks and setup gates (CR-04)**, as activating a deployment already did.
+  - **Deployments keep their evidence run (CR-06, migration 089).**
+    - "Propose Paper deployment" carries the evidence run. Each backtest row in the strategy workflow has "From this run".
+    - Without a chosen run, COREI links the newest run of the version on that instrument and timeframe. Existing
+      deployments were linked by the migration where such a run exists.
+    - The deployment window shows the run and any difference: no run, another instrument, timeframe or parameters.
+    - Drift compares live results with this run.
+  - **Operate path (CR-05).**
+    - Gates passed by override are marked "overridden" in amber.
+    - New step "The strategy traded by itself": tickets and the end-to-end check do not count.
+    - Paper "reconciled" now checks every paper position against its fills.
+  - **Manual signals and the end-to-end check** are stamped with the deployment's last closed bar (CR-18).
+  - **PROFESSIONAL re-checks the DEMO risk minimum at every dispatch (CR-14).**
+  - **Risk graphs are labelled advisory (CR-13):** the built-in limits are the checks that block.
+  - **Compare up to six backtests** on the screen (CR-40). The release check notes files without a header "Must never" line.
+- Migration 089. DEC-174, MW-68.
+- Verified: the full backend suite against a PostgreSQL database in Asia/Kolkata, the UI tests and the scripts tests.
+  New tests cover:
+  - the time zone;
+  - evidence scope and the deflated Sharpe check;
+  - the deployment evidence link (chosen, kept, re-matched, a run of another version refused);
+  - the desk's LIVE evidence check per instrument and timeframe;
+  - the Operate path (strategy order, paper book break).
+- Not verified: the owner's server after the update (run the update, then Setup › Operate path), any broker account.
+- Next, needing the owner (CR rows):
+  - release freeze until Gate E (CR-01);
+  - the four set-up decisions (CR-07);
+  - one MT5 DEMO route (CR-08);
+  - off-site backup (CR-09);
+  - the database console in Production (CR-11);
+  - exact price storage (CR-12);
+  - size required at proposal (CR-15);
+  - Indian multi-account scope (CR-23).
+- Next, buildable:
+  - capital and anchors as dated events (CR-10);
+  - "scan this version" (CR-17);
+  - more end-to-end scenarios (CR-19);
+  - session hours and NSE holidays (CR-21);
+  - data failover per deployment (CR-22);
+  - the simplification proposals P-A … P-G once approved (CR-26 … CR-28).
+
 ## [1.24.1] · 2026-12-07 · Agent: Claude
 - Fixes found in the site test:
   - **False 99% drawdown.**

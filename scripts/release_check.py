@@ -11,6 +11,8 @@ Purpose: on every pull request (and locally), report each broken rule:
   4. migration files (backend/sql/NNN_*.sql) have unique numbers, and migrations new in this branch are numbered
      above every migration on the base branch, so two branches cannot both add 075;
   5. decision IDs (DEC-n) and work-item IDs (MW-n) are defined once.
+  Notes (1.25.0, G-29; reported, never a failure yet): backend source files whose header has no "Must never" line, so
+  the AGENTS.md header rule becomes visible before it is enforced.
 Must never: change a file, reach the network, or pass when a rule is broken.
 Usage: python scripts/release_check.py [--base <git ref, e.g. origin/main>]. Exit 1 with one line per problem.
 Dependencies: Python standard library and git (only with --base). Consumers: CI (.github/workflows), agents before a PR.
@@ -99,6 +101,13 @@ def base_facts(ref: str) -> dict:
     return {'version': show, 'migrations': {f for f in files.split() if f.endswith('.sql')}}
 
 
+def header_gaps(root: Path) -> list[str]:
+    """Backend source files whose first 60 lines have no "must never" (the AGENTS.md header rule)."""
+    src = root / 'backend' / 'src'
+    return sorted(str(p.relative_to(root)) for p in src.rglob('*.py')
+                  if p.name != '__init__.py' and 'must never' not in '\n'.join(p.read_text(errors='replace').splitlines()[:60]).lower())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--base', help='git ref of the branch this will merge into, e.g. origin/main')
@@ -107,6 +116,10 @@ def main(argv: list[str] | None = None) -> int:
     found = problems(ROOT, base)
     for p in found:
         print(f'release check: {p}')
+    gaps = header_gaps(ROOT)
+    if gaps:
+        print(f'release check: note: {len(gaps)} backend file(s) without a "Must never" header line (not a failure yet), '
+              f'for example {", ".join(gaps[:3])}')
     if not found:
         print(f"release check: OK ({versions(ROOT)['VERSION']}" + (f", base {base['version']})" if base else ')'))
     return 1 if found else 0
