@@ -903,6 +903,19 @@ class Execution(tt.Trading):
             db.execute("UPDATE pf_positions SET quantity = quantity - 1 WHERE mode='PAPER'")
             db.execute("UPDATE oms_orders SET source='RUNTIME' WHERE mode='PAPER'")   # as if the runtime had created it
         self.assertTrue({x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'PAPER'}))['steps']}['STRATEGY_ORDER']['done'])
+        # P-A (1.26.0): one readiness engine lists every source in one vocabulary and agrees with each of them.
+        r = self.ok(self.alice.get('/api/trading/readiness', params={'track': 'PAPER'}))
+        sources = {i['source'] for i in r['items']}
+        self.assertTrue({'SETUP_GATES', 'OPERATE_PATH', 'DEPLOYMENTS'} <= sources, sources)
+        path = {x['key']: x for x in self.ok(self.alice.get(url, params={'track': 'PAPER'}))['steps']}
+        for i in r['items']:
+            if i['source'] == 'OPERATE_PATH':
+                self.assertEqual(i['state'], path[i['code']]['state'], i['code'])
+        self.assertEqual(r['ready'], not any(i['state'] in ('OPEN', 'BLOCKED') for i in r['items']))
+        self.assertFalse(r['ready'], 'RUNNING is still open')
+        self.assertTrue(all(i['goto'] for i in r['items']), 'every item says where to act')
+        live = self.ok(self.alice.get('/api/trading/readiness', params={'track': 'LIVE'}))
+        self.assertEqual(live['track'], 'LIVE')
         with self.connect() as db:
             dep = db.execute("SELECT id FROM cfg_deployments WHERE status='ACTIVE' LIMIT 1").fetchone()['id']
             db.execute("INSERT INTO tr_runtime_state(deployment_id, timeframe, last_run_at) VALUES (%s,'M5',now()) "
@@ -953,18 +966,31 @@ class Execution(tt.Trading):
                 db.execute('UPDATE md_latest SET received_at = now(), source_time = now()')
             run = self.ok(self.alice.post(url, json={'deployment_id': dep['id']}), 201)
         self.assertEqual(run['outcome'], 'PASSED', run['steps'])
-        self.assertEqual([s['key'] for s in run['steps']], ['PRICE', 'OPEN_SIGNAL', 'OPEN_FILL', 'POSITION', 'CLOSE_SIGNAL', 'CLOSE_FILL', 'FLAT', 'RECONCILED'])
+        self.assertEqual([s['key'] for s in run['steps']], ['PRICE', 'OPEN_SIGNAL', 'OPEN_FILL', 'POSITION', 'CLOSE_SIGNAL', 'CLOSE_FILL', 'FLAT', 'LINEAGE', 'RECONCILED'])
+        self.assertIn('all linked', run['steps'][7]['detail'])   # 1.26.0 (CR-19): the trail is read back from the database
+        self.assertIn('paper book', run['steps'][8]['detail'])
+        # 1.26.0 (CR-19): risk refusal — a kill switch the check engages and releases; the signal is refused, 0 orders.
+        with patch.object(e2e, 'BACKGROUND', False):
+            refusal = self.ok(self.alice.post(url, json={'deployment_id': dep['id'], 'scenario': 'RISK_REFUSAL'}), 201)
+        self.assertEqual(refusal['outcome'], 'PASSED', refusal['steps'])
+        self.assertEqual([s['key'] for s in refusal['steps']], ['PRICE', 'KILL_SWITCH', 'REFUSED', 'RELEASED'])
+        self.assertIn('0 orders sent', refusal['steps'][2]['detail'])
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM risk_kill_switches WHERE engaged AND scope='DEPLOYMENT'").fetchone()['n'], 0)
+            self.assertEqual(db.execute('SELECT gap_ids FROM gov_evidence WHERE artifact LIKE %s', (f"%{refusal['id']}%",)).fetchone()['gap_ids'],
+                             ['E2E-RISK-REFUSAL'])
         self.assertTrue(all(s['ok'] and s['ms'] is not None for s in run['steps']))
         self.assertEqual(run['track'], 'PAPER')
         with self.connect() as db:
             orders = db.execute('SELECT side, state, source FROM oms_orders WHERE deployment_id=%s ORDER BY created_at', (dep['id'],)).fetchall()
             ev = db.execute("SELECT kind, environment, gap_ids, artifact FROM gov_evidence WHERE artifact LIKE %s", (f"%{run['id']}%",)).fetchone()
             signals = db.execute("SELECT count(*) AS n FROM tr_signals WHERE deployment_id=%s AND source='MANUAL'", (dep['id'],)).fetchone()['n']
-        self.assertEqual([(o['side'], o['state']) for o in orders], [('BUY', 'FILLED'), ('SELL', 'FILLED')])
-        self.assertEqual(signals, 2, 'through the signal path, not a bare order')
+        self.assertEqual([(o['side'], o['state']) for o in orders], [('BUY', 'FILLED'), ('SELL', 'FILLED'), ('BUY', 'REJECTED')],
+                         'the refusal scenario leaves one REJECTED order record (never sent)')
+        self.assertEqual(signals, 3, 'through the signal path, not a bare order')
         self.assertEqual((ev['kind'], ev['environment'], ev['gap_ids']), ('TEST', 'PAPER', ['E2E-FLOW']))
         listed = self.ok(self.alice.get(url))['items']
-        self.assertEqual([r['outcome'] for r in listed[:3]], ['PASSED', 'FAILED', 'FAILED'])
+        self.assertEqual([r['outcome'] for r in listed[:4]], ['PASSED', 'PASSED', 'FAILED', 'FAILED'])
         st = {x['key']: x for x in self.ok(self.alice.get('/api/trading/operate', params={'track': 'PAPER'}))['steps']}
         self.assertTrue(st['E2E_CHECK']['done'], 'the operate path ends with a passed end-to-end check')
         # A deployment that already holds a position is refused (the check never trades over someone's position).
@@ -1003,6 +1029,74 @@ class Execution(tt.Trading):
             db.execute("INSERT INTO pf_equity(account_id, book, at, equity, realised, unrealised, currency) VALUES "
                        "(%s,'PAPER',now() + interval '1 minute',1200,200,0,'USD')", (a['id'],))
             self.assertEqual(portfolio.equity(db, a['id'], 'PAPER')['drawdown_pct'], Decimal('16.67'))
+
+    def test_scan_by_version(self):
+        """CR-17 (1.26.0): a scan reads the latest approved version (default), the newest draft (LATEST) or a pinned version."""
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        from corei_os_mini.strategy_studio import resolve_scan_scope
+        strat = self.ok(self.alice.post('/api/config/strategies', json={'code': 'EMA_VER', 'name': 'EMA versions'}), 201)
+        mk = lambda fast: self.ok(self.alice.post(f"/api/config/strategies/{strat['id']}/versions",   # noqa: E731
+                                                  json={'algorithm': 'EMA_CROSSOVER', 'parameters': {'timeframe': 'M5', 'fast': fast, 'slow': 9}}), 201)
+        v1 = mk(3)
+        self.ok(self.bob.post(f"/api/config/strategy-versions/{v1['id']}/approve", json={'version': v1['version']}))
+        v2 = mk(4)
+        p = lambda **kw: SimpleNamespace(pairs=None, instrument_symbol=None, instrument_symbols=None, strategy_code='EMA_VER',   # noqa: E731
+                                         strategy_codes=None, version_mode=kw.get('mode', 'APPROVED'), strategy_version_ids=kw.get('pin'))
+        with self.connect() as db:
+            pick = lambda **kw: [str(x['strategy_version_id']) for x in resolve_scan_scope(db, p(**kw))[1]]   # noqa: E731
+            self.assertEqual(pick(), [v1['id']], 'default: the latest approved')
+            self.assertEqual(pick(mode='LATEST'), [v2['id']], 'LATEST: the newest, a draft too')
+            self.assertEqual(pick(mode='LATEST', pin=[v1['id']]), [v1['id']], 'a pinned version wins')
+            with self.assertRaises(HTTPException):
+                pick(pin=['00000000-0000-0000-0000-000000000001'])
+
+    def test_exact_prices_from_stored_doubles(self):
+        """CR-12 (1.26.0): the exact views give the decimal the source meant (15 significant digits: binary noise removed), the
+        same as the order path for every real price."""
+        from decimal import Decimal
+        from corei_os_mini.trading.common import D
+        with self.connect() as db:
+            for raw in (1.08345, 0.1, 0.3, 24567.85, 157.123, 0.000123):
+                got = db.execute('SELECT md_exact(%s::float8) AS v', (raw,)).fetchone()['v']
+                self.assertEqual(got, D(raw), raw)
+            self.assertEqual(db.execute('SELECT md_exact(0.1::float8 + 0.2::float8) AS v').fetchone()['v'], Decimal('0.3'),
+                             'binary noise (0.30000000000000004) is removed: 15 significant digits')
+            db.execute("INSERT INTO md_latest(account_id, broker_symbol, bid, ask, last, received_at, seq) VALUES (gen_random_uuid(), 'XEX', 1.08345, 1.08352, NULL, now(), 1)")
+            r = db.execute("SELECT bid, ask, spread FROM md_latest_exact WHERE broker_symbol='XEX'").fetchone()
+        self.assertEqual((r['bid'], r['ask'], r['spread']), (Decimal('1.08345'), Decimal('1.08352'), Decimal('0.00007')))
+
+    def test_capital_changes_are_dated_events(self):
+        """1.26.0 (CR-10): a reset restarts the book; a deposit or withdrawal moves capital and the drawdown peak together
+        (never read as profit, loss or drawdown); every change is an insert-only event with its reason."""
+        from corei_os_mini.trading import portfolio
+        _c, a, _b, _ins = self.real_account()
+        portfolio.set_capital('alice', a['id'], Decimal('10000'), 'start the paper book')
+        with self.connect() as db:
+            db.execute("INSERT INTO pf_equity(account_id, book, at, equity, realised, unrealised, currency) VALUES "
+                       "(%s,'PAPER',now(),11000,1000,0,'USD')", (a['id'],))   # after the initial event, before the deposit
+        with self.connect() as db:
+            before = portfolio.equity(db, a['id'], 'PAPER')
+        portfolio.set_capital('alice', a['id'], Decimal('5000'), 'more money into the book', 'DEPOSIT')
+        with self.connect() as db:
+            after = portfolio.equity(db, a['id'], 'PAPER')
+            events = portfolio.capital_events(db, a['id'])
+        self.assertEqual(after['starting_capital'], Decimal('15000'))
+        self.assertEqual(after['peak'] - after['equity'], before['peak'] - before['equity'],
+                         'a deposit is neither a gain nor a drawdown: the fall from the peak, in money, is unchanged')
+        self.assertEqual(after['peak'], Decimal('16000'))
+        self.assertEqual([e['kind'] for e in events][:2], ['DEPOSIT', 'INITIAL'])
+        self.assertEqual(Decimal(events[0]['capital_after']), Decimal('15000'))
+        with self.assertRaises(Exception) as too_much:
+            portfolio.set_capital('alice', a['id'], Decimal('15000'), 'take everything out', 'WITHDRAWAL')
+        self.assertIn('above zero', str(getattr(too_much.exception, 'detail', too_much.exception)))
+        portfolio.set_capital('alice', a['id'], Decimal('2000'), 'money taken out', 'WITHDRAWAL')
+        with self.connect() as db:
+            self.assertEqual(portfolio.equity(db, a['id'], 'PAPER')['starting_capital'], Decimal('13000'))
+            with self.assertRaises(Exception):   # insert-only
+                db.execute("UPDATE pf_capital_events SET amount=1 WHERE account_id=%s", (a['id'],))
+        listed = self.ok(self.alice.get(f"/api/trading/portfolio/accounts/{a['id']}/capital-events"))
+        self.assertEqual([e['kind'] for e in listed], ['WITHDRAWAL', 'DEPOSIT', 'INITIAL'])
 
     def test_collector_feed_reaches_the_screens(self):
         """1.24.1 (found on the live site, 7 Dec): the collector knew its feed (UPSTOX_V3_STREAM / UPSTOX_REST_POLL)

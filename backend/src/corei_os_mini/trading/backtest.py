@@ -333,6 +333,48 @@ def compare(db, ids: list[UUID]) -> list[dict]:
     return out
 
 
+def _flat(prefix: str, value, out: dict) -> None:
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _flat(f'{prefix}.{k}' if prefix else str(k), v, out)
+    else:
+        out[prefix] = value
+
+
+INPUT_KEYS = ('strategy_version_id', 'algorithm', 'broker_symbol', 'account_id', 'instrument_id', 'timeframe', 'range_from', 'range_to',
+              'data_hash', 'release')
+
+
+def differences(items: list[dict], raw: list[dict]) -> dict:
+    """1.26.0 (CR-32): every input that differs between the compared runs, and what that means for the result.
+    Inputs = the identity of the run (version, symbol, source account, timeframe, dates), its parameters, its settings
+    (capital, quantity, spread, costs, realism) and the data fingerprint and release it ran on."""
+    flat = []
+    for r in raw:
+        f: dict = {k: (str(r.get(k)) if r.get(k) is not None else None) for k in INPUT_KEYS}
+        _flat('parameters', r.get('parameters') or {}, f)
+        _flat('settings', r.get('settings') or {}, f)
+        flat.append(f)
+    keys = sorted(set().union(*[f.keys() for f in flat])) if flat else []
+    diff = [{'input': k, 'values': [None if f.get(k) is None else str(f.get(k)) for f in flat]}
+            for k in keys if len({repr(f.get(k)) for f in flat}) > 1]
+    metrics = [(i.get('metrics') or {}) for i in items]
+    same_result = len({(m.get('trades'), m.get('net_pnl')) for m in metrics}) <= 1
+    names = {d['input'] for d in diff}
+    if len(raw) < 2:
+        verdict = 'Choose two or more runs to compare.'
+    elif not diff:
+        verdict = ('Identical inputs, identical results: reproducible.' if same_result else
+                   'Identical inputs but different results: a determinism defect — report both run IDs.')
+    elif names <= {'data_hash'}:
+        verdict = 'Same settings, different price data: bars were added, backfilled or revised between the runs.'
+    elif names <= {'release'}:
+        verdict = 'Same settings and data, different COREI release: a calculation changed between releases (see CHANGELOG).'
+    else:
+        verdict = f'{len(diff)} input(s) differ; the results are not directly comparable until only the input under test differs.'
+    return {'inputs': diff, 'verdict': verdict}
+
+
 def detail(db, run_id: UUID) -> dict:
     r = db.execute('SELECT * FROM tr_backtests WHERE id=%s', (run_id,)).fetchone()
     if not r:

@@ -423,7 +423,7 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  fill(depSel,'dp1');await tick();
  assert.equal(byLabel('Type the environment'),null,'paper needs no word');
  runBtn().click();await tick();await tick();
- assert.deepEqual(e2eCalls.at(-1),{deployment_id:'dp1',confirm:''});
+ assert.deepEqual(e2eCalls.at(-1),{deployment_id:'dp1',confirm:'',scenario:'FLOW'});
  assert.match($('.e2e-run').textContent,/Running….*✓ Fresh price, market open/);
  await new Promise(r=>setTimeout(r,1700));await tick();await tick();
  assert.match($('.e2e-run').textContent,/Passed.*✓ Reconciled/);

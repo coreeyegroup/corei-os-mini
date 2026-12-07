@@ -10,7 +10,11 @@ Guard rails:
 - Secrets stay secret: encrypted columns (bytea), password hashes and session token hashes are shown masked and
   cannot be written here (use the credential and user screens). Everything else is editable.
 - Every change is one audit-log entry (who, what, before, after, reason).
-- Structure changes made here are not in the migration files: the next migration may need to know about them.
+- Structure changes (1.26.0, CR-11): `apply` = AUTO (default) | APPLY | MIGRATION. AUTO drafts a migration file in
+  Production and applies directly in Development; either can be chosen explicitly in either mode (no option removed).
+  A draft is checked against the live database inside a transaction that is rolled back, so the file is known to
+  run; it is audited (DB_MIGRATION_DRAFTED) and handed to the owner to add under backend/sql and deploy. A change
+  applied directly is not in the migration files: the next migration may need to know about it.
 """
 from __future__ import annotations
 
@@ -276,6 +280,48 @@ def _plain(row: dict | None, cols: list[dict]) -> dict | None:
     return {k: ('‹hidden›' if k in secret and v is not None else v if not isinstance(v, (bytes, memoryview)) else f'‹{len(v)} bytes›') for k, v in row.items()}
 
 
+class _DryRun(Exception):
+    pass
+
+
+def structure_mode(db, apply: str) -> str:
+    """AUTO → MIGRATION in Production, APPLY in Development; APPLY and MIGRATION are honoured as chosen."""
+    if apply in ('APPLY', 'MIGRATION'):
+        return apply
+    from . import platform_mode
+    return 'APPLY' if platform_mode.is_development(db) else 'MIGRATION'
+
+
+def _ddl(db, mode: str, stmts: list, label: str) -> dict | None:
+    """Run the statements (APPLY), or check them and roll them back, returning a migration file (MIGRATION)."""
+    if mode == 'APPLY':
+        for q in stmts:
+            db.execute(q)
+        return None
+    body = ''.join(q.as_string(db) + ';\n' for q in stmts)
+    try:
+        with db.transaction():
+            for q in stmts:
+                db.execute(q)
+            raise _DryRun
+    except _DryRun:
+        pass
+    from pathlib import Path   # the next number after the shipped migration files (and the applied ones)
+    names = [p.name for p in (Path(__file__).resolve().parents[2] / 'sql').glob('[0-9][0-9][0-9]_*.sql')]
+    if db.execute("SELECT to_regclass('corei_schema_migrations') AS t").fetchone()['t']:
+        names.append(db.execute("SELECT max(name) AS n FROM corei_schema_migrations").fetchone()['n'] or '')
+    m = re.match(r'^(\d+)', max(names, default=''))
+    number = f'{int(m.group(1)) + 1:03d}' if m else 'NNN'
+    filename = f'{number}_{re.sub(r"[^a-z0-9_]+", "_", label.lower()).strip("_")[:60]}.sql'
+    text = (f'-- {filename}: drafted in the database console (checked against the live schema, then rolled back).\n'
+            f'-- Add it under backend/sql, commit it and deploy; the installer applies it once.\n{body}')
+    return {'filename': filename, 'sql': text, 'checked': True, 'statements': len(stmts)}
+
+
+def _draft_audit(db, actor: str, table: str, draft: dict, reason: str) -> None:
+    store.audit(db, actor, 'DB_MIGRATION_DRAFTED', f'db:{table}', draft['filename'], None, {'sql': draft['sql']}, reason)
+
+
 def _type(name: str) -> sql.Composable:
     if name not in TYPES:
         raise HTTPException(422, f"Type must be one of: {', '.join(TYPES)}.")
@@ -288,7 +334,7 @@ def _ident(name: str) -> str:
     return name
 
 
-def add_column(actor: str, table: str, name: str, type_: str, nullable: bool, default: str | None, reason: str) -> dict:
+def add_column(actor: str, table: str, name: str, type_: str, nullable: bool, default: str | None, reason: str, apply: str = 'AUTO') -> dict:
     with _tx() as db:
         db_policy.check_structure(table)
         _columns(db, table)
@@ -297,13 +343,16 @@ def add_column(actor: str, table: str, name: str, type_: str, nullable: bool, de
             q += sql.SQL(' DEFAULT {}::{}').format(sql.Literal(default), _type(type_))
         if not nullable:
             q += sql.SQL(' NOT NULL')
-        db.execute(q)
+        draft = _ddl(db, structure_mode(db, apply), [q], f'add_{table}_{name}')
+        if draft:
+            _draft_audit(db, actor, table, draft, reason)
+            return {'columns': _columns(db, table), 'migration': draft}
         store.audit(db, actor, 'DB_ADD_COLUMN', f'db:{table}', table, None, {'column': name, 'type': type_, 'nullable': nullable, 'default': default}, reason)
         return {'columns': _columns(db, table)}
 
 
 def change_column(actor: str, table: str, column: str, rename_to: str | None, type_: str | None, nullable: bool | None,
-                  default: str | None, drop_default: bool, reason: str) -> dict:
+                  default: str | None, drop_default: bool, reason: str, apply: str = 'AUTO') -> dict:
     with _tx() as db:
         db_policy.check_structure(table)
         cols = {c['name']: c for c in _columns(db, table)}
@@ -311,22 +360,29 @@ def change_column(actor: str, table: str, column: str, rename_to: str | None, ty
             raise HTTPException(404, f'No column {column}.')
         before = dict(cols[column])
         t, c = sql.Identifier(table), sql.Identifier(column)
+        stmts = []
         if type_:
-            db.execute(sql.SQL('ALTER TABLE {} ALTER COLUMN {} TYPE {} USING {}::{}').format(t, c, _type(type_), c, _type(type_)))
+            stmts.append(sql.SQL('ALTER TABLE {} ALTER COLUMN {} TYPE {} USING {}::{}').format(t, c, _type(type_), c, _type(type_)))
         if nullable is not None:
-            db.execute(sql.SQL('ALTER TABLE {} ALTER COLUMN {} {} NOT NULL').format(t, c, sql.SQL('DROP' if nullable else 'SET')))
+            stmts.append(sql.SQL('ALTER TABLE {} ALTER COLUMN {} {} NOT NULL').format(t, c, sql.SQL('DROP' if nullable else 'SET')))
         if drop_default:
-            db.execute(sql.SQL('ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT').format(t, c))
+            stmts.append(sql.SQL('ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT').format(t, c))
         elif default not in (None, ''):
-            db.execute(sql.SQL('ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {}').format(t, c, sql.Literal(default)))
+            stmts.append(sql.SQL('ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {}').format(t, c, sql.Literal(default)))
         if rename_to and rename_to != column:
-            db.execute(sql.SQL('ALTER TABLE {} RENAME COLUMN {} TO {}').format(t, c, sql.Identifier(_ident(rename_to))))
+            stmts.append(sql.SQL('ALTER TABLE {} RENAME COLUMN {} TO {}').format(t, c, sql.Identifier(_ident(rename_to))))
+        if not stmts:
+            raise HTTPException(422, 'Nothing to change.')
+        draft = _ddl(db, structure_mode(db, apply), stmts, f'change_{table}_{column}')
+        if draft:
+            _draft_audit(db, actor, table, draft, reason)
+            return {'columns': _columns(db, table), 'migration': draft}
         store.audit(db, actor, 'DB_CHANGE_COLUMN', f'db:{table}', f'{table}.{column}', before,
                     {'rename_to': rename_to, 'type': type_, 'nullable': nullable, 'default': default, 'drop_default': drop_default}, reason)
         return {'columns': _columns(db, table)}
 
 
-def drop_column(actor: str, table: str, column: str, confirm: str, reason: str) -> dict:
+def drop_column(actor: str, table: str, column: str, confirm: str, reason: str, apply: str = 'AUTO') -> dict:
     with _tx() as db:
         db_policy.check_structure(table)
         cols = {c['name'] for c in _columns(db, table)}
@@ -334,26 +390,36 @@ def drop_column(actor: str, table: str, column: str, confirm: str, reason: str) 
             raise HTTPException(404, f'No column {column}.')
         if confirm != f'{table}.{column}':
             raise HTTPException(422, f'Type {table}.{column} exactly to drop the column.')
-        db.execute(sql.SQL('ALTER TABLE {} DROP COLUMN {} CASCADE').format(sql.Identifier(table), sql.Identifier(column)))
+        draft = _ddl(db, structure_mode(db, apply), [sql.SQL('ALTER TABLE {} DROP COLUMN {} CASCADE').format(sql.Identifier(table), sql.Identifier(column))], f'drop_{table}_{column}')
+        if draft:
+            _draft_audit(db, actor, table, draft, reason)
+            return {'columns': _columns(db, table), 'migration': draft}
         store.audit(db, actor, 'DB_DROP_COLUMN', f'db:{table}', f'{table}.{column}', {'column': column}, None, reason)
         return {'columns': _columns(db, table)}
 
 
-def create_table(actor: str, name: str, reason: str) -> dict:
+def create_table(actor: str, name: str, reason: str, apply: str = 'AUTO') -> dict:
     with _tx() as db:
         if db_policy.is_ledger(name) or name in db_policy.READ_ONLY_TABLES:
             raise HTTPException(403, f'{name} is a name reserved for COREI\'s own record.')
-        db.execute(sql.SQL('CREATE TABLE {} (id bigserial PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())').format(sql.Identifier(_ident(name))))
+        draft = _ddl(db, structure_mode(db, apply), [sql.SQL('CREATE TABLE {} (id bigserial PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())').format(sql.Identifier(_ident(name)))], f'create_{name}')
+        if draft:
+            _draft_audit(db, actor, name, draft, reason)
+            return {'columns': [], 'migration': draft}
         store.audit(db, actor, 'DB_CREATE_TABLE', f'db:{name}', name, None, {'table': name}, reason)
         return {'columns': _columns(db, name)}
 
 
-def drop_table(actor: str, table: str, confirm: str, reason: str) -> None:
+def drop_table(actor: str, table: str, confirm: str, reason: str, apply: str = 'AUTO') -> dict | None:
     with _tx() as db:
         db_policy.check_structure(table)
         _columns(db, table)
         if confirm != table:
             raise HTTPException(422, f'Type {table} exactly to drop the table.')
         n = db.execute(sql.SQL('SELECT count(*) AS n FROM {}').format(sql.Identifier(table))).fetchone()['n']
-        db.execute(sql.SQL('DROP TABLE {} CASCADE').format(sql.Identifier(table)))
+        draft = _ddl(db, structure_mode(db, apply), [sql.SQL('DROP TABLE {} CASCADE').format(sql.Identifier(table))], f'drop_{table}')
+        if draft:
+            _draft_audit(db, actor, table, draft, reason)
+            return {'migration': draft}
         store.audit(db, actor, 'DB_DROP_TABLE', f'db:{table}', table, {'rows': n}, None, reason)
+        return None

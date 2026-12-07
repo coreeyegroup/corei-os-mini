@@ -46,8 +46,8 @@ function showGraph(code: string) { openGraph(code); goto('Signals', 'graphs'); }
 
 export function Formulas({ stage, features = false }: { stage: string; features?: boolean }) {
   const [data, error] = useData<Row>('trading/formulas', 0);
-  const [fg] = useData<Row>('calc/formulas', 0);
-  const graphOf: Record<string, string> = useMemo(() => Object.fromEntries((Object.values(fg?.items ?? {}) as Row[][]).flat().map((f: Row) => [f.name, f.id])), [fg]);
+  // 1.26.0 (CR-25): one catalogue — each formula already carries graph_id (its worked graph); no second list to match.
+  const graphOf: Record<string, string> = useMemo(() => Object.fromEntries((Object.values(data?.stages ?? {}) as Row[][]).flat().filter((f: Row) => f.graph_id).map((f: Row) => [f.name, f.graph_id])), [data]);
   const [q, setQ] = useState(''), [src, setSrc] = useState(''), [tf, setTf] = useState('H1'), [live, setLive] = useState<Row | null>(null), [liveErr, setLiveErr] = useState('');
   useEffect(() => {
     if (!features || !src) { setLive(null); return; }

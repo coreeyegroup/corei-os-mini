@@ -264,23 +264,29 @@ export function Policies({ roles, changed }: { roles: string[]; changed: () => v
   useEffect(() => { void load(); }, []);
   async function save(e: FormEvent) {
     e.preventDefault(); if (!edit) return; setError('');
-    try { await api(`config/policies/${edit.key}`, 'PUT', { value: edit.kind === 'bool' ? edit.value === true || edit.value === 'true' : Number(edit.value), version: edit.version, reason: edit.reason ?? '' });
+    try { await api(`config/policies/${edit.key}`, 'PUT', { value: edit.kind === 'bool' ? edit.value === true || edit.value === 'true' : edit.kind === 'object' ? edit.value : Number(edit.value), version: edit.version, reason: edit.reason ?? '' });
       setEdit(null); await load(); changed(); }
     catch (err) { setError((err as Error).message); }
   }
-  const names: Row = { four_eyes_live_changes: 'Four-eyes on LIVE changes', reauth_minutes: 'Password re-entry valid for (minutes)', expiry_warning_days: 'Warn before expiry (days)' };
+  const names: Row = { four_eyes_live_changes: 'Four-eyes on LIVE changes', reauth_minutes: 'Password re-entry valid for (minutes)', expiry_warning_days: 'Warn before expiry (days)', india_account_scope: 'Indian account scope (whose accounts may trade)' };
   return <section className="cfg-panel cfg-policies">
     <h3>Policies</h3>
     {error && <p role="alert" className="cfg-error">{error}</p>}
     <table className="cfg-table compact"><tbody>{items?.map(p => <tr key={p.key}>
       <td><strong>{names[p.key] ?? p.key}</strong><br /><small className="cfg-note">{p.description}</small></td>
-      <td>{p.kind === 'bool' ? (p.value ? 'On' : <span className="cfg-pill warn">Off</span>) : String(p.value)}</td>
+      <td>{p.kind === 'bool' ? (p.value ? 'On' : <span className="cfg-pill warn">Off</span>) : p.kind === 'object' ? Object.entries(p.value ?? {}).filter(([, v]) => v !== '').map(([k, v]) => `${k}: ${v}`).join(' · ') : String(p.value)}</td>
       <td><small className="cfg-note">{p.updated_by} · {when(p.updated_at)}</small></td>
       <td>{can && <button type="button" onClick={() => setEdit({ ...p, reason: '' })}>Change…</button>}</td></tr>)}</tbody></table>
     {!can && <p className="cfg-note">Changing a policy needs the Risk approver role.</p>}
     {edit && <form className="cfg-form" onSubmit={save}>
       <h4>{names[edit.key] ?? edit.key}</h4>
       {edit.kind === 'bool' ? <Field label="Value"><Choice label="Value" value={String(edit.value)} options={[['true', 'On'], ['false', 'Off']]} onChange={v => setEdit({ ...edit, value: v === 'true' })} /></Field>
+        : edit.key === 'india_account_scope' ? <>
+          <Field label="Scope"><Choice label="Scope" value={edit.value.mode} options={[['OWN_ONLY', 'Own and firm accounts only'], ['OWN_AND_FAMILY', 'Own, firm and family accounts'], ['CLIENTS_REGISTERED', 'Clients too (registered firm)']]}
+            onChange={v => setEdit({ ...edit, value: { ...edit.value, mode: v } })} /></Field>
+          <Field label="Registration type"><Choice label="Registration type" value={edit.value.registration_type ?? ''} options={[['', '—'], ['RA', 'Research analyst (RA)'], ['IA', 'Investment adviser (IA)'], ['PMS', 'Portfolio manager (PMS)'], ['BROKER_ALGO_PROVIDER', 'Broker-empanelled algo provider'], ['STOCK_BROKER', 'Stock broker'], ['OTHER', 'Other']]}
+            onChange={v => setEdit({ ...edit, value: { ...edit.value, registration_type: v } })} /></Field>
+          <Field label="Registration number"><input aria-label="Registration number" value={edit.value.registration_number ?? ''} onChange={e => setEdit({ ...edit, value: { ...edit.value, registration_number: e.target.value } })} /></Field></>
         : <Field label="Value"><input aria-label="Value" type="number" value={edit.value} onChange={e => setEdit({ ...edit, value: e.target.value })} /></Field>}
       <Field label="Reason (recorded in audit log)"><input aria-label="Policy reason" required minLength={5} maxLength={500} value={edit.reason} onChange={e => setEdit({ ...edit, reason: e.target.value })} /></Field>
       <div className="cfg-actions"><button className="primary">Save policy</button><button type="button" onClick={() => setEdit(null)}>Cancel</button></div>

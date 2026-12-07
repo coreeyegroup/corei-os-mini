@@ -18,7 +18,7 @@ const researchSteps = [
 type ResearchStep = typeof researchSteps[number]['id'];
 type ScanScope = 'instrument' | 'strategy';
 type ScanRequest = { instrument_symbols?: string[]; strategy_codes?: string[];
-  entry_lookback: number; stop_atr: string; reward_risk: string };
+  entry_lookback: number; stop_atr: string; reward_risk: string; version_mode?: 'APPROVED' | 'LATEST' };
 type ScanRun = { scope: ScanScope; selection: string; groups: string[]; request: ScanRequest; items: Row[]; completedAt: Date };
 type ScanPreset = { name: string; mode: ScanScope; request: ScanRequest; allInstruments?: boolean; allStrategies?: boolean };
 const presetKey = 'corei.studio.scan-presets';
@@ -509,6 +509,7 @@ export default function StrategyStudio() {
   const [entryLookback, setEntryLookback] = useState(3);
   const [stopAtr, setStopAtr] = useState('1.5');
   const [rewardRisk, setRewardRisk] = useState('2');
+  const [versionMode, setVersionMode] = useState<'APPROVED' | 'LATEST'>('APPROVED');   // 1.26.0 (CR-17)
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
   const [viewedRun, setViewedRun] = useState(0);
   const [resultGroup, setResultGroup] = useState('');
@@ -757,6 +758,7 @@ export default function StrategyStudio() {
       ? { instrument_symbols: instrumentScope, ...(selectStrategies ? { strategy_codes: strategyScope } : {}) }
       : { strategy_codes: strategyScope, ...(selectInstruments ? { instrument_symbols: instrumentScope } : {}) }),
     entry_lookback: entryLookback, stop_atr: stopAtr, reward_risk: rewardRisk,
+    ...(versionMode === 'LATEST' ? { version_mode: 'LATEST' as const } : {}),
   };
 
   useEffect(() => {
@@ -819,6 +821,7 @@ export default function StrategyStudio() {
     setScanStrategies(request.strategy_codes ?? null);
     setEntryLookback(request.entry_lookback);
     setStopAtr(request.stop_atr); setRewardRisk(request.reward_risk);
+    setVersionMode(request.version_mode ?? 'APPROVED');
     setScanError(null);
   }
 
@@ -1179,6 +1182,13 @@ export default function StrategyStudio() {
             <label>Target reward / risk
               <input type="number" min="0.1" max="20" step="0.01" value={rewardRisk} disabled={scanBusy}
                 onChange={event => setRewardRisk(event.target.value)} />
+            </label>
+            <label title="Approved: what would trade today. Newest: research on a draft or a version not yet approved (results show the version and its state).">Strategy version
+              <select value={versionMode} disabled={scanBusy} aria-label="Strategy version to scan"
+                onChange={event => setVersionMode(event.target.value as 'APPROVED' | 'LATEST')}>
+                <option value="APPROVED">Latest approved</option>
+                <option value="LATEST">Newest (drafts too)</option>
+              </select>
             </label>
           </div>
         </details>}

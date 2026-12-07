@@ -54,10 +54,16 @@ def fill_cost(db, account_id, instrument_id, side: str, qty: Decimal, price: Dec
     if ins.get('asset_class') == 'OPTION' and market.split('_')[0] in ('NSE', 'BSE'):
         from ..fno import costs as fno_costs
         premium = value
+        # 1.26.0 (CR-37): one fee source — statutory charges from the dated table (fno.costs), the broker's brokerage
+        # from the account's fee schedule when one is in force (else the table's default per executed order).
+        s = schedule_for(db, account_id, instrument_id, on)
+        brokerage = (max(qty * Decimal(s['commission_per_lot']) + value * Decimal(s['commission_bps']) / BPS, Decimal(s['min_commission']))
+                     if s else Decimal('20'))
         out = fno_costs.charges(premium if side == 'BUY' else Decimal(0), premium if side == 'SELL' else Decimal(0), 1, market.split('_')[0],
-                                str(ins.get('symbol') or ''), on)
+                                str(ins.get('symbol') or ''), on, brokerage)
         lines = {k: Decimal(out[k]) for k in ('stt', 'exchange', 'ipft', 'sebi', 'stamp', 'brokerage', 'gst')}
-        return {'basis': 'INDIA_OPTIONS_STATUTORY', 'schedule_id': None, 'currency': 'INR', 'lines': lines, 'total': _q(Decimal(out.get('total', 0)))}
+        return {'basis': 'INDIA_OPTIONS_STATUTORY', 'schedule_id': str(s['id']) if s else None, 'brokerage_from': 'SCHEDULE' if s else 'DEFAULT',
+                'currency': 'INR', 'lines': lines, 'total': _q(Decimal(out.get('total', 0)))}
     s = schedule_for(db, account_id, instrument_id, on)
     if not s:
         return {'basis': 'NONE', 'schedule_id': None, 'currency': None, 'lines': {}, 'total': Decimal('0.00')}

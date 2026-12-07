@@ -171,3 +171,12 @@ def all_formulas() -> dict:
               code=f'trading/signal_library.py · {k}') for k, v in signal_library.KINDS.items()]   # the other library formulas: Strategies › Strategy library
     return {'Market data': STAGE1, 'Intelligence': STAGE2, 'Signals': sigs + STAGE3_EXTRA, 'Strategies': algos + STAGE3_GATE + STAGE4_SIZING + STAGE4_EXECUTION_INTEL, 'Risk': STAGE5,
             'Portfolio': STAGE6, 'Execution': STAGE7, 'Post-trade': STAGE8}
+
+
+def catalogue() -> dict:
+    """1.26.0 (CR-25): the one formula catalogue. Each calculation is listed once, by stage, with its written equation
+    (this registry) joined to its worked graph (calc.formula_graphs) by name — `graph_id` opens it with numbers. The
+    two layers stay (text beside the code; graph to try numbers) but are read as one list, and a test keeps them joined."""
+    from .calc import formula_graphs as fg
+    by_name = {f['name']: f['id'] for fs in fg.FORMULAS.values() for f in fs}
+    return {stage: [{**e, 'graph_id': by_name.get(e['name'])} for e in entries] for stage, entries in all_formulas().items()}

@@ -432,6 +432,8 @@ def _rules(db, entity: str, data: dict, record_id: UUID | None) -> None:
                 raise HTTPException(422, 'Only an investor (read-only) password is saved. Save the master password to allow trading.')
         if data.get('relationship') == 'CLIENT' and data['trading_permission'] == 'TRADING' and not data.get('mandate_reference'):
             raise HTTPException(422, 'A client account needs a mandate reference before it may trade.')
+        from . import account_scope   # 1.26.0 (CR-23): the firm's Indian account scope
+        account_scope.check_account(db, db.execute('SELECT * FROM cfg_providers WHERE id=%s', (connection['provider_id'],)).fetchone(), data)
         if data.get('group_ids'):
             found = db.execute('SELECT count(*) AS n FROM cfg_account_groups WHERE id = ANY(%s)', (list(data['group_ids']),)).fetchone()['n']
             if found != len(set(data['group_ids'])):
@@ -481,6 +483,8 @@ def _json_columns(entity: str, values: dict) -> dict:
             values['maintenance'] = Jsonb(values['maintenance'])
     if entity == 'providers' and 'holidays' in values:
         values['holidays'] = Jsonb(values['holidays'])
+    if entity == 'instruments' and values.get('trading_hours') is not None:   # 1.26.0 (CR-21)
+        values['trading_hours'] = Jsonb(values['trading_hours'])
     if entity == 'accounts':
         values.pop('group_ids', None)
         if 'access_points' in values:

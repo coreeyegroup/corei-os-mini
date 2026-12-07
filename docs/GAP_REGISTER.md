@@ -1,23 +1,24 @@
 # COREI-OS-MINI — Gap Register
 
 **Baseline compared:** Blueprint v1.2, Process Flow v1.4, Technology Inventory v1.3, as amended by `DECISIONS.md` (DEC-18 … DEC-22)
-**Last updated:** 7 Dec 2026 — release 1.25.0 (whole-project counselling, `CR-n` rows below)
+**Last updated:** 7 Dec 2026 — release 1.26.0 (whole-project counselling, `CR-n` rows below)
 **Status values:** OPEN, DONE, PARTIAL, SUPERSEDED, BLOCKED (needs an owner decision)
 
-## Current status — read this first (1.25.0)
+## Current status — read this first (1.26.0)
 
 Agents: this table is the current truth. The sections after it are history from earlier audits; a row there may be
 older than the release that closed it. When you close a gap, update its row here **and** in its own section.
 
 | What | Where it stands | Proof / next |
 |---|---|---|
-| Release built vs deployed | Repository 1.25.0; the running site shows its release, commit and migration in `/api/workstation` | Owner: compare after each update |
+| Release built vs deployed | Repository 1.26.0; the running site shows its release, commit and migration in `/api/workstation` | Owner: compare after each update |
 | Order lifecycle, risk, execution, reconciliation | Built and tested (OMS with UNKNOWN, idempotent client order IDs, layered risk, dispatcher, three-way reconciliation). **Not yet proven on a broker account** | Gate E on one MT5 DEMO account (CR-08) |
 | Research → deployment lineage | 1.25.0: each deployment stores its evidence run and shows deviations; drift compares with it | CR-06 DONE |
 | LIVE evidence | 1.25.0: per instrument and timeframe on every path (deployment, desk start, setup gates) | CR-04 DONE |
 | Operate path honesty | 1.25.0: overridden gates shown as overridden; STRATEGY_ORDER needs a strategy-created fill; paper book checked | CR-05 DONE |
 | Time base | 1.25.0: every database session in UTC; CI runs the suite with the database in Asia/Kolkata | CR-41 DONE |
-| Owner decisions still open | First instrument and route, first strategy, pre-live method, starting risk values (§C 2–5); price storage (MD-6); database console in Production; Indian multi-account scope | CR-07, CR-12, CR-11, CR-23 |
+| Owner decisions still open | First instrument and route, first strategy, pre-live method, starting risk values (§C 2–5); converting stored price columns to NUMERIC (exact views exist, 1.26.0); confirm the Indian account scope policy with compliance | CR-07, CR-12, CR-23 |
+| Simplifications P-A … P-G | 1.26.0: one readiness engine, one home per record, glossary, role layouts, one database console, documentation map (`docs/README.md`) | CR-26, CR-27, CR-28, CR-38, CR-11 |
 | Owner-side qualification | Off-site backup and restore, Upstox static IP and algo tagging, bridge enrolment, 100 × 100 load test | CR-09, CR-24, CR-08, CR-33 |
 
 ### Whole-project counselling (7 Dec 2026) — CR rows
@@ -35,39 +36,39 @@ Source: `claude/ai-counselling-report-2026-12-07.md` in the project (gaps G-01 �
 | CR-07 | No written definition of done; owner decisions 2–5 open | OPEN — owner (definition of done drafted in the counselling report §13) |
 | CR-08 | No broker route qualified | OPEN — owner: one MT5 DEMO route first |
 | CR-09 | Off-site backup not configured | OPEN — owner (`setup-operations.sh` with a remote) |
-| CR-10 | Capital, cash anchor and contract changes are overwritten values, not dated events | OPEN — next release (design: dated ledger events) |
-| CR-11 | In-app database editors can change structure outside migrations | BLOCKED — owner decision OD-7 |
-| CR-12 | Prices stored as DOUBLE PRECISION | BLOCKED — owner decision MD-6 / OD-6 |
+| CR-10 | Capital, cash anchor and contract changes are overwritten values, not dated events | DONE 1.26.0 — capital as dated, insert-only events (INITIAL, RESET, DEPOSIT, WITHDRAWAL; migration 090); deposits and withdrawals never count as profit, loss or drawdown |
+| CR-11 | In-app database editors can change structure outside migrations | DONE 1.26.0 — structure changes: Automatic (a checked migration file in Production, applied in Development), Apply now, or Migration file; drafts are run and rolled back, audited DB_MIGRATION_DRAFTED |
+| CR-12 | Prices stored as DOUBLE PRECISION | PARTIAL 1.26.0 — exact NUMERIC views md_latest_exact, md_bars_exact and md_exact() (migration 095); the order path was already exact (Decimal at the tick). Converting the stored columns stays an option (rewrites partitions; 19 readers move to Decimal) |
 | CR-13 | Risk graphs look enforced | DONE 1.25.0 — catalogue says advisory (`enforced: false`); enforcement stays a proposal |
 | CR-14 | DEMO risk minimum enforced at dispatch only for INSTITUTIONAL | DONE 1.25.0 — PROFESSIONAL too; RETAIL keeps switch-on only (override available) |
-| CR-15 | Default size FIXED_QTY 1 | OPEN — needs owner approval to make size mandatory at proposal |
+| CR-15 | Default size FIXED_QTY 1 | DONE 1.26.0 — sizing_source DEFAULT/EXPLICIT (migration 091); SIZE_DEFAULT advisory; the INSTITUTIONAL profile refuses activation on the default size (require_explicit_size, any profile can switch it) |
 | CR-16 | Timeframe copy and timeframe override overlap | OPEN — glossary + one action (approval) |
-| CR-17 | Scans use the latest approved version only | OPEN — next release ("scan this version") |
+| CR-17 | Scans use the latest approved version only | DONE 1.26.0 — scan by version: latest approved (default), newest including drafts, or pinned version ids |
 | CR-18 | Manual / E2E signal stamped with the server clock | DONE 1.25.0 — last closed bar of the deployment (clock only when none, and the explanation says so) |
-| CR-19 | E2E check covers buy → close only | OPEN — next release (refusal, partial, UNKNOWN, restart scenarios) |
+| CR-19 | E2E check covers buy → close only | PARTIAL 1.26.0 — scenarios FLOW (now with a LINEAGE step and paper book check) and RISK_REFUSAL (kill switch refuses, nothing leaves COREI); partial fill, UNKNOWN and restart scenarios still open |
 | CR-20 | This register contradicts itself | PARTIAL 1.25.0 — this current-status table; header updated; G-P2-04 and IG-G3 corrected |
-| CR-21 | Sessions Mon–Fri; market clock without NSE holidays | OPEN — G-MD-04, PO-7 |
-| CR-22 | No data failover for a running deployment | OPEN — WS-9 |
-| CR-23 | Indian multi-account / copy trading regulatory scope | BLOCKED — owner / compliance decision |
+| CR-21 | Sessions Mon–Fri; market clock without NSE holidays | DONE 1.26.0 — exchange holidays in paper fills, signals and the market clock; per-instrument trading hours (migration 096) checked with the market session |
+| CR-22 | No data failover for a running deployment | DONE 1.26.0 — backup feed per deployment with switch-after seconds (migration 093); DATA_ON_BACKUP advisory; switches back when the primary is fresh |
+| CR-23 | Indian multi-account / copy trading regulatory scope | DONE 1.26.0 — firm policy india_account_scope: OWN_ONLY, OWN_AND_FAMILY (default), CLIENTS_REGISTERED (with registration type and number); FAMILY relationship (migration 094); read-only monitoring always allowed. Owner: confirm the policy with compliance |
 | CR-24 | Upstox algo tagging and order-rate limit not confirmed with the broker | OPEN — owner |
-| CR-25 | Two `FORMULAS` catalogues | OPEN — next release |
-| CR-26 | Same component under several labels (Performance, Broker book, Paper accounts, Deployments, Strategies, Database) | OPEN — simplification P-C (approval) |
-| CR-27 | Words with two meanings (signals, algorithms, workspace, evidence) | OPEN — glossary P-D (approval) |
-| CR-28 | Eight guidance surfaces over three engines | OPEN — one readiness engine P-A (approval) |
+| CR-25 | Two `FORMULAS` catalogues | DONE 1.26.0 — one catalogue: GET /api/trading/formulas returns each formula with graph_id; a test keeps every formula joined to its graph |
+| CR-26 | Same component under several labels (Performance, Broker book, Paper accounts, Deployments, Strategies, Database) | DONE 1.26.0 — one home per record: duplicate views link to their home (Portfolio › Performance, Portfolio › Paper accounts, Strategies › Deployments, Strategies › Strategies & evidence, Infrastructure › Tables); all views kept |
+| CR-27 | Words with two meanings (signals, algorithms, workspace, evidence) | DONE 1.26.0 — Settings › Glossary (25 terms, with "not to be confused with" and former names); "Strategy rules" and "Execution algorithms" labels; old words kept in search |
+| CR-28 | Eight guidance surfaces over three engines | DONE 1.26.0 — one readiness engine GET /api/trading/readiness (setup gates, operate path, pre-LIVE policy, deployments in one list); shown on Operate path; each source keeps its own rules |
 | CR-29 | Header rule not checked | PARTIAL 1.25.0 — `release_check.py` reports files without a "Must never" line (not yet a failure) |
-| CR-30 | Very large files | OPEN — A-37 split |
-| CR-31 | Signal blend references formula kinds | OPEN — SI-C8 |
-| CR-32 | Same inputs, different backtest results | OPEN — assumption and fingerprint diff in Compare |
+| CR-30 | Very large files | PARTIAL 1.26.0 — strategy configuration split out of Configuration.tsx (StrategyConfig.tsx, 2,503 → 2,119 lines); workspace_control.py and config_store.py still large |
+| CR-31 | Signal blend references formula kinds | DONE 1.26.0 — a signal blend pins each library definition (code, version, kind, parameters) at save |
+| CR-32 | Same inputs, different backtest results | DONE 1.26.0 — Compare shows "Why they differ": each input that differs and a verdict (reproducible, data only, release only, determinism defect) |
 | CR-33 | 100 × 100 and concurrent desks unmeasured | OPEN — owner host |
-| CR-34 | Intelligence engine inside the web process | OPEN — MI-C14 part 2 |
-| CR-35 | Gateway outbound, stream, backtests | OPEN — IG-G1/G2/G5 |
-| CR-36 | Ticket draft lost on refresh | OPEN |
-| CR-37 | Options stack partly parallel (regime labels, costs) | OPEN |
-| CR-38 | Layout per browser | OPEN — PO-6 |
-| CR-39 | Loading shown as zero | OPEN |
+| CR-34 | Intelligence engine inside the web process | DONE 1.26.0 — optional separate service corei-os-mini-intel (COREI_INTEL_SERVICE=on); one lease keeps one engine; the API loop stays as standby |
+| CR-35 | Gateway outbound, stream, backtests | PARTIAL 1.26.0 — quote stream (SSE) and backtests through the gateway; outbound request/response calls to CORE-AI remain the signed webhooks and the desk AI decision role |
+| CR-36 | Ticket draft lost on refresh | DONE 1.26.0 — ticket draft and its idempotency key kept across a refresh of the tab; a re-send reuses the key (refused as a duplicate, never sent twice) |
+| CR-37 | Options stack partly parallel (regime labels, costs) | DONE 1.26.0 — options regimes carry general_regime / general_volatility; Indian option fills take brokerage from the account fee schedule (statutory charges from one dated table) |
+| CR-38 | Layout per browser | DONE 1.26.0 — "Layout follows: this browser / my account" and role layouts (pin only, never hide) |
+| CR-39 | Loading shown as zero | DONE 1.26.0 — shared tables show "Loading…" until the server answers; "empty" only when it answered with nothing |
 | CR-40 | Compare: server 6 runs, screen 4 | DONE 1.25.0 — screen allows 6 |
 | CR-41 | Results depended on the database server's time zone | DONE 1.25.0 — UTC session; CI in Asia/Kolkata |
-| CR-42 | Three meanings of "evidence" | OPEN — glossary |
+| CR-42 | Three meanings of "evidence" | DONE 1.26.0 — "Readiness evidence", "Strategy evidence", "Evidence run", "End-to-end evidence" named apart in the glossary and labels |
 | CR-43 | Stale rows (conflict rule, option-chain collection) | DONE 1.25.0 — G-P2-04 and IG-G3 corrected |
 
 ## Position (history: 0.21.0, 12 Nov 2026 — superseded by the table above)
@@ -132,7 +133,7 @@ Source: `claude/ai-counselling-report-2026-12-07.md` in the project (gaps G-01 �
 | G-MD-01 | MT5 price stream, collection plans, bars, backfill, quality, feed switch, archive, verify, backups, History console | DONE (0.13.0) |
 | G-MD-02 | Order-book depth from MT5 (stored when the broker publishes it) | OPEN — plans accept DEPTH; the reader does not stream it yet |
 | G-MD-03 | Upstox / other API feeds through the same plans | OPEN — plans are kept, collector reports UNSUPPORTED |
-| G-MD-04 | Per-symbol trading-session hours from the broker (SESSIONS schedule uses Mon–Fri and provider holidays until then) | OPEN |
+| G-MD-04 | Per-symbol trading-session hours from the broker (SESSIONS schedule uses Mon–Fri and provider holidays until then) | PARTIAL 1.26.0 — per-instrument hours entered on the instrument (CR-21); reading them from the broker (MT5 SYMBOL_SESSION) not yet |
 | G-MD-05 | Second collector on another machine (live redundancy) | DONE 1.11.0 (DEC-155): collector lease; owner runs the second machine |
 
 ### Phase 2 — Strategy and signal
@@ -307,7 +308,7 @@ Evidence: `backend/tests/test_intelligence_stage2.py`. Migration `046_market_int
 | LI-7 | Rules that never fire | DONE 0.55.0 (preview on 30 days; warnings) | test_rule_preview_and_strength_warning |
 | MI-C16 / LI-8 | Strength from one pair | DONE 0.55.0 (warning under 3 currencies) | same |
 | MI-C11 | Rule fires cannot drive a strategy | OPEN — MI-8 part 2 (the RULES algorithm already takes the same conditions) | — |
-| MI-C14 / H2 | Feature loop and trading cycle share one loop; engine in the API process | OPEN — MI-10 part 2 (owner decision: separate service) | — |
+| MI-C14 / H2 | Feature loop and trading cycle share one loop; engine in the API process | DONE 1.26.0 — optional separate service with one lease (CR-34); the loop itself is still shared | — |
 | MI-C15 / LI-9 | One screener row per source | OPEN — MI-9 (instrument roll-up) | — |
 | — | Economic-calendar provider | OPEN — owner decision (CSV until chosen) | — |
 | — | Volatility risk-limit multiplier | OPEN — MI-4 part 2 | — |
@@ -423,7 +424,7 @@ Evidence: `backend/tests/test_paper_accounts.py::test_account_page_shows_what_a_
 | PO-3 | Settings held only appearance | DONE 0.61.0 (time & region, trading, startup, top bar, shortcuts, firm links, about; per-account storage) | workbench.cjs |
 | PO-4 | Top bar hid kill switches and unknown orders | DONE 0.61.0 (always shown) | workbench.cjs |
 | PO-5 | No layout toggles / notifications / account menu in the top bar | DONE 0.61.0 | workbench.cjs |
-| PO-6 | Settings sync across browsers for appearance and layout | OPEN — appearance and layout stay per browser (as VS Code without Settings Sync); moving them to the account is a proposal | — |
+| PO-6 | Settings sync across browsers for appearance and layout | DONE 1.26.0 — Settings › Layout › Layout follows: this browser (default) or my account (CR-38) | — |
 | PO-7 | Market clock knows NSE holidays | OPEN — the clock shows weekday sessions only; the trading calendar already holds holidays and could feed it | — |
 | PO-8 | Keyboard shortcuts can be re-bound | OPEN — the list is read-only today | — |
 | PO-9 | Paper ticket shows a live bid/ask before sending | OPEN — fills use the live price; a quote line in the ticket is a proposal | — |
@@ -527,10 +528,10 @@ Open gaps:
 | ID | Gap | Status |
 |---|---|---|
 | IG-G1 | Outbound COREI → CORE-AI calls | OPEN — contract documented |
-| IG-G2 | Real-time stream (WebSocket/SSE) | OPEN — webhooks and polling instead |
+| IG-G2 | Real-time stream (WebSocket/SSE) | DONE 1.26.0 — SSE quote stream `GET /market-data/stream` (CR-35) |
 | IG-G3 | Open interest, Greeks, option chains, market depth not collected (Upstox reader is quote polling + candles) | PARTIAL — option chains with OI, IV and greeks are collected by `fno.chain` since 0.88.0; market depth is not (corrected in 1.25.0, CR-43) |
 | IG-G4 | `market_data` prices stored as DOUBLE PRECISION (pre-existing); the gateway returns strings | OPEN — schema change needs owner approval |
-| IG-G5 | Backtests through the gateway | OPEN |
+| IG-G5 | Backtests through the gateway | DONE 1.26.0 — `POST /backtests`, `GET /backtests/{id}` (CR-35) |
 | IG-G6 | LIVE, approvals, release and amend through integrations | NOT OFFERED by design (DEC-109) |
 | IG-G7 | Rate limit counted from the usage table (one database) — fine for one server, not for several | ACCEPTED for the mini platform |
 
@@ -640,6 +641,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-48 | 1.10.0 (DEC-154): point-in-time contracts, closed days per market (FX honours holidays; US, LSE and XETRA sessions), corporate actions, versioned fee schedules and the cost engine (risk estimate, backtest SCHEDULE model); defect: MT5 CFDs treated as always open | TESTED (backend: versions, holidays in risk, split factors, schedule precedence and validity, swap triple day, risk estimate, backtest schedule; UI: reference data, backtest cost choice) |
 | MW-67 | 1.24.1 (DEC-173): fixes found in the owner's site test (7 Dec) — a book's drawdown peak counts from its last capital change (a false 98.99% drawdown killed 7 deployments); the collector's feed is saved and shown | TESTED (DB: capital 100,000 → 1,000 with old equity history: peak 1,000 and drawdown 0 % for the book and the account, a later real fall still counts; feed saved and returned, absent feed shown as none) |
 | MW-68 | 1.25.0 (DEC-174): evidence spine and honest guidance — UTC database sessions; evidence scope and deflated-Sharpe check; per-instrument LIVE evidence on desks and gates; deployments store their evidence run (migration 089) and drift uses it; Operate path shows overrides, needs a strategy-created fill and checks the paper book; manual signals on the last closed bar; PROFESSIONAL enforces the DEMO minimum at dispatch; risk graphs labelled advisory; compare up to six; register current-status table | TESTED (full suite against a PostgreSQL database in Asia/Kolkata; new tests for time zone, evidence scope and DSR, deployment evidence link, desk LIVE evidence per instrument, Operate path) |
+| MW-69 | 1.26.0 (DEC-175): complete options without narrowing — capital events, explicit size, scan by version, backtest difference verdict, pinned blend definitions, E2E refusal scenario, holidays and instrument hours, backup feed, Indian account scope, exact price views, migration-file structure changes, formula catalogue, glossary, one home per record, readiness engine, layout sync and role layouts, ticket draft kept, loading state, options regime mapping and fee source, optional intelligence service, gateway stream and backtests, documentation map; migrations 090–096 | DONE (tests; deploy pending) |
 | MW-66 | 1.24.0 (DEC-172): end-to-end check — one recorded run on an active deployment through the strategy path (fresh price and open market → BUY signal → decision → risk → order → fill → position → FLAT signal → fill → flat → reconciled), each step timed; a pass is evidence (E2E-FLOW); the operate path ends with it; refuses LIVE, a held position, a closed market, a stale price, or DEMO without the typed word and password | TESTED (DB: closed market and stale price stop before anything is sent, paper pass with two manual signals and two filled orders, evidence row, listing, operate step done, held position refused, broker without the word refused; UI: deployments without LIVE, DEMO word gate, live steps, past runs) |
 | MW-65 | 1.23.0 (DEC-171): UX-04 — the operate path: mode → set-up gates (reused) → DEPLOYED → RUNNING → FIRST_ORDER → FIRST_FILL → RECONCILED per track, next step, where to act; top-bar Next chip | TESTED (DB: order and next on an empty installation, gates included, paper deployment/order/fill/runtime turn steps done, paper is not DEMO evidence, default track = target track, bad track refused; UI: Operate path list with next marked, Open navigates, track switch; Next chip shows and opens the step) |
 | MW-64 | 1.22.0 (DEC-170): usability UX-01, UX-02, UX-03, UX-05 — first-run platform-mode choice; password-minimum refusal with why and the fix; confirmation window per mode (Development 60 min or off); tunnel address set and tested in COREI; guided Direct/Tunnel choice; one bridge per machine (routes taken over, old node switched off and marked) | TESTED (DB: unchosen mode reported, first switch marks chosen, Development 60-min and off, Production asks again, PASSWORD_BELOW_MINIMUM with the fix; machine take-over moves/switches routes and audits, keep_other_nodes keeps; tunnel address saved, proxy refused, reachability test both ways, cleared; UI: first-run bar one click, tunnel panel save/refuse/test, PC guided to Tunnel, mode texts) |

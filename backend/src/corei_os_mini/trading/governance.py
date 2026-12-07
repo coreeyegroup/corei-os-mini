@@ -45,7 +45,7 @@ Profile = Literal['NONE', 'RETAIL', 'PROFESSIONAL', 'INSTITUTIONAL']
 EVIDENCE_PROFILES: dict[str, dict] = {
     # NONE: no gate (a sandbox or a single-person test install); approval still records whatever evidence exists.
     'NONE': {'require_backtest': False, 'min_trades': 0, 'min_history_days': 0, 'require_costs': False, 'require_net_positive': False,
-             'require_oos': False, 'max_drawdown_pct': None, 'live_paper_days': 0, 'live_paper_trades': 0, 'allow_exception': True, 'min_dsr': None},
+             'require_oos': False, 'max_drawdown_pct': None, 'live_paper_days': 0, 'live_paper_trades': 0, 'allow_exception': True, 'min_dsr': None, 'require_explicit_size': False},
     # min_trades / min_history_days: the backtest; require_costs: spread or commission charged; require_net_positive:
     # net P&L after costs > 0; require_oos: the last 30% of trades still net ≥ 0; max_drawdown_pct: backtest drawdown cap;
     # live_paper_days / live_paper_trades: paper record of this version before it may run on LIVE; allow_exception: a
@@ -53,11 +53,11 @@ EVIDENCE_PROFILES: dict[str, dict] = {
     # Sharpe ratio of the evidence backtest (probability that the true Sharpe beats the best of the trials run on these
     # parameters, Bailey & López de Prado) must reach this value; None = not required.
     'RETAIL': {'require_backtest': True, 'min_trades': 20, 'min_history_days': 30, 'require_costs': False, 'require_net_positive': True, 'require_oos': False,
-               'max_drawdown_pct': '30', 'live_paper_days': 3, 'live_paper_trades': 5, 'allow_exception': True, 'min_dsr': None},
+               'max_drawdown_pct': '30', 'live_paper_days': 3, 'live_paper_trades': 5, 'allow_exception': True, 'min_dsr': None, 'require_explicit_size': False},
     'PROFESSIONAL': {'require_backtest': True, 'min_trades': 30, 'min_history_days': 90, 'require_costs': True, 'require_net_positive': True, 'require_oos': True,
-                     'max_drawdown_pct': '20', 'live_paper_days': 10, 'live_paper_trades': 10, 'allow_exception': True, 'min_dsr': '0.50'},
+                     'max_drawdown_pct': '20', 'live_paper_days': 10, 'live_paper_trades': 10, 'allow_exception': True, 'min_dsr': '0.50', 'require_explicit_size': False},
     'INSTITUTIONAL': {'require_backtest': True, 'min_trades': 50, 'min_history_days': 180, 'require_costs': True, 'require_net_positive': True, 'require_oos': True,
-                      'max_drawdown_pct': '15', 'live_paper_days': 20, 'live_paper_trades': 30, 'allow_exception': False, 'min_dsr': '0.90'},
+                      'max_drawdown_pct': '15', 'live_paper_days': 20, 'live_paper_trades': 30, 'allow_exception': False, 'min_dsr': '0.90', 'require_explicit_size': True},
 }
 OOS_SHARE = Decimal('0.3')
 
@@ -75,6 +75,7 @@ class EvidencePolicy(BaseModel):
     live_paper_trades: int | None = Field(None, ge=0, le=100000)
     allow_exception: bool | None = None
     min_dsr: Decimal | None = Field(None, ge=0, le=1, max_digits=4, decimal_places=3)
+    require_explicit_size: bool | None = None   # 1.26.0 (CR-15): a deployment on the default size cannot be activated
 
 
 # ---------- risk minimums (limits as a share of equity) ----------

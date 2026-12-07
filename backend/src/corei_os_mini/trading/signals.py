@@ -99,7 +99,8 @@ def validate(db, sig: dict, dep: dict, now: datetime, cfg: dict, q: dict | None)
             if spread > atr * limit:
                 reasons.append(f"SPREAD_TOO_WIDE: spread is {spread / atr:.4g}% of ATR (limit {limit.normalize()}%)")
     market = markets.market_for(dep.get('instrument_market'), q['broker_symbol'] if q else '', dep.get('platform') or '', dep.get('asset_class') or '')
-    if not markets.is_open(market, now):
+    from . import reference   # 1.26.0 (CR-21): an exchange holiday is a closed market for a signal too
+    if not reference.is_open(db, market, now, dep.get('instrument_id')):
         reasons.append(f'MARKET_CLOSED: {market} is closed')
     if cfg.get('block_on_event'):
         from ..intel import engine as intel_engine, workspace

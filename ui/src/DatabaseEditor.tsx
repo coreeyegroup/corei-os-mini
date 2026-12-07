@@ -3,8 +3,13 @@
  * add, rename, retype and drop columns; create and drop tables. Every change needs a reason (kept in the audit log)
  * and the password re-entered recently. Secrets (encrypted logins, password and session hashes) stay hidden and are
  * changed from their own screens. API: /api/admin/db.
+ * 1.26.0 (CR-11, P-F): structure changes follow "Structure changes": Automatic (a checked migration file in
+ * Production, applied now in Development), Apply now, or Migration file. A drafted file is shown with Download and
+ * Copy; nothing is changed until it is added under backend/sql and deployed. DatabaseConsole puts this editor and the
+ * spreadsheet grid (System › Tables) in one console with both modes.
+ * Must never: write a ledger table, show a secret, or apply a change without a reason.
  */
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './Configuration';
 
 type Row = Record<string, any>;
@@ -22,6 +27,7 @@ export default function DatabaseEditor() {
   const [reason, setReason] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ row: number; col: string; value: string } | null>(null);
   const [adding, setAdding] = useState<Row | null>(null), [colForm, setColForm] = useState<Row | null>(null);
+  const [apply, setApply] = useState<'AUTO' | 'APPLY' | 'MIGRATION'>('AUTO'), [draft, setDraft] = useState<Row | null>(null);
 
   async function loadTables() {
     try { const r = await api('admin/db/tables'); setTables(r.items); setTypes(r.types); } catch (e) { setError((e as Error).message); }
@@ -45,7 +51,13 @@ export default function DatabaseEditor() {
   async function run(label: string, fn: () => Promise<any>, reloadTables = false) {
     if (!needReason()) return;
     setBusy(true); setError(''); setNotice('');
-    try { await fn(); setNotice(label); await loadRows(); if (reloadTables) await loadTables(); }
+    try {
+      const r = await fn();
+      const m = r?.migration;
+      if (m) { setDraft(m); setNotice(`Migration file ${m.filename} drafted and checked — nothing changed yet.`); }
+      else setNotice(label);
+      await loadRows(); if (reloadTables) await loadTables();
+    }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const T = encodeURIComponent(table);
@@ -77,27 +89,27 @@ export default function DatabaseEditor() {
   async function saveColumn(e: FormEvent) {
     e.preventDefault(); if (!colForm) return;
     if (colForm.mode === 'add') await run(`Column ${colForm.name} added.`, () => api(`admin/db/tables/${T}/columns`, 'POST',
-      { name: colForm.name, type: colForm.type, nullable: colForm.nullable, default: colForm.default || null, reason: reason.trim() }));
+      { name: colForm.name, type: colForm.type, nullable: colForm.nullable, default: colForm.default || null, reason: reason.trim(), apply }));
     else await run(`Column ${colForm.column} changed.`, () => api(`admin/db/tables/${T}/columns/${encodeURIComponent(colForm.column)}`, 'PATCH', {
       rename_to: colForm.name !== colForm.column ? colForm.name : null, type: colForm.type || null,
-      nullable: colForm.nullable === colForm.was_nullable ? null : colForm.nullable, default: colForm.default || null, drop_default: !!colForm.drop_default, reason: reason.trim() }));
+      nullable: colForm.nullable === colForm.was_nullable ? null : colForm.nullable, default: colForm.default || null, drop_default: !!colForm.drop_default, reason: reason.trim(), apply }));
     setColForm(null); await loadTables();
   }
   async function dropColumn(name: string) {
     const typed = window.prompt(`Drop column ${table}.${name} and all its values? This cannot be undone.\nType ${table}.${name} to confirm:`);
     if (typed === null) return;
-    await run(`Column ${name} dropped.`, () => api(`admin/db/tables/${T}/columns/${encodeURIComponent(name)}/drop`, 'POST', { confirm: typed.trim(), reason: reason.trim() }), true);
+    await run(`Column ${name} dropped.`, () => api(`admin/db/tables/${T}/columns/${encodeURIComponent(name)}/drop`, 'POST', { confirm: typed.trim(), reason: reason.trim(), apply }), true);
     setColForm(null);
   }
   async function createTable() {
     const name = window.prompt('New table name (lower-case letters, digits, _). It starts with id and created_at; add columns after:');
     if (!name) return;
-    await run(`Table ${name} created.`, async () => { await api('admin/db/tables', 'POST', { name: name.trim(), reason: reason.trim() }); setTable(name.trim()); }, true);
+    await run(`Table ${name} created.`, async () => { const r = await api('admin/db/tables', 'POST', { name: name.trim(), reason: reason.trim(), apply }); if (!r?.migration) setTable(name.trim()); return r; }, true);
   }
   async function dropTable() {
     const typed = window.prompt(`Drop table ${table} with all its rows? This cannot be undone and COREI may stop working if it uses this table.\nType ${table} to confirm:`);
     if (typed === null) return;
-    await run(`Table ${table} dropped.`, async () => { await api(`admin/db/tables/${T}/drop`, 'POST', { confirm: typed.trim(), reason: reason.trim() }); setTable(''); setData(null); }, true);
+    await run(`Table ${table} dropped.`, async () => { const r = await api(`admin/db/tables/${T}/drop`, 'POST', { confirm: typed.trim(), reason: reason.trim(), apply }); if (!r?.migration) { setTable(''); setData(null); } return r; }, true);
   }
 
   const shown = tables.filter(t => !filter || t.name.includes(filter.toLowerCase()));
@@ -112,6 +124,9 @@ export default function DatabaseEditor() {
     </aside>
     <section className="dbx-main">
       <div className="dbx-tools">
+        <select aria-label="Structure changes" value={apply} onChange={e => setApply(e.target.value as typeof apply)}
+          title="Automatic: a checked migration file in Production, applied now in Development.">
+          <option value="AUTO">Structure: automatic</option><option value="MIGRATION">Structure: migration file</option><option value="APPLY">Structure: apply now</option></select>
         <input className="dbx-reason" aria-label="Reason for changes" placeholder="Reason for changes (audit log) — required to change anything" value={reason} onChange={e => setReason(e.target.value)} />
         {table && <>
           <form onSubmit={e => { e.preventDefault(); setOffset(0); void loadRows(); }}><input aria-label="Search rows" placeholder="Search all columns…" value={q} onChange={e => setQ(e.target.value)} /></form>
@@ -126,6 +141,10 @@ export default function DatabaseEditor() {
       </div>
       {error && <p role="alert" className="cfg-error">{error}</p>}
       {notice && <p role="status" className="cfg-ok">{notice}</p>}
+      {draft && <div className="cfg-pane" aria-label="Drafted migration"><p className="cfg-note">Add this file under <code>backend/sql/</code>, commit and deploy; the installer applies it once.
+        <button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([draft.sql], { type: 'text/sql' })); a.download = draft.filename; a.click(); URL.revokeObjectURL(a.href); }}>Download {draft.filename}</button>
+        <button onClick={() => void navigator.clipboard?.writeText(draft.sql)}>Copy</button> <button onClick={() => setDraft(null)}>Close</button></p>
+        <pre className="dbx-sql">{draft.sql}</pre></div>}
       {!table && <p className="cfg-note">Choose a table. Changes need the Administrator role, a reason and your password re-entered; secrets stay hidden.
         Structure changes made here are not in COREI's migration files — note them for the next update.</p>}
       {colForm && <form className="dbx-colform" onSubmit={saveColumn} aria-label="Column">
@@ -165,5 +184,18 @@ export default function DatabaseEditor() {
         <p className="cfg-note">Double-click a cell to edit it (Enter saves, Esc cancels, ∅ sets it empty). In a new row, leave a cell blank for its default; type ∅ for empty.</p>
       </div>}
     </section>
+  </div>;
+}
+
+/** P-F (1.26.0): one database console — the spreadsheet grid (fast row editing, System › Tables) and this editor
+ * (rows, columns, tables, migration drafts) side by side as two modes of one place. Both stay; nothing is removed. */
+export function DatabaseConsole({ grid }: { grid?: ReactNode }) {
+  const [mode, setMode] = useState<'grid' | 'editor'>(grid ? 'grid' : 'editor');
+  return <div className="cfg-pane">
+    <div className="intel-bar" role="tablist" aria-label="Database console mode">
+      {grid && <button role="tab" aria-selected={mode === 'grid'} onClick={() => setMode('grid')}>Spreadsheet (rows)</button>}
+      <button role="tab" aria-selected={mode === 'editor'} onClick={() => setMode('editor')}>Editor (rows, columns, tables, migrations)</button>
+    </div>
+    {mode === 'grid' && grid ? grid : <DatabaseEditor />}
   </div>;
 }

@@ -13,7 +13,7 @@ import { SignIn } from './Infrastructure';
 import Stage from './Pipeline';
 import { PIPELINE, stageOf } from './flow';
 import type { View } from './layout';
-import { goto, publishSections, useSection } from './nav';
+import { goto, homeOf, publishSections, useSection } from './nav';
 import { StartHere } from './QuickStart';
 import ErrorBoundary from './ErrorBoundary';
 import './configuration.css';
@@ -49,6 +49,8 @@ export function Workspace({ view, sections, alone, groups = GROUPS }: { view: Vi
           <span className="ws-caret" aria-hidden="true">{closed.includes(s.id) ? '▸' : '▾'}</span><b>{s.label}</b>
         </button>
         <small className="cfg-pill">{s.group}</small><Info label={`About ${s.label}`}>{s.hint}</Info>
+        {homeOf(view, s.id) && <button className="linkish ws-home" title="The page that owns this record (full history and actions); this view stays here too."
+          onClick={() => { const h = homeOf(view, s.id)!; goto(h.view as View, h.section); }}>Home: {homeOf(view, s.id)!.label} ↗</button>}
         <span className="ws-tools">
           <button className="ws-ico" aria-label={`Open ${s.label} alone`} title="Open as its own sub-tab" onClick={() => alone(s.id)}>⤢</button>
           <button className="ws-ico" aria-label={`Open ${s.label} in new tab`} title="Open this item in a new browser tab" onClick={() => openWorkspace(view, false, s.id)}>↗</button>

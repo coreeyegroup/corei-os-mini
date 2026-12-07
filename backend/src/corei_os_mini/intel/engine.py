@@ -497,13 +497,33 @@ def _prune(cfg: dict) -> None:
         log.exception('Feature history pruning failed')
 
 
+LEASE = 'intelligence-engine'
+
+
+def _lease(me: str, interval: int) -> bool:
+    from ..md import lease
+    return lease.acquire(LEASE, me, max(30, int(interval) * 3))
+
+
 async def run_forever() -> None:
     """The background cycle in the API process (COREI_INTEL=off turns it off; Intelligence › Dashboard › Engine
     pauses it and sets its cycle)."""
     import asyncio
+    import socket
     await asyncio.sleep(15)
+    me = f'{socket.gethostname()}:{os.getpid()}'
     while True:
         interval = 60
+        # 1.26.0 (CR-34): one engine at a time — in the API process (default) or in the optional separate service
+        # (corei-os-mini-intel). The lease decides; a standby takes over when the holder stops renewing.
+        try:
+            held = await asyncio.to_thread(_lease, me, interval)
+        except Exception:  # noqa: BLE001 - lease table unreachable: do not run a cycle that might double another's
+            log.exception('Intelligence lease check failed')
+            held = False
+        if not held:
+            await asyncio.sleep(interval)
+            continue
         try:
             interval = (await asyncio.to_thread(settings)).get('interval_seconds') or 60
             await asyncio.to_thread(refresh_all)

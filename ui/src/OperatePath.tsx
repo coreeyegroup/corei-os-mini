@@ -37,6 +37,7 @@ function Steps({ track, setTrack }: { track: string; setTrack: (t: string) => vo
     </div>
     <p className="cfg-note">From an empty installation to a reconciled trade on {p.track === 'PAPER' ? 'paper' : `a ${p.track} account`}. Every step is checked from your real data each time; nothing is ticked by hand.
       {p.complete ? ' Every step is done.' : ' The next step is marked.'}</p>
+    <ReadinessStrip track={p.track} />
     <ol className="operate-steps">
       {(p.steps as Row[]).map((s, i) => {
         const next = p.next?.key === s.key;
@@ -54,14 +55,30 @@ function Steps({ track, setTrack }: { track: string; setTrack: (t: string) => vo
   </section>;
 }
 
+const SOURCE_NAMES: Record<string, string> = { SETUP_GATES: 'Setup gates', OPERATE_PATH: 'Operate path', LIVE_POLICY: 'Pre-LIVE policy', DEPLOYMENTS: 'Deployments' };
+/** P-A (1.26.0): one readiness answer from every source (gates, path, pre-LIVE policy, deployments); each opens its own screen. */
+function ReadinessStrip({ track }: { track: string }) {
+  const [r] = useData<Row>(`trading/readiness?track=${track}`, 30_000);
+  if (!r) return <p className="cfg-note" aria-busy>Reading readiness…</p>;
+  const open = (r.items as Row[]).filter(i => i.state === 'OPEN' || i.state === 'BLOCKED');
+  return <details className="cfg-more" aria-label="Readiness from every source">
+    <summary>{r.ready ? `Ready for ${track}` : `${r.blocking} item${r.blocking === 1 ? '' : 's'} before ${track}`} — {Object.entries(r.counts as Record<string, Row>).map(([src, c]) =>
+      `${SOURCE_NAMES[src] ?? src} ${c.DONE + c.OVERRIDDEN + c.WAIVED}/${c.DONE + c.OVERRIDDEN + c.WAIVED + c.OPEN + c.BLOCKED}`).join(' · ')}
+      {r.overridden > 0 && ` · ${r.overridden} overridden`}{r.waived > 0 && ` · ${r.waived} waived`}</summary>
+    <ul>{open.map(i => <li key={`${i.source}-${i.code}`}><b>{SOURCE_NAMES[i.source] ?? i.source}</b> · {i.title}{i.detail && ` — ${i.detail}`}
+      {i.goto && <button className="linkish" onClick={() => goto(i.goto.view, i.goto.section)}>Open ↗</button>}</li>)}</ul>
+  </details>;
+}
+
 const STEP_NAMES: Record<string, string> = { START: 'Start', PRICE: 'Fresh price, market open', OPEN_SIGNAL: 'BUY signal → risk → order', OPEN_FILL: 'Order filled',
-  POSITION: 'Position opened', CLOSE_SIGNAL: 'FLAT signal → risk → order', CLOSE_FILL: 'Close filled', FLAT: 'Flat again', RECONCILED: 'Reconciled', ERROR: 'Error' };
+  POSITION: 'Position opened', CLOSE_SIGNAL: 'FLAT signal → risk → order', CLOSE_FILL: 'Close filled', FLAT: 'Flat again', LINEAGE: 'Trail: signal → order → fill → version', RECONCILED: 'Reconciled', KILL_SWITCH: 'Kill switch on', REFUSED: 'Signal refused, nothing sent', RELEASED: 'Kill switch released', ERROR: 'Error' };
 
 /** 1.24.0: one recorded run of the whole flow on a deployment, through the strategy path (signal → risk → order). */
 function E2ECheck() {
   const [deps] = useData<Row>('config/deployments?status=ACTIVE', 60_000);
   const [runs, , reloadRuns] = useData<Row>('trading/e2e-checks', 0);
   const [pick, setPick] = useState(''), [word, setWord] = useState(''), [run, setRun] = useState<Row | null>(null);
+  const [scenario, setScenario] = useState<'FLOW' | 'RISK_REFUSAL'>('FLOW');   // 1.26.0 (CR-19)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const active = ((deps?.items ?? []) as Row[]).filter(d => d.mode === 'PAPER' || d.environment !== 'LIVE');
   const chosen = active.find(d => d.id === pick);
@@ -73,7 +90,7 @@ function E2ECheck() {
   }, [run?.id, run?.outcome]);
   const start = async () => {
     setBusy(true); setError('');
-    try { const r = await api('trading/e2e-checks', 'POST', { deployment_id: pick, confirm: word }); setRun(r); if (r.outcome !== 'RUNNING') reloadRuns(); }
+    try { const r = await api('trading/e2e-checks', 'POST', { deployment_id: pick, confirm: word, scenario }); setRun(r); if (r.outcome !== 'RUNNING') reloadRuns(); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return <details className="cfg-more e2e" open>
@@ -84,10 +101,15 @@ function E2ECheck() {
         <option value="">Choose an active deployment…</option>
         {active.map(d => <option key={d.id} value={d.id}>{d.strategy_code} v{d.version_number} · {d.instrument_symbol} · {d.account_code} · {d.mode === 'PAPER' ? 'Paper' : d.environment}</option>)}
       </select></label>
+      <label>Scenario <select aria-label="Scenario" value={scenario} onChange={e => setScenario(e.target.value as 'FLOW' | 'RISK_REFUSAL')}>
+        <option value="FLOW">Full flow: open, close, lineage, reconciled</option>
+        <option value="RISK_REFUSAL">Risk refusal: kill switch on, signal refused, zero orders</option>
+      </select></label>
       {track && track !== 'PAPER' && <label>Type {track} <input aria-label="Type the environment" value={word} onChange={e => setWord(e.target.value)} placeholder={track} /></label>}
       <button className="primary" disabled={busy || !pick || (track !== 'PAPER' && word.trim().toUpperCase() !== track)} onClick={() => void start()}>Run the check</button>
     </div>
-    {track && track !== 'PAPER' && <p className="cfg-note">This sends a real minimum-size order and its close to the {track} broker account, during market hours.</p>}
+    {track && track !== 'PAPER' && scenario === 'FLOW' && <p className="cfg-note">This sends a real minimum-size order and its close to the {track} broker account, during market hours.</p>}
+    {scenario === 'RISK_REFUSAL' && <p className="cfg-note">Engages a kill switch on this deployment (audited; your normal kill-switch alert is sent), checks that the strategy's signal is refused with a reason and that no order leaves COREI, then releases the switch. Partial fills and an uncertain broker outcome are drilled on DEMO by hand (Gap register CR-19).</p>}
     {error && <p role="alert" className="cfg-error">{error}</p>}
     {run && <div className="e2e-run" aria-label="Check result">
       <b>{run.outcome === 'RUNNING' ? 'Running…' : run.outcome === 'PASSED' ? 'Passed' : 'Failed'}</b> · {run.strategy_code} {run.symbol} · {run.account_code} · {run.track}
@@ -96,7 +118,7 @@ function E2ECheck() {
     {((runs?.items ?? []) as Row[]).length > 0 && <table className="cfg-table"><thead><tr><th>Started</th><th>Deployment</th><th>Track</th><th>Result</th><th>Stopped at</th></tr></thead>
       <tbody>{((runs!.items) as Row[]).slice(0, 10).map(r => { const failed = ((r.steps ?? []) as Row[]).find(s => !s.ok);
         return <tr key={r.id} onClick={() => setRun(r)}><td>{String(r.started_at).slice(0, 16).replace('T', ' ')}</td><td>{r.strategy_code} {r.symbol} · {r.account_code}</td>
-          <td>{r.track}</td><td>{r.outcome.toLowerCase()}</td><td>{failed ? `${STEP_NAMES[failed.key] ?? failed.key}: ${failed.detail}` : '—'}</td></tr>; })}</tbody></table>}
+          <td>{r.track}{r.scenario && r.scenario !== 'FLOW' ? ' · refusal' : ''}</td><td>{r.outcome.toLowerCase()}</td><td>{failed ? `${STEP_NAMES[failed.key] ?? failed.key}: ${failed.detail}` : '—'}</td></tr>; })}</tbody></table>}
   </details>;
 }
 

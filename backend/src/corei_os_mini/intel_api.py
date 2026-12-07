@@ -106,7 +106,14 @@ def session_map(response: Response, _: str = Depends(require_operator)):
     now = datetime.now(timezone.utc)
     from .md import markets, store as md_store
     hol = md_store.holidays()
-    exchanges = [markets.describe(code, now, hol.get(m.currency, frozenset())) for code, m in markets.MARKETS.items()]
+    # 1.26.0 (CR-21, PO-7): the clock also knows each exchange's own closed days — the reference holidays and, for the
+    # Indian exchanges, the trading calendar (NSE/BSE holidays) — not only the provider's currency holidays.
+    from datetime import timedelta
+    from .trading import reference
+    with store.transaction('read') as db:
+        own = {code: reference.holidays(db, code, now.date() - timedelta(days=1), now.date() + timedelta(days=14)) for code in markets.MARKETS}
+    exchanges = [markets.describe(code, now, frozenset(hol.get(m.currency, frozenset())) | own.get(code, frozenset()))
+                 for code, m in markets.MARKETS.items()]
     return {'now': sessions.sessions_at(now), 'next': sessions.next_changes(now), 'table': sessions.week_table(), 'exchanges': exchanges}
 
 

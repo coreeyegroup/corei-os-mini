@@ -112,6 +112,11 @@ class SignalScanIn(BaseModel):
     stop_atr: Decimal = Field(Decimal('1.5'), ge=Decimal('0.1'), le=Decimal('20'), decimal_places=2)
     reward_risk: Decimal = Field(Decimal('2'), ge=Decimal('0.1'), le=Decimal('20'), decimal_places=2)
     pairs: list[ScanPair] | None = Field(None, min_length=1, max_length=20000)   # 0.74.0: exact desk pairs; None = automatic
+    # 1.26.0 (CR-17): which version of each strategy is scanned. APPROVED (default, as before) = the latest approved;
+    # LATEST = the newest version in any state (research on a draft); versions = exact versions by ID, which win over
+    # the mode for their strategy. A scan never activates or approves anything.
+    version_mode: Literal['APPROVED', 'LATEST'] = 'APPROVED'
+    strategy_version_ids: list[UUID] | None = Field(None, min_length=1, max_length=500)
 
     @model_validator(mode='after')
     def validate_scope(self):
@@ -267,14 +272,22 @@ def resolve_scan_scope(db, payload):
         SELECT id, symbol, tick_size, contract_size, quote_currency, market, asset_class, version FROM cfg_instruments
         WHERE status='ACTIVE' AND (%s::text[] IS NULL OR symbol=ANY(%s::text[])) ORDER BY symbol
     """, (symbols, symbols)).fetchall()
+    pinned = [str(v) for v in (getattr(payload, 'strategy_version_ids', None) or [])]
+    latest = getattr(payload, 'version_mode', 'APPROVED') == 'LATEST'
     strategies = db.execute("""
+        WITH chosen AS (SELECT %s::text[] AS codes, %s::uuid[] AS pinned, %s::boolean AS latest)
         SELECT s.code, s.applies_to, v.id AS strategy_version_id, v.number, v.algorithm, v.parameters, v.state AS version_state
-        FROM cfg_strategies s LEFT JOIN LATERAL (
+        FROM cfg_strategies s CROSS JOIN chosen c LEFT JOIN LATERAL (
             SELECT id, number, algorithm, parameters, state FROM cfg_strategy_versions
-            WHERE strategy_id=s.id AND state='APPROVED' ORDER BY number DESC LIMIT 1
-        ) v ON true WHERE s.status='ACTIVE' AND (%s::text[] IS NULL OR s.code=ANY(%s::text[]))
+            WHERE strategy_id=s.id AND (id = ANY(c.pinned)
+                   OR (NOT EXISTS (SELECT 1 FROM cfg_strategy_versions p WHERE p.strategy_id=s.id AND p.id = ANY(c.pinned))
+                       AND (state='APPROVED' OR (c.latest AND state <> 'RETIRED'))))
+            ORDER BY (id = ANY(c.pinned)) DESC, number DESC LIMIT 1
+        ) v ON true WHERE s.status='ACTIVE' AND (c.codes IS NULL OR s.code=ANY(c.codes))
         ORDER BY s.code
-    """, (codes, codes)).fetchall()
+    """, (codes, pinned, latest)).fetchall()
+    if pinned and set(pinned) - {str(s['strategy_version_id']) for s in strategies if s['strategy_version_id']}:
+        raise HTTPException(404, 'A chosen strategy version was not found among the selected active strategies.')
 
     if symbols and set(symbols) - {i['symbol'] for i in instruments}:
         raise HTTPException(404, 'One or more selected instruments are no longer active or could not be found.')

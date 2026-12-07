@@ -42,6 +42,9 @@ POLICIES = {
                            'decisions, reconciliation evidence and the audit log are never removed.'),
     'mfa_required_privileged': ('bool', 'Administrators, trading operations and risk approvers must set up two-factor sign-in '
                                 '(an authenticator app) before using COREI. Users who set it up use it whatever this says.'),
+    'india_account_scope': ('object', 'Whose accounts may trade through an Indian (SEBI-regulated) broker: OWN_ONLY, OWN_AND_FAMILY (default), '
+                            'or CLIENTS_REGISTERED with the firm\'s registration type (RA, IA, PMS, BROKER_ALGO_PROVIDER, STOCK_BROKER, OTHER) '
+                            'and number. Monitoring (read only) of any account is always allowed.'),
     'password_breach_check': ('bool', 'Refuse new passwords found in known data breaches (only 5 characters of a hash of the '
                               'password leave the server). If the check service cannot be reached, the password is accepted.'),
 }
@@ -63,7 +66,10 @@ def set_policy(actor: str, key: str, value: Any, version: int, reason: str) -> d
     kind = POLICIES[key][0]
     if kind == 'bool' and not isinstance(value, bool) or kind == 'int' and (isinstance(value, bool) or not isinstance(value, int)):
         raise HTTPException(422, f'{key} takes a {"yes/no" if kind == "bool" else "whole number"} value.')
-    if key in LIMITS and not LIMITS[key][0] <= value <= LIMITS[key][1]:
+    if key == 'india_account_scope':
+        from .account_scope import validate_policy
+        value = validate_policy(value)
+    elif key in LIMITS and not LIMITS[key][0] <= value <= LIMITS[key][1]:
         raise HTTPException(422, f'{key} must be between {LIMITS[key][0]} and {LIMITS[key][1]}.')
     with store.transaction('update') as db:
         before = db.execute('SELECT * FROM cfg_policies WHERE key=%s FOR UPDATE', (key,)).fetchone()

@@ -113,6 +113,9 @@ each operation has `x-required-scopes`). Every response carries `X-Request-ID` a
 | GET | `/instruments` | instruments.read |
 | GET | `/market-data/quotes` | market_data.read |
 | GET | `/market-data/candles` | market_data.history |
+| GET | `/market-data/stream` | market_data.stream, market_data.read — Server-Sent Events: a `quote` event when a price changes, `heartbeat` every 15 s, `end` after `max_seconds` (5–3600, default 300; reconnect to continue) — 1.26.0 |
+| POST | `/backtests` | strategies.backtest — the workstation's backtest engine on an allowed account's history, at most 400 days per run — 1.26.0 |
+| GET | `/backtests/{backtest_id}` | strategies.backtest (own runs only) — 1.26.0 |
 | POST | `/market-data/snapshot` | market_data.snapshot, market_intelligence.read (for indicators, regime, levels, events) |
 | GET | `/market-intelligence` | market_intelligence.read |
 | GET | `/market-intelligence/screener` | market_intelligence.screen |

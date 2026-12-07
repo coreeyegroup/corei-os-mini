@@ -4,6 +4,35 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.26.0] · 2026-12-07 · Agent: Claude
+- **Complete the options without narrowing them** (DEC-175, MW-69). Owner-approved CR-11, CR-12, CR-15, CR-23 and
+  simplifications P-A, P-C, P-D, P-E, P-F, P-G, plus CR-10, 17, 19, 21, 22, 25, 30–32, 34–39, 42. Nothing removed; each
+  new choice sits beside the old behaviour, which stays available (mostly as the default). Migrations 090–096.
+  - **Money and sizing.** Capital changes are dated events (CR-10, 090). Size records whether it was chosen
+    (CR-15, 091); the INSTITUTIONAL profile refuses activation on the default size, others advise.
+  - **Research.** Scan by version (CR-17); Compare explains why runs differ (CR-32); blends pin their definitions (CR-31).
+  - **Operations.** E2E scenarios FLOW (with lineage, book check) and RISK_REFUSAL (CR-19, 092); exchange holidays and
+    per-instrument hours (CR-21, 096); backup price feed per deployment (CR-22, 093); readiness from every source in
+    one list `GET /api/trading/readiness` (P-A).
+  - **Accounts.** Indian account scope policy with FAMILY relationship (CR-23, 094).
+  - **Data.** Exact NUMERIC price views `md_latest_exact`, `md_bars_exact`, `md_exact()` (CR-12, 095).
+  - **Database console (CR-11, P-F).** Structure changes become a checked migration file in Production (choice:
+    automatic, apply now, migration file); spreadsheet and editor are one console.
+  - **Words and screens.** Glossary (P-D, CR-27, CR-42); one home per record (P-C); layout follows the account and role
+    layouts (P-E, CR-38); ticket drafts survive a refresh (CR-36); "Loading…" never shown as empty (CR-39).
+  - **Catalogues.** One formula catalogue with graph ids (CR-25); options regimes map to general regimes and option
+    fills take brokerage from the account schedule (CR-37).
+  - **Scale.** Optional `corei-os-mini-intel` service with a single-engine lease (CR-34); gateway SSE quote stream and
+    backtests (CR-35); strategy configuration split from Configuration.tsx (CR-30, partial); `docs/README.md` map (P-G).
+- Tests: new `test_account_scope.py`, `test_intel_service.py`; added cases in test_db_admin, test_execution (exact
+  prices, readiness engine, capital events, E2E refusal), test_backup_feed (instrument hours), test_calc (catalogue),
+  test_options_intel (regime map), test_integration_gateway (stream, backtests). UI tests updated for the Glossary
+  category and the E2E scenario field.
+- Not verified here: the separate intelligence service under systemd on the owner host; SSE through Caddy on the live
+  site; the Indian account scope against the firm's actual registrations (owner/compliance).
+- Next: convert stored price columns if chosen (CR-12 option); E2E partial-fill/UNKNOWN/restart scenarios (CR-19);
+  broker-read session hours (G-MD-04); split workspace_control.py and config_store.py (CR-30).
+
 ## [1.25.0] · 2026-12-07 · Agent: Claude
 - **Evidence spine and honest guidance**, from the whole-project counselling of 7 Dec. No feature, provider, mode or
   setting was removed. Rows CR-n are in `docs/GAP_REGISTER.md` (current-status table at the top).

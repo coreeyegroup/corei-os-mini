@@ -139,7 +139,14 @@ export function PaperAccounts({ canEdit }: { canEdit: boolean }) {
           <button onClick={() => open(a)}>Settings</button>
           <button onClick={() => { const v = window.prompt(`New amount for ${a.code} (${a.currency}). Equity becomes this amount plus its realised and open P&L.`, a.starting_amount)?.trim();
             if (v && /^\d+(\.\d{1,2})?$/.test(v)) void run(() => api(`trading/paper-accounts/${a.id}/funds`, 'PUT', { amount: v, reason: `Funds set to ${v} ${a.currency}` }), x => `${x.code}: amount ${x.starting_amount} ${x.currency}.`);
-            else if (v) setMsg({ error: 'Use a plain amount, e.g. 50000 or 50000.50.', notice: '' }); }}>Funds…</button>
+            else if (v) setMsg({ error: 'Use a plain amount, e.g. 50000 or 50000.50.', notice: '' }); }}
+            title="Reset: start the book again at a new amount (the drawdown peak restarts)">Funds…</button>
+          <button title="1.26.0: money in or out — capital and the drawdown peak move together, so it is never read as profit, loss or drawdown"
+            onClick={() => { const v = window.prompt(`Deposit into ${a.code} (${a.currency}): amount. Use a minus sign to withdraw, e.g. -500.`)?.trim();
+            if (!v) return; const m = /^(-?)(\d+(\.\d{1,2})?)$/.exec(v); if (!m) { setMsg({ error: 'Use a plain amount, e.g. 500 or -500.', notice: '' }); return; }
+            const kind = m[1] ? 'WITHDRAWAL' : 'DEPOSIT'; const why = window.prompt(`Reason for the ${kind.toLowerCase()}`, kind === 'DEPOSIT' ? 'Money added' : 'Money taken out')?.trim();
+            if (!why || why.length < 5) return;
+            void run(() => api(`trading/paper-accounts/${a.id}/funds`, 'PUT', { amount: m[2], reason: why, kind }), x => `${x.code}: ${kind.toLowerCase()} of ${m[2]} — capital ${x.starting_amount} ${x.currency}.`); }}>Deposit / withdraw…</button>
           <button onClick={() => { const code = window.prompt(`Start again: code for the new account (${a.code} is archived with its history; settings are copied).`, `${a.code.slice(0, 28)}_2`)?.trim().toUpperCase();
             if (!code) return; const amount = window.prompt(`Starting amount (${a.currency})`, a.starting_amount)?.trim();
             if (!amount || !/^\d+(\.\d{1,2})?$/.test(amount)) return;

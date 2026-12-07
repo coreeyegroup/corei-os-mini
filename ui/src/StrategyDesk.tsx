@@ -107,13 +107,17 @@ export function StrategyDashboard({ ctx }: { ctx: Ctx }) {
 export function BacktestCompare() {
   const [list] = useData<Row>('trading/backtests', 60_000);
   const [pick, setPick] = useState<string[]>([]), [runs, setRuns] = useState<Row[]>([]), [err, setErr] = useState('');
+  const [diff, setDiff] = useState<Row | null>(null);   // 1.26.0 (CR-32): which inputs differ, and what that means
   useEffect(() => {
     let current = true;
     setRuns([]);
     setErr('');
+    setDiff(null);
     if (pick.length) void Promise.all(pick.map(id => api(`trading/backtests/${id}`)))
       .then(r => { if (current) setRuns(r); })
       .catch(e => { if (current) setErr((e as Error).message); });
+    if (pick.length > 1) void api(`trading/backtests/compare?ids=${pick.join(',')}`)
+      .then(d => { if (current) setDiff(d.differences ?? null); }).catch(() => undefined);
     return () => { current = false; };
   }, [pick]);
   const items: Row[] = list?.items ?? [];
@@ -122,7 +126,7 @@ export function BacktestCompare() {
     ['Win rate %', 'win_rate_pct', v => v == null ? '–' : String(v)], ['Profit factor', 'profit_factor', v => v == null ? '–' : String(v)], ['Average trade', 'avg_trade', v => fmt(v)],
     ['Max drawdown %', 'max_drawdown_pct', v => fmt(v)], ['Sharpe', 'sharpe', v => v == null ? '–' : String(v)], ['Time in market %', 'exposure_pct', v => v == null ? '–' : String(v)], ['Bars', 'bars', v => String(v ?? '–')]];
   const best = (k: string) => { const vs = runs.map(r => Number(r.metrics?.[k])); if (runs.some(r => r.metrics?.[k] == null) || vs.some(isNaN)) return -1; const want = k === 'max_drawdown_pct' ? Math.min(...vs) : Math.max(...vs); return vs.indexOf(want); };
-  const colors = ['var(--accent)', 'var(--ready)', 'var(--warn, #c80)', 'var(--danger)'];
+  const colors = ['var(--accent)', 'var(--ready)', 'var(--warn, #c80)', 'var(--danger)', '#8a63d2', '#2a9d8f'];
   return <section className="intel">
     <div className="intel-bar"><select aria-label="Add a backtest to compare" value="" onChange={e => e.target.value && pick.length < 6 && !pick.includes(e.target.value) && setPick([...pick, e.target.value])}>
       <option value="">{pick.length >= 6 ? 'Six chosen (remove one to add)' : 'Add a backtest…'}</option>{items.map(b => <option key={b.id} value={b.id}>{label(b)}</option>)}</select>
@@ -135,6 +139,9 @@ export function BacktestCompare() {
         <button className="link" onClick={() => setPick(pick.filter(x => x !== r.id))}>remove</button><br /><small className="cfg-note">{r.algorithm} {JSON.stringify(r.parameters ?? {}).slice(0, 80)}</small></th>)}</tr></thead><tbody>
         {M.map(([l, k, f]) => { const b = runs.length > 1 ? best(k) : -1; return <tr key={k}><td>{l}</td>{runs.map((r, i) => <td key={r.id} className={i === b ? 'bt-best' : ''}>{f(r.metrics?.[k])}</td>)}</tr>; })}
       </tbody></table></div>
+      {diff && <div className="bt-diff" aria-label="Why the runs differ"><p className="cfg-note"><b>Why they differ:</b> {diff.verdict}</p>
+        {diff.inputs.length > 0 && <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>Input</th>{runs.map((r, i) => <th key={r.id}><span className="bt-dot" style={{ background: colors[i] }} /> run {i + 1}</th>)}</tr></thead>
+          <tbody>{diff.inputs.map((d: Row) => <tr key={d.input}><td><code>{d.input}</code></td>{d.values.map((v: string | null, i: number) => <td key={i}>{v ?? '—'}</td>)}</tr>)}</tbody></table></div>}</div>}
       <EquityOverlay runs={runs} colors={colors} />
     </>}
   </section>;

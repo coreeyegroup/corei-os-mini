@@ -2,9 +2,10 @@
 (428 → the screen asks and retries) and a reason, and is written to the audit log."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import db_admin
@@ -45,6 +46,7 @@ class ColumnIn(_In):
     type: str
     nullable: bool = True
     default: str | None = None
+    apply: Literal['AUTO', 'APPLY', 'MIGRATION'] = 'AUTO'   # 1.26.0 (CR-11): AUTO = migration file in Production
     reason: str = Reason
 
 
@@ -54,16 +56,19 @@ class ColumnChangeIn(_In):
     nullable: bool | None = None
     default: str | None = None
     drop_default: bool = False
+    apply: Literal['AUTO', 'APPLY', 'MIGRATION'] = 'AUTO'   # 1.26.0 (CR-11): AUTO = migration file in Production
     reason: str = Reason
 
 
 class DropIn(_In):
     confirm: str = Field(min_length=1, max_length=130)
+    apply: Literal['AUTO', 'APPLY', 'MIGRATION'] = 'AUTO'   # 1.26.0 (CR-11): AUTO = migration file in Production
     reason: str = Reason
 
 
 class TableIn(_In):
     name: str = Field(min_length=1, max_length=63)
+    apply: Literal['AUTO', 'APPLY', 'MIGRATION'] = 'AUTO'   # 1.26.0 (CR-11): AUTO = migration file in Production
     reason: str = Reason
 
 
@@ -108,24 +113,27 @@ def delete_row(table: str, data: RowDeleteIn, user: Principal = Depends(_admin),
 
 @router.post('/tables/{table}/columns')
 def add_column(table: str, data: ColumnIn, user: Principal = Depends(_admin), __: Principal = Depends(require_reauth)):
-    return db_admin.add_column(user.username, table, data.name, data.type, data.nullable, data.default, data.reason)
+    return db_admin.add_column(user.username, table, data.name, data.type, data.nullable, data.default, data.reason, data.apply)
 
 
 @router.patch('/tables/{table}/columns/{column}')
 def change_column(table: str, column: str, data: ColumnChangeIn, user: Principal = Depends(_admin), __: Principal = Depends(require_reauth)):
-    return db_admin.change_column(user.username, table, column, data.rename_to, data.type, data.nullable, data.default, data.drop_default, data.reason)
+    return db_admin.change_column(user.username, table, column, data.rename_to, data.type, data.nullable, data.default, data.drop_default, data.reason, data.apply)
 
 
 @router.post('/tables/{table}/columns/{column}/drop')
 def drop_column(table: str, column: str, data: DropIn, user: Principal = Depends(_admin), __: Principal = Depends(require_reauth)):
-    return db_admin.drop_column(user.username, table, column, data.confirm, data.reason)
+    return db_admin.drop_column(user.username, table, column, data.confirm, data.reason, data.apply)
 
 
 @router.post('/tables', status_code=201)
 def create_table(data: TableIn, user: Principal = Depends(_admin), __: Principal = Depends(require_reauth)):
-    return db_admin.create_table(user.username, data.name, data.reason)
+    return db_admin.create_table(user.username, data.name, data.reason, data.apply)
 
 
 @router.post('/tables/{table}/drop', status_code=204)
 def drop_table(table: str, data: DropIn, user: Principal = Depends(_admin), __: Principal = Depends(require_reauth)):
-    db_admin.drop_table(user.username, table, data.confirm, data.reason)
+    draft = db_admin.drop_table(user.username, table, data.confirm, data.reason, data.apply)
+    if draft:   # a drafted migration (nothing dropped yet): 200 with the file
+        return JSONResponse(draft)
+    return Response(status_code=204)

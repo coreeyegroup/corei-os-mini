@@ -46,3 +46,4 @@ class Session(unittest.TestCase):
         finally:
             with psycopg.connect(url, autocommit=True) as admin:
                 admin.execute(psycopg.sql.SQL('ALTER DATABASE {} SET timezone TO {}').format(psycopg.sql.Identifier(name), psycopg.sql.Literal(before)))
+

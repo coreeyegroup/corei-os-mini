@@ -205,20 +205,54 @@ DEPLOYMENT_SELECT = """SELECT d.*, s.code AS strategy_code, s.applies_to, v.algo
     v.number AS version_number, v.state AS version_state,
     i.symbol AS instrument_symbol, i.quote_currency, i.base_currency, i.market AS instrument_market, i.asset_class,
     a.code AS account_code, a.base_currency AS account_currency, c.environment, c.platform,
-    dm.broker_symbol AS data_symbol, dm.connection_id AS data_connection_id, dm.account_id AS data_mapping_account
+    dm.broker_symbol AS data_symbol, dm.connection_id AS data_connection_id, dm.account_id AS data_mapping_account,
+    bm.broker_symbol AS backup_symbol, bm.connection_id AS backup_connection_id, bm.account_id AS backup_mapping_account
     FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id
     JOIN cfg_instruments i ON i.id=d.instrument_id JOIN cfg_accounts a ON a.id=d.account_id JOIN cfg_connections c ON c.id=a.connection_id
-    JOIN cfg_symbol_mappings dm ON dm.id=d.data_mapping_id"""
+    JOIN cfg_symbol_mappings dm ON dm.id=d.data_mapping_id LEFT JOIN cfg_symbol_mappings bm ON bm.id=d.backup_data_mapping_id"""
+FAILOVER_AFTER_SECONDS = 180
 
 
-def data_source(db, dep: dict) -> tuple | None:
-    """Where the deployment's bars come from: a collected (account, broker symbol) on the data mapping's connection."""
+def _collected(db, connection_id, symbol: str, prefer, account_id) -> tuple | None:
     r = db.execute("""SELECT p.account_id FROM md_collection_plans p JOIN cfg_accounts a ON a.id=p.account_id
                       WHERE a.connection_id=%s AND p.broker_symbol=%s AND p.status <> 'ARCHIVED'
                       ORDER BY (p.account_id = %s) DESC, (p.account_id = %s) DESC, p.created_at LIMIT 1""",
-                   (str(dep['data_connection_id']), dep['data_symbol'], str(dep.get('data_mapping_account') or dep['account_id']),
-                    str(dep['account_id']))).fetchone()
-    return (str(r['account_id']), dep['data_symbol']) if r else None
+                   (str(connection_id), symbol, str(prefer or account_id), str(account_id))).fetchone()
+    return (str(r['account_id']), symbol) if r else None
+
+
+def _price_age(db, src: tuple | None) -> float | None:
+    if not src:
+        return None
+    r = db.execute('SELECT EXTRACT(EPOCH FROM (now() - received_at)) AS age FROM md_latest WHERE account_id=%s AND broker_symbol=%s', src).fetchone()
+    return float(r['age']) if r and r['age'] is not None else None
+
+
+def data_source(db, dep: dict) -> tuple | None:
+    """Where the deployment's bars come from: a collected (account, broker symbol) on the data mapping's connection.
+    1.26.0 (CR-22): with a backup mapping, the backup is used while the primary's latest price is older than
+    failover_after_seconds and the backup's is fresher; the primary is used again as soon as it is fresh."""
+    primary = _collected(db, dep['data_connection_id'], dep['data_symbol'], dep.get('data_mapping_account'), dep['account_id'])
+    if not dep.get('backup_connection_id'):
+        return primary
+    limit = dep.get('failover_after_seconds') or FAILOVER_AFTER_SECONDS
+    age = _price_age(db, primary)
+    if age is not None and age <= limit:
+        return primary
+    backup = _collected(db, dep['backup_connection_id'], dep['backup_symbol'], dep.get('backup_mapping_account'), dep['account_id'])
+    b_age = _price_age(db, backup)
+    if b_age is not None and b_age <= limit and (age is None or b_age < age):
+        return backup
+    return primary
+
+
+def feed_in_use(db, dep: dict) -> str:
+    """PRIMARY or BACKUP: which feed data_source picks now (shown on the deployment)."""
+    if not dep.get('backup_connection_id'):
+        return 'PRIMARY'
+    src = data_source(db, dep)
+    return 'BACKUP' if src and src[1] == dep['backup_symbol'] and src != _collected(
+        db, dep['data_connection_id'], dep['data_symbol'], dep.get('data_mapping_account'), dep['account_id']) else 'PRIMARY'
 
 
 def deployments(db, status: str | None = 'ACTIVE', deployment_id=None) -> list[dict]:
