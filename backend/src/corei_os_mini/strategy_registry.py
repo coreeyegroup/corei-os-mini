@@ -427,7 +427,8 @@ def _with_readiness(db, rows: list[dict]) -> list[dict]:
     return [{**store.clean(r), 'blockers': readiness(r, accounts[r['account_id']], controls),
              'evidence': evidence_link(r, runs.get(r.get('evidence_backtest_id')), params.get(r['strategy_version_id'])),
              # 1.26.0 (CR-15): advisories never block by themselves; a profile can make SIZE_DEFAULT block activation.
-             'advisories': (['SIZE_DEFAULT'] if r.get('sizing_source') == 'DEFAULT' else []) + _feed_advisory(db, r)} for r in rows]
+             'advisories': (['SIZE_DEFAULT'] if r.get('sizing_source') == 'DEFAULT' else []) + _feed_advisory(db, r)
+                           + (['TIMEFRAME_OVERRIDE'] if r.get('timeframe') else [])} for r in rows]   # 1.27.0 (CR-16)
 
 
 def _feed_advisory(db, row: dict) -> list[str]:
@@ -458,6 +459,23 @@ def evidence_link(row: dict, run: dict | None, version: dict | None) -> dict:
             'at': run['created_at'].isoformat(), 'deviations': deviations,
             'detail': 'Trades what was tested.' if not deviations else
                       'Differs from its evidence run: ' + ', '.join(d.replace('_', ' ').lower() for d in deviations) + '.'}
+
+
+def activation_policy_problem(db, current: dict) -> str | None:
+    """The evidence profile's activation rules, shared by Strategies › Deployments and desk starts (one rule, two doors):
+    CR-15 explicit size (1.26.0) and CR-16 evidence on an overridden timeframe (1.27.0). None = allowed."""
+    from .trading import governance as _gov
+    pol = _gov.evidence_policy(db)
+    if current.get('sizing_source') == 'DEFAULT' and pol.get('require_explicit_size'):
+        sz = current.get('sizing') or {}
+        return ('Choose the size before activating: this deployment still uses the default size '
+                f"({sz.get('method', 'FIXED_QTY')} {sz.get('quantity', '1')}). Your evidence profile requires an explicit size.")
+    if current.get('timeframe') and pol.get('require_timeframe_evidence') \
+            and {'NO_EVIDENCE_RUN', 'OTHER_TIMEFRAME'} & set((current.get('evidence') or {}).get('deviations') or []):
+        return (f"This deployment runs its version on {current['timeframe']} (a timeframe override) and your evidence profile needs a "
+                f"backtest on {current['timeframe']}: backtest it there and choose that run, or copy the version to a strategy of its "
+                'own on that timeframe (Strategies & evidence › Copy to timeframe).')
+    return None
 
 
 def _sizing_source(data: DeploymentIn, before: dict | None = None) -> str:
@@ -628,11 +646,9 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
             from . import platform_mode
             if current['environment'] == 'LIVE' and not platform_mode.second_person_ok(db, before['proposed_by'], user.username):
                 raise HTTPException(422, 'On LIVE accounts a different person must activate the deployment than the one who proposed it.')
-            from .trading import governance as _gov
-            if current.get('sizing_source') == 'DEFAULT' and _gov.evidence_policy(db).get('require_explicit_size'):
-                raise HTTPException(422, 'Choose the size before activating: this deployment still uses the default size '
-                                         f"({(current.get('sizing') or {}).get('method', 'FIXED_QTY')} {(current.get('sizing') or {}).get('quantity', '1')}). "
-                                         'Your evidence profile requires an explicit size.')
+            problem = activation_policy_problem(db, current)
+            if problem:
+                raise HTTPException(422, problem)
             from .trading import setup_gates
             setup_gates.enforce(db, 'activating a deployment', 'PAPER' if before['mode'] == 'PAPER' else current['environment'],
                                 accounts=[before['account_id']], instruments=[before['instrument_id']], strategies=[before['strategy_id']])

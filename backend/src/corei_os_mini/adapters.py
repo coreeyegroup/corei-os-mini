@@ -5,6 +5,7 @@ of these; the same adapter serves every provider that speaks it.
 Connections have a role (`purpose`): a DATA SOURCE (a few chosen, high-quality price feeds per instrument),
 an EXECUTION connection (the trading accounts, watched for positions, orders and fills), or both.
 Prices are taken from data sources; accounts are not used as price feeds unless their connection is one.
+Must never: claim a capability an adapter does not have, or open a connection (it only describes).
 """
 from __future__ import annotations
 

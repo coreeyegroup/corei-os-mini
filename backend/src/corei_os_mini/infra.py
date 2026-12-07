@@ -19,6 +19,7 @@ Safety (the database role owns every table, so the rules live here):
   * The SQL console runs one statement in a READ ONLY transaction with a 5 s timeout.
 Values travel as text and are cast by PostgreSQL to the column type, so numbers, dates,
 JSON and arrays keep their exact form.
+Must never: expose a secret, or change service state without an administrator and audit.
 """
 from __future__ import annotations
 

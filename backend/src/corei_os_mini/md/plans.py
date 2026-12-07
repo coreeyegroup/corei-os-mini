@@ -9,6 +9,7 @@ Rules:
     four_eyes_live_changes and md_four_eyes_trading_feeds are on.
   * The number of open plans per account is capped (policy md_max_symbols_per_account).
   * Every change is audited.
+Must never: start collecting without a plan the operator saved, or exceed the plan's limits silently.
 """
 from __future__ import annotations
 

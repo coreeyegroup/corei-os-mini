@@ -3,6 +3,7 @@
 Each workspace may carry a chart (0.70.0): a layout of one to four charts, what is linked between them, and per chart its
 source (account and broker symbol), timeframe, style, studies (signal-library formulas and their parameters), which
 trading events to draw, a deployment filter and the operator's drawings. Drawing prices are decimal strings.
+Must never: store anything but presentation preferences in a saved layout, or widen a user's access.
 """
 from typing import Annotated, Literal
 from uuid import UUID

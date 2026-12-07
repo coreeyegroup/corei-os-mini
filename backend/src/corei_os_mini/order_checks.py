@@ -8,6 +8,7 @@ comes from the account's latest snapshot (read at login, or typed and marked MAN
 MT5 note: the symbol's filling flags (SYMBOL_FILLING_FOK=1, SYMBOL_FILLING_IOC=2) are
 not the same numbers as the order's filling types (ORDER_FILLING_FOK=0, IOC=1,
 RETURN=2). Mixing them is a known cause of error 10030; this module keeps them apart.
+Must never: let an order through that breaks the account's symbol rules, or change the order.
 """
 from __future__ import annotations
 

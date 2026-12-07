@@ -5,6 +5,7 @@ and keeping the parsed catalog briefly in memory so the operator can search ever
 access point of every broker in the file (like Westernpips' "Analyze servers.dat"
 with broker filter). Nothing here is written to the database; the operator saves
 only the server and access points they pick, on a connection.
+Must never: open a broker connection or store a password; it only reads servers.dat.
 """
 from __future__ import annotations
 

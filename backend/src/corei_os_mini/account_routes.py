@@ -7,6 +7,7 @@ collector moves to the next route when the active one fails (ROUTE_FALLBACK aler
 first route again at the next reconnect once FAILBACK_SECONDS have passed.
 
 Each bridge and push route has its own token: written once, stored encrypted, never shown again, every use logged.
+Must never: fail over an order whose outcome is unknown, or route to an account the operator may not trade.
 """
 from __future__ import annotations
 

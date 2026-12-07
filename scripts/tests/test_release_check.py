@@ -68,3 +68,15 @@ class ReleaseCheck(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HeaderRule(unittest.TestCase):
+    def test_a_backend_file_without_must_never_is_named(self):
+        """CR-29 (1.27.0): the header rule is checked file by file (and main() fails on any)."""
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'backend' / 'src' / 'pkg'
+            src.mkdir(parents=True)
+            (src / '__init__.py').write_text('')
+            (src / 'good.py').write_text('"""Good.\n\nMust never: lie.\n"""\n')
+            (src / 'bad.py').write_text('"""Bad: no rule."""\n')
+            self.assertEqual(rc.header_gaps(Path(d)), ['backend/src/pkg/bad.py'])

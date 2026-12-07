@@ -15,6 +15,7 @@ Guard rails:
   A draft is checked against the live database inside a transaction that is rolled back, so the file is known to
   run; it is audited (DB_MIGRATION_DRAFTED) and handed to the owner to add under backend/sql and deploy. A change
   applied directly is not in the migration files: the next migration may need to know about it.
+Must never: write a ledger or audit table, show a secret, or change anything without a reason and audit row.
 """
 from __future__ import annotations
 

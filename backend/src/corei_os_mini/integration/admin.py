@@ -11,6 +11,7 @@ Architectural position: integration gateway, administration.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID, uuid4
@@ -301,3 +302,28 @@ def test_hook(webhook_id: UUID, user: Principal = Depends(_admin)):
             raise HTTPException(404, 'Webhook not found.')
         queue_test(db, webhook_id, user.username)
     return {'queued': True}
+
+
+# ---------- COREI asks (1.27.0, CR-35) ----------
+
+class AskIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    purpose: str = Field(pattern=r'^[a-z][a-z0-9_.-]{1,63}$', description='e.g. review.deployment, explain.signal, second_opinion')
+    context: dict = Field(default_factory=dict)
+    client_id: UUID | None = None
+
+
+@router.post('/ask')
+def ask(data: AskIn, user: Principal = Depends(require_role('TRADING_OPS', 'RISK_APPROVER', 'ADMIN'))):
+    """Ask CORE-AI (an integration subscribed to 'ask.request') and return its answer — advice only, recorded."""
+    from . import outbound
+    if len(json.dumps(data.context, default=str)) > 64_000:
+        raise HTTPException(422, 'The context is too large (64 kB at most).')
+    return outbound.ask(user.username, data.purpose, data.context, data.client_id)
+
+
+@router.get('/ask')
+def ask_history(limit: int = 50, _: Principal = Depends(require_role('TRADING_OPS', 'RISK_APPROVER', 'ADMIN'))):
+    from . import outbound
+    with store.transaction('read') as db:
+        return {'items': outbound.recent(db, max(1, min(limit, 500)))}

@@ -4,6 +4,7 @@ Owns: the outbound (egress) IP that brokers see — needed for IP-whitelisted AP
 under the SEBI retail algo framework — and whether the system clock is synchronised.
 COREI_EGRESS_IP overrides discovery (set it when the server sits behind a fixed NAT);
 otherwise a public echo service is asked, at most every 10 minutes.
+Must never: change the network or clock configuration; it only reports.
 """
 from __future__ import annotations
 

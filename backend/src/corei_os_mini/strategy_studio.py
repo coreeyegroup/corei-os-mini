@@ -5,6 +5,7 @@ a calculation graph draft for review through the governed lifecycle.
 0.74.0: a scan reads bars like the runtime (engine.choose and the exchange calendar: a shortened session bar counts at
 the session close; a closed market is not stale), and a desk Test run evaluates the desk's exact pairs (ScanPair: its
 version in any state and its data source) instead of the latest approved version on the freshest feed.
+Must never: place orders, approve or activate anything; scans and drafts only.
 """
 from __future__ import annotations
 

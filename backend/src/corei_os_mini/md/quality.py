@@ -5,6 +5,7 @@ the longest silence, frozen prices (identical bid/ask while time passes), spread
 points, spikes (a move far outside recent volatility that reverses on the next update),
 update count, and the deviation from other sources for the same instrument (set by the
 collector). Threshold breaches are reported once when they start, with the measured value.
+Must never: do I/O, or report a stale feed as fresh.
 """
 from __future__ import annotations
 

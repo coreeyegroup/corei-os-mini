@@ -1,4 +1,7 @@
-"""Historical qualification using the same rule evaluator as the workstation."""
+"""Historical qualification using the same rule evaluator as the workstation.
+
+Must never: place an order or change a strategy; it only evaluates history.
+"""
 from __future__ import annotations
 
 import asyncio

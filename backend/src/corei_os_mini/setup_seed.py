@@ -6,6 +6,7 @@ Idempotent: running it again changes nothing that is already right. Never touche
 
     sudo bash scripts/apply-test-setup.sh            # show what would change
     sudo bash scripts/apply-test-setup.sh --apply    # change it
+Must never: bypass the record rules, overwrite owner changes, or enable LIVE.
 """
 from __future__ import annotations
 

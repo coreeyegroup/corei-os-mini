@@ -19,7 +19,7 @@
 //|  3. Keep the terminal logged in to that account and running.      |
 //+------------------------------------------------------------------+
 #property copyright   "COREI-OS-MINI"
-#property version     "1.01"
+#property version     "1.02"
 #property description "Sends this terminal's quotes, bars and symbol list to COREI over HTTPS. Read-only: never trades."
 
 input string CoreiUrl    = "https://corei-os-mini.coreeye.in"; // COREI address (also allow it under Tools > Options > Expert Advisors)
@@ -28,7 +28,7 @@ input string PushToken   = "";                                  // Push token fr
 input int    PushEveryMs = 250;                                 // Send interval in milliseconds (100 or more)
 input bool   SendSymbolList = true;                             // Send the broker's symbol list on start
 
-#define EA_VERSION   "1.01"
+#define EA_VERSION   "1.02"
 #define MAX_PENDING  60000      // lines kept while COREI cannot be reached
 #define MAX_PER_POST 4000       // lines per request
 #define MAX_BODY     3000000    // bytes per request
@@ -126,7 +126,32 @@ string SymbolJson(const string name)
           + ",\"CurrencyBase\":" + Q(SymbolInfoString(name, SYMBOL_CURRENCY_BASE))
           + ",\"CurrencyProfit\":" + Q(SymbolInfoString(name, SYMBOL_CURRENCY_PROFIT))
           + ",\"MarginCurrency\":" + Q(SymbolInfoString(name, SYMBOL_CURRENCY_MARGIN))
+          + ",\"Sessions\":" + SessionsJson(name)
+          + ",\"ServerOffsetMin\":" + IntegerToString((int)((TimeTradeServer() - TimeGMT()) / 60))
           + "}";
+  }
+
+// 1.02 (COREI 1.27.0, G-MD-04): the broker's trading sessions, [[ISO weekday, "HH:MM", "HH:MM"], ...] in server time.
+string HHMM(const datetime t)
+  {
+   int m = (int)(t / 60);
+   return StringFormat("%02d:%02d", (m / 60) % 24, m % 60);
+  }
+
+string SessionsJson(const string name)
+  {
+   string out = "";
+   for(int d = 0; d < 7; d++)
+      for(int i = 0; i < 10; i++)
+        {
+         datetime from, to;
+         if(!SymbolInfoSessionTrade(name, (ENUM_DAY_OF_WEEK)d, i, from, to))
+            break;
+         int iso = (d == 0 ? 7 : d);
+         string close = (to >= 86400 ? "24:00" : HHMM(to));
+         out += (out == "" ? "" : ",") + "[" + IntegerToString(iso) + "," + Q(HHMM(from)) + "," + Q(close) + "]";
+        }
+   return "[" + out + "]";
   }
 
 void SymbolList()

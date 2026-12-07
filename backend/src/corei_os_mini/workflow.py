@@ -1,3 +1,9 @@
+"""The original paper demo workflow: strategy → allocation → per-child risk → simulated result. No broker, no database.
+
+Must never: reach a broker or write state; it is a self-contained simulation.
+Dependencies: strategy, allocation, risk, contracts.
+Consumers: the demo API route and tests.
+"""
 from __future__ import annotations
 
 from uuid import uuid4

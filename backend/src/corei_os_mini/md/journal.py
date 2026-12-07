@@ -1,7 +1,9 @@
 """Daily journal: every message from a source, exactly as received, appended to
 <root>/journal/<YYYY-MM-DD>/<account>.jsonl.gz before anything else is done with it.
 Gzip members are appended per batch and synced to disk, so a crash loses at most the
-batch being written and the day can be replayed exactly."""
+batch being written and the day can be replayed exactly.
+Must never: change or drop a received message; the journal is append-only.
+"""
 from __future__ import annotations
 
 import gzip

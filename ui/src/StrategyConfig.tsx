@@ -352,7 +352,11 @@ export function StrategyDeployments({ roles }: { roles: string[] }) {
           <Field label="Timeframe" hint="Run this version on another timeframe as its own deployment (own signals, position and record); account and instrument limits are shared. Changing it on a running deployment needs a pause and a reason below.">
             <select aria-label="Timeframe" value={draft.timeframe ?? ''} onChange={e => setDraft({ ...draft, timeframe: e.target.value || null })}>
               <option value="">Version's own ({versions.find(v => v.id === draft.strategy_version_id)?.parameters?.timeframe ?? '—'})</option>
-              {['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(t => <option key={t} value={t}>{t}</option>)}</select></Field>
+              {['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(t => <option key={t} value={t}>{t}</option>)}</select>
+            {draft.timeframe && <small className="cfg-note">Two ways to use another timeframe (1.27.0, CR-16): <b>override</b> runs the same approved version
+              on {draft.timeframe} (backtest it on {draft.timeframe} and choose that run; institutional profiles require it), or
+              <button type="button" className="linkish" onClick={() => void copyToTimeframe(draft.strategy_version_id, versions.find(v => v.id === draft.strategy_version_id)?.parameters?.timeframe ?? 'H1')}>
+                copy the version to a strategy of its own</button> when its parameters should differ (it earns its own evidence and approval).</small>}</Field>
           <Field label="Instrument" hint={draft.id ? 'Fixed after creation' : undefined}><select aria-label="Instrument" required disabled={!!draft.id} value={draft.instrument_id} onChange={e => setDraft({ ...draft, instrument_id: e.target.value, data_mapping_id: '' })}>
             <option value="" disabled>Select…</option>{instruments.map(i => <option key={i.id} value={i.id}>{i.symbol} · {i.name}</option>)}</select></Field>
           <Field label="Account (orders go here)" hint={draft.id ? 'Fixed after creation' : undefined}><select aria-label="Account" required disabled={!!draft.id} value={draft.account_id} onChange={e => setDraft({ ...draft, account_id: e.target.value })}>

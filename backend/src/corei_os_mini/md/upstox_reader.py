@@ -22,6 +22,7 @@ full mode: last trade, best bid/ask, volume) and REST polls as before. The first
 REST snapshot (more than 1% apart on any instrument: the stream is dropped); after `stream_attempts` failed connects
 in a row, or a disagreement, the reader announces {"t": "feed", "feed": "UPSTOX_REST_POLL"} and polls instead. The
 "connected" line names the feed.
+Must never: send orders, or log the access token.
 """
 from __future__ import annotations
 

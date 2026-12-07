@@ -1,3 +1,9 @@
+"""Process settings read from the environment (database URL, demo switch, execution mode).
+
+Must never: carry a secret value into logs, or default the execution mode to LIVE.
+Dependencies: os environment.
+Consumers: api, the demo workflow.
+"""
 from __future__ import annotations
 
 import os

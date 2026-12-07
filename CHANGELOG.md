@@ -4,6 +4,28 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.27.0] · 2026-12-07 · Agent: Claude
+- **Owner decisions recorded and the verification build** (DEC-176, MW-70). Soft freeze until the first DEMO trade
+  (CR-01); definition of done and starting choices as recommended, all adjustable (CR-07); exact-price option A (CR-12);
+  every Indian account-scope option kept (CR-23). Migrations 097–099.
+  - **E2E drills on Paper (CR-19, 097):** partial fill (half filled, rest cancelled, closed, book reconciled), unknown
+    outcome (never re-sent, blind cancel refused, duplicate intent refused, audited resolution), restart (working order
+    and trail read back, replayed intent refused). Refused on DEMO/LIVE before anything is sent.
+  - **Timeframe override vs copy (CR-16):** advisory, glossary, a link to copy from the deployment form, and the profile
+    option `require_timeframe_evidence` (INSTITUTIONAL); one activation rule for both doors (desk starts now also honour
+    the explicit-size rule of 1.26.0).
+  - **COREI asks CORE-AI (CR-35, IG-G1, 098):** Setup › Integrations › Ask CORE-AI; signed request/response, secrets
+    removed, every call recorded; advice only.
+  - **Broker session hours (G-MD-04, 099):** COREI_Push EA 1.02 sends each symbol's trading sessions; "Use the broker's
+    hours (MT5)" on the instrument applies them.
+  - **Code health:** workspace_plan.py and venue_setup.py split out (CR-30); every backend file states what it must
+    never do and release_check enforces it (CR-29); older gap-register rows re-verified (CR-20).
+- Tests: drills in test_execution; override rule in test_governance; outbound ask and stored broker sessions in
+  test_intel_service; broker hours in test_backup_feed; header rule in scripts tests.
+- Owner: update the EA on each terminal to COREI_Push 1.02 for broker sessions (older EAs keep working without them).
+- Not verified here: a real CORE-AI answering ask.request; EA 1.02 compiled in MetaEditor (written to the MQL5 API,
+  not compiled in this sandbox); the order error the owner sees (not yet reproduced).
+
 ## [1.26.0] · 2026-12-07 · Agent: Claude
 - **Complete the options without narrowing them** (DEC-175, MW-69). Owner-approved CR-11, CR-12, CR-15, CR-23 and
   simplifications P-A, P-C, P-D, P-E, P-F, P-G, plus CR-10, 17, 19, 21, 22, 25, 30–32, 34–39, 42. Nothing removed; each

@@ -2,6 +2,7 @@
 
 Draft validation only. It never executes arbitrary code, creates orders, or
 changes approved strategy versions. Existing GRAPH runtime remains authoritative.
+Must never: write state or place orders; the compiler is read-only.
 """
 from __future__ import annotations
 

@@ -227,6 +227,30 @@ function Explorer() {
   </div>;
 }
 
+/** 1.27.0 (CR-35): COREI asks CORE-AI (any integration webhook subscribed to "ask.request") and shows the answer.
+ * The answer is advice: nothing is placed, changed or approved by it. Every call is listed with its outcome. */
+function Ask() {
+  const [hist, , reload] = useData<Row>('config/integrations/ask', 0);
+  const [purpose, setPurpose] = useState('second_opinion'), [context, setContext] = useState('{\n  "question": ""\n}');
+  const [out, setOut] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true); setErr(''); setOut(null);
+    try { setOut(await api('config/integrations/ask', 'POST', { purpose, context: JSON.parse(context || '{}') })); reload(); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return <section className="cfg-pane" aria-label="Ask CORE-AI">
+    <p className="cfg-note">Sends a signed request to the integration webhook subscribed to <code>ask.request</code> and shows its answer
+      (the receiver replies with JSON <code>{'{"answer": …}'}</code>). Advice only; keys named like passwords or tokens are removed before sending.</p>
+    <label>Purpose <input aria-label="Purpose" value={purpose} onChange={e => setPurpose(e.target.value)} placeholder="review.deployment" /></label>
+    <label>Context (JSON) <textarea aria-label="Context" rows={5} value={context} onChange={e => setContext(e.target.value)} /></label>
+    <button className="primary" disabled={busy} onClick={() => void send()}>Ask</button>
+    <Msg error={err} notice={out ? `${out.outcome.toLowerCase().replace('_', ' ')}${out.ms != null ? ` in ${out.ms} ms` : ''}${out.error ? `: ${out.error}` : ''}` : ''} />
+    {out?.answer && <pre className="dbx-sql" aria-label="Answer">{JSON.stringify(out.answer, null, 2)}</pre>}
+    <table className="cfg-table" aria-label="Recent asks"><thead><tr><th>When</th><th>Purpose</th><th>Outcome</th><th>By</th></tr></thead>
+      <tbody>{((hist?.items ?? []) as Row[]).map(r => <tr key={r.id}><td>{when(r.asked_at)}</td><td>{r.purpose}</td><td>{r.outcome.toLowerCase()}{r.error ? ` — ${r.error}` : ''}</td><td>{r.asked_by}</td></tr>)}</tbody></table>
+  </section>;
+}
+
 export default function Integrations({ isAdmin }: { isAdmin: boolean }) {
   const [data, error, reload] = useData<Row>('config/integrations', 10_000);
   const [catalog] = useData<Row>('config/integrations/catalog', 0);
@@ -235,7 +259,7 @@ export default function Integrations({ isAdmin }: { isAdmin: boolean }) {
   const [strats] = useData<Row>('config/strategies', 120_000);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<typeof TABS[number]>('Permissions');
-  const [view, setView] = useState<'connections' | 'explorer'>('connections');
+  const [view, setView] = useState<'connections' | 'explorer' | 'ask'>('connections');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [msg, setMsg] = useState({ error: '', notice: '' });
   const [busy, setBusy] = useState(false);
@@ -262,7 +286,7 @@ export default function Integrations({ isAdmin }: { isAdmin: boolean }) {
   };
   return <div className="cfg-pane int" aria-label="Integrations">
     <div className="intel-bar">
-      <div role="tablist" aria-label="Integrations views" className="int-views">{([['connections', 'Connections'], ['explorer', 'API explorer']] as const).map(([v, l]) =>
+      <div role="tablist" aria-label="Integrations views" className="int-views">{([['connections', 'Connections'], ['explorer', 'API explorer'], ['ask', 'Ask CORE-AI']] as const).map(([v, l]) =>
         <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
       {isAdmin && view === 'connections' && <button className="primary" onClick={() => setDraft(blank())}>+ New connection</button>}
       <Info label="About integrations">Each application gets its own connection, keys and permissions. Keys are sent as <code>Authorization: Bearer &lt;key&gt;</code> to {BASE}. COREI keeps working when CORE-AI or n8n is offline; LIVE orders are never available to integrations.</Info>
@@ -272,7 +296,7 @@ export default function Integrations({ isAdmin }: { isAdmin: boolean }) {
       ['Avg latency', o.avg_ms != null ? `${o.avg_ms} ms` : '—'], ['Last success', o.last_success ? when(o.last_success) : '—']]} />
     <Msg error={msg.error || error} notice={msg.notice} />
     {draft && <Editor draft={draft} setDraft={setDraft} catalog={catalog ?? {}} refs={refs} save={() => void save()} cancel={() => setDraft(null)} busy={busy} />}
-    {view === 'explorer' ? <Explorer /> : <>
+    {view === 'ask' ? <Ask /> : view === 'explorer' ? <Explorer /> : <>
       {items.length > 0 ? <table className="cfg-table pa-table" aria-label="Connections"><thead><tr><th>Connection</th><th>Profile</th><th>Environment</th><th>Status</th>
         <th className="num">Permissions</th><th className="num">Keys</th><th className="num">Requests 24h</th><th>Last success</th><th /></tr></thead>
         <tbody>{items.map(c => <tr key={c.id} className={`pa-row ${selected === c.id ? 'selected' : ''}`} tabIndex={0} onClick={e => { if (!(e.target as Element).closest('button')) setSelected(c.id); }}>

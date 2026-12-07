@@ -1,4 +1,7 @@
-"""Versioned Studio workflows and handoff to the governed calculation graph editor."""
+"""Versioned Studio workflows and handoff to the governed calculation graph editor.
+
+Must never: approve or activate a strategy, or change an approved version.
+"""
 from __future__ import annotations
 
 from uuid import UUID

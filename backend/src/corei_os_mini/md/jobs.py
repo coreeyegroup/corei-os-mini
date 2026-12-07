@@ -14,6 +14,7 @@ offsite  (nightly, 1.14.0) the newest dump encrypted and handed to COREI_OFFSITE
 retention (nightly, 1.14.0) operational noise older than ops_retention_days removed (ops.retention).
 
 Run: python -m corei_os_mini.md.jobs nightly|archive|journals|verify|backup
+Must never: delete market data outside the declared retention, or run two nightly jobs at once.
 """
 from __future__ import annotations
 

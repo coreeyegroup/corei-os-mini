@@ -1,5 +1,7 @@
 """Database editor routes, /api/admin/db. Administrator role; every change needs the password re-entered recently
-(428 → the screen asks and retries) and a reason, and is written to the audit log."""
+(428 → the screen asks and retries) and a reason, and is written to the audit log.
+Must never: serve a non-administrator or skip the recent re-authentication.
+"""
 from __future__ import annotations
 
 from typing import Any, Literal

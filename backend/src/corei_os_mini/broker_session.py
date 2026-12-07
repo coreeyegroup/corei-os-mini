@@ -13,6 +13,7 @@ The password reaches the reader on stdin, never on its command line, and every u
 logged through config_store.use_credential. The reader never sends, changes or cancels
 orders. Field names are matched by reflection on the SDK, so the raw facts are always
 kept even when a field cannot be normalised; those symbols are listed as unmapped.
+Must never: place, modify or cancel an order; it reads with a read-only login only.
 """
 from __future__ import annotations
 

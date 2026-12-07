@@ -1,6 +1,8 @@
 """HTTP routes for the Infrastructure console (/api/infra). Health for every operator;
 the database view, SQL console and table editor for administrators. Every change needs
-a re-entered password and a reason (see infra.py for the table rules)."""
+a re-entered password and a reason (see infra.py for the table rules).
+Must never: let a non-administrator edit tables, or return a secret.
+"""
 from __future__ import annotations
 
 from typing import Annotated

@@ -1,3 +1,9 @@
+"""Validated contracts of the original paper demo workflow (dispatch modes, strategy input, results), in integer units.
+
+Must never: use binary floating point for price, quantity or money, or accept unknown fields.
+Dependencies: pydantic.
+Consumers: allocation, risk, strategy, workflow, market_data.
+"""
 from __future__ import annotations
 
 from enum import StrEnum

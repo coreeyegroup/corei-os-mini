@@ -904,7 +904,13 @@ function RecordForm({ entity, draft, setDraft, editing, refs }: { entity: Entity
     {text('trading_session', 'Trading session', { maxLength: 200 }, 'Optional description, e.g. Sun 23:00 – Fri 22:00 UTC')}
     <Field label="Instrument trading hours (optional)" hint='When the broker session differs from the market: {"zone": "Europe/Athens", "windows": [{"days": [1,2,3,4,5], "open": "01:05", "close": "23:55"}]}. Empty: the market session. Orders and signals wait outside these hours.'>
       <textarea aria-label="Instrument trading hours" rows={3} value={typeof draft.trading_hours === 'string' ? draft.trading_hours : draft.trading_hours ? JSON.stringify(draft.trading_hours) : ''}
-        onChange={e => setDraft({ ...draft, trading_hours: e.target.value })} /></Field>
+        onChange={e => setDraft({ ...draft, trading_hours: e.target.value })} />
+      {draft.id && <button type="button" className="linkish" title="The sessions the MT5 terminal reported for a mapped symbol (server time); review, then save."
+        onClick={() => void api(`config/instruments/${draft.id}/broker-hours`).then((r: Row) => {
+          const first = (r.items ?? [])[0];
+          if (first) setDraft({ ...draft, trading_hours: JSON.stringify(first.trading_hours) });
+          else window.alert('No broker sessions yet: they arrive with the next symbol list from a COREI_Push EA 1.02 or later.');
+        })}>Use the broker's hours (MT5)</button>}</Field>
     <h4>Where it trades</h4>
     <div className="cfg-pair">{text('exchange', 'Exchange', { maxLength: 20 }, 'e.g. NSE, BSE, MCX; blank for OTC (FX, CFDs)')}
       {pick('market', 'Market hours', [['', 'Round the clock (not set)'], ['NSE', 'NSE cash and indices'], ['NSE_FO', 'NSE F&O'], ['NSE_CD', 'NSE currency'], ['BSE', 'BSE cash and indices'], ['BSE_FO', 'BSE F&O'], ['MCX', 'MCX commodities'], ['FX', 'FX / CFD 24×5'], ['CRYPTO', 'Crypto 24×7']])}</div>

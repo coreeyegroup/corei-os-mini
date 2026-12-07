@@ -13,6 +13,7 @@ Upstox facts (developer documentation, checked 11 Nov 2026):
   expiry     03:30 Asia/Kolkata the next day (same day if issued before 03:30); each code is single-use.
 The token's user_id (the UCC) must equal the account's broker client ID, so a token for
 the wrong person is never attached to an account.
+Must never: store or log a token in plain text, or place an order.
 """
 from __future__ import annotations
 

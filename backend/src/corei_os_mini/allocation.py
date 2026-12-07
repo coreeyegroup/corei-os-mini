@@ -3,6 +3,7 @@
 Owns: dispatch-mode semantics (INDIVIDUAL, SELECT_ONE, ALLOCATE, REPLICATE) and
 deterministic child sizing. Does not own: risk approval, reservation or submission.
 Every child produced here still has to pass final child-level risk (risk.py).
+Must never: create an order or bypass risk; it only proposes child allocations.
 """
 from __future__ import annotations
 

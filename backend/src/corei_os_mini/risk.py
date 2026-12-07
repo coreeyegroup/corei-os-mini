@@ -1,3 +1,9 @@
+"""Child-order risk check of the original paper demo workflow (the trading risk engine is trading/risk.py).
+
+Must never: approve a child that breaks a limit; a rejection is final for that child.
+Dependencies: allocation, contracts.
+Consumers: workflow.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass

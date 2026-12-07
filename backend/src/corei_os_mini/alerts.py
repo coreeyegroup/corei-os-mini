@@ -13,6 +13,7 @@ Delivery settings: e-mail uses COREI_SMTP_HOST, COREI_SMTP_PORT (587), COREI_SMT
 COREI_SMTP_PASSWORD, COREI_SMTP_FROM, COREI_SMTP_STARTTLS (true). Telegram uses the bot
 token stored on the channel. Webhooks are POSTed JSON, signed with HMAC-SHA256 of the
 body in X-COREI-Signature when the channel has a secret.
+Must never: drop an alert silently, or put a credential or secret in a message.
 """
 from __future__ import annotations
 

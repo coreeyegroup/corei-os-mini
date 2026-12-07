@@ -991,6 +991,22 @@ class Execution(tt.Trading):
         self.assertEqual((ev['kind'], ev['environment'], ev['gap_ids']), ('TEST', 'PAPER', ['E2E-FLOW']))
         listed = self.ok(self.alice.get(url))['items']
         self.assertEqual([r['outcome'] for r in listed[:4]], ['PASSED', 'PASSED', 'FAILED', 'FAILED'])
+        # 1.27.0 (CR-19): drills on Paper — partial fill, a lost outcome (never re-sent) and a restart (state read back).
+        expected = {'PARTIAL_FILL': ['PRICE', 'ORDER', 'PARTIAL', 'REST_CANCELLED', 'CLOSE_SIGNAL', 'CLOSE_FILL', 'RECONCILED'],
+                    'UNKNOWN_OUTCOME': ['PRICE', 'ORDER', 'LOST_ANSWER', 'NOT_RESENT', 'BLIND_CANCEL_REFUSED', 'RESOLVED'],
+                    'RESTART': ['PRICE', 'ORDER', 'READ_BACK', 'REPLAY_REFUSED', 'TIDIED']}
+        for scenario, keys in expected.items():
+            with patch.object(e2e, 'BACKGROUND', False):
+                drill = self.ok(self.alice.post(url, json={'deployment_id': dep['id'], 'scenario': scenario}), 201)
+            self.assertEqual((drill['outcome'], [s['key'] for s in drill['steps']]), ('PASSED', keys), drill['steps'])
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT gap_ids FROM gov_evidence WHERE artifact LIKE %s', (f"%{drill['id']}%",)).fetchone()['gap_ids'],
+                                 [e2e.GAPS[scenario]])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT COALESCE(sum(quantity),0) AS q FROM pf_positions WHERE deployment_id=%s',
+                                                        (dep['id'],)).fetchone()['q'], 0, 'every drill leaves the deployment flat')
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM oms_orders WHERE deployment_id=%s AND state IN ('ACKNOWLEDGED','UNKNOWN','PARTIALLY_FILLED')",
+                                        (dep['id'],)).fetchone()['n'], 0, 'and no order left working')
         st = {x['key']: x for x in self.ok(self.alice.get('/api/trading/operate', params={'track': 'PAPER'}))['steps']}
         self.assertTrue(st['E2E_CHECK']['done'], 'the operate path ends with a passed end-to-end check')
         # A deployment that already holds a position is refused (the check never trades over someone's position).

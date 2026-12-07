@@ -165,6 +165,18 @@ class Governance(te.Execution):
         moved = self.ok(self.alice.put(f"/api/config/deployments/{dep['id']}", json={**body, 'version': kept['version'], 'timeframe': 'M15',
                                                                                     'reason': 'try the slower timeframe'}))
         self.assertEqual(moved['evidence']['deviations'], ['NO_EVIDENCE_RUN'])
+        # 1.27.0 (CR-16): a timeframe override is named (advisory) and, where the profile asks, needs evidence on that timeframe.
+        self.assertIn('TIMEFRAME_OVERRIDE', moved['advisories'])
+        from corei_os_mini.strategy_registry import activation_policy_problem
+        with self.connect() as db:
+            self.assertIsNone(activation_policy_problem(db, moved), 'PROFESSIONAL advises only')
+        self.policy('strategy_evidence', 'INSTITUTIONAL')
+        with self.connect() as db:
+            self.assertIn('timeframe override', activation_policy_problem(db, {**moved, 'sizing_source': 'EXPLICIT'}))
+            self.assertIsNone(activation_policy_problem(db, {**moved, 'sizing_source': 'EXPLICIT', 'timeframe': None}))
+        self.policy('strategy_evidence', 'INSTITUTIONAL', require_timeframe_evidence=False)
+        with self.connect() as db:
+            self.assertIsNone(activation_policy_problem(db, {**moved, 'sizing_source': 'EXPLICIT'}), 'the firm may switch it off')
 
     def test_desk_live_start_checks_evidence_per_instrument_and_timeframe(self):
         """1.25.0 (G-04): a desk starting a LIVE run asks for the same evidence as activating that deployment by hand —

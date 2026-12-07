@@ -4,6 +4,7 @@ Owns: field-level rules for providers, connections, accounts, instruments, symbo
 mappings, credentials and execution controls. Rules that need other records (for
 example "TRADING usage requires a trading connection") live in config_store.
 Financial quantities are Decimal (exact), never float.
+Must never: accept a float for a price, quantity or money field, or an unknown field.
 """
 from __future__ import annotations
 
@@ -366,7 +367,10 @@ class HoursWindow(_Strict):
 class TradingHours(_Strict):
     """1.26.0 (CR-21): an instrument's own hours (a broker CFD session, a daily break); both these and the market must be open."""
     zone: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = 'UTC'
-    windows: Annotated[list[HoursWindow], Field(min_length=1, max_length=14)]
+    # 1.27.0 (G-MD-04): broker server time as a fixed UTC offset (minutes), used instead of zone when set
+    offset_minutes: Annotated[int, Field(ge=-840, le=840)] | None = None
+    windows: Annotated[list[HoursWindow], Field(min_length=1, max_length=70)]
+    source: Annotated[str, StringConstraints(max_length=120)] = ''
 
     @field_validator('zone')
     @classmethod
