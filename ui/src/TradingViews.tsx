@@ -6,6 +6,7 @@
  * Purpose: each stage's Overview / Work / Monitor / Configure sections over /api/trading.
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
+import { StrategyCase, StrategyChallengers, StrategyCockpit, StrategyIntelSettings, StrategyLeaderboard, StrategyLive, StrategyOptions, StrategyPortfolio, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
 import { LimitOptions, RiskApprovals, RiskAttribution, RiskBrokersLiquidity, RiskCases, RiskCockpit, RiskConcentration, RiskCorrelation, RiskExplain, RiskHealth, RiskModels, RiskPlaybooks, RiskProfileBudgets, RiskReports, RiskSettings, RiskSpan, RiskStates, RiskUtilisation, RiskWhatIf } from './RiskIntel';
 import { PaperAccounts } from './PaperAccounts';
 import { StrategyWorkflow, openWorkflow } from './StrategyWorkflow';
@@ -432,6 +433,20 @@ export function StrategiesView() {
     { id: 'algorithms', label: 'Strategy rules', group: 'Configure', hint: 'The rule sets a version can use, each with its equation, strength formula and parameters.', render: () => <AlgorithmEquations /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every algorithm’s rule, sizing (fixed, value, % of equity at an ATR stop), protective exits, backtest fills and metrics, walk-forward and drift.', render: () => <Formulas stage="Strategies" /> },
     { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Strategy rules, sizing and stop/target as graphs (n8n-style): draft, check on stored bars, propose and approve; an approved rule graph runs as a strategy (Strategies › Strategies & evidence › algorithm Calculation graph).', render: ctx => <GraphWorkbench ctx={ctx} purposes={['STRATEGY_RULE', 'SIZING', 'PROTECTIVE']} /> },
+    // 1.30.0 strategy intelligence: one case per strategy with gates, research depth, live health, the book of strategies
+    { id: 'si-cockpit', label: 'Strategy cockpit', group: 'Overview', hint: 'Every strategy\'s stage, gates, health, decay and next step at once (Simple or Pro columns).', render: ctx => <StrategyCockpit ctx={ctx} /> },
+    { id: 'si-case', label: 'Strategy case & gates', group: 'Overview', hint: 'One strategy: its idea, the gates G0–G6 with their checks, moves, waivers, the assistant and the history.', render: ctx => <StrategyCase ctx={ctx} /> },
+    { id: 'si-robustness', label: 'Robustness', group: 'Work', hint: 'Monte Carlo, noise, costs, parameter sensitivity, walk-forward, PBO and deflated Sharpe as one 0–100 score.', render: ctx => <StrategyResearch ctx={ctx} kind="robustness" /> },
+    { id: 'si-regime', label: 'Regime fitness', group: 'Work', hint: 'Where it makes money: trend × volatility, session, events; proposes the allowed regimes.', render: ctx => <StrategyResearch ctx={ctx} kind="regime" /> },
+    { id: 'si-capacity', label: 'Capacity', group: 'Work', hint: 'How large it can trade before slippage eats the edge.', render: ctx => <StrategyResearch ctx={ctx} kind="capacity" /> },
+    { id: 'si-log', label: 'Research log', group: 'Work', hint: 'Every test ever run per strategy, so the number of tries is visible.', render: () => <StrategyResearchLog /> },
+    { id: 'si-leaderboard', label: 'Leaderboard', group: 'Work', hint: 'Strategies ranked on evidence with admission tests.', render: () => <StrategyLeaderboard /> },
+    { id: 'si-options', label: 'Options structures', group: 'Work', hint: 'Spreads, straddles, strangles, condors, flies, calendars: payoff, breakevens, max loss and SPAN-style margin.', render: () => <StrategyOptions /> },
+    { id: 'si-live', label: 'Health & decay', group: 'Monitor', hint: 'Each running deployment: health 0–100, edge decay, live vs backtest.', render: ctx => <StrategyLive ctx={ctx} /> },
+    { id: 'si-why', label: 'Decisions & why', group: 'Monitor', hint: 'Why it did or didn\'t trade: every decision with its stage, reasons and inputs, and the market context now.', render: () => <StrategyWhy /> },
+    { id: 'si-challengers', label: 'Champion / challenger', group: 'Monitor', hint: 'A new version proves itself on the champion\'s data before it replaces it.', render: ctx => <StrategyChallengers ctx={ctx} /> },
+    { id: 'si-portfolio', label: 'Strategy portfolio', group: 'Monitor', hint: 'Strategies as a book: correlation, diversification and allocation proposals.', render: ctx => <StrategyPortfolio ctx={ctx} /> },
+    { id: 'si-settings', label: 'Strategy intelligence settings', group: 'Configure', hint: 'Mode (retail / professional / institutional), gate thresholds, decay, regime check, allocation, assistant.', render: ctx => <StrategyIntelSettings ctx={ctx} /> },
     { id: 'runtime-settings', label: 'Runtime switch', group: 'Configure', hint: 'Pause or resume every strategy at once.',
       render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['runtime_enabled']} intro="Paused: no deployment is evaluated and no new signal is raised; orders already working stay as they are. Pause one deployment from Strategies › Deployments." /> },
   ];

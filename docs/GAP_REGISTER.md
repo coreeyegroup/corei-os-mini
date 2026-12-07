@@ -648,6 +648,7 @@ Open: reset covers paper accounts only (not DEMO broker positions, scan runs or 
 | MW-70 | 1.27.0 (DEC-176): owner decisions recorded; Paper drills (partial fill, unknown outcome, restart); timeframe override vs copy; file splits; header rule enforced; COREI asks CORE-AI; broker session hours from MT5; register re-verified; migrations 097–099 | DONE (tests; deploy pending) |
 | MW-71 | 1.28.0 (DEC-177): risk intelligence end to end — graded trading states (8 scopes), 11 new limit kinds and desk/broker/user scopes, warning ladder / warn-only / adaptive / scheduled / manual-vs-strategy limits, continuous monitor with utilisation, projection, operational signals, behaviour guard, square-off, holding time and degraded rule, playbooks with approvals, what-if through the real gate, explain, cases, profiles, budgets, model validation (parametric, Kupiec backtest, stressed, reverse, gap), concentration, broker exposure, liquidity, attribution, reports, 18 Risk sections; workspace tab close; option chain expiry chooser; migration 100 | DONE (tests; deploy pending) |
 | MW-72 | 1.29.0 (DEC-178): SPAN-style India F&O margin, Monte Carlo VaR, order-book depth with depth-share and exit-time limits, live utilisation of desk/strategy/run/instrument/broker/user limits, correlation-aware sizing, enforced custom risk graphs, monitor projection overflow fix, adaptive-limit test; migration 101 | DONE (tests; deploy pending) |
+| MW-73 | 1.30.0 (DEC-179): strategy intelligence — strategy case per strategy, gates G0–G6 with waivers and four-eyes, five-layer definitions, robustness / regime / capacity research, research log and leaderboard, strategy monitor (health, decay, shortfall, proposals), decision traces and context, live regime check, strategy portfolio, champion/challenger, options structures preview, assistant, 13 Strategies sections; migration 102 | DONE (tests; deploy pending) |
 | MW-66 | 1.24.0 (DEC-172): end-to-end check — one recorded run on an active deployment through the strategy path (fresh price and open market → BUY signal → decision → risk → order → fill → position → FLAT signal → fill → flat → reconciled), each step timed; a pass is evidence (E2E-FLOW); the operate path ends with it; refuses LIVE, a held position, a closed market, a stale price, or DEMO without the typed word and password | TESTED (DB: closed market and stale price stop before anything is sent, paper pass with two manual signals and two filled orders, evidence row, listing, operate step done, held position refused, broker without the word refused; UI: deployments without LIVE, DEMO word gate, live steps, past runs) |
 | MW-65 | 1.23.0 (DEC-171): UX-04 — the operate path: mode → set-up gates (reused) → DEPLOYED → RUNNING → FIRST_ORDER → FIRST_FILL → RECONCILED per track, next step, where to act; top-bar Next chip | TESTED (DB: order and next on an empty installation, gates included, paper deployment/order/fill/runtime turn steps done, paper is not DEMO evidence, default track = target track, bad track refused; UI: Operate path list with next marked, Open navigates, track switch; Next chip shows and opens the step) |
 | MW-64 | 1.22.0 (DEC-170): usability UX-01, UX-02, UX-03, UX-05 — first-run platform-mode choice; password-minimum refusal with why and the fix; confirmation window per mode (Development 60 min or off); tunnel address set and tested in COREI; guided Direct/Tunnel choice; one bridge per machine (routes taken over, old node switched off and marked) | TESTED (DB: unchosen mode reported, first switch marks chosen, Development 60-min and off, Production asks again, PASSWORD_BELOW_MINIMUM with the fix; machine take-over moves/switches routes and audits, keep_other_nodes keeps; tunnel address saved, proxy refused, reachability test both ways, cleared; UI: first-run bar one click, tunnel panel save/refuse/test, PC guided to Tunnel, mode texts) |
@@ -734,3 +735,38 @@ design. Prefixed RI- here (R- is already used above for production setup).
 | RI-16 | Retail behaviour risk (over-trading, tilt) | DONE 1.28.0 (trades/day, losing streak, cool-down, behaviour guard) | test_new_limit_kinds_soft_and_ordering |
 | RI-17 | Live utilisation of desk/strategy limits | DONE 1.29.0 (all non-account scopes, worst account shown) | test_instrument_scope_utilisation_is_live |
 | RI-18 | Order-book depth for liquidity | DONE 1.29.0 (Upstox 5-level depth, depth API, depth-share and exit-time limits) | test_depth_share_limit, test_upstox_stream |
+
+## SI. Strategy intelligence — 8 Dec 2026 (release 1.30.0)
+Gaps from the design "COREI Strategy Intelligence — end-to-end design" (claude/strategy-intelligence-design-2026-12-08.md).
+| ID | Gap | Status | Evidence |
+|---|---|---|---|
+| SI-1 | No single strategy lifecycle object | DONE 1.30.0 (one case per strategy over the existing records) | test_case_gates_waivers_and_live_move |
+| SI-2 | Three ways to build logic | PARTIAL (one five-layer definition recorded per version; the three builders stay separate) | code |
+| SI-3 | Three research engines, not comparable | PARTIAL (one research log and leaderboard over all engines; engines not merged) | test_research_robustness_regime_leaderboard |
+| SI-4 | Three decision layers | PARTIAL (every decision traced with stage and reasons; layers unchanged) | test_live_monitor_traces_gate_portfolio |
+| SI-5 | Two run surfaces | OPEN | – |
+| SI-6 | "Ready" judged in four places | DONE 1.30.0 (gate engine G0–G6 moves the case; old judges kept) | test_case_gates_waivers_and_live_move |
+| SI-7 | Duplicated screens | OPEN | – |
+| SI-8 | No standard strategy contract | PARTIAL (five layers recorded with a logic hash; not yet executed as separate layers) | code |
+| SI-9 | No regime fitness | DONE 1.30.0 (results by regime, allowed regimes, live check REFUSE/WARN by mode) | test_research_robustness_regime_leaderboard |
+| SI-10 | No edge-decay detection | DONE 1.30.0 (CUSUM against the evidence backtest, action by mode) | test_live_monitor_traces_gate_portfolio (no decay path drill) |
+| SI-11 | Overfitting not a gate | DONE 1.30.0 (G3: PBO, DSR, walk-forward efficiency; minimum backtest length shown) | test_research_robustness_regime_leaderboard |
+| SI-12 | No robustness score | DONE 1.30.0 | test_research_robustness_regime_leaderboard |
+| SI-13 | Capacity not modelled | DONE 1.30.0 (slippage by size, depth walk, break-even) | code |
+| SI-14 | No strategy portfolio view | PARTIAL (correlation, diversification ratio, five allocation methods; no marginal contribution) | test_live_monitor_traces_gate_portfolio |
+| SI-15 | No champion/challenger | PARTIAL (shadow replay on the champion's data; not a parallel live run) | test_live_monitor_traces_gate_portfolio |
+| SI-16 | No why-panel | PARTIAL (decision traces, nearest miss, inputs; not every rule condition's value) | test_live_monitor_traces_gate_portfolio |
+| SI-17 | Live vs backtest not reconciled | PARTIAL (shortfall measured; recalibration proposal not built) | code |
+| SI-18 | Market intelligence not a strategy input | PARTIAL (context view and regime check; not a rule input yet) | test_live_monitor_traces_gate_portfolio |
+| SI-19 | No multi-timeframe contract | OPEN (ideas.py confirmation stays) | – |
+| SI-20 | Options strategies outside the system | PARTIAL (13 structures previewed with payoff and margin; no live execution or Greeks limits) | test_options_structures |
+| SI-21 | No research log of trials | DONE 1.30.0 | test_research_robustness_regime_leaderboard |
+| SI-22 | No hypothesis record | DONE 1.30.0 (G0) | test_case_gates_waivers_and_live_move |
+| SI-23 | No ensemble layer (hypothesis) | OPEN | – |
+| SI-24 | No AI research assistant | PARTIAL (explains the case, AI when configured; does not draft rules) | test_live_monitor_traces_gate_portfolio |
+| SI-25 | No retirement rule | PARTIAL (proposal after long decay; capacity and regime triggers not built) | code |
+| SI-26 | Compliance record per version | DONE 1.30.0 (G5: box type, algo ID, logic hash for Upstox real money) | code |
+| SI-27 | Live parameter changes not governed uniformly | OPEN (existing immutable versions unchanged) | – |
+| SI-28 | No strategy health | DONE 1.30.0 (health 0–100 with parts) | test_live_monitor_traces_gate_portfolio |
+| SI-29 | Retail and institutional share one dense UI | PARTIAL (modes; Simple/Pro columns in the cockpit; page not reorganised) | UI suite |
+| SI-30 | No scheduled re-validation | PARTIAL (proposal when no robustness run in 30 days; no automatic re-run) | code |

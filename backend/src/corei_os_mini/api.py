@@ -78,6 +78,9 @@ async def lifespan(_: FastAPI):
     if os.getenv('COREI_RISK', 'on') != 'off' and settings.database_url:   # 1.28.0 continuous risk monitor (lease: one holder)
         from .riskintel import monitor as risk_monitor
         tasks.append(asyncio.create_task(risk_monitor.run_forever()))
+    if os.getenv('COREI_STRATEGY', 'on') != 'off' and settings.database_url:   # 1.30.0 strategy monitor: health, decay (lease: one holder)
+        from .stratintel import live as strategy_monitor
+        tasks.append(asyncio.create_task(strategy_monitor.run_forever()))
     try:
         yield
     finally:
@@ -128,6 +131,8 @@ app.include_router(bridge_enrol_router)
 app.include_router(intel_router)
 from .riskintel_api import router as riskintel_router  # noqa: E402  (1.28.0 risk intelligence)
 app.include_router(riskintel_router)
+from .stratintel_api import router as stratintel_router  # noqa: E402  (1.30.0 strategy intelligence)
+app.include_router(stratintel_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)

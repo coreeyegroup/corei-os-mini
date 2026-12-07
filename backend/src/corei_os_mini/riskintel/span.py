@@ -124,6 +124,30 @@ def is_fno(ins: dict) -> bool:
     return ins.get('asset_class') in ('FUTURE', 'OPTION') and bool(ins.get('underlying')) and (ins.get('quote_currency') or 'INR') == 'INR'
 
 
+def scan(p: dict, f: Decimal, vol: Decimal, cur: list) -> dict:
+    """The 16 scenarios, short-option minimum and exposure margin of legs [(ins, signed units, years or None, price)]
+    (1.30.0: shared with the strategy options-structure preview)."""
+    scan_r = D(p['price_scan_pct']) / 100 * f
+    vscan = D(p['vol_scan_pct']) / 100
+    pnls = []
+    for i, (move, up, cover) in enumerate(SCENARIOS):
+        if move is None:
+            move, up, cover = (D(p['extreme_multiple']) * (1 if i == 14 else -1)), None, D(p['extreme_cover'])
+        f2 = f + move * scan_r
+        v2 = vol if up is None else max(vol + (vscan if up else -vscan), Decimal('0.01'))
+        pnl = ZERO
+        for ins, units, t, price in cur:
+            new = black76(ins['option_type'], f2, D(ins['strike']), t, v2) if t is not None else f2
+            pnl += (new - price) * units
+        pnls.append({'scenario': i + 1, 'price_move_pct': str((move * D(p['price_scan_pct'])).quantize(C2)),
+                     'vol': 'same' if up is None else ('up' if up else 'down'), 'pnl': str((pnl * cover).quantize(C2))})
+    scan_risk = max(ZERO, max(-D(x['pnl']) for x in pnls))
+    short_min = sum((abs(u) * f * D(p['short_option_min_pct']) / 100 for ins, u, t, _ in cur if t is not None and u < 0), ZERO)
+    exposure = sum((abs(u) * f * D(p['exposure_pct']) / 100 for ins, u, t, _ in cur if t is None or u < 0), ZERO)
+    premium = sum((u * pr for ins, u, t, pr in cur if t is not None), ZERO)
+    return {'scenarios': pnls, 'scan_risk': scan_risk, 'short_min': short_min, 'span': max(scan_risk, short_min), 'exposure': exposure, 'premium': premium}
+
+
 def compute(db, account_id, mode: str | None = None, extra: list | None = None, now: datetime | None = None) -> dict:
     """SPAN-style margin of the account's Indian F&O positions (with extra [(instrument_id, signed qty)] added)."""
     now = now or datetime.now(timezone.utc)
@@ -154,8 +178,6 @@ def compute(db, account_id, mode: str | None = None, extra: list | None = None, 
             out.append({'underlying': und, 'complete': False, 'problem': src, 'legs': [{'symbol': i['symbol'], 'quantity': str(q)} for i, q in legs]})
             continue
         vol = iv or D(p['default_vol_pct']) / 100
-        scan = D(p['price_scan_pct']) / 100 * f
-        vscan = D(p['vol_scan_pct']) / 100
         cur = []
         for ins, q in legs:
             units = q * (D(ins.get('contract_size')) or ONE)
@@ -164,23 +186,8 @@ def compute(db, account_id, mode: str | None = None, extra: list | None = None, 
                 cur.append((ins, units, t, black76(ins['option_type'], f, D(ins['strike']), t, vol)))
             else:
                 cur.append((ins, units, None, f))
-        pnls = []
-        for i, (move, up, cover) in enumerate(SCENARIOS):
-            if move is None:
-                move, up, cover = (D(p['extreme_multiple']) * (1 if i == 14 else -1)), None, D(p['extreme_cover'])
-            f2 = f + move * scan
-            v2 = vol if up is None else max(vol + (vscan if up else -vscan), Decimal('0.01'))
-            pnl = ZERO
-            for ins, units, t, price in cur:
-                new = black76(ins['option_type'], f2, D(ins['strike']), t, v2) if t is not None else f2
-                pnl += (new - price) * units
-            pnls.append({'scenario': i + 1, 'price_move_pct': str((move * D(p['price_scan_pct'])).quantize(C2)),
-                         'vol': 'same' if up is None else ('up' if up else 'down'), 'pnl': str((pnl * cover).quantize(C2))})
-        scan_risk = max(ZERO, max(-D(x['pnl']) for x in pnls))
-        short_min = sum((abs(u) * f * D(p['short_option_min_pct']) / 100 for ins, u, t, _ in cur if t is not None and u < 0), ZERO)
-        span = max(scan_risk, short_min)
-        exposure = sum((abs(u) * f * D(p['exposure_pct']) / 100 for ins, u, t, _ in cur if t is None or u < 0), ZERO)
-        premium = sum((u * pr for ins, u, t, pr in cur if t is not None), ZERO)   # long premium (+) is paid, short (−) received
+        r = scan(p, f, vol, cur)
+        pnls, scan_risk, short_min, span, exposure, premium = r['scenarios'], r['scan_risk'], r['short_min'], r['span'], r['exposure'], r['premium']
         g = span + exposure
         total += g
         out.append({'underlying': und, 'complete': True, 'forward': str(f.quantize(C2)), 'vol_pct': str((vol * 100).quantize(C2)),

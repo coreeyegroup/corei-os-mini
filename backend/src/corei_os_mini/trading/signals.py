@@ -26,6 +26,7 @@ operational clock still governs freshness, market-session safety and expiration 
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -38,6 +39,8 @@ from .. import config_store as store
 from ..md import markets
 from . import handoff, ideas, oms, portfolio, risk
 from .common import D, TIMEFRAME_SECONDS, ZERO, data_source, deployments, instrument, quote, settings
+
+log = logging.getLogger(__name__)
 
 SIDE_TARGET = {'BUY': 'LONG', 'SELL': 'SHORT', 'FLAT': 'FLAT'}
 
@@ -190,6 +193,12 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         held = decision.gate(db, sig, dep, src, sel.decision)
         if held:
             return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='decision')
+    regime_note = None
+    if opening and sig['source'] == 'RUNTIME':
+        # 1.30.0 (SI-9): the strategy case's allowed regimes — REFUSE or a warning note, by mode (Strategy settings › regime)
+        regime_note = _regime(db, dep)
+        if regime_note and regime_note[0] == 'REFUSE':
+            return _intent(db, sig, dep, target, current, None, 'REFUSED', [regime_note[1]], stage='regime')
     want, note = ZERO, ''
     if target != 'FLAT':
         if (target == 'LONG' and current > 0) or (target == 'SHORT' and current < 0):
@@ -206,6 +215,8 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
             if problem:
                 return _intent(db, sig, dep, target, current, qty, 'REFUSED', [problem])
             want = qty if target == 'LONG' else -qty
+    if regime_note:   # WARN: trades, and the sizing note carries the warning
+        note = f"{note}; warning {regime_note[1]}".lstrip('; ')
     delta = want - current
     if delta == 0:
         return _intent(db, sig, dep, target, current, want, 'NO_CHANGE', [])
@@ -264,11 +275,38 @@ def _intent(db, sig, dep, target, current, want, outcome, reasons, intent_id=Non
                'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                (intent_id or uuid4(), str(sig['id']), str(dep['id']), str(dep['account_id']), str(dep['instrument_id']), target, current, want, outcome,
                 json.dumps(reasons), str(order_id) if order_id else None))
+    _trace(db, sig, dep, target, current, want, outcome, reasons, stage)
     if outcome == 'REFUSED' and not order_id:
         _set(db, sig['id'], 'REJECTED', stage, '; '.join(reasons), reasons)
     elif outcome == 'NO_CHANGE':
         _set(db, sig['id'], 'ACTED', 'decision', f'position already {target.lower()}')
     return {'state': outcome, 'reasons': reasons}
+
+
+def _regime(db, dep) -> tuple[str, str] | None:
+    """The live regime check of the strategy case; an error in it never blocks trading on its own (it is logged)."""
+    try:
+        with db.transaction():
+            from ..stratintel import research
+            case = db.execute('SELECT * FROM si_cases WHERE strategy_id=%s', (str(dep['strategy_id']),)).fetchone()
+            return research.live_check(db, dep, dict(case) if case else None)
+    except Exception:  # noqa: BLE001
+        log.exception('regime check failed for deployment %s', dep.get('id'))
+        return None
+
+
+def _trace(db, sig, dep, target, current, want, outcome, reasons, stage) -> None:
+    """1.30.0 (SI-19): every decision with its context, for "why did (or didn't) it trade" — kept traces_keep_days."""
+    try:
+        with db.transaction():
+            f = sig.get('features') or {}
+            ctx = {k: str(f[k]) for k in ('atr14', 'rsi14', 'adx14', 'close', 'ema20', 'ema50') if f.get(k) is not None}
+            ctx |= {'side': sig.get('side'), 'strength': sig.get('strength'), 'source': sig.get('source'), 'bar_time': str(sig.get('bar_time'))}
+            db.execute('INSERT INTO si_traces(id, deployment_id, signal_id, outcome, stage, target, current_qty, target_qty, reasons, context) '
+                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                       (uuid4(), str(dep['id']), str(sig['id']), outcome, stage, target, current, want, json.dumps(reasons, default=str), json.dumps(ctx, default=str)))
+    except Exception:  # noqa: BLE001 - a trace never stops a decision
+        log.exception('decision trace failed')
 
 
 def expire(db, now: datetime) -> int:

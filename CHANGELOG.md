@@ -4,6 +4,48 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.30.0] · 2026-12-08 · Agent: Claude
+- **Strategy intelligence** (DEC-179, MW-73). Built from the design "COREI Strategy Intelligence — end-to-end design"
+  with the owner's proposed defaults. Nothing removed: every Strategies section, the Strategy Studio and the
+  deployment lifecycle work as before. Migration 102 (`si_*` tables). Package `stratintel/`, API `/api/strategy-intel`.
+  - **Strategy case** (SI-1, SI-22): one case per strategy, opened at the stage its records show (IDEA → DRAFT →
+    RESEARCH → VALIDATED → PAPER → PILOT → LIVE, plus PAUSED and RETIRED). It holds the hypothesis, expected regime,
+    failure condition, owner, mode (retail / professional / institutional), SEBI algo type and algo ID, allowed regimes
+    and an insert-only history.
+  - **Gates G0–G6** (SI-6, SI-11, SI-26): one engine, measured checks with the value and the mode's threshold; a missing
+    measure fails and says what to run. Forward moves need every gate passed over or an unexpired waiver (professional
+    and institutional only, at most 30 days, never G6). LIVE needs a Risk approver; institutional mode adds four-eyes
+    against whoever moved it to PILOT. G5 checks white/black box, algo ID and logic hash for Upstox real-money runs.
+    Real-money activation needs the case at PILOT or LIVE: enforced in institutional mode by default, a recorded
+    warning elsewhere (`enforce_live_gates`).
+  - **Five-layer definition** per version (SI-8): universe, signal, sizing, risk, execution, with a logic hash.
+  - **Research** (SI-12, SI-9, SI-13, SI-21): robustness score 0–100 (trade-order Monte Carlo, price noise, doubled
+    costs, ±20% parameters, walk-forward efficiency, PBO, deflated Sharpe, minimum backtest length), seeded and replayed
+    in memory; regime fitness (trend × volatility, session, event window) with proposed allowed regimes; capacity
+    (slippage by size, order-book walk, break-even cost); research log of every run; leaderboard with admission tests.
+  - **Live** (SI-10, SI-17, SI-28, SI-25, SI-30): a strategy monitor (lease `strategy-monitor`, every 60 s,
+    `COREI_STRATEGY=off` disables it) measures each running deployment: health 0–100 (data, signals, refusals,
+    slippage, decay), edge decay by CUSUM against the evidence backtest, live vs backtest shortfall. On decay: retail
+    pauses, professional notifies, institutional opens a risk case. Re-validation and retirement are proposed in the
+    case history; a person decides.
+  - **Decisions and context** (SI-16, SI-18, SI-9): every signal decision is traced with its stage, reasons and inputs;
+    "why" with the nearest miss; market context (regime, session, spread, data age, depth, option chain). The live
+    regime check runs before sizing for new positions: REFUSE in professional and institutional, a warning in retail.
+  - **Strategy portfolio and champion/challenger** (SI-14, SI-15): daily P&L correlation, diversification ratio,
+    allocation proposals (equal, equal risk, risk parity, Kelly-capped, owner) with a cap per strategy; approval sets
+    deployment weights; raising real money needs an approver other than the proposer. A challenger version is replayed
+    on the champion's data and compared; promotion stays the owner's.
+  - **Options structures** (SI-20): 13 structures and custom legs: Black-76 prices, payoff, breakevens, max profit and
+    loss, SPAN-style margin (the scan is now shared with `riskintel/span.py`). Preview only.
+  - **Assistant** (SI-24): a deterministic reading of the case; the AI analyst answers too when configured and the mode
+    allows (on for retail and professional). It drafts only.
+  - **UI**: 13 new Strategies sections (cockpit with Simple / Pro columns, case & gates, robustness, regime, capacity,
+    research log, leaderboard, options structures, health & decay, decisions & why, champion / challenger, strategy
+    portfolio, settings).
+- Not done or partial: see GAP_REGISTER section SI (SI-2, 3, 4, 5, 7, 19, 23, 27 open or partial; options structures
+  are not executed live; the challenger is a replay, not a parallel live run). Not verified on the live server.
+- Next: owner review of thresholds per mode; deploy; load real SPAN parameters before using margin figures.
+
 ## [1.29.0] · 2026-12-08 · Agent: Claude
 - **Risk intelligence, part 2** (DEC-178, MW-72). Six items that were open after 1.28.0 are now built, and a bug found
   on the live server is fixed. Nothing removed. Migration 101.
