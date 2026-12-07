@@ -4,6 +4,48 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.28.0] · 2026-12-07 · Agent: Claude
+- **Risk intelligence, end to end** (DEC-177, MW-71). Risk was a yes/no gate at order time plus reports; it now watches
+  continuously, warns before a limit, responds in graded steps, explains itself, tests its own models and keeps a case
+  for every incident. Nothing removed: every earlier Risk section, limit, kill switch and check is kept. Migration 100.
+  - **Graded trading states** per firm, account, strategy, instrument, run, desk, broker or user: CAUTION (new risk at a
+    cut size), REDUCING (only orders that shrink a position), HALTED (no new orders; flatten still works), FLATTEN (the
+    monitor closes, then HALTED). The tightest covering state applies at the gate; kill switches read as HALTED.
+  - **Limits:** 11 new kinds (open positions, trades per day, losing streak, cool-down, concentration %, exposure per
+    broker, spread %, expected shortfall %, risk per trade to the stop, longest holding, worst stress loss %); three new
+    scopes (desk, broker, user); per limit a warning ladder, warn-only, adaptive tightening with volatility (never
+    loosens), start/end times, manual vs strategy orders. An older screen editing only a value keeps those options.
+  - **Continuous monitor** (every 5 s, one holder by lease; in the API or the optional `corei-os-mini-risk` service):
+    utilisation with projection to breach, warning events, operational signals (UNKNOWN orders, reconciliation breaks,
+    frozen feeds → owner-set state, released when they clear), behaviour guard (on in Retail), square-off times,
+    longest holding, FLATTEN execution, time-based releases, overdue approvals, daily report. If the monitor falls
+    behind, new risk is refused (owner default REDUCING; setting).
+  - **Playbooks** (8 built in, editable): notify → size cut → reduce only → cancel risk-adding orders → halt → flatten →
+    open a case; once per trigger; steps needing approval wait in Approvals (Institutional approval-led; flatten always
+    approved by a person by default). Cancels and flattens go through the order engine; UNKNOWN orders are never touched.
+  - **What-if** through the real gate inside a rolled-back savepoint (several trades and limit changes: verdicts with
+    explanations, VaR/ES, gross, concentration, every stress scenario before and after).
+  - **Explain** every refusal in plain words with the fix; **cases** (owner, cause, lesson required to close);
+    **profiles** (Retail/Professional/Institutional presets, versioned, preview then apply); **budgets** (firm → child
+    trees, never above the parent, applied as limits).
+  - **Models:** parametric vs historical VaR, VaR backtest (Kupiec, Basel light), stressed VaR, reverse stress, gap risk,
+    each run stored with an inputs hash; 6 illustrative scenarios added (labelled illustrative, not recorded history).
+  - **Analytics:** concentration (HHI, effective N), exposure per broker, liquidity (spread vs normal, slippage),
+    attribution per strategy, cockpit, daily and on-demand reports.
+  - **Risk page:** 18 new sections (cockpit first) beside the 13 existing ones; alert channels can subscribe to RISK.
+- **My workspaces:** each workspace tab has a close button (×). Closing hides the tab in this browser only; the
+  workspace keeps running and reopens from All workspaces.
+- **Option chain page:** the expiry chooser of the workspace chain — weekly and monthly groups with days left, rolling
+  rules (nearest, current/next week, current/next month, ≥ 7 days), previous/next — in the page bar and in the chain panel.
+- Tests: test_risk_intelligence (states at the gate, new kinds, warn-only, cool-down, risk per trade, monitor → breach →
+  playbook → approval → flatten → case, idempotence, stale monitor, what-if = gate and keeps nothing, profile, budgets,
+  settings validation, Kupiec/stressed VaR maths); UI suite.
+- Not built / partial (honest): India SPAN margin (an option, not modelled); Monte Carlo VaR; order-book depth for
+  liquidity; utilisation is measured per account (desk and strategy limits are enforced at the gate but not yet shown
+  as live utilisation); custom risk graphs stay advisory; firm reporting currency still the owner's choice.
+- Owner: after the update open Risk › Risk cockpit and Risk › Monitor health (status OK within a minute); choose the risk
+  mode in Risk › Risk settings (Professional by default); subscribe an alert channel to RISK in Setup › Alerts.
+
 ## [1.27.0] · 2026-12-07 · Agent: Claude
 - **Owner decisions recorded and the verification build** (DEC-176, MW-70). Soft freeze until the first DEMO trade
   (CR-01); definition of done and starting choices as recommended, all adjustable (CR-07); exact-price option A (CR-12);

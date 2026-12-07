@@ -50,15 +50,16 @@ def _returns(db, account_id, instrument_id, tf: str, n: int) -> tuple[dict, str 
     return out, None if len(out) >= min(30, n) else f'only {len(out)} {tf} bars'
 
 
-def _book(db, account_id, extra: tuple | None, mode: str | None = None) -> list[dict]:
+def _book(db, account_id, extra: tuple | list | None, mode: str | None = None) -> list[dict]:
     """Signed position values (account currency) per instrument of one book (mode) or all, with the extra order added."""
     acc = db.execute('SELECT base_currency FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
     ccy = acc['base_currency'] if acc else 'USD'
     net: dict = {}
     for p in portfolio.positions(db, account_id, mode=mode):
         net[str(p['instrument_id'])] = net.get(str(p['instrument_id']), ZERO) + D(p['quantity'])
-    if extra:
-        net[str(extra[0])] = net.get(str(extra[0]), ZERO) + D(extra[1])
+    # 1.28.0: extra is one (instrument_id, signed qty) or a list of them (the what-if book with several changes)
+    for e in ([extra] if extra and not isinstance(extra, list) else (extra or [])):
+        net[str(e[0])] = net.get(str(e[0]), ZERO) + D(e[1])
     out = []
     for iid, qty in net.items():
         if qty == 0:
@@ -75,7 +76,7 @@ def _book(db, account_id, extra: tuple | None, mode: str | None = None) -> list[
     return out
 
 
-def account_var(db, account_id, extra: tuple | None = None, confidence: Decimal | None = None, mode: str | None = None) -> dict:
+def account_var(db, account_id, extra: tuple | list | None = None, confidence: Decimal | None = None, mode: str | None = None) -> dict:
     cfg = settings(db)
     conf = D(confidence or cfg.get('var_confidence') or 99)
     tf, n = cfg.get('var_timeframe') or 'D1', int(cfg.get('var_lookback_bars') or 250)

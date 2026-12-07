@@ -20,7 +20,7 @@ import { api } from './Configuration';
 import StageShell, { Msg, pill, useData, type Row, type Section } from './StageShell';
 import { goto } from './nav';
 
-type Sel = { underlying: string; expiry: string; account: string; width: number; every: number; cols: string[] };
+type Sel = { underlying: string; expiry: string; account: string; width: number; every: number; cols: string[]; rule?: string };
 const KEY = 'corei.oc.sel';
 const COLS: [string, string][] = [['oi', 'OI'], ['chg', 'Chg OI'], ['vol', 'Volume'], ['iv', 'IV'], ['delta', 'Delta'], ['gamma', 'Gamma'], ['theta', 'Theta'], ['vega', 'Vega'], ['bidask', 'Bid / Ask'], ['ltp', 'LTP']];
 const DEFAULT: Sel = { underlying: 'NIFTY', expiry: '', account: '', width: 12, every: 30, cols: ['oi', 'chg', 'vol', 'iv', 'delta', 'ltp'] };
@@ -58,6 +58,49 @@ function Provider({ children }: { children: ReactNode }) {
   return <C.Provider value={{ sel, set, chain, error, busy, at, read, legs, setLegs }}>{children}</C.Provider>;
 }
 
+/* ---------- 1.28.0: the expiry picker, as in the workspace option chain ----------
+ * Weekly and monthly expiries in their own groups with the days left, plus rolling rules (nearest, current / next week,
+ * current / next month, at least 7 days) that move to the next expiry by themselves, and previous / next buttons. */
+const RULES: [string, string][] = [['NEAREST', 'Nearest'], ['CURRENT_WEEK', 'Current week'], ['NEXT_WEEK', 'Next week'], ['CURRENT_MONTH', 'Current month'],
+  ['NEXT_MONTH', 'Next month'], ['MIN_DAYS:7', 'At least 7 days']];
+const istToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+const daysTo = (e: string) => Math.round((Date.parse(e) - Date.parse(istToday())) / 86_400_000);
+const isWeekly = (x: Row) => String(x.kind ?? (x.weekly === false ? 'MONTHLY' : 'WEEKLY')).toUpperCase() === 'WEEKLY';
+export function resolveRule(rule: string, items: Row[]): string {
+  const live = items.filter(x => daysTo(String(x.expiry)) >= 0), wk = live.filter(isWeekly), mo = live.filter(x => !isWeekly(x));
+  const pick = rule === 'NEAREST' ? live[0] : rule === 'CURRENT_WEEK' ? (wk[0] ?? live[0]) : rule === 'NEXT_WEEK' ? (wk[1] ?? live[1])
+    : rule === 'CURRENT_MONTH' ? (mo[0] ?? live[0]) : rule === 'NEXT_MONTH' ? (mo[1] ?? mo[0]) : rule.startsWith('MIN_DAYS:') ? live.find(x => daysTo(String(x.expiry)) >= Number(rule.slice(9))) : undefined;
+  return pick ? String(pick.expiry) : '';
+}
+function ExpiryChooser({ compact = false }: { compact?: boolean }) {
+  const { sel, set } = useOC();
+  const [exps] = useData<Row>(sel.underlying ? `oc/expiries?underlying=${encodeURIComponent(sel.underlying)}` : null, 300_000, [sel.underlying]);
+  const items: Row[] = exps?.items ?? [];
+  useEffect(() => {   // a rolling rule follows the list (the next expiry after one passes)
+    if (!sel.rule || !items.length) return; const e = resolveRule(sel.rule, items); if (e && e !== sel.expiry) set({ expiry: e });
+  }, [exps, sel.rule]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const nice = (e: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${e}T00:00:00Z`));
+  const opt = (x: Row) => { const e = String(x.expiry), d = daysTo(e);
+    return <option key={e} value={`DATE:${e}`}>{nice(e)} · {d === 0 ? 'today' : d < 0 ? 'expired' : `${d} day${d === 1 ? '' : 's'}`}{x.source === 'calendar' ? ' · calendar' : ''}</option>; };
+  const wk = items.filter(isWeekly), mo = items.filter(x => !isWeekly(x));
+  const value = sel.rule ? sel.rule : sel.expiry ? `DATE:${sel.expiry}` : '';
+  const listed = items.some(x => String(x.expiry) === sel.expiry);
+  const i = items.findIndex(x => String(x.expiry) === sel.expiry);
+  const step = (k: number) => { const x = items[i + k]; if (x) set({ expiry: String(x.expiry), rule: '' }); };
+  const choose = (v: string) => v.startsWith('DATE:') ? set({ expiry: v.slice(5), rule: '' }) : set({ rule: v, expiry: resolveRule(v, items) || sel.expiry });
+  return <span className={`oc-expiry ${compact ? 'compact' : ''}`}>
+    <button type="button" aria-label="Previous expiry" title="Previous expiry" disabled={i <= 0} onClick={() => step(-1)}>‹</button>
+    {items.length ? <select aria-label="Expiry" value={value} onChange={e => choose(e.target.value)}>
+      {sel.expiry && !listed && !sel.rule && <option value={`DATE:${sel.expiry}`}>{sel.expiry} · not listed</option>}
+      <optgroup label={`Weekly expiries${wk.length ? '' : ' — none for this index'}`}>{wk.map(opt)}</optgroup>
+      <optgroup label="Monthly expiries">{mo.map(opt)}</optgroup>
+      <optgroup label="Rolling rules (move to the next expiry by themselves)">{RULES.map(([v, l]) => <option key={v} value={v}>{l}{sel.rule === v && sel.expiry ? ` → ${sel.expiry}` : ''}</option>)}</optgroup>
+    </select> : <input aria-label="Expiry" type="date" value={sel.expiry} onChange={e => set({ expiry: e.target.value, rule: '' })} />}
+    <button type="button" aria-label="Next expiry" title="Next expiry" disabled={i < 0 || i >= items.length - 1} onClick={() => step(1)}>›</button>
+    {sel.expiry && <small className="oc-age">{daysTo(sel.expiry) >= 0 ? `${daysTo(sel.expiry)} d to expiry` : 'expired'}{sel.rule ? ' · rolling' : ''}</small>}
+  </span>;
+}
+
 /* ---------- the selection bar every section shares ---------- */
 function Picker() {
   const { sel, set, chain, busy, at, read } = useOC();
@@ -68,15 +111,13 @@ function Picker() {
     .then(d => { setSync(`${d.contracts} contracts, ${d.expiries} expiries synced.`); reloadUls(); reloadExps(); }).catch(e => setSync(String(e.message ?? e))); };
   useEffect(() => { const t = setInterval(() => setTick(x => x + 1), 1000); return () => clearInterval(t); }, []);
   const list: Row[] = uls?.items ?? [], ex: Row[] = exps?.items ?? [];
-  useEffect(() => { if (ex.length && !ex.some(e => e.expiry === sel.expiry)) set({ expiry: ex[0].expiry }); }, [exps]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ex.length && !sel.rule && !ex.some(e => e.expiry === sel.expiry)) set({ expiry: ex.find(e => daysTo(String(e.expiry)) >= 0)?.expiry ?? ex[0].expiry }); }, [exps]);   // eslint-disable-line react-hooks/exhaustive-deps
   const age = at ? Math.round((Date.now() - at) / 1000) : null;
   void tick;
   return <div className="intel-bar oc-pick">
     <label>Underlying <select aria-label="Underlying" value={sel.underlying} onChange={e => set({ underlying: e.target.value, expiry: '' })}>
       {[...new Set([sel.underlying, ...list.map(u => u.underlying)])].filter(Boolean).map(u => <option key={u}>{u}</option>)}</select></label>
-    <label>Expiry {ex.length ? <select aria-label="Expiry" value={sel.expiry} onChange={e => set({ expiry: e.target.value })}>
-      {ex.map(e => <option key={e.expiry} value={e.expiry}>{e.expiry}{e.weekly === false ? ' (monthly)' : ''}</option>)}</select>
-      : <input aria-label="Expiry" type="date" value={sel.expiry} onChange={e => set({ expiry: e.target.value })} />}</label>
+    <label>Expiry <ExpiryChooser /></label>
     <label>Read with <select aria-label="Broker account" value={sel.account} onChange={e => set({ account: e.target.value })}>
       <option value="">stored reads only</option>{(accts?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code}{a.platform ? ` · ${a.platform}` : ''}</option>)}</select></label>
     <label>Strikes ± <input aria-label="Strikes each side" type="number" min={2} max={60} value={sel.width} onChange={e => set({ width: Math.max(2, Math.min(60, Number(e.target.value) || 12)) })} /></label>
@@ -126,6 +167,7 @@ function ChainTable() {
   const cs = COLS.filter(([k]) => on(k));
   return <section className="intel">
     <Msg error={error} />
+    <div className="intel-bar oc-pick oc-panel-expiry" aria-label="Chain expiry"><b>{sel.underlying}</b><label>Expiry <ExpiryChooser compact /></label></div>
     <details className="oc-cols"><summary>Columns</summary>{COLS.map(([k, l]) => <label key={k}><input type="checkbox" checked={on(k)}
       onChange={e => set({ cols: e.target.checked ? [...sel.cols, k] : sel.cols.filter(x => x !== k) })} /> {l}</label>)}</details>
     {chain && <Summary />}

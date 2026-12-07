@@ -49,6 +49,7 @@ const TEMPLATES: [string, string][] = [['CUSTOM', 'Custom'], ['INSTRUMENT', 'Ins
   ['MULTI_STRATEGY', 'Multi-strategy'], ['ACCOUNT', 'Account desk'], ['RESEARCH', 'Research (signals; execute by hand)'], ['EXECUTION', 'Execution desk'],
   ['OPTIONS', 'Options desk (India)']];
 const TABS = ['runs', 'signals', 'decisions', 'orders', 'positions', 'log', 'flow'] as const;
+const CLOSED_KEY = 'corei-os-mini.desk-tabs.closed';   // workspace tabs closed in this browser (1.28.0)
 const STATE_CLS: Record<string, string> = { RUNNING: 'ok', PARTIAL: 'warn', HELD: 'warn', PAUSED: 'warn', STOPPED: 'off' };
 const MARK: Record<string, string> = { PASS: '✓', WARN: '!', FAIL: '✕' };
 
@@ -163,6 +164,17 @@ export default function DeskControl({ onLayouts, lead }: { onLayouts: () => void
     return () => window.removeEventListener('corei-new-workspace', on);
   }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = items.find(d => d.id === selected) ?? null;
+  // 1.28.0: each workspace tab closes (×) like a browser tab. Closing only hides the tab in this browser: the workspace,
+  // its runs and its results stay; it is listed in All workspaces and the explorer, and opening it shows its tab again.
+  const [closed, setClosedState] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]'); } catch { return []; } });
+  const setClosed = (ids: string[]) => { setClosedState(ids); try { localStorage.setItem(CLOSED_KEY, JSON.stringify(ids)); } catch { /* storage off: this session only */ } };
+  useEffect(() => { if (selected && closed.includes(selected)) setClosed(closed.filter(x => x !== selected)); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeTab = (id: string) => {
+    const open = items.filter(d => !closed.includes(d.id) && d.id !== id);
+    setClosed([...closed, id]);
+    if (id === selected) { const next = open[0]; if (next) { setSelected(next.id); setOverview(false); } else { setSelected(null); setOverview(true); } }
+  };
+  const tabs = items.filter(d => !closed.includes(d.id) || d.id === selected);
   usePublishRoute('My Workspaces', overview || !current ? 'desks' : `d-${current.id.replaceAll('-', '')}`, '', !!list);
   const [notice, setNotice] = useState(''), [error, setError] = useState('');
   const create = async (template: string) => {
@@ -179,9 +191,14 @@ export default function DeskControl({ onLayouts, lead }: { onLayouts: () => void
     <nav className="mw-tabs dk-tabs" aria-label="Workspaces">
       {lead}
       <button aria-current={overview ? 'page' : undefined} onClick={() => setOverview(true)}>All workspaces</button>
-      {items.map(d => <button key={d.id} aria-current={!overview && d.id === selected ? 'page' : undefined}
-        onClick={() => { setSelected(d.id); setOverview(false); setNotice(''); setError(''); }}>
-        <span className={`dk-dot ${STATE_CLS[d.run_state ?? d.state] ?? ''}`} aria-hidden="true">●</span> {d.name}</button>)}
+      {tabs.map(d => <span key={d.id} className="dk-tab">
+        <button aria-current={!overview && d.id === selected ? 'page' : undefined}
+          onClick={() => { setSelected(d.id); setOverview(false); setNotice(''); setError(''); }}>
+          <span className={`dk-dot ${STATE_CLS[d.run_state ?? d.state] ?? ''}`} aria-hidden="true">●</span> {d.name}</button>
+        <button className="dk-tab-close" aria-label={`Close tab ${d.name}`} title="Close this tab (the workspace keeps running; reopen it from All workspaces)"
+          onClick={e => { e.stopPropagation(); closeTab(d.id); }}>×</button></span>)}
+      {items.length > tabs.length && <button className="dk-tabs-hidden" title="Workspaces whose tabs are closed: open one from the list"
+        onClick={() => setOverview(true)}>+{items.length - tabs.length} closed</button>}
       <label className="dk-new"><select aria-label="New workspace template" value="" onChange={e => { if (e.target.value) void create(e.target.value); }}>
         <option value="">+ New workspace…</option>{TEMPLATES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <button onClick={onLayouts}>Research workspaces</button>

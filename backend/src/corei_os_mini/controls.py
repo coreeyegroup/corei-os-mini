@@ -57,7 +57,8 @@ LIMITS = {'reauth_minutes': (1, 60), 'reauth_minutes_development': (0, 480), 'ex
 
 def list_policies() -> list[dict]:
     with store.transaction('read') as db:
-        rows = db.execute('SELECT * FROM cfg_policies ORDER BY key').fetchall()
+        # 1.28.0: risk_intelligence is a structured policy edited in Risk › Risk settings, not here
+        rows = db.execute("SELECT * FROM cfg_policies WHERE key <> 'risk_intelligence' ORDER BY key").fetchall()
     return [{**store.clean(r), 'kind': POLICIES.get(r['key'], ('', ''))[0], 'description': POLICIES.get(r['key'], ('', ''))[1]} for r in rows]
 
 

@@ -75,6 +75,9 @@ async def lifespan(_: FastAPI):
     if os.getenv('COREI_INTEGRATION_WEBHOOKS', 'on') != 'off' and settings.database_url:
         from .integration import webhooks as int_webhooks
         tasks.append(asyncio.create_task(int_webhooks.run_forever()))
+    if os.getenv('COREI_RISK', 'on') != 'off' and settings.database_url:   # 1.28.0 continuous risk monitor (lease: one holder)
+        from .riskintel import monitor as risk_monitor
+        tasks.append(asyncio.create_task(risk_monitor.run_forever()))
     try:
         yield
     finally:
@@ -123,6 +126,8 @@ app.include_router(routes_router)
 app.include_router(bridge_router)
 app.include_router(bridge_enrol_router)
 app.include_router(intel_router)
+from .riskintel_api import router as riskintel_router  # noqa: E402  (1.28.0 risk intelligence)
+app.include_router(riskintel_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)

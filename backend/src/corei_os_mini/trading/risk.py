@@ -41,7 +41,7 @@ from . import portfolio
 from .common import D, ZERO, floor_step, fx_rate, instrument
 from .common import quote as live_quote
 
-SCOPES = ('FIRM', 'ACCOUNT', 'STRATEGY', 'INSTRUMENT', 'DEPLOYMENT')
+SCOPES = ('FIRM', 'ACCOUNT', 'STRATEGY', 'INSTRUMENT', 'DEPLOYMENT', 'DESK', 'BROKER', 'USER')   # DESK, BROKER, USER: 1.28.0
 KINDS = {
     'MAX_ORDER_QTY': 'Largest single order (contracts / lots)',
     'MAX_POSITION_QTY': 'Largest net position per instrument (contracts / lots)',
@@ -64,6 +64,18 @@ KINDS = {
     'MAX_OPTION_DELTA': 'Largest delta on one underlying, options and linear positions together (units of the underlying)',
     'MAX_OPTION_GAMMA': 'Largest gamma on one underlying (units of the underlying per point)',
     'MAX_OPTION_VEGA': 'Largest vega on one underlying (currency per volatility point)',
+    # 1.28.0 (DEC-177, risk intelligence): behaviour, concentration, broker, liquidity, tail and time limits.
+    'MAX_OPEN_POSITIONS': 'Most instruments held at once',
+    'MAX_TRADES_PER_DAY': 'Most new orders in one trading day',
+    'MAX_LOSING_STREAK': 'Most losing closes in a row today; more stops new risk',
+    'MIN_SECONDS_BETWEEN_TRADES': 'Fewest seconds between two new orders (cool-down)',
+    'MAX_CONCENTRATION_PCT': 'Largest share of gross exposure in one instrument after the order (%)',
+    'MAX_BROKER_EXPOSURE': 'Largest gross exposure at one broker, all its accounts together (account currency)',
+    'MAX_SPREAD_PCT': 'Widest spread allowed to add risk, as % of the price',
+    'MAX_ES_PCT': 'Largest expected shortfall after the order, as % of equity',
+    'MAX_RISK_PER_TRADE_PCT': 'Largest loss to the stop of one order, as % of equity',
+    'MAX_HOLDING_MINUTES': 'Longest a position may stay open (minutes); the monitor closes it',
+    'MAX_STRESS_LOSS_PCT': 'Largest loss in any stress scenario, as % of equity (monitored)',
 }
 FIRM_KINDS = ('MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE')
 
@@ -76,6 +88,10 @@ UNITS = {
     'MAX_FIRM_GROSS_EXPOSURE': 'firm currency', 'MAX_FIRM_NET_EXPOSURE': 'firm currency',
     'MAX_FACTOR_GROSS': 'firm currency', 'MAX_FACTOR_NET': 'firm currency', 'MAX_OPTION_DELTA': 'units of the underlying',
     'MAX_OPTION_GAMMA': 'units per point', 'MAX_OPTION_VEGA': 'currency per vol point',
+    'MAX_OPEN_POSITIONS': 'positions', 'MAX_TRADES_PER_DAY': 'orders / day', 'MAX_LOSING_STREAK': 'losing closes',
+    'MIN_SECONDS_BETWEEN_TRADES': 'seconds', 'MAX_CONCENTRATION_PCT': '% of gross', 'MAX_BROKER_EXPOSURE': 'account currency',
+    'MAX_SPREAD_PCT': '% of price', 'MAX_ES_PCT': '% of equity', 'MAX_RISK_PER_TRADE_PCT': '% of equity',
+    'MAX_HOLDING_MINUTES': 'minutes', 'MAX_STRESS_LOSS_PCT': '% of equity',
 }
 assert UNITS.keys() == KINDS.keys()
 # 0.77.0: the words a trader sees for each limit (codes stay in the audit log and the API).
@@ -87,6 +103,10 @@ PLAIN = {
     'MAX_FIRM_GROSS_EXPOSURE': 'firm-wide exposure cap', 'MAX_FIRM_NET_EXPOSURE': 'firm-wide net cap per instrument',
     'MAX_FACTOR_GROSS': 'exposure cap per risk factor', 'MAX_FACTOR_NET': 'net cap per risk factor', 'MAX_OPTION_DELTA': 'delta cap per underlying',
     'MAX_OPTION_GAMMA': 'gamma cap per underlying', 'MAX_OPTION_VEGA': 'vega cap per underlying',
+    'MAX_OPEN_POSITIONS': 'most open positions', 'MAX_TRADES_PER_DAY': 'most trades per day', 'MAX_LOSING_STREAK': 'losing-streak stop',
+    'MIN_SECONDS_BETWEEN_TRADES': 'cool-down between trades', 'MAX_CONCENTRATION_PCT': 'concentration cap', 'MAX_BROKER_EXPOSURE': 'exposure cap per broker',
+    'MAX_SPREAD_PCT': 'spread check', 'MAX_ES_PCT': 'expected-shortfall cap', 'MAX_RISK_PER_TRADE_PCT': 'risk per trade',
+    'MAX_HOLDING_MINUTES': 'holding-time limit', 'MAX_STRESS_LOSS_PCT': 'stress-loss cap',
 }
 assert PLAIN.keys() == KINDS.keys()
 
@@ -163,14 +183,29 @@ def kill_switches(db, history: bool = False) -> list[dict]:
 
 # ---------- limits ----------
 
+class Adaptive(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    on: bool = True
+    floor: Decimal = Field(default=Decimal('0.5'), gt=0, le=1)   # never tighter than value × floor; never looser than value
+
+
 class LimitIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    scope: Literal['FIRM', 'ACCOUNT', 'STRATEGY', 'INSTRUMENT', 'DEPLOYMENT']
+    scope: Literal['FIRM', 'ACCOUNT', 'STRATEGY', 'INSTRUMENT', 'DEPLOYMENT', 'DESK', 'BROKER', 'USER']
     target_id: UUID | None = None
     kind: Literal['MAX_ORDER_QTY', 'MAX_POSITION_QTY', 'MAX_OPEN_ORDERS', 'MAX_ORDERS_PER_MINUTE', 'MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT',
                   'MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT',
                   'MAX_PRICE_DEVIATION_PCT', 'MAX_FIRM_GROSS_EXPOSURE', 'MAX_FIRM_NET_EXPOSURE',
-                  'MAX_FACTOR_GROSS', 'MAX_FACTOR_NET', 'MAX_OPTION_DELTA', 'MAX_OPTION_GAMMA', 'MAX_OPTION_VEGA']
+                  'MAX_FACTOR_GROSS', 'MAX_FACTOR_NET', 'MAX_OPTION_DELTA', 'MAX_OPTION_GAMMA', 'MAX_OPTION_VEGA',
+                  'MAX_OPEN_POSITIONS', 'MAX_TRADES_PER_DAY', 'MAX_LOSING_STREAK', 'MIN_SECONDS_BETWEEN_TRADES', 'MAX_CONCENTRATION_PCT',
+                  'MAX_BROKER_EXPOSURE', 'MAX_SPREAD_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_HOLDING_MINUTES', 'MAX_STRESS_LOSS_PCT']
+    # 1.28.0 (risk intelligence): warning ladder, soft (warn only), adaptive tightening, temporary and scheduled limits.
+    warn_levels: list[Decimal] = Field(default_factory=lambda: [Decimal(50), Decimal(80), Decimal(95)], max_length=5)
+    hard: bool = True
+    adaptive: Adaptive | None = None
+    expires_at: datetime | None = None
+    effective_from: datetime | None = None
+    applies_to: Literal['BOTH', 'MANUAL', 'STRATEGY'] = 'BOTH'
     # 1.17.0: the risk factor of a factor or greek limit: CURRENCY:EUR, ASSET_CLASS:FX, UNDERLYING:NIFTY, SECTOR:BANKS
     factor: str | None = Field(None, pattern=r'^(CURRENCY|ASSET_CLASS|UNDERLYING|SECTOR):[A-Z0-9._/-]{1,40}$')
     value: Decimal = Field(ge=0, max_digits=38, decimal_places=12)
@@ -181,7 +216,7 @@ class LimitIn(BaseModel):
 
 def _touches_live(db, scope: str, target_id) -> bool:
     """Does a limit at this scope govern a LIVE account? Firm, strategy and instrument limits apply to every account."""
-    if scope in ('FIRM', 'STRATEGY', 'INSTRUMENT'):
+    if scope in ('FIRM', 'STRATEGY', 'INSTRUMENT', 'DESK', 'BROKER', 'USER'):
         return bool(db.execute("SELECT 1 FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE c.environment='LIVE' LIMIT 1").fetchone())
     account = target_id if scope == 'ACCOUNT' else (db.execute('SELECT account_id FROM cfg_deployments WHERE id=%s', (str(target_id),)).fetchone() or {}).get('account_id')
     if not account:
@@ -193,14 +228,19 @@ def _touches_live(db, scope: str, target_id) -> bool:
 def _needs_second_person(db, before: dict, data: 'LimitIn | None') -> bool:
     """Loosening a limit that governs a LIVE account (a higher value, disabling it, removing it) needs a second Risk
     approver while four-eyes on LIVE changes is on. Adding a limit or tightening one never waits."""
-    loosens = data is None or (before['enabled'] and not data.enabled) or D(data.value) > D(before['value'])
+    higher_loosens = not str(before['kind']).startswith('MIN_')   # a MIN_ limit (cool-down) loosens when lowered
+    loosens = data is None or (before['enabled'] and not data.enabled) \
+        or (D(data.value) > D(before['value']) if higher_loosens else D(data.value) < D(before['value'])) \
+        or (before.get('hard', True) and not data.hard) or (data.expires_at is not None and before.get('expires_at') is None)
     return loosens and store.four_eyes_on(db) and _touches_live(db, before['scope'], before['target_id'])
 
 
 def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version: int | None = None, approved: bool = False) -> dict:
     if (data.scope == 'FIRM') != (data.target_id is None):
         raise HTTPException(422, 'A firm-wide limit has no target; every other scope needs one.')
-    if data.kind in ('MAX_DRAWDOWN_PCT', 'MAX_VAR_PCT') and data.value > 100:
+    if any(not (0 < w <= 100) for w in data.warn_levels):
+        raise HTTPException(422, 'Warning levels are percentages of the limit (above 0, at most 100).')
+    if data.kind in ('MAX_DRAWDOWN_PCT', 'MAX_VAR_PCT', 'MAX_CONCENTRATION_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT', 'MAX_STRESS_LOSS_PCT') and data.value > 100:
         raise HTTPException(422, 'This limit is a percentage (0–100).')
     if data.kind in FIRM_KINDS and data.scope != 'FIRM':
         raise HTTPException(422, 'Firm-wide limits apply to the whole firm: choose the Firm scope.')
@@ -215,10 +255,13 @@ def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version:
         if (data.kind in FIRM_KINDS or data.kind in ('MAX_FACTOR_GROSS', 'MAX_FACTOR_NET')) and not (db.execute('SELECT firm_currency FROM tr_settings WHERE id').fetchone() or {}).get('firm_currency'):
             raise HTTPException(422, 'Set the firm reporting currency first (Risk › Trading day & firm): firm-wide limits are counted in it.')
         if limit_id is None:
-            row = db.execute('INSERT INTO risk_limits(id, scope, target_id, kind, value, enabled, note, created_by, updated_by, factor) '
-                             'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+            row = db.execute('INSERT INTO risk_limits(id, scope, target_id, kind, value, enabled, note, created_by, updated_by, factor, '
+                             'warn_levels, hard, adaptive, expires_at, effective_from, applies_to) '
+                             'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                              (uuid4(), data.scope, str(data.target_id) if data.target_id else None, data.kind, data.value, data.enabled, data.note,
-                              actor, actor, data.factor)).fetchone()
+                              actor, actor, data.factor, json.dumps([str(w) for w in data.warn_levels]), data.hard,
+                              data.adaptive.model_dump_json() if data.adaptive else None, data.expires_at, data.effective_from,
+                              data.applies_to)).fetchone()
             store.audit(db, actor, 'CREATE_RISK_LIMIT', 'risk_limit', row['id'], None, dict(row), data.reason)
         else:
             before = db.execute('SELECT * FROM risk_limits WHERE id=%s FOR UPDATE', (limit_id,)).fetchone()
@@ -228,13 +271,26 @@ def save_limit(actor: str, data: LimitIn, limit_id: UUID | None = None, version:
                 raise HTTPException(409, 'This limit was changed by someone else: reload and try again.')
             if (before['scope'], str(before['target_id']), before['kind']) != (data.scope, str(data.target_id) if data.target_id else 'None', data.kind):
                 raise HTTPException(422, 'Scope, target and kind are fixed: add a new limit instead.')
+            # 1.28.0: fields the caller did not send keep their stored values (an older screen editing only the value
+            # must not reset a warning ladder, a warn-only flag, adaptive tightening or a schedule).
+            kept = {f: before.get(f) for f in ('warn_levels', 'hard', 'adaptive', 'expires_at', 'effective_from', 'applies_to')
+                    if f not in data.model_fields_set and before.get(f) is not None}
+            if kept:
+                if 'warn_levels' in kept:
+                    kept['warn_levels'] = [Decimal(str(w)) for w in kept['warn_levels']]
+                if 'adaptive' in kept:
+                    kept['adaptive'] = Adaptive.model_validate(kept['adaptive'])
+                data = data.model_copy(update=kept)
             if not approved and _needs_second_person(db, dict(before), data):
                 change = 'disable' if before['enabled'] and not data.enabled else f"raise {before['value'].normalize()} → {data.value.normalize()}"
                 return store.request_change(db, actor, 'risk_limits', limit_id, 'LOOSEN_RISK_LIMIT',
                                             f"Loosen a LIVE risk limit: {before['kind']} ({before['scope'].lower()}) {change}",
                                             {'record': data.model_dump(mode='json')}, base_version=before['version'], reason=data.reason)
-            row = db.execute('UPDATE risk_limits SET value=%s, enabled=%s, note=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s RETURNING *',
-                             (data.value, data.enabled, data.note, actor, limit_id)).fetchone()
+            row = db.execute('UPDATE risk_limits SET value=%s, enabled=%s, note=%s, warn_levels=%s, hard=%s, adaptive=%s, expires_at=%s, '
+                             'effective_from=%s, applies_to=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s RETURNING *',
+                             (data.value, data.enabled, data.note, json.dumps([str(w) for w in data.warn_levels]), data.hard,
+                              data.adaptive.model_dump_json() if data.adaptive else None, data.expires_at, data.effective_from, data.applies_to,
+                              actor, limit_id)).fetchone()
             store.audit(db, actor, 'UPDATE_RISK_LIMIT', 'risk_limit', limit_id, dict(before), dict(row), data.reason)
         return store.clean(row)
 
@@ -256,22 +312,35 @@ def delete_limit(actor: str, limit_id: UUID, reason: str, approved: bool = False
 
 def limits(db) -> list[dict]:
     rows = db.execute("""SELECT l.*, CASE l.scope WHEN 'ACCOUNT' THEN a.code WHEN 'STRATEGY' THEN s.code WHEN 'INSTRUMENT' THEN i.symbol
-                                WHEN 'DEPLOYMENT' THEN ds.code || ' · ' || di.symbol || ' · ' || da.code ELSE 'Firm' END AS target_name
-                         FROM risk_limits l LEFT JOIN cfg_accounts a ON a.id=l.target_id LEFT JOIN cfg_strategies s ON s.id=l.target_id
+                                WHEN 'DEPLOYMENT' THEN ds.code || ' · ' || di.symbol || ' · ' || da.code
+                                WHEN 'DESK' THEN w.name WHEN 'BROKER' THEN p.name WHEN 'USER' THEN u.username ELSE 'Firm' END AS target_name
+                         FROM risk_limits l LEFT JOIN ws_workspaces w ON w.id=l.target_id LEFT JOIN cfg_providers p ON p.id=l.target_id
+                         LEFT JOIN cfg_users u ON u.id=l.target_id LEFT JOIN cfg_accounts a ON a.id=l.target_id LEFT JOIN cfg_strategies s ON s.id=l.target_id
                          LEFT JOIN cfg_instruments i ON i.id=l.target_id LEFT JOIN cfg_deployments d ON d.id=l.target_id
                          LEFT JOIN cfg_strategies ds ON ds.id=d.strategy_id LEFT JOIN cfg_instruments di ON di.id=d.instrument_id
                          LEFT JOIN cfg_accounts da ON da.id=d.account_id
-                         ORDER BY array_position(ARRAY['FIRM','ACCOUNT','STRATEGY','INSTRUMENT','DEPLOYMENT'], l.scope), target_name, l.kind""").fetchall()
+                         ORDER BY array_position(ARRAY['FIRM','ACCOUNT','STRATEGY','INSTRUMENT','DEPLOYMENT','DESK','BROKER','USER'], l.scope), target_name, l.kind""").fetchall()
     return [store.clean(r) for r in rows]
 
 
-def applicable(db, scopes: dict[str, str | None]) -> dict[str, dict]:
-    """The tightest enabled limit of each kind among the scopes that apply."""
+def applicable(db, scopes: dict, source: str | None = None, soft: bool = False) -> dict[str, dict]:
+    """The tightest enabled limit of each kind among the scopes that apply. A scope's value may be one id or a list
+    (an order's deployment can sit on several desks). 1.28.0: only limits in force now (effective_from, expires_at),
+    for this source (MANUAL or STRATEGY orders), hard ones unless soft=True asks for the warn-only ones instead."""
     out: dict[str, dict] = {}
-    for r in db.execute('SELECT * FROM risk_limits WHERE enabled').fetchall():
-        if r['scope'] != 'FIRM' and not (scopes.get(r['scope']) and str(r['target_id']) == str(scopes[r['scope']])):
+    rows = db.execute('SELECT * FROM risk_limits WHERE enabled AND (expires_at IS NULL OR expires_at > now()) '
+                      'AND (effective_from IS NULL OR effective_from <= now()) AND hard = %s', (not soft,)).fetchall()
+    for r in rows:
+        if r['scope'] != 'FIRM':
+            want = scopes.get(r['scope'])
+            ids = {str(x) for x in want} if isinstance(want, (list, tuple, set)) else ({str(want)} if want else set())
+            if str(r['target_id']) not in ids:
+                continue
+        if source and r.get('applies_to', 'BOTH') not in ('BOTH', source):
             continue
-        if r['kind'] not in out or D(r['value']) < D(out[r['kind']]['value']):
+        tighter = D(r['value']) > D(out[r['kind']]['value']) if r['kind'] in out and r['kind'].startswith('MIN_') else (
+            r['kind'] not in out or D(r['value']) < D(out[r['kind']]['value']))
+        if tighter:
             out[r['kind']] = dict(r)
     return out
 
@@ -284,6 +353,12 @@ def size(db, dep: dict, price: Decimal, atr: float | None, stop_distance: Decima
     1.16.0: an approved SIZING graph bound to the deployment (or its strategy code) decides instead (C-06); a LIVE pilot
     caps the result at its max_quantity (S-4.3)."""
     qty, why = _size(db, dep, price, atr, stop_distance)
+    if qty is not None and dep.get('id'):   # 1.28.0: a playbook's size cut on any covering scope (never enlarges)
+        from ..riskintel import states as _states
+        st = _states.effective(db, _states.order_scopes(db, dep['account_id'], dep['instrument_id'], dep, None))
+        if st['size_factor'] is not None and st['size_factor'] < 1:
+            qty = qty * Decimal(str(st['size_factor']))
+            why = f"{why} · cut to {st['size_factor']:.0%} by the risk state"
     cap = D((dep.get('pilot') or {}).get('max_quantity'))
     if qty is not None and cap is not None and qty > cap:
         return cap, f'{why} · capped by the pilot at {cap.normalize()}'
@@ -426,6 +501,10 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
     ins = instrument(db, order['instrument_id'])
     scopes = {'ACCOUNT': str(order['account_id']), 'INSTRUMENT': str(order['instrument_id']),
               'STRATEGY': str(deployment['strategy_id']) if deployment else None, 'DEPLOYMENT': str(deployment['id']) if deployment else None}
+    # 1.28.0 (risk intelligence): desks, broker and user scopes; manual or strategy source for limits that apply to one.
+    from ..riskintel import states as _states
+    scopes = {**_states.order_scopes(db, order['account_id'], order['instrument_id'], deployment, order.get('created_by')), **scopes}
+    source = 'STRATEGY' if deployment else 'MANUAL'
     qty = order['quantity']
     mode = order['mode']
     lock_book(db, order['account_id'], mode)
@@ -460,6 +539,27 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
     for k in engaged(db, scopes):
         if not (flatten and reducing):
             reasons.append(f"KILL_SWITCH_{k['scope']}: {k['reason']}")
+    # 1b'. Trading state (1.28.0): REDUCING lets only reducing orders through; HALTED and FLATTEN only an operator's
+    # flatten (and resting reducing orders matching or protecting). The tightest covering state applies.
+    st = _states.effective(db, scopes)
+    inputs['risk_state'] = st['state']
+    if st['state'] == 'CAUTION' and not reducing:   # new risk allowed, at the cut size (strategy sizing applies it)
+        inputs['caution'] = {'size_factor': st['size_factor']}
+    if st['state'] not in ('ACTIVE', 'CAUTION'):
+        allowed = (reducing and (st['state'] == 'REDUCING' or flatten or phase in ('MATCH', 'PROTECT')))
+        if not allowed:
+            why = '; '.join(f"{r['scope'].lower()}: {r['reason']}" for r in st['rows'] if r['state'] == st['state'])[:300]
+            reasons.append(f"STATE_{st['state']}: {why}")
+    # 1b''. A stale risk monitor (1.28.0, owner default): new risk is refused while the monitor is behind.
+    if not flatten and phase == 'ADMIT':
+        from ..riskintel import monitor as _monitor
+        deg = _monitor.degraded(db)
+        if deg and (not reducing or deg[0] == 'HALTED'):
+            reasons.append(f'RISK_SYSTEM_DEGRADED: {deg[1]}')
+    # 1c. Time controls (1.28.0): no-trade windows, event windows, after the square-off time — new risk only.
+    if not reducing and not flatten and phase == 'ADMIT':
+        from ..riskintel import timecontrols
+        reasons += timecontrols.problems(db, scopes, ins, now)
     # 1a. 0.88.0 Indian F&O: whole lots, the freeze quantity, the expiry-day cut-off for new short options (with the 2% ELM
     # note before it); a reducing order is never blocked by these.
     if ins.get('market') in ('NSE_FO', 'BSE_FO'):
@@ -548,31 +648,46 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         reasons.append(f'QUANTITY_STEP: {qty.normalize()} is not a multiple of the quantity step (would be {q.normalize()})')
     # 5. Limits (the tightest of each kind). Loss limits set on a strategy or a run are compared with that run's own
     # loss (below), not with the whole account's.
-    lim = applicable(db, scopes)
-    run_loss_limits = {k: lim.pop(k) for k in ('MAX_DAILY_LOSS',) if k in lim and lim[k]['scope'] in ('STRATEGY', 'DEPLOYMENT')}
+    lim = applicable(db, scopes, source)
+    soft_lim = applicable(db, scopes, source, soft=True)   # 1.28.0: warn-only limits
+    soft_warn: list[str] = []
+    run_loss_limits = {k: lim.pop(k) for k in ('MAX_DAILY_LOSS',) if k in lim and lim[k]['scope'] in ('STRATEGY', 'DEPLOYMENT', 'DESK')}
     if run_loss_limits:
-        account_only = applicable(db, {'ACCOUNT': scopes['ACCOUNT']})
+        account_only = applicable(db, {'ACCOUNT': scopes['ACCOUNT']}, source)
         if 'MAX_DAILY_LOSS' in account_only:
             lim['MAX_DAILY_LOSS'] = account_only['MAX_DAILY_LOSS']
     inputs['limits'] = {kind: str(row['value']) for kind, row in lim.items()}
     evaluated = {}
     inputs['evaluated_limits'] = evaluated
 
-    def over(kind: str, value: Decimal, text: str):
-        if kind not in lim:
-            return
-        row = lim[kind]
-        threshold = D(row['value'])
-        breached = value > threshold
-        evaluated[kind] = {'value': str(value), 'threshold': str(threshold), 'breached': breached,
-                           'scope': row['scope'], 'limit_id': row['id']}
-        if breached:
-            reasons.append(f"{kind}: {text} {value.normalize()} > limit {threshold.normalize()} ({row['scope'].lower()})")
+    need = set(lim) | set(soft_lim)
+
+    def over(kind: str, value: Decimal, text: str, lower: bool = False, inclusive: bool = False):
+        for table, hard in ((lim, True), (soft_lim, False)):
+            if kind not in table:
+                continue
+            row = table[kind]
+            threshold = D(row['value'])
+            ad = row.get('adaptive') or {}
+            if ad.get('on'):   # 1.28.0: adaptive limits tighten with volatility, never loosen
+                from ..riskintel import adaptive
+                f, info = adaptive.multiplier(db, order['account_id'], order['instrument_id'], ad.get('floor', '0.5'))
+                if f < 1:
+                    threshold = (threshold * f).quantize(Decimal('0.000001'))
+                    inputs.setdefault('adaptive', {})[kind] = info
+            breached = value < threshold if lower else (value >= threshold if inclusive else value > threshold)
+            if hard:
+                evaluated[kind] = {'value': str(value), 'threshold': str(threshold), 'breached': breached,
+                                   'scope': row['scope'], 'limit_id': row['id']}
+            if breached:
+                sign = '<' if lower else ('>=' if inclusive else '>')
+                (reasons if hard else soft_warn).append(
+                    f"{kind}: {text} {value.normalize()} {sign} limit {threshold.normalize()} ({row['scope'].lower()})")
 
     if not protective:
         over('MAX_ORDER_QTY', qty, 'order')
     level = order.get('limit_price') or order.get('stop_price')
-    if 'MAX_PRICE_DEVIATION_PCT' in lim and level and quote is not None and quote['mid']:
+    if 'MAX_PRICE_DEVIATION_PCT' in need and level and quote is not None and quote['mid']:
         over('MAX_PRICE_DEVIATION_PCT', abs(D(level) - quote['mid']) / quote['mid'] * 100, 'price away from the market %')
     open_orders = db.execute('SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND mode=%s AND state = ANY(%s) AND id IS DISTINCT FROM %s',
                              (str(order['account_id']), mode, list(WORKING_STATES), str(order['id']) if order.get('id') else None)).fetchone()['n']
@@ -582,19 +697,46 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                          (str(order['account_id']), now - timedelta(minutes=1), now)).fetchone()['n']
     if phase == 'ADMIT':
         over('MAX_ORDERS_PER_MINUTE', Decimal(per_min + 1), 'orders this minute')
+    if phase == 'ADMIT' and not reducing and not flatten:   # 1.28.0 behaviour, breadth and spread limits
+        if 'MAX_TRADES_PER_DAY' in need:
+            n = db.execute("SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND mode=%s AND created_at >= %s AND source <> 'FLATTEN' "
+                           'AND id IS DISTINCT FROM %s', (str(order['account_id']), mode, portfolio.trading_day_start(db, now),
+                                                          str(order['id']) if order.get('id') else None)).fetchone()['n']
+            over('MAX_TRADES_PER_DAY', Decimal(n + 1), 'orders today')
+        if 'MIN_SECONDS_BETWEEN_TRADES' in need:
+            last = db.execute("SELECT max(created_at) AS t FROM oms_orders WHERE account_id=%s AND mode=%s AND source <> 'FLATTEN' "
+                              'AND id IS DISTINCT FROM %s AND created_at <= %s',
+                              (str(order['account_id']), mode, str(order['id']) if order.get('id') else None, now)).fetchone()['t']
+            if last is not None:
+                over('MIN_SECONDS_BETWEEN_TRADES', Decimal(int((now - last).total_seconds())), 'seconds since the last order', lower=True)
+        if 'MAX_LOSING_STREAK' in need:
+            streak = 0
+            for f in db.execute('SELECT realised_pnl FROM oms_fills WHERE account_id=%s AND mode=%s AND at >= %s AND realised_pnl <> 0 '
+                                'ORDER BY at DESC LIMIT 50', (str(order['account_id']), mode, portfolio.trading_day_start(db, now))).fetchall():
+                if D(f['realised_pnl']) >= 0:
+                    break
+                streak += 1
+            over('MAX_LOSING_STREAK', Decimal(streak), 'losing closes in a row today', inclusive=True)
+        if 'MAX_OPEN_POSITIONS' in need and current == 0:
+            n = db.execute('SELECT count(DISTINCT instrument_id) AS n FROM pf_positions WHERE account_id=%s AND mode=%s AND quantity <> 0',
+                           (str(order['account_id']), mode)).fetchone()['n']
+            over('MAX_OPEN_POSITIONS', Decimal(n + 1), 'open positions')
+        if 'MAX_SPREAD_PCT' in need and quote is not None and quote.get('mid'):
+            over('MAX_SPREAD_PCT', (D(quote['ask']) - D(quote['bid'])) / D(quote['mid']) * 100, 'spread %')
     valuation = None
     if not reducing:
         day_start = portfolio.trading_day_start(db, now)
         over('MAX_POSITION_QTY', projected, 'position')
         loss_kinds = ('MAX_DAILY_LOSS', 'MAX_DRAWDOWN_PCT')
-        money_kinds = ('MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT')
-        eq = portfolio.equity(db, order['account_id'], mode) if any(k in lim for k in loss_kinds + money_kinds) else None
+        money_kinds = ('MAX_GROSS_EXPOSURE', 'MAX_INSTRUMENT_EXPOSURE', 'MAX_ORDER_NOTIONAL', 'MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT',
+                       'MAX_CONCENTRATION_PCT', 'MAX_BROKER_EXPOSURE', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT')
+        eq = portfolio.equity(db, order['account_id'], mode) if any(k in need for k in loss_kinds + money_kinds) else None
         if eq is not None:
             valuation = {'book': mode, 'complete': eq['complete'], 'unvalued': eq['unvalued'], 'currency': eq['currency']}
-            if eq['unvalued'] and any(k in lim for k in loss_kinds + money_kinds if k != 'MAX_ORDER_NOTIONAL'):
+            if eq['unvalued'] and any(k in need for k in loss_kinds + money_kinds if k != 'MAX_ORDER_NOTIONAL'):
                 names = ', '.join(f"{u['symbol']} ({'no price' if u['reason'] == 'NO_MARK' else 'no FX rate'})" for u in eq['unvalued'][:5])
                 reasons.append(f'VALUATION_INCOMPLETE: holdings of the {mode.lower()} book cannot be valued: {names}')
-        if any(k in lim for k in loss_kinds):
+        if any(k in need for k in loss_kinds):
             if eq['missing_fx']:
                 reasons.append(f"FX_RATE_MISSING: cannot value positions in {', '.join(eq['missing_fx'])} in {eq['currency']}")
             basis: dict = {}
@@ -605,8 +747,14 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         if run_loss_limits and deployment:
             from . import governance
             row = run_loss_limits['MAX_DAILY_LOSS']
-            ids = [deployment['id']] if row['scope'] == 'DEPLOYMENT' else [r['id'] for r in db.execute(
-                'SELECT id FROM cfg_deployments WHERE strategy_id=%s AND account_id=%s', (str(deployment['strategy_id']), str(order['account_id']))).fetchall()]
+            if row['scope'] == 'DEPLOYMENT':
+                ids = [deployment['id']]
+            elif row['scope'] == 'DESK':   # 1.28.0: every run of the desk on this account
+                ids = [r['deployment_id'] for r in db.execute('SELECT r.deployment_id FROM ws_runs r JOIN cfg_deployments d ON d.id=r.deployment_id '
+                                                              'WHERE r.workspace_id=%s AND d.account_id=%s', (str(row['target_id']), str(order['account_id']))).fetchall()]
+            else:
+                ids = [r['id'] for r in db.execute('SELECT id FROM cfg_deployments WHERE strategy_id=%s AND account_id=%s',
+                                                   (str(deployment['strategy_id']), str(order['account_id']))).fetchall()]
             run_loss = governance.run_day_loss(db, ids, order['account_id'], day_start=day_start)
             inputs['run_day_loss'] = str(run_loss)
             threshold = D(row['value'])
@@ -614,7 +762,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                                                'scope': row['scope'], 'limit_id': row['id']}
             if run_loss > threshold:
                 reasons.append(f"MAX_DAILY_LOSS: {row['scope'].lower()} loss today {run_loss.normalize()} > limit {threshold.normalize()} ({row['scope'].lower()})")
-        if any(k in lim for k in money_kinds):
+        if any(k in need for k in money_kinds):
             if quote is not None:
                 rate = fx_rate(db, ins.get('quote_currency'), eq['currency'])
                 if rate is None:
@@ -651,8 +799,17 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                     over('MAX_GROSS_EXPOSURE', gross + pending + grow_here, 'gross exposure')
                     over('MAX_INSTRUMENT_EXPOSURE', projected * unit, 'exposure in this instrument')
                     over('MAX_ORDER_NOTIONAL', add, 'order value')
+                    total = gross + pending + grow_here
+                    if total > 0:
+                        over('MAX_CONCENTRATION_PCT', projected * unit / total * 100, 'share of gross exposure in this instrument %')
+                    if 'MAX_BROKER_EXPOSURE' in need:
+                        bg = _broker_gross(db, order['account_id'], mode, eq['currency'])
+                        if bg is None:
+                            reasons.append('VALUATION_INCOMPLETE: an account at this broker cannot be valued in the account currency')
+                        else:
+                            over('MAX_BROKER_EXPOSURE', bg + pending + grow_here, 'gross exposure at this broker')
                     equity_now = eq['equity']
-                    if any(k in lim for k in ('MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT')) and equity_now <= 0:
+                    if any(k in lim for k in ('MAX_MARGIN_PCT', 'MAX_LEVERAGE', 'MAX_VAR_PCT', 'MAX_ES_PCT', 'MAX_RISK_PER_TRADE_PCT')) and equity_now <= 0:
                         reasons.append('EQUITY_NOT_POSITIVE: margin, leverage and VaR limits cannot be checked')
                     elif equity_now > 0:
                         m = margin(db, order['account_id'], extra=(order['instrument_id'], signed, quote['mid']), mode=mode)
@@ -660,14 +817,25 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
                         inputs.update({'margin_after': str(m['used_after']), 'leverage_after': str(lev_after)})
                         over('MAX_MARGIN_PCT', m['used_after_exact'] / equity_now * 100, 'margin in use %')
                         over('MAX_LEVERAGE', lev_after, 'leverage')
-                        if 'MAX_VAR_PCT' in lim:
+                        if 'MAX_VAR_PCT' in need or 'MAX_ES_PCT' in need:
                             from . import var
                             v = var.account_var(db, order['account_id'], extra=(str(order['instrument_id']), signed), mode=mode)
                             if v.get('error'):
                                 reasons.append(f"VAR_UNAVAILABLE: {v['error']}")
                             else:
                                 inputs['var_after'] = str(v['var'])
+                                inputs['es_after'] = str(v['es'])
                                 over('MAX_VAR_PCT', v['var'] / equity_now * 100, f"VaR {v['confidence']}% %")
+                                over('MAX_ES_PCT', v['es'] / equity_now * 100, f"expected shortfall {v['confidence']}% %")
+                        if 'MAX_RISK_PER_TRADE_PCT' in need:   # 1.28.0: loss to the stop, as % of equity
+                            stop = order.get('stop_loss') or order.get('stop_price')
+                            if stop:
+                                risk_amt = qty * abs(quote['mid'] - D(stop)) * contract * rate
+                                inputs['risk_to_stop'] = str(risk_amt.quantize(Decimal('0.01')))
+                                over('MAX_RISK_PER_TRADE_PCT', risk_amt / equity_now * 100, 'loss to the stop % of equity')
+                            else:
+                                (reasons if 'MAX_RISK_PER_TRADE_PCT' in lim else soft_warn).append(
+                                    'RISK_PER_TRADE_NO_STOP: a risk-per-trade limit applies and the order has no stop-loss to measure it')
     feed = db.execute('SELECT active_plan_id, switched_at, frozen, reason FROM md_feed_state WHERE instrument_id=%s', (str(order['instrument_id']),)).fetchone()
     if feed:   # S-2.1: which source prices this instrument now (lineage), and whether every source has failed
         inputs['feed'] = {'active_plan_id': str(feed['active_plan_id']) if feed['active_plan_id'] else None, 'switched_at': feed['switched_at'],
@@ -680,7 +848,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         est = costs.fill_cost(db, order['account_id'], order['instrument_id'], order['side'], qty, price_for_cost, now.date())
         inputs['estimated_costs'] = {'basis': est['basis'], 'schedule_id': est['schedule_id'], 'currency': est['currency'],
                                      'lines': {k: str(v) for k, v in est['lines'].items()}, 'total': str(est['total'])}
-    if not reducing and any(k in lim for k in FIRM_KINDS):
+    if not reducing and any(k in need for k in FIRM_KINDS):
         firm = firm_exposure(db, order, mode, qty)
         reasons += firm['problems']
         inputs['firm'] = {k: str(v) if isinstance(v, Decimal) else v for k, v in firm.items() if k != 'problems'}
@@ -691,13 +859,35 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         from . import factors
         reasons += factors.check(db, order, mode, qty, now)
     approved = not reasons
+    if soft_warn:
+        inputs['soft_warnings'] = soft_warn
+    from ..riskintel import explain as _explain
+    text = _explain.explain(approved, reasons, soft=soft_warn)
     if phase != 'MATCH' or approved:
         db.execute('INSERT INTO risk_decisions(id, order_id, intent_id, deployment_id, account_id, instrument_id, side, requested_qty, approved_qty, approved, reasons, inputs, at, '
-               'book_mode, valuation) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+               'book_mode, valuation, explain) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                (uuid4(), order.get('id'), order.get('intent_id'), scopes['DEPLOYMENT'], str(order['account_id']), str(order['instrument_id']), order['side'],
                 qty, qty if approved else None, approved, json.dumps(reasons), json.dumps(inputs, default=str), now, mode,
-                json.dumps(valuation, default=str) if valuation is not None else None))
-    return {'approved': approved, 'quantity': qty, 'reasons': reasons, 'inputs': inputs}
+                json.dumps(valuation, default=str) if valuation is not None else None, text))
+    return {'approved': approved, 'quantity': qty, 'reasons': reasons, 'inputs': inputs, 'explain': text}
+
+
+def _broker_gross(db, account_id, mode: str, ccy: str) -> Decimal | None:
+    """1.28.0: gross exposure of every account at this account's broker (same provider), in this account's currency."""
+    rows = db.execute('SELECT a.id, a.base_currency FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id '
+                      'WHERE c.provider_id=(SELECT c2.provider_id FROM cfg_accounts a2 JOIN cfg_connections c2 ON c2.id=a2.connection_id WHERE a2.id=%s)',
+                      (str(account_id),)).fetchall()
+    total = ZERO
+    for r in rows:
+        exp = portfolio.exposure(db, r['id'], mode)
+        gross = sum((a['gross'] for a in exp['accounts']), ZERO)
+        if gross == 0:
+            continue
+        rate = fx_rate(db, r['base_currency'], ccy)
+        if rate is None:
+            return None
+        total += gross * rate
+    return total
 
 
 def firm_exposure(db, order: dict, mode: str, qty: Decimal) -> dict:

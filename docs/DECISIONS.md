@@ -2087,3 +2087,29 @@ Built in 1.27.0:
 - **G-MD-04** broker session hours (migration 099): COREI_Push EA 1.02 sends SymbolInfoSessionTrade with the server
   offset; the operator applies them to an instrument. The offset is the one at the push; re-read after a DST change.
 - **CR-20** older register rows re-verified against the code.
+
+## DEC-177 · Risk intelligence, end to end (release 1.28.0)
+Source: the owner's instruction of 7 Dec 2026 (22:18 IST) to build the full risk intelligence design ("COREI Risk
+Intelligence — end-to-end design", Claude Doc) at once, plus two fixes (workspace tab close, option chain expiry).
+Owner decisions still open were taken at the recommended defaults, each a setting the owner can change:
+- Retail responds automatically, warning first; Institutional is approval-led with an automatic HALT at 100% of a
+  loss limit; flatten waits for a person in every mode by default (playbook LOSS_BREACH, editable).
+- When the risk system is degraded (monitor behind `degraded_after_seconds`) new risk is refused: REDUCING
+  (`degraded_state`; HALTED also allowed; "active" is not offered). A fresh install that has never run the monitor is
+  not blocked; Monitor health shows NEVER_RUN.
+- Behaviour guard on in Retail (`behaviour.on` turns it on elsewhere).
+- Firm currency: unchanged, the owner's choice (firm-wide limits still need it).
+- India F&O SPAN margin: kept as an option, not modelled in this release.
+Design choices:
+- States are graded (CAUTION < REDUCING < HALTED < FLATTEN), tightest covering wins, a looser state is refused while a
+  tighter one is set (release first); kill switches stay and read as HALTED. Leaving a manually set state on a LIVE
+  scope needs a second Risk approver with four-eyes on.
+- Playbook steps are idempotent per (trigger key, step); cancels and flattens run after the monitor's transaction
+  commits, through trading.oms; UNKNOWN orders are never cancelled or resent.
+- What-if calls the real gate inside a savepoint that is always rolled back, so its verdict equals the gate's.
+- Soft limits warn only; adaptive limits only tighten (floor × value); MIN_ limits (cool-down) are tighter when higher.
+- Budgets are applied by writing limits (budget_id), so the single gate enforces them.
+- Monitor time is database time (operational); trading checks keep governed event time.
+- Scenario additions are labelled illustrative, not historical data.
+Not done: Monte Carlo VaR, order-book depth, live utilisation of desk/strategy limits, SPAN.
+
