@@ -46,7 +46,7 @@ class StrategyDeploymentTests(unittest.TestCase):
             admin.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(self.schema)))
 
     def connect(self, _=None):
-        return psycopg.connect(self.url, options='-c search_path=' + self.schema, row_factory=dict_row)
+        return psycopg.connect(self.url, options='-c TimeZone=UTC -c search_path=' + self.schema, row_factory=dict_row)
 
     def user(self, owner, name, roles):
         owner.post('/api/admin/users', json={'username': name, 'display_name': name, 'roles': roles, 'temporary_password': 'Temporary-pass-1'})

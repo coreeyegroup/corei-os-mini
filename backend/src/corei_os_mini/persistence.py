@@ -1,3 +1,16 @@
+"""Database connection and the demo paper-run records.
+
+Why it exists: every module opens PostgreSQL through _connect, so connection-wide rules live here once.
+Purpose:
+  - _connect(url): one connection with dict rows, a short connect timeout and the session time zone pinned to UTC.
+    1.25.0 (G-41): without the pin, a server whose PostgreSQL runs in Asia/Kolkata (normal on an Indian host) gave
+    `::date` / `current_date` and timestamp text in IST; the outage backfill stored no broker bars and backtest times came
+    back as +05:30. UTC is the governed time base of COREI; local time is a display concern.
+  - check_database / check_schema / save_run / get_run: health and the legacy demo paper-run store.
+Must never: open a connection that uses the server's local time zone; log the database URL (it can hold a password).
+Dependencies: psycopg. Consumers: config_store (every transaction), api (health), scripts.
+Architectural position: infrastructure, below every stage.
+"""
 from __future__ import annotations
 
 import json
@@ -6,6 +19,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 
@@ -20,7 +34,13 @@ class PersistenceUnavailable(RuntimeError):
 def _connect(database_url: str | None) -> psycopg.Connection[Any]:
     if not database_url:
         raise PersistenceNotConfigured("COREI_DATABASE_URL is required for paper runs")
-    return psycopg.connect(database_url, row_factory=dict_row, connect_timeout=3)
+    return psycopg.connect(database_url, row_factory=dict_row, connect_timeout=3, options=utc_options(database_url))
+
+
+def utc_options(database_url: str) -> str:
+    """The URL's own server options (a search_path, for example) plus the UTC session time zone (G-41)."""
+    own = (conninfo_to_dict(database_url).get('options') or '').strip()
+    return (own + ' -c TimeZone=UTC').strip()
 
 
 def check_database(database_url: str | None) -> bool:

@@ -36,6 +36,8 @@ export function VersionEvidence({ versionId, version, canApprove, onDone }: { ve
   return <div className="gv-panel" aria-label={`Evidence of v${ev.number}`}>
     <ol className="gv-stages">{STAGES.map(s => <li key={s} className={s === ev.stage ? 'now' : STAGES.indexOf(s) < STAGES.indexOf(ev.stage) ? 'done' : ''}>{words(s)}</li>)}</ol>
     <p className="cfg-note">Profile <b>{words(ev.policy.profile)}</b> · {ev.timeframe}. {ev.backtest ? `Backtest ${ev.backtest.broker_symbol ?? ''} · ${ev.backtest.metrics.trades} trades, net ${ev.backtest.metrics.net_pnl} ${ev.backtest.metrics.currency ?? ''}, max drawdown ${ev.backtest.metrics.max_drawdown_pct}%.` : 'No backtest of these exact parameters yet.'}
+      {ev.scope?.runs_of_these_parameters > 0 && <> Chosen from {ev.scope.runs_of_these_parameters} run(s) of these parameters
+        ({ev.scope.runs_net_positive} net positive){ev.scope.broker_symbol ? `, tested on ${ev.scope.broker_symbol} ${ev.scope.timeframe}` : ''}: the approval covers that instrument; LIVE elsewhere needs its own evidence.</>}
       {' '}<button className="link" type="button" onClick={() => goto('Strategies')}>Backtest in Strategies ↗</button></p>
     <strong>To approve</strong><ul className="gv-checks">{ev.checks.map(row)}</ul>
     <strong>To run on LIVE (paper record)</strong><ul className="gv-checks">{ev.live_checks.map(row)}</ul>

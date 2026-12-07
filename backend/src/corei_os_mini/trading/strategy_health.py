@@ -69,8 +69,11 @@ def _per_lot_live(db, deployment_id) -> list[Decimal]:
 
 def drift_for(db, dep: dict, cfg: dict) -> dict:
     live = _live(db, dep['id'])
-    bt = db.execute('SELECT id, metrics, trades, settings, created_at FROM tr_backtests WHERE strategy_version_id=%s ORDER BY created_at DESC LIMIT 1',
-                    (str(dep['strategy_version_id']),)).fetchone()
+    # 1.25.0 (G-06): the baseline is the deployment's own evidence run; failing that, the newest backtest of the version on
+    # the deployment's instrument; failing that, the newest of the version (the report says which one it used).
+    bt = db.execute('''SELECT id, metrics, trades, settings, created_at, instrument_id FROM tr_backtests WHERE strategy_version_id=%s
+                       ORDER BY (id = %s::uuid) DESC, (instrument_id IS NOT DISTINCT FROM %s::uuid) DESC, created_at DESC LIMIT 1''',
+                    (str(dep['strategy_version_id']), dep.get('evidence_backtest_id'), dep.get('instrument_id'))).fetchone()
     out = {'live': {k: str(v) if isinstance(v, Decimal) else v for k, v in live.items()}, 'backtest': None, 'status': 'NOT_ENOUGH_TRADES', 'reasons': [],
            'checked_at': datetime.now(timezone.utc).isoformat()}
     if not bt:
@@ -78,7 +81,9 @@ def drift_for(db, dep: dict, cfg: dict) -> dict:
         out['reasons'].append('No backtest of this strategy version to compare with (Strategies › Backtest).')
         return out
     m = bt['metrics'] or {}
-    out['backtest'] = {'id': str(bt['id']), 'win_rate_pct': m.get('win_rate_pct'), 'profit_factor': m.get('profit_factor'), 'avg_trade': m.get('avg_trade'),
+    out['backtest'] = {'id': str(bt['id']), 'baseline': ('EVIDENCE_RUN' if dep.get('evidence_backtest_id') and str(bt['id']) == str(dep['evidence_backtest_id'])
+                                                        else 'SAME_INSTRUMENT' if dep.get('instrument_id') and str(bt['instrument_id']) == str(dep['instrument_id'])
+                                                        else 'OTHER_INSTRUMENT'), 'win_rate_pct': m.get('win_rate_pct'), 'profit_factor': m.get('profit_factor'), 'avg_trade': m.get('avg_trade'),
                        'trades': m.get('trades')}
     if live['trades'] < int(cfg.get('drift_min_trades') or 20):
         return out
@@ -101,7 +106,7 @@ def drift_for(db, dep: dict, cfg: dict) -> dict:
 
 def drift_all(db, now: datetime | None = None) -> int:
     cfg = settings(db)
-    deps = db.execute("""SELECT d.id, d.strategy_version_id, d.pilot, s.code, i.symbol, a.code AS account_code, r.drift FROM cfg_deployments d
+    deps = db.execute("""SELECT d.id, d.strategy_version_id, d.instrument_id, d.evidence_backtest_id, d.pilot, s.code, i.symbol, a.code AS account_code, r.drift FROM cfg_deployments d
                          JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_instruments i ON i.id=d.instrument_id JOIN cfg_accounts a ON a.id=d.account_id
                          LEFT JOIN tr_runtime_state r ON r.deployment_id=d.id WHERE d.status='ACTIVE'""").fetchall()
     drifting = 0

@@ -9,6 +9,10 @@ each with done, what is missing, how to fix it and where (view and section); nex
 Responsibilities: every step is computed from real data on each read (a stopped runtime or an open break reopens its
 step); a track is PAPER (paper deployments and orders) or DEMO/LIVE (broker deployments and orders on accounts of that
 environment), so paper activity never counts as broker evidence.
+1.25.0 (G-05): a step done only because its gate was overridden says so (state OVERRIDDEN, shown amber, counted in
+`overridden`); STRATEGY_ORDER is done only when an order that the strategy itself created (source RUNTIME or REALIGN,
+never a hand-made ticket or the end-to-end check's manual signal) has filled; on Paper, RECONCILED compares every
+paper position with the sum of its fills instead of passing by definition.
 Must never: tick a step by hand; start, send or change anything (it only reads); hide a step because an earlier one
 is open (all steps are shown; next is only a pointer).
 Dependencies: config_store, platform_mode, trading.setup_gates. Consumers: trading_api (/api/trading/operate), the
@@ -20,7 +24,8 @@ from __future__ import annotations
 from . import setup_gates
 
 TRACKS = ('PAPER', 'DEMO', 'LIVE')
-RUN_STEPS = ('DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'RECONCILED', 'E2E_CHECK')
+RUN_STEPS = ('DEPLOYED', 'RUNNING', 'FIRST_ORDER', 'FIRST_FILL', 'STRATEGY_ORDER', 'RECONCILED', 'E2E_CHECK')
+STRATEGY_SOURCES = ('RUNTIME', 'REALIGN')   # orders the strategy created itself (oms_orders.source)
 
 
 def _scope(track: str) -> tuple[str, tuple]:
@@ -31,7 +36,8 @@ def _scope(track: str) -> tuple[str, tuple]:
 
 
 def _step(key: str, title: str, done: bool, detail: str, fix: str, view: str, section: str, **extra) -> dict:
-    return {'key': key, 'title': title, 'done': bool(done), 'detail': detail, 'fix': '' if done else fix,
+    state = extra.pop('state', None) or ('DONE' if done else 'OPEN')
+    return {'key': key, 'title': title, 'done': bool(done), 'state': state, 'detail': detail, 'fix': '' if done else fix,
             'goto': {'view': view, 'section': section}, **extra}
 
 
@@ -46,8 +52,10 @@ def path(db, track: str | None = None) -> dict:
     for g in setup_gates.status(db, (track,))['tracks'][track]['gates']:
         first = (g['open_items'] or [{}])[0]
         steps.append(_step(g['id'], g['name'], g['state'] in ('DONE', 'OVERRIDDEN'),
-                           first.get('text') or ('Done' if g['state'] == 'DONE' else 'Overridden'), first.get('fix') or '',
-                           g['goto']['view'], g['goto']['section'], gate=True, level=g['level']))
+                           ('Overridden — not met: ' if g['state'] == 'OVERRIDDEN' else '')
+                           + (first.get('text') or ('Done' if g['state'] == 'DONE' else 'override in force')), first.get('fix') or '',
+                           g['goto']['view'], g['goto']['section'], gate=True, level=g['level'],
+                           state='OVERRIDDEN' if g['state'] == 'OVERRIDDEN' else None))
     where, args = _scope(track)
     deps = db.execute(f"""SELECT x.id FROM cfg_deployments x JOIN cfg_accounts a ON a.id=x.account_id JOIN cfg_connections c ON c.id=a.connection_id
                           WHERE x.status='ACTIVE' AND {where}""", args).fetchall()
@@ -63,7 +71,9 @@ def path(db, track: str | None = None) -> dict:
                         f"last evaluated {run['last'].isoformat()}" if run['last'] else 'not evaluated yet') + (f" · last error: {run['error']}" if run['error'] else ''),
                        'Check Strategies › Runtime: the runtime evaluates each deployment on every new bar (it needs live market data).',
                        'Strategies', 'runtime'))
-    orders = db.execute(f"""SELECT count(*) AS n, count(*) FILTER (WHERE x.filled_qty > 0) AS filled, max(x.created_at) AS last
+    orders = db.execute(f"""SELECT count(*) AS n, count(*) FILTER (WHERE x.filled_qty > 0) AS filled, max(x.created_at) AS last,
+                                   count(*) FILTER (WHERE x.filled_qty > 0 AND x.source IN ('RUNTIME', 'REALIGN')) AS strategy_filled,
+                                   count(*) FILTER (WHERE x.source NOT IN ('RUNTIME', 'REALIGN')) AS by_hand
                               FROM oms_orders x JOIN cfg_accounts a ON a.id=x.account_id JOIN cfg_connections c ON c.id=a.connection_id
                              WHERE x.created_at > now() - interval '30 days' AND {where}""", args).fetchone()
     steps.append(_step('FIRST_ORDER', 'First order', orders['n'] > 0, f"{orders['n']} order(s) in 30 days",
@@ -71,9 +81,20 @@ def path(db, track: str | None = None) -> dict:
     steps.append(_step('FIRST_FILL', 'First fill', orders['filled'] > 0, f"{orders['filled']} order(s) with fills in 30 days",
                        'Open the order (Execution › Orders): its history says whether it waits, was refused, or its outcome is unknown.',
                        'Execution', 'orders'))
+    steps.append(_step('STRATEGY_ORDER', 'The strategy traded by itself', orders['strategy_filled'] > 0,
+                       f"{orders['strategy_filled']} filled order(s) created by the strategy on a closed bar in 30 days"
+                       + (f" · {orders['by_hand']} other order(s) (tickets, end-to-end check, flatten, protection) do not count" if orders['by_hand'] else ''),
+                       'Let the deployment run until its own rules signal on a closed bar (Strategies › Runtime and Strategy signals). '
+                       'A hand-made ticket or the end-to-end check proves the route, not the strategy.', 'Strategies', 'signals'))
     if track == 'PAPER':
-        steps.append(_step('RECONCILED', 'Reconciled', True, 'Paper: COREI is the book; nothing to reconcile with a broker.', '',
-                           'Post-trade', 'breaks'))
+        book = paper_book_breaks(db)
+        steps.append(_step('RECONCILED', 'Paper book consistent', book['checked'] > 0 and not book['breaks'],
+                           (f"{book['checked']} paper position(s) match the sum of their fills" if not book['breaks'] else
+                            f"{len(book['breaks'])} of {book['checked']} paper position(s) differ from their fills") if book['checked']
+                           else 'no paper fills yet',
+                           'Post-trade › Positions: a paper position that differs from its fills means a lost or doubled fill; '
+                           'open the order audit trail of that instrument.' if book['breaks'] else 'Wait for the first paper fill.',
+                           'Post-trade', 'breaks', breaks=book['breaks'][:20]))
     else:
         rec = db.execute(f"""SELECT count(DISTINCT a.id) AS accounts,
                                     count(DISTINCT r.account_id) FILTER (WHERE r.at > now() - interval '24 hours') AS recent,
@@ -98,4 +119,23 @@ def path(db, track: str | None = None) -> dict:
     nxt = next((s for s in steps if not s['done']), None)
     done = sum(s['done'] for s in steps)
     return {'track': track, 'steps': steps, 'done': done, 'total': len(steps), 'complete': nxt is None,
+            'overridden': sum(s['state'] == 'OVERRIDDEN' for s in steps),
             'next': {k: nxt[k] for k in ('key', 'title', 'detail', 'fix', 'goto')} if nxt else None}
+
+
+def paper_book_breaks(db) -> dict:
+    """Every paper position (account, instrument, deployment) against the signed sum of its paper fills.
+    COREI is the book on Paper, so this is the reconciliation that exists: a difference means a fill was lost or doubled."""
+    rows = db.execute("""WITH f AS (SELECT account_id, instrument_id, deployment_id,
+                                           sum(CASE side WHEN 'BUY' THEN quantity ELSE -quantity END) AS qty
+                                      FROM oms_fills WHERE mode='PAPER' GROUP BY 1, 2, 3),
+                              p AS (SELECT account_id, instrument_id, deployment_id, sum(quantity) AS qty
+                                      FROM pf_positions WHERE mode='PAPER' GROUP BY 1, 2, 3)
+                         SELECT COALESCE(f.account_id, p.account_id) AS account_id, COALESCE(f.instrument_id, p.instrument_id) AS instrument_id,
+                                COALESCE(f.deployment_id, p.deployment_id) AS deployment_id, COALESCE(f.qty, 0) AS fills, COALESCE(p.qty, 0) AS position
+                           FROM f FULL JOIN p ON p.account_id=f.account_id AND p.instrument_id=f.instrument_id
+                                             AND p.deployment_id IS NOT DISTINCT FROM f.deployment_id""").fetchall()
+    breaks = [{'account_id': str(r['account_id']), 'instrument_id': str(r['instrument_id']),
+               'deployment_id': str(r['deployment_id']) if r['deployment_id'] else None,
+               'fills_qty': str(r['fills']), 'position_qty': str(r['position'])} for r in rows if r['fills'] != r['position']]
+    return {'checked': len(rows), 'breaks': breaks}

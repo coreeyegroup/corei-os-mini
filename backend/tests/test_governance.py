@@ -126,6 +126,73 @@ class Governance(te.Execution):
         self.assertTrue(self.ok(self.alice.get(url))['checks'][0]['ok'], 'the version keeps its own evidence')
         self.ok(self.alice.get(url, params={'timeframe': 'W9'}), 422)
 
+    def test_evidence_scope_deflated_sharpe_and_the_deployment_link(self):
+        """1.25.0 (G-03, G-06): the evidence says what it covers and how many tries it was chosen from; a profile can
+        require a deflated Sharpe ratio; a deployment stores its evidence run (chosen or matched), refuses a run of another
+        version, and shows how the run differs from what it trades."""
+        _c, a, _b, ins = self.real_account()
+        start = self.history(a)
+        self.policy('strategy_evidence', 'RETAIL', min_history_days=1, min_trades=1, require_net_positive=False, max_drawdown_pct='100', min_dsr='1')
+        s, v = self.version()
+        bt = self.backtest(v, a, start)
+        self.backtest(v, a, start, spread_ticks=3)
+        ev = self.ok(self.alice.get(f"/api/trading/strategy-versions/{v['id']}/evidence"))
+        dsr = next(c for c in ev['checks'] if c['code'] == 'DEFLATED_SHARPE')
+        self.assertTrue(dsr['applies'])
+        self.assertIn('trial', dsr['found'])
+        self.assertEqual(ev['scope']['runs_of_these_parameters'], 2, 'the approval shows how many runs it was chosen from')
+        self.assertEqual(ev['scope']['timeframe'], 'M5')
+        self.policy('strategy_evidence', 'RETAIL', min_history_days=1, min_trades=1, require_net_positive=False, max_drawdown_pct='100')
+        self.assertFalse(next(c for c in self.ok(self.alice.get(f"/api/trading/strategy-versions/{v['id']}/evidence"))['checks']
+                              if c['code'] == 'DEFLATED_SHARPE')['applies'], 'RETAIL does not require it by default')
+        self.approve(v)
+        with self.connect() as db:
+            self.assertIn('scope', db.execute('SELECT evidence FROM cfg_strategy_versions WHERE id=%s', (UUID(v['id']),)).fetchone()['evidence'])
+            mapping = db.execute('SELECT id FROM cfg_symbol_mappings LIMIT 1').fetchone()
+        body = {'strategy_id': s['id'], 'strategy_version_id': v['id'], 'instrument_id': ins['id'], 'account_id': a['id'], 'data_mapping_id': str(mapping['id'])}
+        _s2, other = self.version('GV_OTHER', fast=2)
+        other_bt = self.backtest(other, a, start)
+        refused = self.ok(self.alice.post('/api/config/deployments', json={**body, 'evidence_backtest_id': other_bt['id']}), 422)
+        self.assertIn('another strategy version', str(refused))
+        dep = self.ok(self.alice.post('/api/config/deployments', json={**body, 'evidence_backtest_id': bt['id']}), 201)
+        self.assertEqual((dep['evidence']['backtest_id'], dep['evidence']['source']), (bt['id'], 'CHOSEN'))
+        same_instrument = str(bt.get('instrument_id') or '') == ins['id']
+        self.assertEqual('OTHER_INSTRUMENT' in dep['evidence']['deviations'], not same_instrument)
+        self.assertNotIn('OTHER_TIMEFRAME', dep['evidence']['deviations'])
+        # Saving again without naming a run keeps the chosen one; moving to another timeframe re-matches (none on M15).
+        kept = self.ok(self.alice.put(f"/api/config/deployments/{dep['id']}", json={**body, 'version': dep['version'], 'note': 'kept'}))
+        self.assertEqual((kept['evidence']['backtest_id'], kept['evidence']['source']), (bt['id'], 'CHOSEN'))
+        moved = self.ok(self.alice.put(f"/api/config/deployments/{dep['id']}", json={**body, 'version': kept['version'], 'timeframe': 'M15',
+                                                                                    'reason': 'try the slower timeframe'}))
+        self.assertEqual(moved['evidence']['deviations'], ['NO_EVIDENCE_RUN'])
+
+    def test_desk_live_start_checks_evidence_per_instrument_and_timeframe(self):
+        """1.25.0 (G-04): a desk starting a LIVE run asks for the same evidence as activating that deployment by hand —
+        on its instrument and timeframe — not the version's evidence on any instrument."""
+        from unittest.mock import patch
+        from corei_os_mini.trading import governance, workspace_control
+        _connection, a, _b, ins = self.real_account('LIVE')
+        self.policy('strategy_evidence', 'RETAIL', require_backtest=False)
+        s, v = self.version()
+        self.approve(v)
+        with self.connect() as db:
+            mapping = db.execute('SELECT id FROM cfg_symbol_mappings LIMIT 1').fetchone()
+        dep = self.ok(self.alice.post('/api/config/deployments', json={'strategy_id': s['id'], 'strategy_version_id': v['id'], 'instrument_id': ins['id'],
+                                                                       'account_id': a['id'], 'data_mapping_id': str(mapping['id']), 'mode': 'BROKER',
+                                                                       'timeframe': 'M15'}), 201)
+        calls = []
+        def spy(db, version_id, instrument_id=None, timeframe=None):
+            calls.append((str(version_id), str(instrument_id) if instrument_id else None, timeframe))
+            return 'no evidence here'
+        with patch.object(governance, 'live_evidence_gap', spy), store.transaction('write') as db:
+            out = workspace_control._activate(db, UUID(dep['id']), 'bob', 'desk start', 'LIVE')
+        self.assertTrue(calls, out)
+        if calls:   # reached the evidence step: it must name the instrument and timeframe
+            self.assertEqual(calls[-1], (v['id'], ins['id'], 'M15'))
+            self.assertEqual(out['why'], 'no evidence here')
+        else:       # stopped earlier for another reason that is shown to the person
+            self.assertTrue(out and out.get('why'), out)
+
     def test_live_activation_needs_the_paper_record(self):
         connection, a, _b, ins = self.real_account('LIVE')
         self.policy('strategy_evidence', 'RETAIL', require_backtest=False)

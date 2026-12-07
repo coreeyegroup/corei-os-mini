@@ -940,6 +940,8 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #3b8
 .operate-steps { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
 .operate-steps li { display: grid; grid-template-columns: 24px 1fr auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line, #333); border-radius: 4px; }
 .operate-steps li.done { opacity: .7; }
+.operate-steps li.overridden { opacity: 1; border-left: 3px solid var(--warn, #d29922); }
+.operate-steps li.overridden .operate-mark { color: var(--warn, #d29922); }
 .operate-steps li.next { border-color: var(--warn, #c90); }
 .operate-mark { text-align: center; font-weight: 700; }
 /* 1.24.0: end-to-end check */

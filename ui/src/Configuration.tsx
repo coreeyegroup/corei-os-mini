@@ -2025,18 +2025,27 @@ export function StrategyDeployments({ roles }: { roles: string[] }) {
   const linkedStrategy = useRecordField('Strategies', 'deployments', 'strategy');
   const linkedVersion = useRecordField('Strategies', 'deployments', 'strategy_version');
   const linkedSymbol = useRecordField('Strategies', 'deployments', 'instrument');
+  const linkedRun = useRecordField('Strategies', 'deployments', 'run');   // 1.25.0 (G-06): the backtest the proposal is based on
   const linkedInstrument = instruments.find(r => r.symbol === linkedSymbol)?.id ?? '';
   useEffect(() => {
     if (canEdit && linkedStrategy && linkedVersion) {
-      setDraft({ strategy_id: linkedStrategy, strategy_version_id: linkedVersion, instrument_id: linkedInstrument,
+      const base = { strategy_id: linkedStrategy, strategy_version_id: linkedVersion, instrument_id: linkedInstrument,
         account_id: '', data_mapping_id: '', allocation_weight_bps: 10000, note: '', mode: 'PAPER',
-        signal_expiry_bars: 2, sizing: { method: 'FIXED_QTY', quantity: '1' } });
+        signal_expiry_bars: 2, sizing: { method: 'FIXED_QTY', quantity: '1' }, evidence_backtest_id: linkedRun || null };
+      setDraft(base);
+      if (linkedRun) void (async () => {   // the tested instrument and timeframe come with the run
+        try {
+          const bt = await api(`trading/backtests/${linkedRun}`);
+          setDraft((d: Row | null) => d && d.evidence_backtest_id === linkedRun ? { ...d, instrument_id: d.instrument_id || bt.instrument_id || '',
+            timeframe: bt.timeframe && bt.timeframe !== bt.parameters?.timeframe ? bt.timeframe : d.timeframe } : d);
+        } catch { /* the proposal still works; the server matches a run */ }
+      })();
     }
-  }, [canEdit, linkedStrategy, linkedVersion, linkedInstrument]);
+  }, [canEdit, linkedStrategy, linkedVersion, linkedInstrument, linkedRun]);
   const body = (d: Row) => ({ strategy_id: d.strategy_id, strategy_version_id: d.strategy_version_id, instrument_id: d.instrument_id, account_id: d.account_id,
     data_mapping_id: d.data_mapping_id, allocation_weight_bps: Number(d.allocation_weight_bps), note: d.note ?? '', mode: d.mode ?? 'PAPER',
     signal_expiry_bars: Number(d.signal_expiry_bars ?? 2), sizing: sizingBody(d.sizing), realign: d.realign !== false,
-    timeframe: d.timeframe || null,
+    timeframe: d.timeframe || null, evidence_backtest_id: d.evidence?.source === 'CHOSEN' ? d.evidence.backtest_id : (d.evidence_backtest_id || null),
     protect: Object.fromEntries(Object.entries(d.protect ?? {}).filter(([, v]) => v !== '' && v != null)) });
   async function run(task: () => Promise<any>, message: string) {
     setBusy(true); setError(''); setNotice('');
@@ -2075,6 +2084,13 @@ export function StrategyDeployments({ roles }: { roles: string[] }) {
       subtitle={draft.id ? `${draft.status} · proposed by ${draft.proposed_by}${draft.activated_by ? ` · activated by ${draft.activated_by}` : ''}` : undefined} onClose={() => { setDraft(null); if (linkedStrategy) writeRecordContext('Strategies', 'deployments', {}); }}>
       <div className="cfg-detail">
       {draft.id && <div className="cfg-blockers"><h3>Readiness</h3>{draft.blockers.length ? <ul>{draft.blockers.map((b: string) => <li key={b}>{BLOCKERS[b] ?? b}</li>)}</ul> : <p className="cfg-ok">Ready to trade</p>}</div>}
+      {draft.id && draft.evidence && <div className="cfg-blockers" aria-label="Evidence run"><h3>Evidence run</h3>
+        {draft.evidence.backtest_id ? <p className={draft.evidence.deviations.length ? 'cfg-error' : 'cfg-ok'}>
+          {draft.evidence.broker_symbol} · {draft.evidence.timeframe} · {String(draft.evidence.range?.[0] ?? '').slice(0, 10)} → {String(draft.evidence.range?.[1] ?? '').slice(0, 10)}
+          {' · '}{draft.evidence.source === 'CHOSEN' ? 'chosen' : draft.evidence.source === 'BACKFILLED' ? 'linked at upgrade' : 'matched by COREI'} · {draft.evidence.detail}{' '}
+          <button type="button" className="link" onClick={() => openStrategyVersion('backtest', draft.strategy_code, draft.strategy_version_id, undefined, draft.evidence.backtest_id)}>Open run</button></p>
+          : <p className="cfg-error">{draft.evidence.detail}</p>}</div>}
+      {!draft.id && draft.evidence_backtest_id && <p className="cfg-note">Based on backtest run {String(draft.evidence_backtest_id).slice(0, 8)}: it is stored with the deployment, and drift compares live results with it.</p>}
       <form className="cfg-form" onSubmit={e => { e.preventDefault(); void run(() => draft.id ? api(`config/deployments/${draft.id}`, 'PUT', { ...body(draft), version: draft.version, reason }) : api('config/deployments', 'POST', body(draft)),
         draft.id ? 'Saved. The deployment returns to Proposed and needs activating again.' : 'Deployment proposed. A risk approver must activate it.'); }}>
         <fieldset className="cfg-plain" disabled={!canEdit || draft.status === 'ENDED'}>

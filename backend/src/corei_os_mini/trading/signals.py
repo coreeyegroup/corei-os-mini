@@ -53,10 +53,12 @@ def _set(db, signal_id, state: str, actor: str, detail: str = '', reasons: list[
 
 
 def create(db, dep: dict, *, side: str, strength: int, bar_time: datetime, timeframe: str, features: dict, explanation: list[str],
-           source: str, actor: str, price: Decimal | None, bar_evidence: dict | None = None) -> dict | None:
-    """Record a signal (once per deployment and bar for the runtime). Returns None when that bar already has one."""
+           source: str, actor: str, price: Decimal | None, bar_evidence: dict | None = None,
+           expires_from: datetime | None = None) -> dict | None:
+    """Record a signal (once per deployment and bar for the runtime). Returns None when that bar already has one.
+    expires_from (1.25.0): a manual signal is stamped with the last closed bar but its expiry runs from when it was made."""
     closed_at = (bar_evidence or {}).get('closed_at')
-    event_time = datetime.fromisoformat(closed_at) if closed_at else bar_time
+    event_time = expires_from or (datetime.fromisoformat(closed_at) if closed_at else bar_time)
     expiry = event_time + timedelta(seconds=TIMEFRAME_SECONDS.get(timeframe, 60) * int(dep.get('signal_expiry_bars') or 2))
     stored_features = {k: v for k, v in features.items() if isinstance(v, (int, float)) and k in KEEP}
     if bar_evidence is not None:
@@ -290,10 +292,17 @@ def manual(actor: str, data: ManualIn) -> dict:
             raise HTTPException(404, 'Deployment not found.')
         dep = deps[0]
         now = datetime.now(timezone.utc)
-        snap = db.execute('SELECT features FROM intel_snapshot s WHERE s.account_id=%s AND s.broker_symbol=%s AND s.timeframe=%s',
-                          (*(data_source(db, dep) or (None, None)), dep['parameters'].get('timeframe', 'H1'))).fetchone()
-        sig = create(db, dep, side=data.side, strength=data.strength, bar_time=now, timeframe=dep['parameters'].get('timeframe', 'H1'),
-                     features=(snap and snap['features']) or {}, explanation=[f'Manual: {data.reason}'], source='MANUAL', actor=actor, price=None)
+        tf = dep['parameters'].get('timeframe', 'H1')
+        snap = db.execute('SELECT features, bar_time FROM intel_snapshot s WHERE s.account_id=%s AND s.broker_symbol=%s AND s.timeframe=%s',
+                          (*(data_source(db, dep) or (None, None)), tf)).fetchone()
+        # 1.25.0 (G-18): governed event time — the deployment's last closed bar, not the server clock. With no bar yet
+        # (no market intelligence for this source), the clock is used and the explanation says so.
+        fresh = snap and snap['bar_time'] and now - snap['bar_time'] <= timedelta(seconds=3 * TIMEFRAME_SECONDS.get(tf, 3600))
+        bar_time = snap['bar_time'] if fresh else now
+        stamp = f"bar {bar_time.isoformat()}" if fresh else 'no recent closed bar: stamped with the server clock'
+        sig = create(db, dep, side=data.side, strength=data.strength, bar_time=bar_time, timeframe=tf, expires_from=now,
+                     features=(snap and snap['features']) or {}, explanation=[f'Manual: {data.reason}', f'Time: {stamp}'],
+                     source='MANUAL', actor=actor, price=None)
         store.audit(db, actor, 'MANUAL_SIGNAL', 'signal', sig['id'], None, store.clean(sig), data.reason)
         result = process(db, sig, dep, now, actor)
         return {'signal': store.clean(db.execute('SELECT * FROM tr_signals WHERE id=%s', (sig['id'],)).fetchone()), 'result': store.clean(result) if isinstance(result, dict) else result}

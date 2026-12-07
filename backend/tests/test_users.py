@@ -44,7 +44,7 @@ class UsersAndRolesTests(unittest.TestCase):
             admin.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(self.schema)))
 
     def connect(self, _=None):
-        return psycopg.connect(self.url, options='-c search_path=' + self.schema, row_factory=dict_row)
+        return psycopg.connect(self.url, options='-c TimeZone=UTC -c search_path=' + self.schema, row_factory=dict_row)
 
     def client(self):
         return TestClient(app, base_url='https://testserver', headers=HEADERS)

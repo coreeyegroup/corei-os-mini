@@ -417,7 +417,7 @@ export function StrategiesView() {
     { id: 'intents', label: 'Trade decisions', group: 'Monitor', hint: 'What each signal decided: target, position held, the order needed, and how it went to execution.', render: ctx => <DecisionFlow ctx={ctx} compact /> },
     { id: 'backtest', label: 'Backtest', group: 'Work', hint: 'A version, or an idea, on stored history with costs; trades, equity and metrics.', render: ctx => <Backtest ctx={ctx} /> },
     { id: 'research', label: 'Research campaigns', group: 'Work', hint: 'Batch backtests, cost scenarios, holdouts and portfolio comparisons.', render: ctx => <ResearchCampaigns ctx={ctx} /> },
-    { id: 'compare', label: 'Compare backtests', group: 'Work', hint: 'Up to four saved backtests side by side: every metric and the equity curves.', render: () => <BacktestCompare /> },
+    { id: 'compare', label: 'Compare backtests', group: 'Work', hint: 'Up to six saved backtests side by side: every metric and the equity curves.', render: () => <BacktestCompare /> },
     { id: 'validation', label: 'Validation', group: 'Work', hint: 'Does an intelligence predict, on data it never saw? Shadow → advisory → gating, only on evidence.', render: ctx => <Validation ctx={ctx} /> },
     { id: 'optimise', label: 'Optimise', group: 'Work', hint: 'Every combination of parameter values, and walk-forward: chosen on one part, tested on the next.', render: ctx => <Optimise ctx={ctx} /> },
     { id: 'performance', label: 'Performance', group: 'Monitor', hint: 'Live results per strategy, instrument and account (paper and real).', render: () => <Performance /> },

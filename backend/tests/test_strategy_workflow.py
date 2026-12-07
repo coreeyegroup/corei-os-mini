@@ -328,7 +328,7 @@ class BackgroundScanTests(unittest.TestCase):
 
         @contextmanager
         def transaction(_operation='write'):
-            with psycopg.connect(url, row_factory=dict_row, options=f'-c search_path={schema}') as db:
+            with psycopg.connect(url, row_factory=dict_row, options=f'-c TimeZone=UTC -c search_path={schema}') as db:
                 yield db
 
         def cleanup():

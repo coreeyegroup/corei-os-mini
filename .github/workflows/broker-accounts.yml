@@ -31,6 +31,9 @@ jobs:
       # pg_dump must be at least the server's version (PostgreSQL 18) for the backup test.
       - run: (sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y && sudo apt-get install -y postgresql-client-18) || echo "pg_dump 18 not installed; backup test will skip"
       - run: python -m pip install -e ./backend httpx pytest pip-audit
+      # 1.25.0 (G-41): run the suite with the database in Indian time, as on an Indian host. COREI pins every session to
+      # UTC, so the results must not depend on the server's zone; a session that forgets the pin fails here, not in production.
+      - run: PGPASSWORD=test-only-password psql -h localhost -U postgres -d corei_test -c "ALTER DATABASE corei_test SET timezone TO 'Asia/Kolkata'"
       # pytest, not unittest: backend/tests/conftest.py sets the step-up re-authentication
       # override and test environment that every test relies on (CI was red since 0.11.0 without it).
       - run: python -m pytest -q backend/tests

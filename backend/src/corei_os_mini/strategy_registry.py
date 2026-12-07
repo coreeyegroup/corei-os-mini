@@ -5,6 +5,11 @@ algorithm catalogue (which rules exist and what parameters they take), and
 deployments: explicit strategy-version × instrument × account rows that name their
 market-data source. Readiness explains every reason a deployment cannot trade.
 A strategy may name the instruments it applies to (0.75.0, `applies_to`; empty = any).
+1.25.0 (G-06): each deployment stores the backtest that justified it (`evidence_backtest_id`: the run the proposer
+chose, or the best match COREI found for this version, instrument and timeframe) and every read shows how that run
+differs from what the deployment trades (`evidence.deviations`: no run, another instrument, timeframe or parameters).
+A deviation never blocks Paper or DEMO by itself; LIVE keeps its own per-instrument evidence gate. Must never: record a
+backtest of another version as a deployment's evidence.
 
 Does not own: signal generation (strategy.py), risk limits, or order submission.
 
@@ -121,6 +126,8 @@ class DeploymentIn(_Strict):
     realign: bool = True   # retry a decision that was not executed (refused, rejected, expired) on the next bar
     # 1.19.0 (S-4.6): run this deployment on another timeframe than the version's (None = the version's own).
     timeframe: Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'] | None = None
+    # 1.25.0 (G-06): the backtest this deployment is based on (None = COREI matches one for version, instrument, timeframe).
+    evidence_backtest_id: UUID | None = None
 
 
 class Versioned(_Strict):
@@ -404,7 +411,52 @@ def _with_readiness(db, rows: list[dict]) -> list[dict]:
     controls = store.execution_controls(db)
     accounts = {r['id']: r for r in db.execute(store.SELECTS['accounts'] + ' WHERE a.id = ANY(%s)',
                                                 ([r['account_id'] for r in rows],)).fetchall()}
-    return [{**store.clean(r), 'blockers': readiness(r, accounts[r['account_id']], controls)} for r in rows]
+    runs = {b['id']: b for b in db.execute('SELECT id, strategy_version_id, algorithm, parameters, timeframe, instrument_id, broker_symbol, '
+                                           'range_from, range_to, created_at FROM tr_backtests WHERE id = ANY(%s)',
+                                           ([r['evidence_backtest_id'] for r in rows if r.get('evidence_backtest_id')],)).fetchall()}
+    params = {v['id']: v for v in db.execute('SELECT id, algorithm, parameters FROM cfg_strategy_versions WHERE id = ANY(%s)',
+                                             (list({r['strategy_version_id'] for r in rows}),)).fetchall()}
+    return [{**store.clean(r), 'blockers': readiness(r, accounts[r['account_id']], controls),
+             'evidence': evidence_link(r, runs.get(r.get('evidence_backtest_id')), params.get(r['strategy_version_id']))} for r in rows]
+
+
+def evidence_link(row: dict, run: dict | None, version: dict | None) -> dict:
+    """How the deployment's evidence run compares with what the deployment trades (advisory; LIVE has its own gate)."""
+    tf = row.get('effective_timeframe') or (row.get('timeframe')) or 'H1'
+    if not run:
+        return {'backtest_id': None, 'source': None, 'deviations': ['NO_EVIDENCE_RUN'],
+                'detail': 'No backtest of this version is linked. Backtest it on this instrument and timeframe, then choose the run.'}
+    deviations = []
+    if str(run['instrument_id'] or '') != str(row['instrument_id']):
+        deviations.append('OTHER_INSTRUMENT')
+    if run['timeframe'] != tf:
+        deviations.append('OTHER_TIMEFRAME')
+    if version and (run['algorithm'] != version['algorithm']
+                    or dict(run['parameters'] or {}) != (dict(version['parameters'] or {}) | {'timeframe': tf})):
+        deviations.append('OTHER_PARAMETERS')
+    return {'backtest_id': str(run['id']), 'source': row.get('evidence_source'), 'broker_symbol': run['broker_symbol'],
+            'timeframe': run['timeframe'], 'range': [run['range_from'].isoformat(), run['range_to'].isoformat()],
+            'at': run['created_at'].isoformat(), 'deviations': deviations,
+            'detail': 'Trades what was tested.' if not deviations else
+                      'Differs from its evidence run: ' + ', '.join(d.replace('_', ' ').lower() for d in deviations) + '.'}
+
+
+def _resolve_evidence(db, data: DeploymentIn, before: dict | None = None) -> tuple[str | None, str | None]:
+    """The evidence run to store: the one chosen (it must test this version), the one kept from before when nothing it
+    depends on changed, or the best match for version, instrument and timeframe (governance.evidence)."""
+    if data.evidence_backtest_id:
+        run = db.execute('SELECT strategy_version_id FROM tr_backtests WHERE id=%s', (data.evidence_backtest_id,)).fetchone()
+        if not run:
+            raise HTTPException(422, 'The evidence run does not exist.')
+        if str(run['strategy_version_id'] or '') != str(data.strategy_version_id):
+            raise HTTPException(422, 'The evidence run is a backtest of another strategy version. Choose a run of this version.')
+        return str(data.evidence_backtest_id), 'CHOSEN'
+    if before and before.get('evidence_backtest_id') and all(
+            str(getattr(data, f)) == str(before[f]) for f in ('strategy_version_id', 'instrument_id', 'timeframe')):
+        return str(before['evidence_backtest_id']), before.get('evidence_source')
+    from .trading import governance
+    bt = governance.evidence(db, data.strategy_version_id, str(data.instrument_id), data.timeframe)['backtest']
+    return (bt['id'], 'MATCHED') if bt else (None, None)
 
 
 @router.get('/deployments')
@@ -468,12 +520,15 @@ def create_deployment(payload: dict, response: Response, user: Principal = Depen
     with store.transaction('create') as db:
         _check_links(db, data)
         _duplicate(db, data)
+        ev_id, ev_source = _resolve_evidence(db, data)
         row = db.execute('INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id, '
-                         'allocation_weight_bps, note, proposed_by, mode, sizing, signal_expiry_bars, protect, realign, timeframe) '
-                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+                         'allocation_weight_bps, note, proposed_by, mode, sizing, signal_expiry_bars, protect, realign, timeframe, '
+                         'evidence_backtest_id, evidence_source) '
+                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), data.strategy_id, data.strategy_version_id, data.instrument_id, data.account_id,
                           data.data_mapping_id, data.allocation_weight_bps, data.note, user.username, data.mode,
-                          Jsonb(data.sizing.model_dump()), data.signal_expiry_bars, Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe)).fetchone()
+                          Jsonb(data.sizing.model_dump()), data.signal_expiry_bars, Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe,
+                          ev_id, ev_source)).fetchone()
         store.audit(db, user.username, 'PROPOSE', 'deployment', row['id'], None, row)
         return _deployment(db, row['id'])
 
@@ -496,14 +551,15 @@ def update_deployment(deployment_id: UUID, payload: dict, response: Response, us
         if before['status'] == 'ENDED':
             raise HTTPException(422, 'This deployment has ended. Create a new one instead.')
         _duplicate(db, data, deployment_id)
+        ev_id, ev_source = _resolve_evidence(db, data, before)
         after = db.execute("UPDATE cfg_deployments SET strategy_id=%s, instrument_id=%s, account_id=%s, strategy_version_id=%s, data_mapping_id=%s, allocation_weight_bps=%s, note=%s, "
-                           "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, timeframe=%s, "
+                           "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, timeframe=%s, evidence_backtest_id=%s, evidence_source=%s, "
                            "status='PROPOSED', proposed_by=%s, activated_by=NULL, activated_at=NULL, version=version+1, updated_at=now() "
                            'WHERE id=%s RETURNING *', (data.strategy_id, data.instrument_id, data.account_id,
                                                        data.strategy_version_id, data.data_mapping_id, data.allocation_weight_bps,
                                                        data.note, data.mode, Jsonb(data.sizing.model_dump()), data.signal_expiry_bars,
                                                        Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe,
-                                                       user.username, deployment_id)).fetchone()
+                                                       ev_id, ev_source, user.username, deployment_id)).fetchone()
         store.audit(db, user.username, 'UPDATE', 'deployment', deployment_id, before, after,
                     ' · '.join(x for x in (reason, 'Returned to PROPOSED; needs activation' if before['status'] == 'ACTIVE' else '') if x))
         return _deployment(db, deployment_id)

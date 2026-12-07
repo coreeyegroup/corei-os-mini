@@ -50,7 +50,7 @@ export const PIPELINE: Stage[] = [
       { step: 1, name: 'Deployments', does: 'Version × instrument × account × data source; paper or broker; sizing', state: 'BUILT', where: ['Strategies', 'deployments'] },
       { step: 3, name: 'Algorithms', does: 'Signal blend (weighted Stage 3 signals, entry/exit), SMA and EMA cross, RSI and Bollinger reversion, Donchian breakout, rule builder on any feature — each with its equation', state: 'BUILT', where: ['Strategies', 'algorithms'] },
       { step: 3, name: 'Strategy runtime', does: 'Runs each active deployment on every newly closed bar, emits signals', state: 'BUILT', where: ['Strategies', 'runtime'] },
-      { step: 3, name: 'Backtest', does: 'Same code on stored history, point in time, with costs; trades, equity, metrics; up to four compared side by side', state: 'BUILT', where: ['Strategies', 'backtest'] },
+      { step: 3, name: 'Backtest', does: 'Same code on stored history, point in time, with costs; trades, equity, metrics; up to six compared side by side', state: 'BUILT', where: ['Strategies', 'backtest'] },
       { step: 4, name: 'Paper and forward test', does: 'Live data, simulated fills, full risk and order path', state: 'BUILT', where: ['Strategies', 'performance'] },
       { step: 5, name: 'Performance attribution', does: 'P&L, win rate, profit factor per strategy, instrument, account', state: 'BUILT', where: ['Strategies', 'performance'] },
       { step: 6, name: 'Optimisation and walk-forward', does: 'Every combination of parameter values (up to 400) ranked by Sharpe, P&L, profit factor or return ÷ drawdown; walk-forward folds with efficiency and stability', state: 'BUILT', where: ['Strategies', 'optimise'] },
