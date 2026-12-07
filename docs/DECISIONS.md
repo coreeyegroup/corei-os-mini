@@ -2135,3 +2135,21 @@ Source: the owner's instruction of 8 Dec 2026 (01:14 IST) to build the items lef
   - Graphs run only for new risk (never for reducing orders) and can only add a refusal.
 - **Projection of time to breach:** capped at one week (beyond that: none).
 
+## DEC-179 · Strategy intelligence: one case per strategy, gates G0–G6, research depth, live health (1.30.0)
+Source: the owner's instruction of 8 Dec 2026 (03:37 IST) to build the strategy intelligence design end to end, with
+the proposed defaults for the open decisions.
+- **Wrap, not rewrite.** The case sits over the existing records (strategies, versions, deployments, backtests,
+  optimisations). The old readiness judges and screens stay; the gate engine is the one that moves a case.
+- **Mode defaults** (owner may change in Strategy intelligence settings):
+  - thresholds: min trades 30 / 100 / 200, data days 180 / 365 / 730, robustness 50 / 60 / 70, PBO ≤ 0.5 / 0.4 / 0.3,
+    DSR – / 0.5 / 0.95, walk-forward efficiency – / 40 / 50 %, paper days 10 / 20 / 20, pilot days 0 / 5 / 10
+    (retail / professional / institutional);
+  - live regime check WARN / REFUSE / REFUSE; on decay PAUSE / NOTIFY / CASE; AI assistant on / on / off;
+  - waivers only in professional and institutional, at most 30 days; G6 never waivable;
+  - real-money activation gated by the case only in institutional mode by default.
+- **Determinism:** robustness uses a seeded generator and in-memory replays (not counted as extra trials); money and
+  P&L stay Decimal.
+- **Safety:** nothing in `stratintel/` places orders. The monitor only pauses (retail decay action, through the
+  existing audited pause) and never resumes. A regime-check error never blocks trading by itself (logged).
+- **Limits:** options structures are previewed, not executed; the challenger is a shadow replay; context is shown and
+  used by the regime check, not yet a rule input.

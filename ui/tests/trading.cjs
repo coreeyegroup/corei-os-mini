@@ -686,6 +686,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('.stage-head').textContent,/4 · Strategy intelligence/);
  assert.match($('.stage-head').textContent,/Strategy workflow/);
  assert.deepEqual(subTabs(),[['Strategy workflow','Strategies & evidence','Strategy library','Research campaigns','Deployments']]);
+ // 1.30.0: strategy intelligence adds its sections beside every existing one (nothing removed).
+ for(const name of ['Strategy cockpit','Strategy case & gates','Robustness','Regime fitness','Capacity','Research log','Leaderboard','Options structures',
+   'Health & decay','Decisions & why','Champion / challenger','Strategy portfolio','Strategy intelligence settings','Backtest','Optimise','Drift','Runtime switch'])
+   assert.ok($$('.cfg-nav button').some(b=>b.textContent.trim()===name),`Strategies section ${name}`);
  assert.ok(button('Build in Studio'));
  assert.ok(button('Scan by instrument'));
  assert.ok(button('Scan by strategy'));

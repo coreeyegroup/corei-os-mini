@@ -475,7 +475,10 @@ def activation_policy_problem(db, current: dict) -> str | None:
         return (f"This deployment runs its version on {current['timeframe']} (a timeframe override) and your evidence profile needs a "
                 f"backtest on {current['timeframe']}: backtest it there and choose that run, or copy the version to a strategy of its "
                 'own on that timeframe (Strategies & evidence › Copy to timeframe).')
-    return None
+    # 1.30.0 (SI-6): real money needs the strategy case at PILOT (pilot size) or LIVE — enforced per mode
+    # (Strategy settings › enforce_live_gates; Institutional by default), recorded as a warning elsewhere.
+    from .stratintel import gates as _gates
+    return _gates.live_activation_problem(db, current)
 
 
 def _sizing_source(data: DeploymentIn, before: dict | None = None) -> str:
