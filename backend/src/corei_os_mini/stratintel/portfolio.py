@@ -86,6 +86,20 @@ def book(db, days: int | None = None) -> dict:
         undiv = sum((vols[i] for i in members), ZERO)
         var = sum((vols[i] * vols[j] * (matrix[i][j] if matrix[i][j] is not None else ZERO) for i in members for j in members), ZERO)
         div[ccy] = str((undiv / var.sqrt()).quantize(Decimal('0.01'))) if var > 0 else None
+    # 1.31.0 (SI-14): each run's marginal contribution to its currency book's daily volatility (book with it − book without it)
+    for x in out:
+        members = by_ccy[x['currency']]
+        i = x['deployment_id']
+        days = sorted({k for m in members for k in series[m]})
+
+        def vol_of(ids):
+            tot = [sum((series[m].get(k, ZERO) for m in ids), ZERO) for k in days]
+            if len(tot) < 2:
+                return None
+            mean = sum(tot, ZERO) / len(tot)
+            return (sum(((t - mean) ** 2 for t in tot), ZERO) / (len(tot) - 1)).sqrt()
+        full, without = vol_of(members), vol_of([m for m in members if m != i]) if len(members) > 1 else ZERO
+        x['marginal_vol'] = str((full - without).quantize(Decimal('0.01'))) if full is not None and without is not None else None
     return {'items': out, 'pairs': sorted(pairs, key=lambda p: -abs(D(p['corr']))), 'diversification_ratio': div,
             'matrix': {k: {j: (str(v) if v is not None else None) for j, v in row.items()} for k, row in matrix.items()},
             'note': 'Daily realised P&L per running deployment, per currency; correlation needs 10 shared days.'}
@@ -243,7 +257,7 @@ def evaluate_challenger(actor: str, challenger_id: UUID) -> dict:
                 better.append(k)
         not_worse_dd = D(b.get('max_drawdown_pct') or 0) <= D(a.get('max_drawdown_pct') or 0)
         verdict = 'PROMOTE' if len(better) >= 3 and not_worse_dd else 'KEEP'
-    result = {'window_from': start.isoformat(), 'champion': a, 'challenger': b, 'better_on': better, 'verdict': verdict,
+    result = {'evaluated_at': datetime.now(timezone.utc).isoformat(), 'window_from': start.isoformat(), 'champion': a, 'challenger': b, 'better_on': better, 'verdict': verdict,
               'note': 'Shadow replay of both versions on the same bars (each run is in the research log); the owner promotes by approving the challenger version '
                       'and changing the deployment.'}
     with store.transaction('write') as db:

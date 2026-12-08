@@ -2153,3 +2153,19 @@ the proposed defaults for the open decisions.
   existing audited pause) and never resumes. A regime-check error never blocks trading by itself (logged).
 - **Limits:** options structures are previewed, not executed; the challenger is a shadow replay; context is shown and
   used by the regime check, not yet a rule input.
+
+## DEC-180 · Strategy Studio is where one strategy lives: one definition, one flow (1.31.0)
+Source: the owner's instruction of 8 Dec 2026 (07:20 IST) to build the Studio design end to end with all options kept.
+- **One definition** per strategy version (schema 2) composes the version's algorithm and parameters; the logic
+  fingerprint is the 1.30.0 one (algorithm, parameters, universe), so gates, compliance and the Studio agree.
+- **Owner decisions, as proposed:** (1) RULES is the default form written by the Guided and Rules views; rules convert
+  to a calculation graph on request (a STRATEGY_RULE draft to approve), and graphs, signal blends, built-ins and
+  ensembles all remain; (2) one strategy lives in Strategy Studio, the Strategies page is the book; (3) desks are shown
+  as groups of runs; (4) options structures run on paper only; (5) Simple view for retail, Pro for professional and
+  institutional; (6) re-validation every 30 days, run automatically; (7) overrides last at most 720 hours (24 h default).
+- **Deviation from the design, recorded:** the design proposed graphs as the canonical stored form. RULES stays the
+  default because a graph strategy needs an approved calculation-graph version before it can run, which would add an
+  approval to every edit of a draft; the conversion keeps the graph path open.
+- **Safety:** an empty decision pipeline keeps every stage ON (unchanged behaviour); logic and risk can never be OFF;
+  overrides cannot raise real-money size; a paused run never resumes by itself; structure legs are never re-sent after
+  an UNKNOWN; nothing in `studio/` sends an order.

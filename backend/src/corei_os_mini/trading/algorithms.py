@@ -32,6 +32,16 @@ Regime = Literal['TREND_UP', 'TREND_DOWN', 'RANGE', 'TRANSITION']
 Volatility = Literal['HIGH', 'NORMAL', 'LOW']
 
 
+class ConfirmRule(BaseModel):
+    """1.31.0 (SI-19): a higher-timeframe condition an entry must meet (point-in-time: the higher bar is used only after it closed)."""
+    model_config = ConfigDict(extra='forbid')
+    timeframe: TF = Field(description='The confirming timeframe (higher than the strategy\'s)')
+    field: str = Field(pattern=r'^[a-z0-9_]{1,60}$', description='A feature of that timeframe, e.g. ema20, adx14, close')
+    op: Literal['>', '<', '>=', '<=']
+    value: str = Field(min_length=1, max_length=60, description='A number or another feature of that timeframe')
+    side: Literal['LONG', 'SHORT', 'BOTH'] = Field('BOTH', description='Which entries it confirms')
+
+
 class _P(BaseModel):
     model_config = ConfigDict(extra='forbid')
     timeframe: TF = Field(description='Bar period the strategy runs on')
@@ -40,6 +50,16 @@ class _P(BaseModel):
                                           description='Enter only in these market states (Market intelligence regime); empty = any. Exits are never blocked')
     blocked_volatility: list[Volatility] = Field(default_factory=list, max_length=3,
                                                  description='Do not enter in these volatility states; empty = none blocked. Exits are never blocked')
+    confirm: list[ConfirmRule] = Field(default_factory=list, max_length=8,
+                                       description='Higher-timeframe confirmation for entries (1.31.0); empty = none. Exits are never blocked')
+
+    @model_validator(mode='after')
+    def _higher(self):
+        order = ('M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1')
+        for r in self.confirm:
+            if order.index(r.timeframe) <= order.index(self.timeframe):
+                raise ValueError(f'confirmation timeframe {r.timeframe} must be higher than the strategy timeframe {self.timeframe}')
+        return self
 
 
 class MaCross(_P):
@@ -437,6 +457,64 @@ def graph_rule(bars, rows, p: GraphRule):
     return _walk(len(bars), step, p.direction)
 
 
+class EnsembleMember(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    strategy_version_id: str = Field(min_length=36, max_length=36, description='An APPROVED strategy version')
+    weight: float = Field(1.0, gt=0, le=100)
+    algorithm: str = Field('', description='Filled from the approved version when the ensemble is saved')
+    parameters: dict = Field(default_factory=dict, description='Filled from the approved version when the ensemble is saved')
+    label: str = ''
+
+
+class Ensemble(_P):
+    """1.31.0 (SI-23): several approved versions combined: each member's target (+1 long, −1 short, 0 flat) weighted;
+    LONG when the weighted share reaches the threshold, SHORT at −threshold, FLAT in between (VOTE: weights all 1)."""
+    members: list[EnsembleMember] = Field(min_length=2, max_length=10)
+    mode: Literal['VOTE', 'WEIGHTED'] = 'WEIGHTED'
+    threshold: float = Field(0.5, gt=0, le=1, description='Share of total weight needed to take a side')
+
+    @model_validator(mode='after')
+    def _pinned(self) -> 'Ensemble':
+        if any(not m.algorithm or m.algorithm == 'ENSEMBLE' for m in self.members):
+            raise ValueError('members are filled in from their approved versions when the version is saved (an ensemble cannot hold an ensemble)')
+        return self
+
+
+def resolve_ensemble(db, parameters: dict) -> dict:
+    """Pin each member's algorithm and parameters from its APPROVED version (the run stays pure and repeatable)."""
+    p = dict(parameters or {})
+    out = []
+    for m in p.get('members') or []:
+        v = db.execute('SELECT v.algorithm, v.parameters, v.state, v.number, s.code FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id '
+                       'WHERE v.id=%s', (str(m.get('strategy_version_id')),)).fetchone()
+        if not v:
+            raise HTTPException(404, f"Ensemble member {m.get('strategy_version_id')} not found.")
+        if v['state'] != 'APPROVED':
+            raise HTTPException(409, f"Ensemble member {v['code']} v{v['number']} is {v['state']}: members must be approved versions.")
+        if v['algorithm'] == 'ENSEMBLE':
+            raise HTTPException(422, f"{v['code']} v{v['number']} is itself an ensemble.")
+        out.append({**m, 'algorithm': v['algorithm'], 'parameters': v['parameters'], 'label': f"{v['code']} v{v['number']}"})
+    return {**p, 'members': out}
+
+
+def ensemble(bars, rows, p: Ensemble):
+    sign = {'LONG': 1.0, 'SHORT': -1.0, 'FLAT': 0.0}
+    walks = []
+    for m in p.members:
+        mp = {**m.parameters, 'timeframe': p.timeframe}
+        walks.append((1.0 if p.mode == 'VOTE' else m.weight, m.label, run(m.algorithm, mp, bars, rows)))
+    total = sum(w for w, _, _ in walks)
+
+    def step(i, state):
+        score = sum(w * sign[wk[i]['target']] for w, _, wk in walks) / total
+        want = 'LONG' if score >= p.threshold else 'SHORT' if score <= -p.threshold else 'FLAT'
+        if want == state:
+            return None, 0, ''
+        parts = ', '.join(f"{lab} {wk[i]['target'].lower()}" for _, lab, wk in walks)
+        return want, int(min(100, max(10, round(abs(score) * 100)))), f'ensemble {score:+.2f} ({parts})'
+    return _walk(len(bars), step, p.direction)
+
+
 ALGORITHMS: dict[str, dict] = {
     'MA_CROSSOVER': {'label': 'Moving-average crossover (SMA)', 'model': MaCross, 'run': ma_cross},
     'EMA_CROSSOVER': {'label': 'EMA crossover', 'model': EmaCross, 'run': ema_cross},
@@ -446,6 +524,7 @@ ALGORITHMS: dict[str, dict] = {
     'RULES': {'label': 'Rule builder (any feature)', 'model': Rules, 'run': rules},
     'SIGNAL_BLEND': {'label': 'Signal blend (Stage 3 signals combined)', 'model': SignalBlend, 'run': signal_blend},
     'GRAPH': {'label': 'Calculation graph (an approved strategy-rule graph)', 'model': GraphRule, 'run': graph_rule},
+    'ENSEMBLE': {'label': 'Ensemble (approved versions combined)', 'model': Ensemble, 'run': ensemble},
 }
 
 # The decision rule of each algorithm, in words and symbols (shown on the Strategies workspace).
@@ -463,6 +542,8 @@ EQUATIONS = {
     'RULES': ('LONG when every long-entry condition holds; FLAT when any long-exit condition holds (shorts the same)', 'strength = 60 on entry, 50 on exit'),
     'GRAPH': ('target = the graph\'s output on each bar (LONG, SHORT, FLAT, or HOLD = keep), changed when it differs from the target held; '
               'the graph is the approved version pinned in the strategy version', 'strength = the graph\'s strength output (50 when it has none)'),
+    'ENSEMBLE': ('score = Σ wᵢ · sideᵢ ÷ Σ wᵢ with side +1 long, −1 short, 0 flat for each approved member; LONG when score ≥ threshold, '
+                 'SHORT when ≤ −threshold, FLAT otherwise', 'strength = clamp(100 × |score|, 10, 100)'),
     'SIGNAL_BLEND': ('combined = Σ wᵢ · scoreᵢ ÷ Σ |wᵢ| (scores from the Stage 3 library); LONG when combined ≥ entry, SHORT when ≤ −entry; '
                      'FLAT when it falls back inside ±exit; reverse when it crosses the opposite entry', 'strength = clamp(|combined|, 10, 100)'),
 }
@@ -475,7 +556,82 @@ for _k, _v in ALGORITHMS.items():
 def run(algorithm: str, parameters: dict, bars: list[dict], rows: list[dict]) -> list[dict]:
     spec = ALGORITHMS[algorithm]
     p = spec['model'].model_validate(parameters)
-    return regime_filter(spec['run'](bars, rows, p), rows, p.allowed_regimes, p.blocked_volatility)
+    walk = regime_filter(spec['run'](bars, rows, p), rows, p.allowed_regimes, p.blocked_volatility)
+    return confirm_filter(walk, bars, p.timeframe, p.confirm) if p.confirm else walk
+
+
+def _htf_rows(bars: list[dict], base: str, tf: str) -> tuple[list, list[dict]]:
+    """Higher-timeframe bars built from the strategy's own bars on a UTC grid, kept only once complete, with their features.
+    Returns (close time of each higher bar, feature rows)."""
+    from datetime import timedelta
+    from ..intel import engine
+    bm, hm = engine.MINUTES[base], engine.MINUTES[tf]
+    out, ends = [], []
+    for b in bars:
+        t = b['bar_time']
+        start = t - timedelta(minutes=(int(t.timestamp() // 60) % hm))
+        if out and out[-1]['bar_time'] == start:
+            o = out[-1]
+            o['high'], o['low'], o['close'] = max(o['high'], b['high']), min(o['low'], b['low']), b['close']
+            o['volume'] = (o.get('volume') or 0) + (b.get('volume') or 0)
+            o['_last'] = t
+        else:
+            out.append({'bar_time': start, 'open': b['open'], 'high': b['high'], 'low': b['low'], 'close': b['close'],
+                        'volume': b.get('volume') or 0, 'ticks': b.get('ticks') or 0, '_last': t})
+    done = [o for o in out if o['_last'] + timedelta(minutes=bm) >= o['bar_time'] + timedelta(minutes=hm)]
+    ends = [o['bar_time'] + timedelta(minutes=hm) for o in done]
+    return ends, engine.features([{k: v for k, v in o.items() if k != '_last'} for o in done], tf) if done else []
+
+
+def confirm_filter(walk: list[dict], bars: list[dict], base: str, rules: list) -> list[dict]:
+    """1.31.0 (SI-19): entries only when every higher-timeframe rule for that side holds on the last CLOSED higher bar
+    (closed by the close of the strategy's bar: no look-ahead). Exits always pass; a held-back entry is taken later if
+    the algorithm still wants it and the rules now hold — the same contract as the regime filter."""
+    from datetime import timedelta
+    from bisect import bisect_right
+    from ..intel import engine
+    bm = engine.MINUTES[base]
+    frames = {}
+    for r in rules:
+        if engine.MINUTES[r.timeframe] <= bm:
+            raise ValueError(f'confirmation timeframe {r.timeframe} must be higher than {base}')
+        if r.timeframe not in frames:
+            frames[r.timeframe] = _htf_rows(bars, base, r.timeframe)
+
+    def holds(i: int, side: str) -> tuple[bool, str]:
+        close = bars[i]['bar_time'] + timedelta(minutes=bm)
+        for r in rules:
+            if r.side not in (side, 'BOTH'):
+                continue
+            ends, rows = frames[r.timeframe]
+            k = bisect_right(ends, close) - 1
+            if k < 0:
+                return False, f'{r.timeframe} not enough closed bars'
+            row = rows[k]
+            a, x = row.get(r.field), _value(r.value, row)
+            if a is None or x is None or not {'>': a > x, '<': a < x, '>=': a >= x, '<=': a <= x}[r.op]:
+                return False, f'{r.timeframe} {r.field} {r.op} {r.value} does not hold'
+        return True, ''
+    state, out = 'FLAT', []
+    for i, w in enumerate(walk):
+        want, reason, strength = w['target'], w['reason'], w['strength']
+        new = None
+        if want != state:
+            if want == 'FLAT':
+                new = 'FLAT'
+            else:
+                ok, why = holds(i, want)
+                if ok:
+                    new = want
+                    if not w['change']:
+                        reason, strength = 'entry now confirmed on the higher timeframe', 50
+                elif state != 'FLAT':
+                    new, reason, strength = 'FLAT', f'exit: reversal not confirmed ({why})', 50
+        changed = new is not None and new != state
+        if changed:
+            state = new
+        out.append({'target': state, 'change': changed, 'strength': strength if changed else 0, 'reason': reason if changed else ''})
+    return out
 
 
 def regime_filter(walk: list[dict], rows: list[dict], allowed: list[str], blocked: list[str]) -> list[dict]:
@@ -512,6 +668,17 @@ def regime_filter(walk: list[dict], rows: list[dict], allowed: list[str], blocke
 def warmup(algorithm: str, parameters: dict) -> int:
     """Bars a decision needs before it means anything (the window must be longer)."""
     p = parameters
+    extra = 0
+    if p.get('confirm'):   # 1.31.0: 60 closed higher bars for each confirming timeframe
+        from ..intel import engine
+        base = engine.MINUTES.get(p.get('timeframe', 'H1'), 60)
+        extra = max(engine.MINUTES.get(r.get('timeframe'), base) // base * 60 for r in p['confirm'])
+    return max(extra, _warmup(algorithm, p))
+
+
+def _warmup(algorithm: str, p: dict) -> int:
+    if algorithm == 'ENSEMBLE':
+        return max([_warmup(m.get('algorithm', ''), m.get('parameters') or {}) for m in p.get('members') or []] or [210])
     if algorithm == 'GRAPH' and p.get('definition'):
         from ..calc import engine as calc_engine
         try:   # the graph's own warm-up (its longest chain of look-backs), and 3 × its longest moving average for convergence

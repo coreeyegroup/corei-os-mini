@@ -105,6 +105,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/studio/builder/preview'))return ok({bars_evaluated:2,latest:'WAIT'});
    if(url.endsWith('/studio/drafts'))return ok({items:studioVersions.length
      ? [{id:studioVersions[0].draft_id,name:studioVersions.at(-1).workflow.name,version:studioVersions.length}] : []});
+   if(url.endsWith('/api/studio/overview'))return ok({strategies:[{strategy_id:'s-flow',code:'FLOW_ONE',name:'Flow one',stage:'DRAFT',next_action:'Build a version'}],
+     ideas:[{code:'TREND_FOLLOW',description:'Trend following'}],algorithms:[{code:'RULES',label:'Rules'},{code:'ENSEMBLE',label:'Ensemble'}],pipeline:{},research_kinds:['BACKTEST','FUNNEL']});
+   if(url.includes('/api/studio/strategies')&&method==='POST')return ok({strategy:{id:'s-new',code:body.code},version_id:'v-new',hash:'abc'});
    if(url.includes('/studio/drafts/')&&method==='PUT'){
      const version={draft_id:url.split('/').at(-1),version:studioVersions.length+1,created_at:now,created_by:'risk-ops',workflow:body.workflow};
      studioVersions.push(version);return ok(version);
@@ -1606,9 +1609,17 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('.fg-plain').textContent,/risk_money = equity \* r_pct \/ 100 \* weight/);
  console.log('PASS: calculation flow: every calculation of the 8 stages in one workflow; each formula opens as inputs → steps → result with numbers.');
 
- // Strategy Studio keeps research, testing and version history in the same workspace.
+ // 1.31.0: Strategy Studio opens on the strategy's flow (one definition, seven stages); the older tools stay under All tools.
  await go('Strategy Studio');
- const studio=$('.studio');
+ const flowBar=()=>[...w.document.querySelectorAll('.sflow-bar button')];
+ assert.deepEqual(flowBar().slice(0,7).map(b=>b.textContent.trim()),['1. Ideas','2. Build','3. Test','4. Prove','5. Go live','6. Watch','7. Review']);
+ assert.ok($('[aria-label="New strategy"]'),'Ideas: a new strategy from answers, words or a copy');
+ assert.match($('.sflow').textContent,/FLOW_ONE/);
+ const toTools=async label=>{flowBar().find(b=>b.textContent.trim()===label).click();await settle(3);};
+ await toTools('Workflow builder');
+ console.log('PASS: Strategy Studio opens on the strategy flow (Ideas → Review) with the workflow builder and scanner under All tools.');
+ // Strategy Studio keeps research, testing and version history in the same workspace.
+ let studio=$('.studio');
  const studioButton=text=>[...studio.querySelectorAll('button')].find(b=>!b.closest('[hidden]')&&b.textContent.trim()===text);
  const clickStudio=async text=>{await tick();const control=studioButton(text);assert.ok(control&&!control.disabled,text);control.click();await settle(3);};
  const studioStep=()=>studio.querySelector('.studio-steps [aria-current="step"]');
@@ -1708,6 +1719,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('[aria-label="Strategy workflow"]').textContent,/EMA studio rule · v1/);
  console.log('PASS: Studio starts the workflow on the exact saved draft after one atomic create.');
  await go('Strategy Studio');
+ if(!$('.studio')||!$('.studio').isConnected)await toTools('Workflow builder');
+ studio=$('.studio');
  await clickStudio('Signal scanner');
  assert.equal(studio.querySelector('.studio-research-steps [aria-current="page"] strong').textContent,'Scan by instrument');
  assert.ok(studioButton('Scan by instrument'));
@@ -1720,6 +1733,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  await clickStudio('Open chart');await settle(4);
  assert.ok(calls.some(c=>c.url.includes('/intel/instrument/a1/EURUSD?timeframe=H1')));
  await go('Strategy Studio');
+ if(!$('.studio')||!$('.studio').isConnected)await toTools('Signal scanner');
+ studio=$('.studio');
  await openStage('Runs & results');
  assert.match(studio.textContent,/Run a new scan or choose a saved run/);
  await openStage('Inspect instrument');

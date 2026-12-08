@@ -176,27 +176,46 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
         # 0.75.0: a strategy limited to other instruments opens nothing here (exits and reductions still pass)
         return _intent(db, sig, dep, target, current, None, 'REFUSED',
                        [f"STRATEGY_NOT_APPLICABLE: {dep.get('strategy_code')} runs only on {', '.join(dep['applies_to'][:6])}"], stage='selection')
-    if use_idea:
+    # 1.31.0 (SI-4): one decision pipeline. Each stage of the deployment's pipeline is ON (may refuse), ADVISORY (recorded
+    # in the trace, never refuses) or OFF (skipped). An empty pipeline keeps every stage ON (the behaviour before 1.31.0).
+    pipe = _pipeline(dep)
+    steps = sig.setdefault('_steps', [{'stage': 'logic', 'mode': 'ON', 'result': 'PASS', 'detail': f'target {target}'}])
+
+    def stage(name: str, held: list, label: str):
+        mode = pipe[name]
+        if mode == 'OFF':
+            steps.append({'stage': name, 'mode': 'OFF', 'result': 'SKIPPED', 'detail': ''})
+            return None
+        steps.append({'stage': name, 'mode': mode, 'result': ('HOLD' if mode == 'ON' else 'ADVISORY') if held else 'PASS', 'detail': '; '.join(held)[:500]})
+        if held and mode == 'ON':
+            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage=label)
+        return None
+    if use_idea and pipe['selection_policy'] != 'OFF':
         held = ideas.verdict(idea, sel)
         if sel.conflict == 'SKIP':
             clash = ideas.conflict(db, dep, sig['side'])
             if clash:
                 held.append(clash)
-        if held:
-            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='selection')
-    elif opening and sig['source'] == 'RUNTIME' and sel.confirm:   # 0.80.0: confirmation timeframes, policy off
-        held = ideas.confirmed(idea, sel)
-        if held:
-            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='selection')
-    if opening and sig['source'] == 'RUNTIME' and sel.decision:   # 0.82.0: the desk's engine / AI analyst / route
+        out = stage('selection_policy', held, 'selection')
+        if out:
+            return out
+    elif opening and sig['source'] == 'RUNTIME' and sel.confirm and pipe['timeframe_confirm'] != 'OFF':   # 0.80.0: confirmation timeframes, policy off
+        out = stage('timeframe_confirm', ideas.confirmed(idea, sel), 'selection')
+        if out:
+            return out
+    if opening and sig['source'] == 'RUNTIME' and sel.decision and pipe['desk_decision'] != 'OFF':   # 0.82.0: the desk's engine / AI analyst / route
         from . import decision
-        held = decision.gate(db, sig, dep, src, sel.decision)
-        if held:
-            return _intent(db, sig, dep, target, current, None, 'REFUSED', held, stage='decision')
+        out = stage('desk_decision', decision.gate(db, sig, dep, src, sel.decision), 'decision')
+        if out:
+            return out
     regime_note = None
-    if opening and sig['source'] == 'RUNTIME':
+    if opening and sig['source'] == 'RUNTIME' and pipe['regime_check'] != 'OFF':
         # 1.30.0 (SI-9): the strategy case's allowed regimes — REFUSE or a warning note, by mode (Strategy settings › regime)
         regime_note = _regime(db, dep)
+        if regime_note and regime_note[0] == 'REFUSE' and pipe['regime_check'] == 'ADVISORY':
+            regime_note = ('WARN', regime_note[1])
+        steps.append({'stage': 'regime_check', 'mode': pipe['regime_check'], 'result': ('HOLD' if regime_note[0] == 'REFUSE' else 'WARN') if regime_note else 'PASS',
+                      'detail': regime_note[1] if regime_note else ''})
         if regime_note and regime_note[0] == 'REFUSE':
             return _intent(db, sig, dep, target, current, None, 'REFUSED', [regime_note[1]], stage='regime')
     want, note = ZERO, ''
@@ -283,6 +302,35 @@ def _intent(db, sig, dep, target, current, want, outcome, reasons, intent_id=Non
     return {'state': outcome, 'reasons': reasons}
 
 
+def _pipeline(dep: dict) -> dict:
+    p = dep.get('pipeline') or {}
+    out = {k: 'ON' for k in ('logic', 'timeframe_confirm', 'selection_policy', 'desk_decision', 'regime_check', 'risk_sizing')}
+    out.update({k: v for k, v in p.items() if k in out and v in ('ON', 'ADVISORY', 'OFF')})
+    out['logic'] = out['risk_sizing'] = 'ON'   # the strategy itself and risk can always decide
+    return out
+
+
+def _rule_values(dep: dict, features: dict) -> list[dict]:
+    """SI-16: each condition of a RULES strategy with its value on the decision bar (crosses need the previous bar too)."""
+    if dep.get('algorithm') != 'RULES':
+        return []
+    from .algorithms import Condition, _value
+    out = []
+    for group in ('long_entry', 'long_exit', 'short_entry', 'short_exit'):
+        for c in (dep.get('parameters') or {}).get(group) or []:
+            try:
+                cond = Condition.model_validate(c)
+            except Exception:  # noqa: BLE001
+                continue
+            a, x = features.get(cond.field), _value(cond.value, features)
+            holds = None
+            if a is not None and x is not None and cond.op in ('>', '<', '>=', '<='):
+                a, x = float(a), float(x)
+                holds = {'>': a > x, '<': a < x, '>=': a >= x, '<=': a <= x}[cond.op]
+            out.append({'group': group, 'rule': f'{cond.field} {cond.op.lower().replace("_", " ")} {cond.value}', 'left': a, 'right': x, 'holds': holds})
+    return out
+
+
 def _regime(db, dep) -> tuple[str, str] | None:
     """The live regime check of the strategy case; an error in it never blocks trading on its own (it is logged)."""
     try:
@@ -302,9 +350,16 @@ def _trace(db, sig, dep, target, current, want, outcome, reasons, stage) -> None
             f = sig.get('features') or {}
             ctx = {k: str(f[k]) for k in ('atr14', 'rsi14', 'adx14', 'close', 'ema20', 'ema50') if f.get(k) is not None}
             ctx |= {'side': sig.get('side'), 'strength': sig.get('strength'), 'source': sig.get('source'), 'bar_time': str(sig.get('bar_time'))}
-            db.execute('INSERT INTO si_traces(id, deployment_id, signal_id, outcome, stage, target, current_qty, target_qty, reasons, context) '
-                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                       (uuid4(), str(dep['id']), str(sig['id']), outcome, stage, target, current, want, json.dumps(reasons, default=str), json.dumps(ctx, default=str)))
+            steps = list(sig.get('_steps') or [])
+            if outcome in ('ORDERED', 'REFUSED') and stage == 'risk':
+                steps.append({'stage': 'risk_sizing', 'mode': 'ON', 'result': 'PASS' if outcome == 'ORDERED' else 'HOLD', 'detail': '; '.join(reasons)[:500]})
+            conds = _rule_values(dep, f)
+            if conds:
+                steps.append({'stage': 'conditions', 'mode': 'INFO', 'result': 'VALUES', 'conditions': conds})
+            db.execute('INSERT INTO si_traces(id, deployment_id, signal_id, outcome, stage, target, current_qty, target_qty, reasons, context, steps) '
+                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                       (uuid4(), str(dep['id']), str(sig['id']), outcome, stage, target, current, want, json.dumps(reasons, default=str),
+                        json.dumps(ctx, default=str), json.dumps(steps, default=str)))
     except Exception:  # noqa: BLE001 - a trace never stops a decision
         log.exception('decision trace failed')
 
