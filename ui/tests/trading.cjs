@@ -687,25 +687,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  // Stage 4 owns what a strategy decides: its signals, their checks and the decisions; the desk shows every strategy at once.
  await go('Strategies');
  assert.match($('.stage-head').textContent,/4 · Strategy intelligence/);
- assert.match($('.stage-head').textContent,/Strategy workflow/);
- assert.deepEqual(subTabs(),[['Strategy workflow','Strategies & evidence','Strategy library','Research campaigns','Deployments']]);
- // 1.30.0: strategy intelligence adds its sections beside every existing one (nothing removed).
- for(const name of ['Strategy cockpit','Strategy case & gates','Robustness','Regime fitness','Capacity','Research log','Leaderboard','Options structures',
-   'Health & decay','Decisions & why','Champion / challenger','Strategy portfolio','Strategy intelligence settings','Backtest','Optimise','Drift','Runtime switch'])
+ assert.match($('.stage-head').textContent,/Strategy book/);
+ assert.deepEqual(subTabs(),[['Strategy book','Strategies & evidence','Strategy library','Research campaigns','Deployments']]);
+ // 1.32.0: this page is the book of strategies; one strategy's work (case, gates, research, options, health, why, challenger) lives in the Studio.
+ for(const name of ['Strategy book','Leaderboard','Strategy portfolio','Strategy intelligence settings','Backtest','Optimise','Drift','Runtime switch','Research campaigns','Deployments'])
    assert.ok($$('.cfg-nav button').some(b=>b.textContent.trim()===name),`Strategies section ${name}`);
- assert.ok(button('Build in Studio'));
- assert.ok(button('Scan by instrument'));
- assert.ok(button('Scan by strategy'));
- fill($('[aria-label="Workflow strategy"]'),'EMA_EXISTING');await settle(6);
- fill($('[aria-label="Workflow version"]'),'draft-version');await settle(6);
- assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'draft-version');
- assert.ok(calls.some(c=>c.url.endsWith('/trading/backtests?strategy_version_id=draft-version')));
- assert.ok(calls.some(c=>c.url.endsWith('/config/deployments?strategy_version_id=draft-version')));
- assert.match($('[aria-label="Strategy workflow"]').textContent,/Approval required/);
- button('Research this version').click();await settle(8);
- assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'draft-version');
- assert.match($('[aria-label="Research campaigns"] form').textContent,/EMA_EXISTING v3/);
- button('Return to version workflow').click();await settle(6);
+ for(const name of ['Strategy workflow','Strategy case & gates','Robustness','Regime fitness','Capacity','Research log','Options structures','Health & decay','Decisions & why','Champion / challenger'])
+   assert.ok(!$$('.cfg-nav button').some(b=>b.textContent.trim()===name),`moved to the Studio: ${name}`);
+ assert.deepEqual($$('.cfg-nav .cfg-nav-group').map(g=>g.textContent),['Book','Research tools','Run & allocate','Settings']);
+ console.log('PASS: Strategies is the book; the screens that duplicated the Studio are gone from it.');
  // 1.19.0 (S-4.6): a deployment shows the timeframe it runs; it may override its version's.
  [...w.document.querySelectorAll('.view > div:not([hidden]) .sw-tab button[role=tab]')].find(b=>b.textContent==='Deployments').click();await settle(6);
  const mappedRow=[...w.document.querySelectorAll('.view > div:not([hidden]) .cfg-table tbody tr')].find(r=>r.cells[0].textContent.startsWith('EMA_EXISTING'));
@@ -729,7 +719,6 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  console.log('PASS: strategies: the desk shows each strategy with position, P&L, last signal and decision; pause and handoff change from the card.');
  // 0.71.0 Strategy library: search and filter the numbered formulas, read one, and create a draft strategy from it.
  nav('Strategy library').click();await settle(6);
- assert.equal($('[aria-label="Strategy workflow"]').closest('.sw-item').hidden,true);
  assert.equal($$('[aria-label="Strategy library"] tbody tr').length,5);
  fill($('[aria-label="Data status"]'),'NEEDS_DATA');await settle(2);
  assert.match($('[aria-label="Strategy library"]').textContent,/91Put-call ratio.*needs options/);
@@ -843,11 +832,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.ok(versionCopy.window.document.querySelector('.fw button[aria-expanded="true"]'));
  assert.equal(new URL(versionCopy.window.location.href).searchParams.get('section'),'registry');
  versionCopy.window.close();
+ // 1.32.0: the old version-workflow address opens the Studio on that version.
  const workflowCopy = await reopen('https://corei-os-mini.coreeye.in/?view=Strategies&section=workflow&strategy=EMA_EXISTING&strategy_version=draft-version');
- const workflowDoc = workflowCopy.window.document;
- assert.equal(workflowDoc.querySelector('[aria-label="Workflow strategy"]').value,'EMA_EXISTING');
- assert.equal(workflowDoc.querySelector('[aria-label="Workflow version"]').value,'draft-version');
- assert.match(workflowDoc.querySelector('[aria-label="Strategy workflow"]').textContent,/no backtest.*Approval required/);
+ for(let i=0;i<10;i++)await new Promise(r=>setTimeout(r,0));
+ assert.equal(new URL(workflowCopy.window.location.href).searchParams.get('studio_version'),'draft-version');
  workflowCopy.window.close();
  const orderCopy = await reopen(detachedOrder);
  assert.match(orderCopy.window.document.querySelector('.fw').textContent,/Order · EURUSD/);
@@ -1611,11 +1599,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
 
  // 1.31.0: Strategy Studio opens on the strategy's flow (one definition, seven stages); the older tools stay under All tools.
  await go('Strategy Studio');
- const flowBar=()=>[...w.document.querySelectorAll('.sflow-bar button')];
- assert.deepEqual(flowBar().slice(0,7).map(b=>b.textContent.trim()),['1. Ideas','2. Build','3. Test','4. Prove','5. Go live','6. Watch','7. Review']);
+ const flowBar=()=>[...w.document.querySelectorAll('.sflow-steps button')];
+ assert.deepEqual(flowBar().map(b=>b.textContent.trim()),['1 Ideas','2 Build','3 Test','4 Prove','5 Go live','6 Watch','7 Review']);
+ assert.equal(w.document.querySelectorAll('.sflow-bar').length,1,'one stepper, not two bars');
  assert.ok($('[aria-label="New strategy"]'),'Ideas: a new strategy from answers, words or a copy');
  assert.match($('.sflow').textContent,/FLOW_ONE/);
- const toTools=async label=>{flowBar().find(b=>b.textContent.trim()===label).click();await settle(3);};
+ const toTools=async label=>{const sel=$('[aria-label="All tools"]');
+   if(sel&&sel.isConnected)fill(sel,label==='Workflow builder'?'templates':'scan');
+   else [...w.document.querySelectorAll('.sflow-bar button')].find(b=>b.textContent.trim()===label).click();
+   await settle(3);};
  await toTools('Workflow builder');
  console.log('PASS: Strategy Studio opens on the strategy flow (Ideas → Review) with the workflow builder and scanner under All tools.');
  // Strategy Studio keeps research, testing and version history in the same workspace.
@@ -1714,10 +1706,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  const strategySave=calls.findLast(call=>call.url.endsWith('/config/strategies')&&call.method==='POST');
  assert.equal(strategySave.body.first_version.algorithm,'GRAPH');
  assert.deepEqual(strategySave.body.first_version.parameters,{graph_code:'EMA_STUDIO',graph_version:1,timeframe:'H1'});
- assert.equal(new URL(w.location.href).searchParams.get('section'),'workflow');
- assert.equal(new URL(w.location.href).searchParams.get('strategy_version'),'new-draft');
- assert.match($('[aria-label="Strategy workflow"]').textContent,/EMA studio rule · v1/);
- console.log('PASS: Studio starts the workflow on the exact saved draft after one atomic create.');
+ assert.equal(new URL(w.location.href).searchParams.get('studio_version'),'new-draft');
+ console.log('PASS: a new strategy opens in the Studio on the exact saved draft after one atomic create.');
  await go('Strategy Studio');
  if(!$('.studio')||!$('.studio').isConnected)await toTools('Workflow builder');
  studio=$('.studio');

@@ -34,7 +34,7 @@ C4 = Decimal('0.0001')
 def _series(db, days: int) -> tuple[list[dict], dict]:
     deps = [dict(r) for r in db.execute("""SELECT d.id, d.mode, d.weight, s.code, i.symbol, a.code AS account, a.base_currency AS ccy
                                             FROM cfg_deployments d JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_instruments i ON i.id=d.instrument_id
-                                            JOIN cfg_accounts a ON a.id=d.account_id WHERE d.status='ACTIVE' ORDER BY s.code, i.symbol""").fetchall()]
+                                            JOIN cfg_accounts a ON a.id=d.account_id WHERE d.status='ACTIVE' AND d.role='RUN' ORDER BY s.code, i.symbol""").fetchall()]
     since = datetime.now(timezone.utc) - timedelta(days=days)
     series: dict = {}
     for d in deps:
@@ -206,6 +206,7 @@ class ChallengerIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     champion_deployment_id: UUID
     challenger_version_id: UUID
+    live_shadow: bool = True    # 1.32.0 (SI-15): run the challenger live beside the champion as a SHADOW run (records, never orders)
     reason: str = Field(min_length=5, max_length=500)
 
 
@@ -217,8 +218,23 @@ def start_challenger(actor: str, data: ChallengerIn) -> dict:
             raise HTTPException(404, 'Champion deployment or challenger version not found.')
         if str(v['id']) == str(dep['strategy_version_id']):
             raise HTTPException(422, 'The challenger is the champion\'s own version.')
-        row = db.execute('INSERT INTO si_challengers(id, champion_deployment_id, challenger_version_id, created_by, reason) VALUES (%s,%s,%s,%s,%s) RETURNING *',
-                         (uuid4(), str(dep['id']), str(v['id']), actor, data.reason)).fetchone()
+        if str(v['strategy_id']) != str(dep['strategy_id']):
+            raise HTTPException(422, 'The challenger must be a version of the champion\'s strategy.')
+        shadow_id = None
+        if data.live_shadow:
+            from ..studio import runs
+            sh = runs.insert_run(db, actor, {
+                'strategy_id': dep['strategy_id'], 'strategy_version_id': v['id'], 'instrument_id': dep['instrument_id'], 'account_id': dep['account_id'],
+                'data_mapping_id': dep['data_mapping_id'], 'mode': 'PAPER', 'timeframe': dep['timeframe'], 'sizing': dep['sizing'], 'protect': dep['protect'],
+                'note': f"Shadow challenger of v{v['number']}: {data.reason}"[:1000], 'proposed_by': actor, 'pipeline': dep.get('pipeline') or {}},
+                origin='CHALLENGER', role='SHADOW', audit_reason=f'shadow challenger: {data.reason}')
+            after = db.execute("UPDATE cfg_deployments SET status='ACTIVE', activated_by=%s, activated_at=now(), version=version+1 WHERE id=%s RETURNING *",
+                               (actor, str(sh['id']))).fetchone()
+            store.audit(db, actor, 'ACTIVATE', 'deployment', sh['id'], store.clean(sh), store.clean(dict(after)),
+                        'shadow challenger: records decisions beside the champion and never orders')
+            shadow_id = str(sh['id'])
+        row = db.execute('INSERT INTO si_challengers(id, champion_deployment_id, challenger_version_id, created_by, reason, shadow_deployment_id) '
+                         'VALUES (%s,%s,%s,%s,%s,%s) RETURNING *', (uuid4(), str(dep['id']), str(v['id']), actor, data.reason, shadow_id)).fetchone()
         cases.event(db, dep['strategy_id'], 'CHALLENGER', actor, data.reason, data={'challenger_version_id': str(v['id']), 'deployment_id': str(dep['id'])})
         store.audit(db, actor, 'START_CHALLENGER', 'si_challenger', row['id'], None, store.clean(dict(row)), data.reason)
         return store.clean(row)
@@ -237,18 +253,25 @@ def evaluate_challenger(actor: str, challenger_id: UUID) -> dict:
         dep = db.execute(DEPLOYMENT_SELECT + ' WHERE d.id=%s', (str(ch['champion_deployment_id']),)).fetchone()
         src = data_source(db, dict(dep)) if dep else None
         cfg = settings.get(db)['challenger']
-    if not dep or not src:
+    if not dep or (not src and not ch.get('shadow_deployment_id')):
         raise HTTPException(409, 'The champion has no collected data source to replay on.')
-    dep = {**dict(dep), 'data_account': src[0], 'broker_symbol': src[1]}
     start = min(ch['started_at'], datetime.now(timezone.utc) - timedelta(days=int(cfg['days'])))
     res = {}
-    for label, vid in (('champion', dep['strategy_version_id']), ('challenger', ch['challenger_version_id'])):
+    if not src:   # 1.32.0: no stored bars to replay on — the live shadow comparison alone
+        res = {'champion': {'error': 'no collected data source to replay on'}, 'challenger': {'error': 'no collected data source to replay on'}}
+    dep = {**dict(dep), 'data_account': src[0], 'broker_symbol': src[1]} if src else dict(dep)
+    for label, vid in (() if not src else (('champion', dep['strategy_version_id']), ('challenger', ch['challenger_version_id']))):
         try:
             r = backtest.run(actor, backtest.BacktestIn(strategy_version_id=vid, account_id=dep['data_account'], broker_symbol=dep['broker_symbol'],
                                                         range_from=start, range_to=datetime.now(timezone.utc)))
             res[label] = r['metrics']
         except HTTPException as exc:
             res[label] = {'error': exc.detail}
+    live = None
+    if ch.get('shadow_deployment_id'):
+        with store.transaction('read') as db:
+            live = {'champion': _signal_pnl(db, ch['champion_deployment_id'], ch['started_at']),
+                    'challenger': _signal_pnl(db, ch['shadow_deployment_id'], ch['started_at'])}
     a, b = res.get('champion') or {}, res.get('challenger') or {}
     verdict, better = 'KEEP', []
     if 'error' not in a and 'error' not in b:
@@ -257,7 +280,13 @@ def evaluate_challenger(actor: str, challenger_id: UUID) -> dict:
                 better.append(k)
         not_worse_dd = D(b.get('max_drawdown_pct') or 0) <= D(a.get('max_drawdown_pct') or 0)
         verdict = 'PROMOTE' if len(better) >= 3 and not_worse_dd else 'KEEP'
-    result = {'evaluated_at': datetime.now(timezone.utc).isoformat(), 'window_from': start.isoformat(), 'champion': a, 'challenger': b, 'better_on': better, 'verdict': verdict,
+    if live and live['champion']['decisions'] >= 5 and live['challenger']['decisions'] >= 5:
+        live_better = D(live['challenger']['pnl_per_unit']) > D(live['champion']['pnl_per_unit'])
+        better.append('live signal P&L' if live_better else '')
+        better = [x for x in better if x]
+        if verdict == 'PROMOTE' and not live_better:
+            verdict = 'KEEP'   # the replay favours it but the live shadow does not: keep the champion
+    result = {'evaluated_at': datetime.now(timezone.utc).isoformat(), 'window_from': start.isoformat(), 'live': live, 'champion': a, 'challenger': b, 'better_on': better, 'verdict': verdict,
               'note': 'Shadow replay of both versions on the same bars (each run is in the research log); the owner promotes by approving the challenger version '
                       'and changing the deployment.'}
     with store.transaction('write') as db:
@@ -268,11 +297,32 @@ def evaluate_challenger(actor: str, challenger_id: UUID) -> dict:
     return result
 
 
+def _signal_pnl(db, deployment_id, since) -> dict:
+    """Per-unit result of a run's decisions since `since`: hold each decided target (long +1, short −1, flat 0) from one
+    decision's close to the next. The same measure for the champion and its shadow, on the same bars."""
+    rows = db.execute("SELECT at, target, context FROM si_traces WHERE deployment_id=%s AND at >= %s ORDER BY at", (str(deployment_id), since)).fetchall()
+    pnl, prev_px, side, n = ZERO, None, 0, 0
+    for r in rows:
+        px = (r['context'] or {}).get('close')
+        if px is None:
+            continue
+        px = D(px)
+        if prev_px is not None:
+            pnl += side * (px - prev_px)
+        side, prev_px, n = {'LONG': 1, 'SHORT': -1}.get(r['target'], 0), px, n + 1
+    return {'decisions': n, 'pnl_per_unit': str(pnl.quantize(Decimal('0.00001')))}
+
+
 def end_challenger(actor: str, challenger_id: UUID, outcome: Literal['KEEP', 'ENDED', 'PROMOTE'], reason: str) -> dict:
     with store.transaction('write') as db:
         row = db.execute('UPDATE si_challengers SET status=%s, ended_at=now() WHERE id=%s RETURNING *', (outcome, str(challenger_id))).fetchone()
         if not row:
             raise HTTPException(404, 'Challenger not found.')
+        if row.get('shadow_deployment_id'):   # the shadow run ends with its challenger
+            sh = db.execute("UPDATE cfg_deployments SET status='ENDED', version=version+1, updated_at=now() WHERE id=%s AND status <> 'ENDED' RETURNING *",
+                            (str(row['shadow_deployment_id']),)).fetchone()
+            if sh:
+                store.audit(db, actor, 'END', 'deployment', sh['id'], None, store.clean(dict(sh)), f'challenger {outcome.lower()}: {reason}')
         store.audit(db, actor, 'END_CHALLENGER', 'si_challenger', challenger_id, None, store.clean(dict(row)), reason)
         return store.clean(row)
 

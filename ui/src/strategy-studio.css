@@ -391,3 +391,9 @@
 .sflow-rows { margin: 6px 0; }
 .sflow-change td { font-weight: 600; }
 .sflow-funnel li { margin: 2px 0; }
+/* 1.32.0: one stepper with status; one kind of sub-tab per stage */
+.sflow-steps .sflow-n { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 50%; border: 1px solid currentColor; font-size: 0.8em; margin-right: 2px; }
+.sflow-steps button.done .sflow-n { background: var(--ok, #2e7d32); color: #fff; border-color: transparent; }
+.sflow-steps .sflow-tools { margin-left: auto; }
+.sflow-tabs { border-bottom: 1px solid var(--line, #ddd); margin-bottom: 8px; }
+.sflow-tabs button[aria-selected="true"] { font-weight: 600; border-bottom: 2px solid currentColor; }

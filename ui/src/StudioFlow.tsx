@@ -3,13 +3,17 @@
  * Why: a strategy was built on one page, saved as another record, approved on a third and run from a fourth. Every step now
  * happens here on the version's one definition, through the same rules as before (DRAFT-only edits, approval by a Risk
  * approver, activation behind the gates). The older workflow builder and signal scanner stay under "All tools".
+ * 1.32.0 (DEC-181): one navigation — the side bar lists the stages, this header has one stepper (✓ where a stage has its
+ * evidence), and each stage has the same kind of sub-tabs (Prove: Funnel | Robustness | Regime | Capacity | Research log |
+ * Jobs; Go live: Gates | Case & compliance | Runs | Start a run | Options; Watch: Health | Why | Challenger). The Strategies
+ * screens that duplicated these were removed and their addresses open the matching stage and sub-tab here.
  * Purpose: thin views over /api/studio/... and /api/strategy-intel/...; every action asks for a reason where the backend does.
  * Must never: decide anything itself, hide a failing check, edit an approved version, or act without the backend's checks. */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { goto, setUrlParam, urlParam } from './nav';
 import { ago, Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
-import { StrategyChallengers, StrategyLive, StrategyOptions, StrategyWhy } from './StrategyIntel';
+import { StrategyCase, StrategyChallengers, StrategyLive, StrategyOptions, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
 
 export const FLOW = [
   { id: 'flow-start', label: 'Ideas', hint: 'New strategy from answers, words or a copy; the idea and how it could fail' },
@@ -49,7 +53,13 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
   const ctx = useSession();
   const [pro, setPro] = useView();
   const [vid, setVid] = useState(() => urlParam('studio_version'));
+  const [wantCode, setWantCode] = useState(() => urlParam('studio_strategy'));
   const [ov, ovError, reloadOv] = useData<Row>('studio/overview', 60_000);
+  useEffect(() => {   // openStudio(...) from anywhere: the book, the registry, the library, a redirected old address
+    const on = (e: Event) => { const x = (e as CustomEvent).detail as { version: string; strategy: string };
+      if (x.version) setVid(x.version); else if (x.strategy) { setVid(''); setWantCode(x.strategy); } };
+    window.addEventListener('corei-studio-open', on); return () => window.removeEventListener('corei-studio-open', on);
+  }, []);
   const [d, dError, reload] = useData<Row>(vid ? `studio/versions/${vid}` : null, 20_000, [vid]);
   const pick = (v: string) => { setVid(v); setUrlParam('studio_version', v || null); };
   const strategies: Row[] = ov?.strategies ?? [];
@@ -58,9 +68,24 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
     const v = (vs.items ?? [])[0];
     if (v) pick(v.id);
   };
+  useEffect(() => {   // a link by strategy code opens its latest version
+    if (!wantCode || !ov) return;
+    const s = strategies.find(x => x.code === wantCode);
+    setWantCode(''); setUrlParam('studio_strategy', null);
+    if (s) void latestOf(s.strategy_id);
+  }, [wantCode, ov]);
   const refresh = () => { reload(); reloadOv(); };
   const shared = { d, vid, pick, refresh, ctx, pro, go, ov };
+  const runs: Row[] = d?.runs ?? [];
+  const done: Record<string, boolean> = d ? { 'flow-start': true, 'flow-build': (d.views ?? []).length > 0, 'flow-test': !!d.tested,
+    'flow-prove': Number(d.trials?.jobs ?? 0) > 0, 'flow-live': runs.length > 0, 'flow-watch': runs.some(r => r.status === 'ACTIVE'), 'flow-review': false } : {};
   return <section className="sflow" aria-label="Strategy Studio">
+    <nav className="sflow-bar sflow-steps" aria-label="Strategy flow">
+      {FLOW.map(({ id, label, hint }, i) => <button key={id} type="button" title={hint} aria-current={stage === id ? 'page' : undefined}
+        className={done[id] ? 'done' : ''} onClick={() => go(id)}><span className="sflow-n">{done[id] ? '✓' : i + 1}</span> {label}</button>)}
+      <select className="sflow-tools" aria-label="All tools" value="" onChange={e => e.target.value && go(e.target.value)}>
+        <option value="">All tools…</option><option value="templates">Workflow builder</option><option value="scan">Signal scanner</option></select>
+    </nav>
     <header className="sflow-head">
       <label>Strategy <select aria-label="Studio strategy" value={d?.version?.strategy_id ?? ''} onChange={e => void latestOf(e.target.value)}>
         <option value="">— choose or create in Ideas —</option>
@@ -90,6 +115,19 @@ type Shared = { d: Row | null; vid: string; pick: (v: string) => void; refresh: 
 
 function Choose({ go }: { go: (s: string) => void }) {
   return <p className="cfg-note">Choose a strategy in the header, or <button onClick={() => go('flow-start')}>start a new one in Ideas</button>.</p>;
+}
+
+/* One kind of sub-tab in every stage; the chosen tab is kept in the address (studio_tab) so a link opens it. */
+function useSubTab<T extends string>(tabs: readonly (readonly [T, string])[], initial: T): [T, ReactNode] {
+  const ids = tabs.map(([id]) => id);
+  const [tab, setTab] = useState<T>(() => { const u = urlParam('studio_tab') as T; return ids.includes(u) ? u : initial; });
+  useEffect(() => {
+    const on = (e: Event) => { const t = ((e as CustomEvent).detail?.tab ?? '') as T; if (ids.includes(t)) setTab(t); };
+    window.addEventListener('corei-studio-open', on); return () => window.removeEventListener('corei-studio-open', on);
+  }, [ids.join()]);
+  const choose = (t: T) => { setTab(t); setUrlParam('studio_tab', t === initial ? null : t); };
+  return [tab, <div className="intel-bar sflow-tabs" role="tablist" key="tabs">{tabs.map(([id, label]) =>
+    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => choose(id)}>{label}</button>)}</div>];
 }
 
 function useAct(refresh: () => void): [string, string, (fn: () => Promise<unknown>, ok: string) => Promise<void>] {
@@ -138,7 +176,8 @@ function Ideas({ pick, refresh, ctx, go, ov, pro }: Shared) {
         {src === 'DESCRIBE' && <>
           <label>Your idea <textarea rows={3} value={f.text} onChange={set('text')} placeholder="Buy NIFTY on 15 min when ema 20 crosses above ema 50 with the daily trend, stop 1.5 atr, target 2r, risk 1%" /></label>
           <button type="button" onClick={read} disabled={f.text.trim().length < 10}>Read it</button>
-          {reading && <div className="cfg-note"><p><b>Reading:</b> {reading.reading}</p><p>Understood: {(reading.understood ?? []).join('; ') || '—'}</p>
+          {reading && <div className="cfg-note"><p><b>{reading.source === 'AI' ? `AI draft (${reading.ai_model})` : 'Rule reader'}:</b> {reading.reading}</p>
+            {reading.ai && <p><small>{reading.ai}</small></p>}<p>Understood: {(reading.understood ?? []).join('; ') || '—'}</p>
             <p>Assumed: {(reading.assumed ?? []).join('; ') || '—'}</p><small>{reading.note}</small></div>}
         </>}
         {src === 'COPY' && <label>Version to copy (id) <input value={f.copy} onChange={set('copy')} /></label>}
@@ -175,7 +214,7 @@ function Rows({ title, rows, set, readOnly }: { title: string; rows: Row[]; set:
 
 function Build({ d, vid, refresh, ctx, pro, go, ov }: Shared) {
   const [def, setDef] = useState<Row>(() => clone(d!.definition));
-  const [view, setView] = useState<'RULES' | 'GUIDED' | 'GRAPH' | 'CODE' | 'OPTIONS'>(d!.definition.logic.algorithm === 'RULES' ? 'RULES' : 'CODE');
+  const [view, setView] = useState<'RULES' | 'GUIDED' | 'GRAPH' | 'CODE' | 'OPTIONS'>('RULES');   // 1.32.0: the forms open first for every algorithm
   const [code, setCode] = useState(''), [note, setNote] = useState(''), [check, setCheck] = useState<Row | null>(null);
   const [err, msg, act] = useAct(refresh);
   useEffect(() => { setDef(clone(d!.definition)); setCode(''); }, [vid, d?.hash]);
@@ -194,7 +233,8 @@ function Build({ d, vid, refresh, ctx, pro, go, ov }: Shared) {
   const toGraph = () => { const c = window.prompt('Calculation graph code (A–Z, 0–9, _):', `${d!.version.code}_G`); if (!c) return; const r = ask('Reason:'); if (r)
     void act(() => api(`studio/versions/${vid}/to-graph`, 'POST', { code: c.toUpperCase(), reason: r }), 'Graph draft created: approve it in Calculation graphs, then make a GRAPH version.'); };
   const views = d!.views as string[];
-  const tabs: [typeof view, string][] = [['RULES', 'Rules'], ['GUIDED', 'Guided summary'], ['GRAPH', 'Graph'], ['CODE', 'Code'], ['OPTIONS', 'Options']];
+  const tabs: [typeof view, string][] = [['RULES', def.logic.algorithm === 'RULES' ? 'Rules' : 'Logic & parameters'], ['GUIDED', 'Guided summary'], ['GRAPH', 'Graph'], ['CODE', 'Code'], ['OPTIONS', 'Options']];
+  const setX = (k: string, v: unknown) => setDef({ ...def, execution: { ...(def.execution ?? {}), [k]: v } });
   return <div className="sflow-body"><Msg error={err} notice={msg} />
     {!d!.editable && <p className="cfg-note">This version is {String(d!.version.state).toLowerCase()}: approved versions are frozen. {(ctx?.canOps || ctx?.canRisk) && <button onClick={next}>Make the next version</button>}</p>}
     <div className="intel-bar" role="tablist" aria-label="Definition views">{tabs.filter(([t]) => pro || t !== 'GRAPH' || views.includes('GRAPH')).map(([t, l]) =>
@@ -204,8 +244,11 @@ function Build({ d, vid, refresh, ctx, pro, go, ov }: Shared) {
       <Rows title="Long exit (any)" rows={p.long_exit ?? []} set={r => setP('long_exit', r)} readOnly={ro} />
       <Rows title="Short entry (all must hold)" rows={p.short_entry ?? []} set={r => setP('short_entry', r)} readOnly={ro} />
       <Rows title="Short exit (any)" rows={p.short_exit ?? []} set={r => setP('short_exit', r)} readOnly={ro} />
-      <small className="cfg-note">Fields are platform features (close, ema20, ema50, ema200, rsi14, adx14, macd_hist, bb_upper, bb_lower, donchian_high20, atr14 …) or custom indicators; a value is a number or another feature.</small>
-    </> : <p className="cfg-note">This version runs {def.logic.algorithm}: edit its parameters in Code (or start a RULES version from Ideas). {def.logic.algorithm === 'GRAPH' && <button onClick={() => goto('Strategies', 'graphs')}>Open the graph</button>}</p>)}
+      <small className="cfg-note">Fields are platform features (close, ema20, ema50, ema200, rsi14, adx14, macd_hist, bb_upper, bb_lower, donchian_high20, atr14 …) or custom indicators; a value is a number or another feature.
+        Context fields (point-in-time, from the event calendar and option-chain snapshots): event_window (1 inside a high-impact event window), minutes_to_event, minutes_since_event,
+        oc_pcr, oc_atm_iv, oc_iv_rank, oc_max_pain_gap_pct, oc_age_min.</small>
+    </> : <ParamEditor algorithm={def.logic.algorithm} params={p} set={next => setDef({ ...def, logic: { ...def.logic, parameters: next } })} readOnly={ro}
+      graph={def.logic.algorithm === 'GRAPH' ? () => goto('Strategies', 'graphs') : undefined} />)}
     {view === 'GUIDED' && <div className="cfg-note"><p>{def.notes || 'Rules strategy'}</p><p>Timeframe {def.timeframes.base}; direction {String(def.logic.direction).toLowerCase()}; stop {def.plan.stop_atr ?? '–'} ATR; target {def.plan.target_r ?? '–'} R;
       sizing {def.sizing?.method ?? 'per run'}{def.sizing?.risk_pct ? ` ${def.sizing.risk_pct}%` : ''}.</p><p>Change the answers by creating a new strategy in Ideas, or edit the rules here in Rules.</p></div>}
     {view === 'GRAPH' && <div className="cfg-note">{def.logic.algorithm === 'GRAPH' ? <p>Graph {p.graph_code} v{p.graph_version}. <button onClick={() => goto('Strategies', 'graphs')}>Open in Calculation graphs</button></p> :
@@ -264,6 +307,16 @@ function Build({ d, vid, refresh, ctx, pro, go, ov }: Shared) {
           <label>Other timeframes (comma) <input value={(def.test_settings.other_timeframes ?? []).join(', ')} disabled={ro}
             onChange={e => setL('test_settings', 'other_timeframes', e.target.value.split(',').map(s => s.trim()).filter(Boolean))} /></label></>}
       </fieldset>
+      <fieldset><legend>Execution (applied when a run starts)</legend>
+        <label>Handoff <select value={def.execution?.handoff ?? ''} disabled={ro} onChange={e => setX('handoff', e.target.value || undefined)}>
+          <option value="">desk default</option><option value="AUTO">automatic</option><option value="APPROVE">each order approved</option><option value="SIGNAL_ONLY">signals only (never ordered)</option></select></label>
+        <label>Order type <select value={def.execution?.order_type ?? ''} disabled={ro} onChange={e => setX('order_type', e.target.value || undefined)}>
+          <option value="">desk default</option><option>MARKET</option><option>LIMIT</option></select></label>
+        {def.execution?.order_type === 'LIMIT' && <label>Limit offset (ticks) <input value={def.execution?.limit_offset_ticks ?? ''} disabled={ro} onChange={e => setX('limit_offset_ticks', e.target.value ? Number(e.target.value) : undefined)} /></label>}
+        <label>Time in force <select value={def.execution?.time_in_force ?? ''} disabled={ro} onChange={e => setX('time_in_force', e.target.value || undefined)}>
+          <option value="">desk default</option><option>DAY</option><option>GTC</option><option>IOC</option></select></label>
+        <small className="cfg-note">Risk limits of the definition (Pro view) are created as strategy limits when a run starts; loosening an existing limit waits for a second person.</small>
+      </fieldset>
       {pro && <fieldset><legend>Risk & execution (JSON)</legend>
         <label>Risk <textarea rows={3} disabled={ro} defaultValue={JSON.stringify(def.risk ?? {})} onBlur={e => { try { setDef({ ...def, risk: JSON.parse(e.target.value || '{}') }); } catch { /* fixed on save */ } }} /></label>
         <label>Execution <textarea rows={3} disabled={ro} defaultValue={JSON.stringify(def.execution ?? {})} onBlur={e => { try { setDef({ ...def, execution: JSON.parse(e.target.value || '{}') }); } catch { /* fixed on save */ } }} /></label>
@@ -276,6 +329,26 @@ function Build({ d, vid, refresh, ctx, pro, go, ov }: Shared) {
       <button className="primary" onClick={save}>Save revision</button><button onClick={() => go('flow-test')}>Next: test</button></div>}
     <small className="cfg-note">{(ov?.algorithms ?? []).length} algorithms available (rules, graphs, signal blends, ensembles of approved versions and the built-ins).</small>
   </div>;
+}
+
+/* 1.32.0: every algorithm other than Rules is edited here too: each parameter as a field (numbers and words) or as JSON
+ * (lists and objects). The backend validates the whole definition on save. */
+function ParamEditor({ algorithm, params, set, readOnly, graph }: { algorithm: string; params: Row; set: (p: Row) => void; readOnly: boolean; graph?: () => void }) {
+  const [add, setAdd] = useState('');
+  const entries = Object.entries(params ?? {});
+  const put = (k: string, raw: string, json: boolean) => { if (!json) { set({ ...params, [k]: raw === '' ? null : /^-?\d+(\.\d+)?$/.test(raw) && typeof params[k] === 'number' ? Number(raw) : raw }); return; }
+    try { set({ ...params, [k]: JSON.parse(raw) }); } catch { /* left as typed until it parses */ } };
+  return <fieldset aria-label="Algorithm parameters"><legend>{algorithm} parameters</legend>
+    {graph && <p className="cfg-note">A calculation graph runs this version. <button type="button" onClick={graph}>Open it in Calculation graphs</button></p>}
+    {entries.map(([k, v]) => { const json = typeof v === 'object' && v !== null;
+      return <label key={k}>{k}{json ? <textarea rows={3} disabled={readOnly} defaultValue={JSON.stringify(v)} onBlur={e => put(k, e.target.value, true)} style={{ fontFamily: 'monospace' }} />
+        : <input value={v == null ? '' : String(v)} disabled={readOnly} onChange={e => put(k, e.target.value, false)} />}
+        {!readOnly && <button type="button" onClick={() => { const n = { ...params }; delete n[k]; set(n); }}>Remove</button>}</label>; })}
+    {!entries.length && <p className="cfg-note">No parameters: {algorithm} runs with its defaults.</p>}
+    {!readOnly && <div className="intel-bar"><input aria-label="New parameter" value={add} onChange={e => setAdd(e.target.value)} placeholder="new parameter name" />
+      <button type="button" disabled={!/^[a-z][a-z0-9_]{0,40}$/.test(add)} onClick={() => { set({ ...params, [add]: '' }); setAdd(''); }}>Add</button></div>}
+    <small className="cfg-note">Parameter names and ranges per algorithm: Strategies › Settings › Strategy rules. Check validates before saving.</small>
+  </fieldset>;
 }
 
 /* ---------- Test ---------- */
@@ -328,7 +401,13 @@ function Prove({ d, vid, refresh, ctx, go, pro }: Shared) {
   const items: Row[] = jobs?.items ?? [];
   const funnel = items.find(j => j.kind === 'FUNNEL' && j.status === 'DONE');
   const can = ctx?.canOps || ctx?.canRisk;
-  return <div className="sflow-body"><Msg error={err} notice={msg} />
+  const sid = d!.version.strategy_id;
+  const [tab, bar] = useSubTab([['funnel', 'Funnel'], ['robustness', 'Robustness'], ['regime', 'Regime'], ['capacity', 'Capacity'], ['log', 'Research log'], ['jobs', 'Jobs']] as const, 'funnel');
+  return <div className="sflow-body">{bar}<Msg error={err} notice={msg} />
+    {ctx && (tab === 'robustness' || tab === 'regime' || tab === 'capacity') && <StrategyResearch ctx={ctx} kind={tab} strategyId={sid} />}
+    {tab === 'log' && <StrategyResearchLog strategyId={sid} />}
+    {tab === 'jobs' && <><h4>Research jobs (all kinds, this strategy)</h4><JobList items={items} /></>}
+    {tab === 'funnel' && <>
     {can && <div className="intel-bar"><button className="primary" onClick={() => run('FUNNEL')}>Run the robustness funnel</button>
       <button onClick={() => run('ROBUSTNESS')}>Robustness score</button><button onClick={() => run('REGIME')}>Regime fitness</button>
       <button onClick={() => run('OTHER_MARKETS')}>Other markets & timeframes</button><button onClick={() => run('CAPACITY')}>Capacity</button>
@@ -341,8 +420,7 @@ function Prove({ d, vid, refresh, ctx, go, pro }: Shared) {
       <ol className="sflow-funnel">{(funnel.result.steps ?? []).map((s: Row, i: number) => <li key={i}>{pill(s.verdict, VERDICT[s.verdict])} <b>{s.check}</b> <small>{s.detail}</small></li>)}</ol>
       {funnel.result.stopped_at && <p className="cfg-note">Stopped at {funnel.result.stopped_at}: later checks did not run.</p>}</>}
     <p className="cfg-note">The funnel runs the checks in order and stops at the first failure (marks from the case's mode): backtest after costs → costs doubled → robustness
-      score → probability of overfitting → deflated Sharpe → other markets and timeframes → regime fitness.</p>
-    <h4>Research jobs (all kinds, this strategy)</h4><JobList items={items} />
+      score → probability of overfitting → deflated Sharpe → other markets and timeframes → regime fitness.</p></>}
   </div>;
 }
 
@@ -376,25 +454,39 @@ function GoLive({ d, vid, refresh, ctx, pro }: Shared) {
   const can = ctx?.canOps || ctx?.canRisk;
   const myMaps = (maps?.items ?? []).filter((m: Row) => !f.instrument_id || m.instrument_id === f.instrument_id);
   const shown = gates ?? [];
-  return <div className="sflow-body"><Msg error={err} notice={msg} />
-    <h4>Gates and approvals</h4>
+  const [tab, bar] = useSubTab([['gates', 'Gates'], ['case', 'Case & compliance'], ['runs', `Runs (${(d!.runs ?? []).length})`], ['start', 'Start a run'], ['options', 'Options']] as const, 'gates');
+  const roll = (r: Row) => { if (window.confirm(`Roll ${r.symbol} to the contract its rule points at today? (only a flat run rolls; real money is proposed for activation)`))
+    void act(() => api(`studio/deployments/${r.id}/roll`, 'POST'), 'Rolled: the new run is on the new contract.'); };
+  return <div className="sflow-body">{bar}<Msg error={err} notice={msg} />
+    {tab === 'case' && ctx && <StrategyCase ctx={ctx} strategyId={sid} embedded />}
+    {tab === 'options' && <StructureRuns ctx={ctx} vid={vid} runs={d!.runs ?? []} />}
+    {tab === 'gates' && <><h4>Gates and approvals</h4>
     {can && <div className="intel-bar"><button onClick={evaluate}>Evaluate gates</button>
       <select aria-label="Move case to" value="" onChange={e => e.target.value && move(e.target.value)}><option value="">Move the case to…</option>
         {['RESEARCH', 'VALIDATED', 'PAPER', 'PILOT', 'LIVE', 'PAUSED', 'RETIRED'].map(s => <option key={s}>{s}</option>)}</select>
-      <button onClick={() => goto('Strategies', 'si-case')}>Waivers & compliance (case)</button>
       <button onClick={() => goto('Strategies', 'registry')}>Approve a version (Strategies & evidence)</button></div>}
+    <p className="cfg-note">Waivers, the idea, SEBI algo type and ID, owner and the assistant are under Case & compliance.</p>
     {shown.length > 0 && <table className="cfg-table compact"><tbody>{shown.map(g => <tr key={g.gate}><td>{g.gate} <small>{g.name}</small></td>
       <td>{g.passed ? pill('pass', 'ok') : g.waived ? pill('waived', 'warn') : pill('not yet', 'live')}</td>
-      <td>{(g.checks ?? []).map((c: Row) => <div key={c.name}><span className={c.passed ? 'up' : 'down'}>{c.passed ? '✓' : '✗'}</span> {c.name}{c.value != null ? `: ${c.value}` : ''}{c.threshold != null ? <small> (needs {c.threshold})</small> : null} <small className="cfg-note">{c.detail}</small></div>)}</td></tr>)}</tbody></table>}
-    <h4>Runs of this strategy</h4>
+      <td>{(g.checks ?? []).map((c: Row) => <div key={c.name}><span className={c.passed ? 'up' : 'down'}>{c.passed ? '✓' : '✗'}</span> {c.name}{c.value != null ? `: ${c.value}` : ''}{c.threshold != null ? <small> (needs {c.threshold})</small> : null} <small className="cfg-note">{c.detail}</small></div>)}</td></tr>)}</tbody></table>}</>}
+    {tab === 'runs' && <><h4>Runs of this strategy</h4>
     <table className="cfg-table compact"><thead><tr><th>Instrument</th><th>Account</th><th>Mode</th><th>Status</th><th>Weight</th><th>Health</th><th>Decay</th>{pro && <th>Pipeline</th>}<th></th></tr></thead>
-      <tbody>{(d!.runs ?? []).map((r: Row) => <tr key={r.id}><td>{r.symbol}</td><td>{r.account_code}</td><td>{String(r.mode).toLowerCase()}{r.pilot ? ' · pilot' : ''}</td><td>{pill(r.status)}</td>
+      <tbody>{(d!.runs ?? []).map((r: Row) => <tr key={r.id}><td>{r.symbol}</td><td>{r.account_code}</td><td>{String(r.mode).toLowerCase()}{r.pilot ? ' · pilot' : ''}{r.role === 'SHADOW' ? ' · shadow' : ''}
+        {r.origin && r.origin !== 'STUDIO' && r.origin !== 'STRATEGIES' ? <small> · from {String(r.origin).toLowerCase()}</small> : null}</td><td>{pill(r.status)}</td>
         <td>{num(r.weight, 3)}</td><td>{r.health ?? '–'}</td><td>{r.decay ? pill(r.decay) : '–'}</td>
         {pro && <td><small>{Object.entries(r.pipeline ?? {}).filter(([, v]) => v !== 'ON').map(([k, v]) => `${k} ${String(v).toLowerCase()}`).join(', ') || 'all on'}</small></td>}
         <td>{can && <>{r.status !== 'ACTIVE' && ctx?.canRisk && <button onClick={() => activate(r)}>Activate</button>}{r.status === 'ACTIVE' && <button onClick={() => pause(r)}>Pause</button>}
-          <button onClick={() => override(r, 'WEIGHT')}>Size override</button><button onClick={() => override(r, 'PAUSE')}>Pause for…</button>{pro && <button onClick={() => setPipe(r)}>Pipeline</button>}</>}</td></tr>)}
-        {!(d!.runs ?? []).length && <tr><td colSpan={9} className="cfg-note">No runs yet.</td></tr>}</tbody></table>
-    {can && <form className="cfg-form" onSubmit={start} aria-label="Start a run"><h4>Start a run (paper, pilot or live)</h4>
+          <button onClick={() => override(r, 'WEIGHT')}>Size override</button><button onClick={() => override(r, 'PAUSE')}>Pause for…</button>{pro && <button onClick={() => setPipe(r)}>Pipeline</button>}
+          {d!.definition?.universe?.contract_rule && r.role !== 'SHADOW' && <button onClick={() => roll(r)}>Roll contract</button>}</>}</td></tr>)}
+        {!(d!.runs ?? []).length && <tr><td colSpan={9} className="cfg-note">No runs yet: Start a run.</td></tr>}</tbody></table>
+    {d!.definition?.universe?.contract_rule && <p className="cfg-note">F&O contract rule: the monitor rolls a flat paper run to the next contract by itself (Strategy intelligence settings › rolls);
+      a run holding a position, or on real money, gets a roll proposal in the case history.</p>}
+    <h4>Overrides</h4>
+    <table className="cfg-table compact"><tbody>{(ovr?.items ?? []).filter((o: Row) => o.code === d!.version.code).map((o: Row) => <tr key={o.id}><td>{o.symbol}</td><td>{pill(o.kind)}</td>
+      <td>{JSON.stringify(o.value)}</td><td>{pill(o.status, o.status === 'ACTIVE' ? 'warn' : 'off')}</td><td>until {when(o.expires_at)}</td><td>{o.reason}</td>
+      <td>{o.status === 'ACTIVE' && can && <button onClick={() => void act(() => api(`studio/overrides/${o.id}/end`, 'POST'), 'Override ended.')}>End</button>}</td></tr>)}</tbody></table></>}
+    {tab === 'start' && !can && <p className="cfg-note">Starting a run needs the Trading operations or Risk approver role.</p>}
+    {tab === 'start' && can && <form className="cfg-form" onSubmit={start} aria-label="Start a run"><h4>Start a run (paper, pilot or live)</h4>
       <label>Instrument <select value={f.instrument_id} onChange={set('instrument_id')} required><option value="">— choose —</option>{(ins?.items ?? []).map((i: Row) => <option key={i.id} value={i.id}>{i.symbol}</option>)}</select></label>
       <label>Trading account <select value={f.account_id} onChange={set('account_id')} required><option value="">— choose —</option>{(accs?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code} ({String(a.environment ?? '').toLowerCase()})</option>)}</select></label>
       <label>Price source <select value={f.data_mapping_id} onChange={set('data_mapping_id')} required><option value="">— choose —</option>{myMaps.map((m: Row) => <option key={m.id} value={m.id}>{m.broker_symbol} · {m.connection_code ?? m.connection_id}</option>)}</select></label>
@@ -404,19 +496,17 @@ function GoLive({ d, vid, refresh, ctx, pro }: Shared) {
       {pro && ['timeframe_confirm', 'selection_policy', 'desk_decision', 'regime_check'].map(k => <label key={k}>{k.replace('_', ' ')} <select value={f[k]} onChange={set(k)}><option>ON</option><option>ADVISORY</option><option>OFF</option></select></label>)}
       {ctx?.canRisk && <label><input type="checkbox" checked={f.activate} onChange={e => setF({ ...f, activate: e.target.checked })} /> Activate now (Risk approver; the gates and activation rules apply)</label>}
       <label>Reason <input value={f.reason} onChange={set('reason')} minLength={5} required /></label>
+      <small className="cfg-note">The definition's execution settings (handoff, order type, time in force) and risk limits are applied to the new run; a shadow run is
+        always signals-only and runs beside the normal run of the same version.</small>
       <button className="primary">Start the run</button></form>}
-    <h4>Overrides</h4>
-    <table className="cfg-table compact"><tbody>{(ovr?.items ?? []).filter((o: Row) => o.code === d!.version.code).map((o: Row) => <tr key={o.id}><td>{o.symbol}</td><td>{pill(o.kind)}</td>
-      <td>{JSON.stringify(o.value)}</td><td>{pill(o.status, o.status === 'ACTIVE' ? 'warn' : 'off')}</td><td>until {when(o.expires_at)}</td><td>{o.reason}</td>
-      <td>{o.status === 'ACTIVE' && can && <button onClick={() => void act(() => api(`studio/overrides/${o.id}/end`, 'POST'), 'Override ended.')}>End</button>}</td></tr>)}</tbody></table>
-    <StructureRuns ctx={ctx} vid={vid} />
   </div>;
 }
 
-function StructureRuns({ ctx, vid }: { ctx: Ctx | null; vid: string }) {
+function StructureRuns({ ctx, vid, runs }: { ctx: Ctx | null; vid: string; runs: Row[] }) {
   const [list, error, reload] = useData<Row>('studio/structures', 30_000);
+  const [accs] = useData<Row>('config/accounts', 0);
   const [f, setF] = useState<Row>({ underlying: 'NIFTY', structure: 'IRON_CONDOR', forward: '', vol_pct: '', strike_step: '50', width_steps: 2, wing_steps: 4, expiry_days: 7, lots: 1, lot_size: '75',
-    max_abs_delta: '', max_abs_vega: '', min_theta: '', max_loss: '', reason: '' });
+    max_abs_delta: '', max_abs_vega: '', min_theta: '', max_loss: '', reason: '', execution: 'MODEL', account_id: '', mode: 'PAPER', trigger: '', on: 'ANY' });
   const [err, msg, act] = useAct(reload);
   const can = ctx?.canOps || ctx?.canRisk;
   const open = (e: FormEvent) => { e.preventDefault();
@@ -424,22 +514,26 @@ function StructureRuns({ ctx, vid }: { ctx: Ctx | null; vid: string }) {
       expiry_days: Number(f.expiry_days), lots: Number(f.lots), lot_size: f.lot_size };
     if (f.forward) preview.forward = f.forward; if (f.vol_pct) preview.vol_pct = f.vol_pct;
     const limits: Row = {}; for (const k of ['max_abs_delta', 'max_abs_vega', 'min_theta', 'max_loss']) if (f[k]) limits[k] = f[k];
-    void act(() => api('studio/structures', 'POST', { preview, limits, reason: f.reason, strategy_version_id: vid || undefined }), 'Structure opened on paper.');
+    const body: Row = { preview, limits, reason: f.reason, strategy_version_id: vid || undefined, execution: f.execution, mode: f.mode };
+    if (f.execution === 'OMS') body.account_id = f.account_id;
+    if (f.trigger) body.trigger = { deployment_id: f.trigger, on: f.on };
+    void act(() => api('studio/structures', 'POST', body), f.trigger ? 'Structure armed: it opens when the run turns.' : f.execution === 'OMS' ? 'Structure sent through the order engine.' : 'Structure opened on paper.');
   };
   const set = (k: string) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const adjust = (r: Row) => { const a = window.prompt('SHIFT (steps), CLOSE_LEG (leg #):', 'SHIFT 1'); if (!a) return; const [kind, n] = a.split(/\s+/); const why = ask('Reason:'); if (!why) return;
     void act(() => api(`studio/structures/${r.id}/adjust`, 'POST', kind === 'SHIFT' ? { action: 'SHIFT', steps: Number(n || 1), reason: why } : { action: 'CLOSE_LEG', leg: Number(n), reason: why }), 'Adjusted.'); };
-  const resolve = (r: Row) => { const leg = r.legs.findIndex((x: Row) => x.status === 'UNKNOWN'); const o = window.prompt('The broker shows this leg as FILLED or NOT_FILLED?', 'FILLED'); const why = ask('Reason:');
+  const resolve = (r: Row) => { const leg = r.legs.findIndex((x: Row) => x.status === 'UNKNOWN' || x.status === 'WORKING'); const o = window.prompt('The broker shows this leg as FILLED or NOT_FILLED?', 'FILLED'); const why = ask('Reason:');
     if (o && why) void act(() => api(`studio/structures/${r.id}/resolve`, 'POST', { leg, outcome: o.toUpperCase(), reason: why }), 'Leg resolved.'); };
   const close = (r: Row) => { const why = ask('Close the structure. Reason:'); if (why) void act(() => api(`studio/structures/${r.id}/close`, 'POST', { reason: why }), 'Closed.'); };
-  return <><h4>Options structures on paper</h4><Msg error={error || err} notice={msg} />
-    <table className="cfg-table compact"><thead><tr><th>Opened</th><th>Structure</th><th>Status</th><th>Legs</th><th>P&amp;L</th><th>Greeks</th><th></th></tr></thead>
+  return <><h4>Options structures</h4><Msg error={error || err} notice={msg} />
+    <table className="cfg-table compact"><thead><tr><th>Opened</th><th>Structure</th><th>How</th><th>Status</th><th>Legs</th><th>P&amp;L</th><th>Greeks</th><th></th></tr></thead>
       <tbody>{(list?.items ?? []).map((r: Row) => <tr key={r.id}><td>{ago(r.created_at)}</td><td>{r.underlying} {String(r.structure).toLowerCase().replace(/_/g, ' ')}</td>
-        <td>{pill(r.status, r.status === 'HALTED' ? 'live' : r.status === 'OPEN' ? 'ok' : 'off')}</td>
+        <td><small>{r.execution === 'OMS' ? 'order engine' : 'model price'} · {String(r.mode).toLowerCase()}{r.trigger?.deployment_id ? ` · on ${String(r.trigger.on).toLowerCase()}` : ''}</small></td>
+        <td>{pill(r.status, r.status === 'HALTED' ? 'live' : r.status === 'OPEN' ? 'ok' : r.status === 'ARMED' ? 'warn' : 'off')}</td>
         <td><small>{r.legs.map((x: Row) => `${x.lots > 0 ? '+' : ''}${x.lots} ${x.kind} ${x.strike ?? ''} ${String(x.status).toLowerCase()}`).join(' · ')}</small></td>
         <td>{r.mark?.total ?? r.pnl}</td><td><small>{r.mark?.greeks ? `Δ ${r.mark.greeks.delta} · ν ${r.mark.greeks.vega} · θ ${r.mark.greeks.theta}` : ''}{r.mark?.breaches?.length ? ` · ${r.mark.breaches.join('; ')}` : ''}</small></td>
-        <td>{can && <>{r.status === 'OPEN' && <button onClick={() => adjust(r)}>Adjust</button>}{r.status === 'HALTED' && ctx?.canRisk && <button onClick={() => resolve(r)}>Resolve unknown leg</button>}
-          {r.status !== 'CLOSED' && <button onClick={() => close(r)}>Close</button>}</>}</td></tr>)}</tbody></table>
+        <td>{can && <>{r.status === 'OPEN' && <button onClick={() => adjust(r)}>Adjust</button>}{r.status === 'HALTED' && ctx?.canRisk && r.legs.some((x: Row) => x.status === 'UNKNOWN' || x.status === 'WORKING') && <button onClick={() => resolve(r)}>Resolve leg</button>}
+          {r.status !== 'CLOSED' && <button onClick={() => close(r)}>{r.status === 'ARMED' ? 'Disarm' : 'Close'}</button>}</>}</td></tr>)}</tbody></table>
     {can && <form className="cfg-form" onSubmit={open} aria-label="Open a structure on paper">
       <label>Underlying <input value={f.underlying} onChange={set('underlying')} /></label>
       <label>Structure <select value={f.structure} onChange={set('structure')}>{['BULL_CALL_SPREAD', 'BEAR_PUT_SPREAD', 'BULL_PUT_SPREAD', 'BEAR_CALL_SPREAD', 'LONG_STRADDLE', 'SHORT_STRADDLE',
@@ -450,17 +544,25 @@ function StructureRuns({ ctx, vid }: { ctx: Ctx | null; vid: string }) {
       <label>Lots <input value={f.lots} onChange={set('lots')} /></label><label>Lot size <input value={f.lot_size} onChange={set('lot_size')} /></label>
       <label>Max |delta| <input value={f.max_abs_delta} onChange={set('max_abs_delta')} /></label><label>Max |vega| <input value={f.max_abs_vega} onChange={set('max_abs_vega')} /></label>
       <label>Min theta <input value={f.min_theta} onChange={set('min_theta')} /></label><label>Max loss <input value={f.max_loss} onChange={set('max_loss')} /></label>
+      <label>Fill <select value={f.execution} onChange={set('execution')}><option value="MODEL">at the model price (paper)</option><option value="OMS">order tickets through the order engine</option></select></label>
+      {f.execution === 'OMS' && <><label>Account <select value={f.account_id} onChange={set('account_id')} required><option value="">— choose —</option>
+        {(accs?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code} ({String(a.environment ?? '').toLowerCase()})</option>)}</select></label>
+        <label>Money <select value={f.mode} onChange={set('mode')}><option value="PAPER">paper</option><option value="LIVE">real (broker; needs studio.options_live and a Risk approver)</option></select></label></>}
+      <label>Open when a run turns (optional) <select value={f.trigger} onChange={set('trigger')}><option value="">open now</option>
+        {runs.filter(r => r.status === 'ACTIVE').map(r => <option key={r.id} value={r.id}>{r.symbol} · {r.account_code} ({String(r.mode).toLowerCase()})</option>)}</select></label>
+      {f.trigger && <label>Side <select value={f.on} onChange={set('on')}><option value="ANY">long or short</option><option value="LONG">long</option><option value="SHORT">short</option></select></label>}
       <label>Reason <input value={f.reason} onChange={set('reason')} minLength={5} required /></label>
-      <button>Open on paper</button>
-      <small className="cfg-note">Hedges (bought legs) are filled first, then shorts; an unknown leg halts the structure and is never re-sent. Live structures are not enabled in this release.</small></form>}</>;
+      <button>{f.trigger ? 'Arm' : f.execution === 'OMS' ? 'Send the legs' : 'Open on paper'}</button>
+      <small className="cfg-note">Hedges (bought legs) go first, then shorts; each leg waits for the one before. A leg that is unknown, rejected or still working halts the structure and
+        is never re-sent: a Risk approver resolves it from the broker's record. Order-engine legs use the instrument master's option contracts (same underlying, type and strike,
+        nearest expiry). An armed structure opens when the chosen run's target turns to the side, and closes when it turns away.</small></form>}</>;
 }
 
 /* ---------- Watch / Review ---------- */
 
-function Watch({ ctx, pro }: { ctx: Ctx; pro: boolean }) {
-  const [tab, setTab] = useState<'health' | 'why' | 'challenger'>('health');
-  return <div className="sflow-body"><div className="intel-bar" role="tablist">{(['health', 'why', ...(pro ? ['challenger'] : [])] as const).map(t =>
-    <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t as typeof tab)}>{t === 'health' ? 'Health & decay' : t === 'why' ? 'Why it traded' : 'Challenger'}</button>)}</div>
+function Watch({ ctx }: { ctx: Ctx; pro: boolean }) {
+  const [tab, bar] = useSubTab([['health', 'Health & decay'], ['why', 'Why it traded'], ['challenger', 'Challenger']] as const, 'health');
+  return <div className="sflow-body">{bar}
     {tab === 'health' && <StrategyLive ctx={ctx} />}{tab === 'why' && <StrategyWhy />}{tab === 'challenger' && <StrategyChallengers ctx={ctx} />}</div>;
 }
 

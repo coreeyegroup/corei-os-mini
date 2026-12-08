@@ -54,6 +54,10 @@ DEFAULTS: dict = {
     'retire_triggers': {'regime_extinct_days': 30, 'regime_min_refusals': 10, 'shortfall_days': 30},
     'override_max_hours': 720,
     'challenger_every_days': 7,
+    # 1.32.0
+    'context': {'oc_max_age_minutes': 1440},
+    'rolls': {'auto_paper': True, 'days_before_expiry': 1},
+    'structures': {'auto_entry': True},
 }
 _NUM_KEYS = ('min_trades', 'min_days', 'robustness_min', 'paper_days', 'pilot_days')
 

@@ -290,6 +290,8 @@ def set_policy(actor: str, deployment_id: UUID, data: PolicyIn) -> dict:
             raise HTTPException(404, 'Deployment not found.')
         if before['version'] != data.version:
             raise HTTPException(409, 'The deployment was changed by someone else: reload and try again.')
+        if before.get('role') == 'SHADOW' and data.handoff != 'SIGNAL_ONLY':
+            raise HTTPException(422, 'A shadow run is signal-only: it records decisions and never orders.')
         new = data.model_dump(exclude={'version', 'reason'})
         after = db.execute('UPDATE cfg_deployments SET execution=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *',
                            (Jsonb(new), str(deployment_id))).fetchone()

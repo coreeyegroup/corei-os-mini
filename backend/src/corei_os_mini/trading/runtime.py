@@ -47,6 +47,8 @@ def series(db, source: tuple, timeframe: str, *, cutoff: datetime | None = None)
         return [], []
     custom = [d for d in engine.custom_definitions() if timeframe in (d.get('timeframes') or engine.TIMEFRAMES)]
     rows = engine.features(bars, timeframe, custom, market)
+    from ..studio import context   # 1.32.0 (SI-18): event window and option-chain reading as rule inputs
+    rows = context.enrich(db, account_id, symbol, bars, rows, timeframe, market)
     rows[-1] = {**rows[-1], 'feature_version': engine.ind.FEATURE_VERSION, 'bars_source': used}
     return bars, rows
 
