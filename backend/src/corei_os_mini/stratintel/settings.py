@@ -46,6 +46,14 @@ DEFAULTS: dict = {
     'assistant': {'RETAIL': True, 'PROFESSIONAL': True, 'INSTITUTIONAL': False},
     'compliance': {'require_box_type_for_api': True},
     'monitor_seconds': 60,
+    # 1.31.0 Strategy Studio (DEC-180)
+    'studio': {'view_default': {'RETAIL': 'SIMPLE', 'PROFESSIONAL': 'PRO', 'INSTITUTIONAL': 'PRO'}, 'logic_default': 'RULES',
+               'options_live': False, 'leg_order': 'HEDGES_FIRST'},
+    'revalidate_auto': True,            # run the robustness test again for LIVE cases every revalidate_days (not only propose it)
+    'recalibrate': {'enabled': True, 'min_fills': 30, 'ratio': '1.5'},   # propose new slippage when live slippage exceeds the test settings × ratio
+    'retire_triggers': {'regime_extinct_days': 30, 'regime_min_refusals': 10, 'shortfall_days': 30},
+    'override_max_hours': 720,
+    'challenger_every_days': 7,
 }
 _NUM_KEYS = ('min_trades', 'min_days', 'robustness_min', 'paper_days', 'pilot_days')
 
@@ -100,6 +108,17 @@ def validate(values: dict) -> dict:
         raise HTTPException(422, 'Portfolio method is EQUAL, EQUAL_RISK, RISK_PARITY, KELLY_CAPPED or OWNER.')
     if not (5 <= int(v['portfolio']['max_share_pct']) <= 100):
         raise HTTPException(422, 'The largest share of one strategy is 5 to 100%.')
+    if v['studio']['logic_default'] not in ('RULES', 'GRAPH'):
+        raise HTTPException(422, 'The default logic form is RULES or GRAPH.')
+    for m, x in v['studio']['view_default'].items():
+        if x not in ('SIMPLE', 'PRO'):
+            raise HTTPException(422, f'Studio view for {m} is SIMPLE or PRO.')
+    if v['studio']['leg_order'] not in ('HEDGES_FIRST',):
+        raise HTTPException(422, 'Options legs are sent hedges first (a short before its hedge is never allowed).')
+    if not (1 <= int(v['override_max_hours']) <= 720):
+        raise HTTPException(422, 'An override lasts 1 to 720 hours at most.')
+    if not (1.0 <= float(v['recalibrate']['ratio']) <= 10):
+        raise HTTPException(422, 'Recalibration ratio is 1 to 10.')
     if not (10 <= int(v['monitor_seconds']) <= 3600):
         raise HTTPException(422, 'The strategy monitor runs every 10 to 3600 seconds.')
     if not (100 <= int(v['robustness']['mc_runs']) <= 20000) or not (2 <= int(v['robustness']['noise_runs']) <= 100):

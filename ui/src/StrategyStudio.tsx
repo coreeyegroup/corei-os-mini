@@ -5,6 +5,7 @@ import { clearScanRun, goto, hasCatalogueSearch, openScanEvidence, openScanRun, 
 import UniversalCanvas, { readWorkflow, type NodeSpec } from './UniversalCanvas';
 import StudioBrokerCatalogue from './StudioBrokerCatalogue';
 import StudioDrafts, { type DraftVersion } from './StudioDrafts';
+import { FLOW, StudioFlow, type FlowId } from './StudioFlow';
 import './strategy-studio.css';
 
 type Row = Record<string, unknown>;
@@ -47,11 +48,14 @@ type EditorView = BuildStep | 'json';
 type StudioSection = ResearchStep | EditorView;
 type TestOutput = { title: string; draft: string; error?: string; data?: Row };
 const studioSections: StudioSection[] = [...buildSteps.map(step => step.id), 'json', ...researchSteps.map(step => step.id)];
+// 1.31.0: the strategy's stages first (one definition, one flow); the older workflow builder and scanner under All tools.
 const explorerSections = [
-  ...buildSteps.map(({ id, title }, index) => ({ id, label: `${index + 1}. ${title}`, group: 'Build strategy' })),
-  { id: 'json', label: 'Workflow JSON', group: 'Build tools' },
-  ...researchSteps.map(({ id, title }) => ({ id, label: title, group: 'Signal scanner' })),
+  ...FLOW.map(({ id, label }, index) => ({ id, label: `${index + 1}. ${label}`, group: 'Strategy flow' })),
+  ...buildSteps.map(({ id, title }, index) => ({ id, label: `${index + 1}. ${title}`, group: 'All tools · workflow builder' })),
+  { id: 'json', label: 'Workflow JSON', group: 'All tools · workflow builder' },
+  ...researchSteps.map(({ id, title }) => ({ id, label: title, group: 'All tools · signal scanner' })),
 ];
+const allSections: string[] = [...FLOW.map(f => f.id), ...studioSections];
 const timeframes = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 
 const starterDraft = JSON.stringify({
@@ -423,7 +427,7 @@ function BackgroundScans({ runId, selectRun }: { runId: string; selectRun: (id: 
   </section>;
 }
 
-export default function StrategyStudio() {
+function StudioTools() {
   const [section, setSection] = useSection('Strategy Studio', 'templates', studioSections);
   const lastEditor = useRef<EditorView>('templates');
   const lastResearch = useRef<ResearchStep>('scan');
@@ -1390,4 +1394,25 @@ export default function StrategyStudio() {
       </details>
     </div>}
   </section>;
+}
+
+
+/* 1.31.0 (DEC-180): Strategy Studio is where one strategy lives — its stages (Ideas → Review) on one definition; the
+ * workflow builder and the signal scanner stay available under All tools, unchanged. */
+export default function StrategyStudio() {
+  const [section, setSection] = useSection('Strategy Studio', 'flow-start', allSections);
+  useEffect(() => { publishSections('Strategy Studio', explorerSections); }, []);
+  const flow = section.startsWith('flow-');
+  return <>
+    <nav className="sflow-bar" aria-label="Strategy flow">
+      {FLOW.map(({ id, label, hint }, i) => <button key={id} type="button" title={hint} aria-current={section === id ? 'page' : undefined}
+        onClick={() => setSection(id)}>{i + 1}. {label}</button>)}
+      <span className="sflow-sep">All tools:</span>
+      <button type="button" aria-current={!flow && !['scan', 'scan-strategy', 'results', 'observe'].includes(section) ? 'page' : undefined}
+        onClick={() => setSection('templates')}>Workflow builder</button>
+      <button type="button" aria-current={['scan', 'scan-strategy', 'results', 'observe'].includes(section) ? 'page' : undefined}
+        onClick={() => setSection('scan')}>Signal scanner</button>
+    </nav>
+    {flow ? <StudioFlow stage={section as FlowId} go={setSection} /> : <StudioTools />}
+  </>;
 }

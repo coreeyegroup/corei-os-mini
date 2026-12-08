@@ -133,6 +133,8 @@ from .riskintel_api import router as riskintel_router  # noqa: E402  (1.28.0 ris
 app.include_router(riskintel_router)
 from .stratintel_api import router as stratintel_router  # noqa: E402  (1.30.0 strategy intelligence)
 app.include_router(stratintel_router)
+from .studio_api import router as studio_router  # noqa: E402  (1.31.0 Strategy Studio)
+app.include_router(studio_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)

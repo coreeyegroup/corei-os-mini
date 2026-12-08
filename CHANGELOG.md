@@ -4,6 +4,46 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.31.0] · 2026-12-08 · Agent: Claude
+- **Strategy Studio re-architecture and one strategy flow** (DEC-180, MW-74), built from the design "COREI Strategy
+  Studio & one strategy flow — design" with the owner's proposed defaults. Migration 103. Package `studio/`, API
+  `/api/studio` (routed in `deploy/workstation.Caddyfile`). Nothing removed: the workflow builder, the signal scanner,
+  every Strategies section and every older route keep working.
+  - **One definition per version** (schema 2): universe (with an F&O contract rule), timeframes and higher-timeframe
+    confirmation, context (regimes, volatility, live regime check), logic, trade plan, sizing, risk, execution and test
+    settings. The version's algorithm and parameters are composed from it, so the Studio, the backtest, the gates and
+    the runtime use the same logic and the same fingerprint. Every save is a revision; approved versions stay frozen;
+    "next version" copies the definition.
+  - **Studio flow**: seven stages (Ideas, Build, Test, Prove, Go live, Watch, Review) under a fixed header (strategy,
+    version, case stage, gates G0–G6, logic fingerprint, tested-logic badge, Simple / Pro, next step). Ideas: create from
+    a few answers, from a sentence (deterministic reading: what was understood and what was assumed) or a copy.
+    Build: Rules rows, guided summary, Graph (rules convert to a calculation-graph draft), Code (JSON), Options.
+  - **Higher-timeframe confirmation** in every algorithm (point-in-time: a higher bar counts only once closed) and a new
+    **ENSEMBLE** algorithm over approved versions (vote or weighted, threshold).
+  - **One research record** (`studio_research_jobs`): backtest, other markets and timeframes, robustness, regime,
+    capacity, optimise, walk-forward and the **robustness funnel** (ordered checks that stop at the first failure);
+    older runs are indexed; failed runs count as trials; G3 shows the trial count. **G2 checks that the backtest ran
+    the current logic** (an edit after the backtest is untested).
+  - **Preview with every condition's value** per closed bar and the nearest miss; live decision traces now hold the
+    pipeline steps and the rule's condition values on the decision bar.
+  - **One run service**: Go live creates paper, shadow, pilot or live runs from the definition's sizing and plan
+    through the strategy registry (activation by a Risk approver behind the gates). **Decision pipeline per run**:
+    timeframe confirmation, selection policy, desk decision and regime check ON / ADVISORY / OFF (logic and risk always
+    ON; an empty pipeline behaves as before). **Overrides** (size, pause, note) expire by themselves; a paused run is
+    never resumed automatically; a real-money size increase by override is refused. Desks are shown as groups of runs.
+  - **Options structures on paper**: open, adjust (shift, close a leg, add a leg) and close; hedges are filled before
+    shorts; an UNKNOWN leg halts the structure and is never re-sent (a Risk approver resolves it); Greeks limits (delta,
+    vega, theta) and max loss checked before opening and on every adjustment.
+  - **Monitor**: overrides expire; LIVE cases are re-tested automatically every 30 days (a failure proposes moving the
+    case back); recalibration proposals from live slippage; retirement proposals on regime extinction and lasting
+    shortfall; running challengers re-evaluated weekly; strategy portfolio shows each run's marginal volatility.
+- Partial (GAP_REGISTER section SI): SI-5 (desks still create runs through their own controller), SI-7 (older duplicate
+  screens kept and linked), SI-8 (risk and execution layers stored, not yet applied at go-live), SI-15 (challengers
+  are replays; a shadow run of another version on the same instrument, account and timeframe is blocked by the
+  one-run rule), SI-18 (event window and option-chain score are not rule inputs), SI-20 (structures on paper with model
+  fills; no live legs, no automatic entry trigger), SI-24 (the sentence reader is deterministic; AI drafting not built).
+  The F&O contract rule is resolved read-only; rolling is a person's new run. Not verified on the live server.
+
 ## [1.30.0] · 2026-12-08 · Agent: Claude
 - **Strategy intelligence** (DEC-179, MW-73). Built from the design "COREI Strategy Intelligence — end-to-end design"
   with the owner's proposed defaults. Nothing removed: every Strategies section, the Strategy Studio and the

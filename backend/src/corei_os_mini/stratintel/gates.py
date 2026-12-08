@@ -68,6 +68,14 @@ def checks(db, strategy_id, gate: str) -> list[dict]:
         out = [_c('trades', (m.get('trades') or 0) >= int(t['min_trades']), f"{m.get('trades')} trades", m.get('trades'), t['min_trades']),
                _c('data window (days)', days >= int(t['min_days']), f'{days} days of history', days, t['min_days']),
                _c('profit after costs', D(m.get('net_pnl')) > 0, f"net {m.get('net_pnl')}", m.get('net_pnl'), '> 0')]
+        # 1.31.0 (U1): the backtest must have run the logic the version holds now (a draft edited after its backtest is untested)
+        if bt['strategy_version_id']:
+            from ..studio import definition as sdef
+            ver = db.execute('SELECT * FROM cfg_strategy_versions WHERE id=%s', (str(bt['strategy_version_id']),)).fetchone()
+            if ver:
+                same = sdef.tested_hash(db, dict(bt), sid) == sdef.logic_hash(db, dict(ver))
+                out.append(_c('tested logic is the current logic', same, 'the backtest ran this logic' if same else
+                              'the version changed after this backtest: run the backtest again'))
         if t.get('require_costs'):
             out.append(_c('costs modelled', costs, 'spread, commission, slippage or the fee schedule' if costs else
                           'the backtest has no costs: add spread, commission, slippage or the fee schedule'))
@@ -78,6 +86,8 @@ def checks(db, strategy_id, gate: str) -> list[dict]:
             return [_c('robustness run', False, 'run Robustness on the latest backtest')]
         r = rob['result']
         parts = r.get('parts') or {}
+        tr = db.execute("SELECT count(*) FILTER (WHERE trial) AS n FROM studio_research_jobs WHERE strategy_id=%s", (sid,)).fetchone()
+        info = _c('research trials counted', True, f"{tr['n'] if tr else 0} trials in the research log (the deflated Sharpe accounts for them)")
         out = [_c('robustness score', int(r['score']) >= int(t['robustness_min']), f"{r['score']} / 100", r['score'], t['robustness_min'])]
         for key, label, rule in (('pbo_max', 'probability of overfitting', lambda v, th: D(v) <= D(th)),
                                  ('dsr_min', 'deflated Sharpe', lambda v, th: D(v) >= D(th)),
@@ -97,6 +107,7 @@ def checks(db, strategy_id, gate: str) -> list[dict]:
             corr = mine and mine.get('max_corr_to_live')
             out.append(_c('correlation to live strategies', corr is None or D(corr) < D(t['corr_refuse']),
                           'no overlap with live strategies' if corr is None else f'{corr}', corr, t['corr_refuse']))
+        out.append(info)
         return out
     if gate == 'G4':
         paper = db.execute("SELECT d.id, d.activated_at, d.status, m.decay, m.health FROM cfg_deployments d LEFT JOIN si_live_metrics m ON m.deployment_id=d.id "

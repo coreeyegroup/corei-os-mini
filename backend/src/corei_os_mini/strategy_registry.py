@@ -53,6 +53,10 @@ def validate_parameters(algorithm: str, parameters: object) -> dict:
         from .trading.algorithms import resolve_graph
         with store.transaction('read') as db:
             parameters = resolve_graph(db, parameters if isinstance(parameters, dict) else {})
+    if algorithm == 'ENSEMBLE':   # 1.31.0 (SI-23): pin each member's approved algorithm and parameters
+        from .trading.algorithms import resolve_ensemble
+        with store.transaction('read') as db:
+            parameters = resolve_ensemble(db, parameters if isinstance(parameters, dict) else {})
     if algorithm == 'SIGNAL_BLEND' and isinstance(parameters, dict) and any(   # 1.26.0 (CR-31): pin named signal definitions
             isinstance(c, dict) and c.get('definition') and c.get('definition_version') is None for c in parameters.get('components') or []):
         from .trading.algorithms import resolve_blend_definitions

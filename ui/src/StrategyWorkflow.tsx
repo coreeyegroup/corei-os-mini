@@ -26,7 +26,7 @@ export function StrategyWorkflow({ ctx }: { ctx: Ctx }) {
 
   return <section className="intel strategy-workflow" aria-label="Strategy workflow">
     <div className="intel-bar" aria-label="Start strategy work">
-      <button className="primary" onClick={() => goto('Strategy Studio', 'templates')}>Build in Studio</button>
+      <button className="primary" onClick={() => goto('Strategy Studio', 'flow-start')}>Build in Studio</button>
       <button onClick={() => goto('Strategy Studio', 'scan')}>Scan by instrument</button>
       <button onClick={() => goto('Strategy Studio', 'scan-strategy')}>Scan by strategy</button>
       <button onClick={() => ctx.open('library')}>Strategy library</button>

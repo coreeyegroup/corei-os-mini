@@ -163,6 +163,12 @@ def tick(holder: str = 'strategy-monitor') -> dict:
         db.execute('INSERT INTO si_monitor_runs(id, holder, ms, deployments, events, errors) VALUES (%s,%s,%s,%s,%s,%s)',
                    (uuid4(), holder, int((time.monotonic() - t0) * 1000), n, events, Jsonb(errors)))
         db.execute("DELETE FROM si_monitor_runs WHERE at < now() - interval '3 days'")
+    for fn in (revalidate_due, challengers_due):   # 1.31.0: heavier work, each in its own transactions
+        try:
+            events += fn(holder)
+        except Exception as exc:  # noqa: BLE001 - never stops the monitor
+            log.exception('strategy monitor: %s', fn.__name__)
+            errors.append({'stage': fn.__name__, 'error': f'{type(exc).__name__}: {str(exc)[:200]}'})
     return {'deployments': n, 'events': events, 'errors': errors}
 
 
@@ -171,10 +177,94 @@ def _j(x):
     return json.loads(json.dumps(x, default=str))
 
 
+def _once(db, sid, ptype: str, days: int = 7) -> bool:
+    return not db.execute("SELECT 1 FROM si_case_events WHERE strategy_id=%s AND kind='PROPOSAL' AND data->>'type'=%s "
+                          "AND at > now() - make_interval(days => %s)", (sid, ptype, days)).fetchone()
+
+
+def _studio_proposals(db, cfg: dict, holder: str) -> int:
+    """1.31.0: overrides that expired, recalibration of live slippage (SI-17), retirement on regime extinction or a lasting
+    shortfall (SI-25). Proposals only: a person decides."""
+    from ..studio import service
+    n = service.expire_due(db, holder)
+    rc, rt = cfg['recalibrate'], cfg['retire_triggers']
+    if rc.get('enabled'):
+        for r in db.execute("""SELECT d.id, d.strategy_id, d.strategy_version_id, count(f.*) AS n,
+                                    avg(abs(f.slippage) / NULLIF(f.price, 0) * 10000) AS bps
+                             FROM cfg_deployments d JOIN oms_fills f ON f.deployment_id=d.id WHERE d.status='ACTIVE' AND f.slippage IS NOT NULL
+                             GROUP BY d.id HAVING count(f.*) >= %s""", (int(rc['min_fills']),)).fetchall():
+            sd = db.execute('SELECT definition FROM si_definitions WHERE strategy_version_id=%s', (str(r['strategy_version_id']),)).fetchone()
+            assumed = D(((sd or {}).get('definition') or {}).get('test_settings', {}).get('slippage_bps') or 0)
+            live_bps = D(r['bps'] or 0).quantize(Decimal('0.01'))
+            if live_bps > assumed * D(rc['ratio']) and live_bps > 0 and _once(db, r['strategy_id'], 'RECALIBRATE'):
+                cases.event(db, r['strategy_id'], 'PROPOSAL', holder, f'recalibrate: live slippage {live_bps} bps vs {assumed} bps in the test settings '
+                            f'({r["n"]} fills); set it on the next version and test again', data={'type': 'RECALIBRATE', 'slippage_bps': str(live_bps),
+                                                                                                  'deployment_id': str(r['id'])})
+                n += 1
+    for r in db.execute("""SELECT d.strategy_id, count(*) AS n FROM si_traces t JOIN cfg_deployments d ON d.id=t.deployment_id
+                         WHERE t.stage='regime' AND t.outcome='REFUSED' AND t.at > now() - make_interval(days => %s) GROUP BY d.strategy_id
+                         HAVING count(*) >= %s AND NOT EXISTS (SELECT 1 FROM si_traces t2 JOIN cfg_deployments d2 ON d2.id=t2.deployment_id
+                           WHERE d2.strategy_id=d.strategy_id AND t2.outcome='ORDERED' AND t2.at > now() - make_interval(days => %s))""",
+                        (int(rt['regime_extinct_days']), int(rt['regime_min_refusals']), int(rt['regime_extinct_days']))).fetchall():
+        if _once(db, r['strategy_id'], 'RETIRE_REGIME'):
+            cases.event(db, r['strategy_id'], 'PROPOSAL', holder, f"retire or re-research: its allowed regimes have not occurred for {rt['regime_extinct_days']} days "
+                        f"({r['n']} entries refused by the regime check)", data={'type': 'RETIRE_REGIME'})
+            n += 1
+    for r in db.execute("""SELECT DISTINCT m.strategy_id FROM si_live_metrics m WHERE (m.shortfall->>'within') = 'false'
+                         AND m.updated_at > now() - interval '1 day'""").fetchall():
+        if _once(db, r['strategy_id'], 'RETIRE_CAPACITY', int(rt['shortfall_days'])):
+            cases.event(db, r['strategy_id'], 'PROPOSAL', holder, 'review size or retire: live results per trade are below half the backtest '
+                        '(implementation shortfall; capacity or costs)', data={'type': 'RETIRE_CAPACITY'})
+            n += 1
+    return n
+
+
+def revalidate_due(holder: str = 'strategy-monitor') -> int:
+    """SI-30: LIVE cases whose last robustness run is older than revalidate_days are tested again (the approved version,
+    its latest backtest); a failing score proposes moving the case back. Runs outside the monitor transaction."""
+    from ..studio import research as sr
+    with store.transaction('read') as db:
+        cfg = settings.get(db)
+        if not cfg.get('revalidate_auto'):
+            return 0
+        due = db.execute("""SELECT c.strategy_id, (SELECT v.id FROM cfg_strategy_versions v WHERE v.strategy_id=c.strategy_id AND v.state='APPROVED'
+                              ORDER BY v.number DESC LIMIT 1) AS vid FROM si_cases c WHERE c.stage='LIVE' AND NOT EXISTS (
+                              SELECT 1 FROM studio_research_jobs j WHERE j.strategy_id=c.strategy_id AND j.kind='ROBUSTNESS'
+                              AND j.created_at > now() - make_interval(days => %s))""", (int(cfg['revalidate_days']),)).fetchall()
+    n = 0
+    for r in due:
+        if not r['vid']:
+            continue
+        job = sr.run(holder, r['vid'], 'ROBUSTNESS')
+        n += 1
+        if job['verdict'] == 'FAIL' or job['status'] == 'FAILED':
+            with store.transaction('write') as db:
+                cases.event(db, r['strategy_id'], 'PROPOSAL', holder, 're-validation failed: move the case back to RESEARCH (the owner decides) — '
+                            + ((job.get('result') or {}).get('headline') or job.get('error') or ''), data={'type': 'MOVE_BACK', 'job_id': str(job['id'])})
+    return n
+
+
+def challengers_due(holder: str = 'strategy-monitor') -> int:
+    """Running challengers are evaluated again every challenger_every_days (replay on the champion's data)."""
+    from . import portfolio
+    with store.transaction('read') as db:
+        cfg = settings.get(db)
+        due = db.execute("""SELECT id FROM si_challengers WHERE status='RUNNING' AND (result IS NULL OR result = '{}'::jsonb OR
+                              (result->>'evaluated_at')::timestamptz < now() - make_interval(days => %s))""", (int(cfg['challenger_every_days']),)).fetchall()
+    n = 0
+    for r in due:
+        try:
+            portfolio.evaluate_challenger(holder, r['id'])
+            n += 1
+        except Exception:  # noqa: BLE001 - one challenger never stops the others
+            log.exception('challenger %s', r['id'])
+    return n
+
+
 def _proposals(db, cfg: dict, holder: str) -> int:
     """Re-validation of LIVE cases whose last robustness run is older than revalidate_days, and retirement of cases whose
     decay has lasted retire_after_days — proposals in the case history, once a week each; the owner decides."""
-    n = 0
+    n = _studio_proposals(db, cfg, holder)
     for c in db.execute("SELECT c.strategy_id, (SELECT max(created_at) FROM si_runs r WHERE r.strategy_id=c.strategy_id AND r.kind='ROBUSTNESS') AS last "
                         "FROM si_cases c WHERE c.stage='LIVE'").fetchall():
         stale = c['last'] is None or db.execute('SELECT now() - %s > make_interval(days => %s) AS s', (c['last'], int(cfg['revalidate_days']))).fetchone()['s']
