@@ -117,8 +117,9 @@ class StrategyStudio(tt.Trading):
         w2 = algorithms.run('EMA_CROSSOVER', base | {'confirm': [{'timeframe': 'H1', 'field': 'close', 'op': '>', 'value': 'ema50', 'side': 'LONG'}]},
                             later, engine.features(later, 'M5'))
         self.assertEqual([x['target'] for x in w2[:k + 1]], [x['target'] for x in gated[:k + 1]])
-        with self.assertRaises(Exception):
-            algorithms.run('EMA_CROSSOVER', base | {'confirm': [{'timeframe': 'M5', 'field': 'close', 'op': '>', 'value': 'ema50'}]}, bars, rows)
+        # 1.32.0: a confirmation that is not higher than the run's timeframe holds entries (visibly) instead of failing the run
+        held = algorithms.run('EMA_CROSSOVER', base | {'confirm': [{'timeframe': 'M5', 'field': 'close', 'op': '>', 'value': 'ema50'}]}, bars, rows)
+        self.assertFalse(any(w['target'] in ('LONG', 'SHORT') for w in held))
         # Ensemble of approved versions (API: members pinned from their approved versions)
         self.setup_accounts()
         ids = []

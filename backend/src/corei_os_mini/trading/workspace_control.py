@@ -735,14 +735,13 @@ def _converge(db, desk: dict, cfg: Config, result: dict, actor: str, adopt: set[
         if r['action'] == 'CREATE':
             from . import governance   # 1.25.0 (G-06): a desk's deployment also records its evidence run
             ev = governance.evidence(db, r['version_id'], str(r['instrument_id']))['backtest'] if r.get('version_id') else None
-            row = dict(db.execute("""INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id,
-                                         note, proposed_by, mode, sizing, signal_expiry_bars, protect, execution, selection, status,
-                                         evidence_backtest_id, evidence_source)
-                                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PROPOSED',%s,%s) RETURNING *""",
-                                  (uuid4(), r['strategy_id'], r['version_id'], r['instrument_id'], r['account_id'], r['data_mapping_id'],
-                                   f"Workspace: {desk['name']}"[:1000], desk['config_by'], mode, Jsonb(sizing), cfg.processing.signal_expiry_bars,
-                                   Jsonb(protect), Jsonb(execution), Jsonb(sel), ev['id'] if ev else None, 'MATCHED' if ev else None)).fetchone())
-            store.audit(db, actor, 'PROPOSE', 'deployment', row['id'], None, row, f"Created by workspace {desk['name']}")
+            from ..studio import runs   # 1.32.0 (SI-5): a desk's run is created by the one run service, with the same checks
+            row = runs.insert_run(db, actor, {
+                'strategy_id': r['strategy_id'], 'strategy_version_id': r['version_id'], 'instrument_id': r['instrument_id'], 'account_id': r['account_id'],
+                'data_mapping_id': r['data_mapping_id'], 'note': f"Workspace: {desk['name']}"[:1000], 'proposed_by': desk['config_by'], 'mode': mode,
+                'sizing': sizing, 'signal_expiry_bars': cfg.processing.signal_expiry_bars, 'protect': protect, 'execution': execution, 'selection': sel,
+                'status': 'PROPOSED', 'evidence_backtest_id': ev['id'] if ev else None, 'evidence_source': 'MATCHED' if ev else None},
+                origin='DESK', audit_reason=f"Created by workspace {desk['name']}")
             db.execute("INSERT INTO ws_runs(workspace_id, deployment_id, role, added_by) VALUES (%s,%s,'OWNED',%s)", (str(desk['id']), str(row['id']), actor))
             out['created'].append(str(row['id']))
             wanted.add(str(row['id']))

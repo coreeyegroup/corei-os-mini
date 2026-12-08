@@ -2169,3 +2169,40 @@ Source: the owner's instruction of 8 Dec 2026 (07:20 IST) to build the Studio de
 - **Safety:** an empty decision pipeline keeps every stage ON (unchanged behaviour); logic and risk can never be OFF;
   overrides cannot raise real-money size; a paused run never resumes by itself; structure legs are never re-sent after
   an UNKNOWN; nothing in `studio/` sends an order.
+
+## DEC-181 · Studio completion: one run service, shadow runs, live options legs, rolls, and one navigation (1.32.0)
+Source: the owner's instruction of 8 Dec 2026 (10:15 IST) to finish the seven partial items of 1.31.0 professionally and
+to clean up the navigation (the duplicate screens removed, their capability kept in the Studio).
+- **One run service** (`studio/runs.py`): every run — from Strategies, the Studio, a desk, a challenger or a roll — is
+  created by `insert_run` with its origin and audited the same way. A desk keeps its start/stop record (`ws_runs`)
+  beside the run it created.
+- **SHADOW runs:** a run role beside RUN. A shadow is paper, always signals-only (it can never be switched to ordering,
+  and even a manual signal is only recorded), and may run another version of the same strategy on the same instrument,
+  account and timeframe; the one-run rule now applies to RUN rows (partial unique index). The strategy book excludes
+  shadows. Champion / challenger starts a shadow run of the challenger and compares the live signals as well as the
+  replay; a challenger the live shadow does not favour is not proposed.
+- **Go-live applies the definition:** the execution layer becomes the run's handoff policy; the risk layer becomes
+  STRATEGY risk limits through the risk module (a loosening waits for a second person; unknown kinds are skipped and
+  reported). Runs created outside the Studio keep their own settings.
+- **Timeframes:** a run timeframe at or above a confirmation timeframe is refused at create and update; an existing run
+  in that state holds entries (with the reason on the decision) and lets exits through, rather than stopping.
+- **Context features:** event window and option-chain readings are point-in-time rule inputs (a snapshot counts only
+  when taken at or before the bar's close and within `context.oc_max_age_minutes`); missing data leaves the feature
+  absent, never invented.
+- **Options structures through the order engine:** legs resolved to the instrument master's option contracts, hedges
+  first, one idempotent ticket per leg, the next leg only after the previous one filled; UNKNOWN, rejected or working
+  legs halt the structure and are never re-sent (a Risk approver resolves). Real money only when
+  `studio.options_live` is on and a Risk approver opens it. Triggers arm a structure on a run's target and close it when
+  the target turns away (strategy monitor, `structures.auto_entry`).
+- **AI drafting:** when an AI analyst is configured, the sentence is drafted by it and validated as a RULES definition;
+  otherwise or on any failure the deterministic reader drafts it and says why. Nothing is saved until the person saves.
+- **F&O rolls:** a flat PAPER run whose contract rule points at a new contract is rolled by the monitor (new run with the
+  same settings, activated; the old one ended; linked by `rolled_from`) when `rolls.auto_paper` is on. A run holding a
+  position, without a mapping for the new contract, or on real money gets a roll proposal (once a day); rolling never
+  trades.
+- **Navigation:** Strategies is the book (Book / Research tools / Run & allocate / Settings); the workflow, case,
+  robustness, regime, capacity, research log, options, health, why and challenger screens were removed from it and live
+  in Studio stages, and their addresses redirect there. The Studio has one stepper (with ✓ where a stage has evidence)
+  and the same sub-tabs in every stage; the older workflow builder and scanner are under "All tools".
+- **Not verified:** live structures against a real broker (the order engine's answers are simulated in the new tests);
+  a WORKING leg is not polled for its later fill (a person resolves it); the live server.

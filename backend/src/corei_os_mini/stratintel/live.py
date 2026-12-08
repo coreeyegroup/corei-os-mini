@@ -163,7 +163,7 @@ def tick(holder: str = 'strategy-monitor') -> dict:
         db.execute('INSERT INTO si_monitor_runs(id, holder, ms, deployments, events, errors) VALUES (%s,%s,%s,%s,%s,%s)',
                    (uuid4(), holder, int((time.monotonic() - t0) * 1000), n, events, Jsonb(errors)))
         db.execute("DELETE FROM si_monitor_runs WHERE at < now() - interval '3 days'")
-    for fn in (revalidate_due, challengers_due):   # 1.31.0: heavier work, each in its own transactions
+    for fn in (revalidate_due, challengers_due, _structures_due, rolls_due):   # 1.31.0: heavier work, each in its own transactions
         try:
             events += fn(holder)
         except Exception as exc:  # noqa: BLE001 - never stops the monitor
@@ -242,6 +242,16 @@ def revalidate_due(holder: str = 'strategy-monitor') -> int:
                 cases.event(db, r['strategy_id'], 'PROPOSAL', holder, 're-validation failed: move the case back to RESEARCH (the owner decides) — '
                             + ((job.get('result') or {}).get('headline') or job.get('error') or ''), data={'type': 'MOVE_BACK', 'job_id': str(job['id'])})
     return n
+
+
+def _structures_due(holder: str = 'strategy-monitor') -> int:
+    from ..studio import structures
+    return structures.auto_due(holder)
+
+
+def rolls_due(holder: str = 'strategy-monitor') -> int:
+    from ..studio import rolls
+    return rolls.due(holder)
 
 
 def challengers_due(holder: str = 'strategy-monitor') -> int:

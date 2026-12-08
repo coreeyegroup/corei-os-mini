@@ -68,7 +68,7 @@ def create(actor: str, roles: frozenset, data: CreateIn) -> dict:
     elif data.source == 'DESCRIBE':
         if len(data.text.strip()) < 10:
             raise HTTPException(422, 'Describe the idea in a sentence or two.')
-        d = defn.Definition.model_validate(views.describe(data.text)['definition'])
+        d = defn.Definition.model_validate(views.ai_draft(data.text)['definition'])
     elif data.source == 'COPY':
         with store.transaction('read') as db:
             v = db.execute('SELECT * FROM cfg_strategy_versions WHERE id=%s', (str(data.copy_version_id),)).fetchone()
@@ -249,7 +249,10 @@ def preview(db, version_id: UUID, data: PreviewIn) -> dict:
     if len(bars) < 20:
         raise HTTPException(409, f'Only {len(bars)} closed {tf} bars of {symbol}: collect more data or choose another source.')
     custom = [x for x in engine.custom_definitions() if tf in (x.get('timeframes') or engine.TIMEFRAMES)]
-    rows = engine.features(bars, tf, custom, engine.market_of(db, account, symbol))
+    market = engine.market_of(db, account, symbol)
+    rows = engine.features(bars, tf, custom, market)
+    from . import context
+    rows = context.enrich(db, account, symbol, bars, rows, tf, market)
     walk = algorithms.run(algorithm, params, bars, rows)
     out = []
     start = max(1, len(bars) - data.bars)
@@ -293,11 +296,10 @@ class GoLiveIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
-def go_live(actor: str, roles: frozenset, version_id: UUID, data: GoLiveIn) -> dict:
+def go_live(actor: str, roles: frozenset, version_id: UUID, data: GoLiveIn, origin: str = 'STUDIO') -> dict:
     """Create the run (deployment) from the definition's defaults, through the registry: the same checks as Strategies ›
     Deployments. Activation, if asked, needs the Risk approver role and passes the 1.30.0 gates and every activation rule."""
     from .. import strategy_registry as reg
-    from ..trading import handoff
     with store.transaction('read') as db:
         v = db.execute('SELECT * FROM cfg_strategy_versions WHERE id=%s', (str(version_id),)).fetchone()
         if not v:
@@ -308,7 +310,7 @@ def go_live(actor: str, roles: frozenset, version_id: UUID, data: GoLiveIn) -> d
     pipe = validate_pipeline(data.pipeline or {})   # before anything is created
     payload = {'strategy_id': str(v['strategy_id']), 'strategy_version_id': str(version_id), 'instrument_id': str(data.instrument_id),
                'account_id': str(data.account_id), 'data_mapping_id': str(data.data_mapping_id), 'mode': data.mode, 'timeframe': data.timeframe,
-               'note': f'Strategy Studio: {data.reason}'[:1000]}
+               'note': f'Strategy Studio: {data.reason}'[:1000], 'role': 'SHADOW' if data.run_as == 'SHADOW' else 'RUN', 'origin': origin}
     sizing = data.sizing or d.sizing
     if sizing:
         payload['sizing'] = sizing
@@ -318,10 +320,11 @@ def go_live(actor: str, roles: frozenset, version_id: UUID, data: GoLiveIn) -> d
     dep = reg.create_deployment(payload, Response(), user)
     with store.transaction('write') as db:
         db.execute('UPDATE cfg_deployments SET pipeline=%s WHERE id=%s', (Jsonb(pipe), dep['id']))
-    if data.run_as == 'SHADOW':
-        with store.transaction('read') as db:
-            row = db.execute('SELECT version FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone()
-        handoff.set_policy(actor, dep['id'], handoff.PolicyIn(handoff='SIGNAL_ONLY', version=row['version'], reason=f'shadow run: {data.reason}'))
+    applied = {'execution': None, 'risk': []}
+    if d.execution and data.run_as != 'SHADOW':   # 1.32.0 (SI-8): the strategy's execution layer becomes the run's hand-off policy
+        applied['execution'] = apply_execution(actor, dep['id'], d.execution, data.reason)
+    if d.risk:   # 1.32.0 (SI-8): the strategy's risk layer becomes STRATEGY-scope risk limits (tightening applies, loosening asks a second person)
+        applied['risk'] = apply_risk(actor, v['strategy_id'], d.risk, data.reason)
     if data.pilot_max_quantity or data.pilot_max_loss:
         from ..trading_api import deployment_pilot
         deployment_pilot(dep['id'], {'max_quantity': str(data.pilot_max_quantity) if data.pilot_max_quantity else None,
@@ -333,7 +336,51 @@ def go_live(actor: str, roles: frozenset, version_id: UUID, data: GoLiveIn) -> d
         activated = reg.transition(dep['id'], 'activate', {'version': row['version'], 'reason': data.reason}, Response(), user)
     with store.transaction('read') as db:
         final = store.clean(db.execute('SELECT * FROM cfg_deployments WHERE id=%s', (dep['id'],)).fetchone())
-    return {'deployment': final, 'activated': bool(activated)}
+    return {'deployment': final, 'activated': bool(activated), 'applied': applied}
+
+
+EXEC_KEYS = ('handoff', 'order_type', 'limit_mode', 'limit_offset_ticks', 'time_in_force', 'approval_minutes')
+
+
+def apply_execution(actor: str, deployment_id, execution: dict, reason: str) -> dict:
+    from ..trading import handoff
+    pol = {k: v for k, v in execution.items() if k in EXEC_KEYS}
+    if not pol:
+        return {'skipped': f"no hand-off fields in the execution layer ({', '.join(EXEC_KEYS)})"}
+    with store.transaction('read') as db:
+        ver = db.execute('SELECT version FROM cfg_deployments WHERE id=%s', (str(deployment_id),)).fetchone()['version']
+    out = handoff.set_policy(actor, deployment_id, handoff.PolicyIn(**pol, version=ver, reason=f'strategy execution layer: {reason}'[:500]))
+    return {k: out.get('execution', {}).get(k) for k in pol} if isinstance(out, dict) else pol
+
+
+def apply_risk(actor: str, strategy_id, risk: dict, reason: str) -> list[dict]:
+    """Each {kind: value} of the risk layer as a STRATEGY limit: created if missing, changed if different. A loosening on a
+    live account goes to a second person (the risk module's four-eyes); nothing here bypasses it."""
+    from ..trading import risk as rk
+    kinds = set(rk.LimitIn.model_fields['kind'].annotation.__args__)
+    out = []
+    for kind, value in risk.items():
+        if kind not in kinds or isinstance(value, (dict, list)):
+            out.append({'kind': kind, 'result': 'skipped: not a strategy limit kind'})
+            continue
+        with store.transaction('read') as db:
+            cur = db.execute("SELECT id, value, version FROM risk_limits WHERE scope='STRATEGY' AND target_id=%s AND kind=%s ORDER BY created_at LIMIT 1",
+                             (str(strategy_id), kind)).fetchone()
+        try:
+            data = rk.LimitIn(scope='STRATEGY', target_id=strategy_id, kind=kind, value=Decimal(str(value)), note='from the strategy definition',
+                              reason=f'strategy risk layer: {reason}'[:500])
+            if not cur:
+                rk.save_limit(actor, data)
+                out.append({'kind': kind, 'result': 'created', 'value': str(value)})
+            elif Decimal(str(cur['value'])) != Decimal(str(value)):
+                r = rk.save_limit(actor, data, cur['id'], cur['version'])
+                out.append({'kind': kind, 'result': 'pending second person' if isinstance(r, dict) and r.get('status') == 'PENDING' else 'updated',
+                            'value': str(value)})
+            else:
+                out.append({'kind': kind, 'result': 'unchanged'})
+        except HTTPException as exc:
+            out.append({'kind': kind, 'result': f'refused: {exc.detail}'})
+    return out
 
 
 def validate_pipeline(p: dict) -> dict:
@@ -470,7 +517,8 @@ def groups(db) -> list[dict]:
 
 def resolve_contract(db, rule: defn.ContractRule, forward: Decimal | None = None) -> dict:
     """The contract a rule points at today, from the instrument master (read-only). The runtime trades the deployment's
-    instrument; when this differs from it the Studio shows a roll is due (rolling stays a person's new deployment)."""
+    instrument; when this differs from it a roll is due (1.32.0: studio.rolls rolls a flat paper run by itself and proposes
+    every other roll to a person)."""
     kind = 'FUTURE' if rule.instrument == 'FUTURE' else 'OPTION'
     rows = db.execute("""SELECT id, symbol, expiry, strike, option_type, lot_size FROM cfg_instruments WHERE underlying=%s AND asset_class=%s
                          AND expiry >= current_date + %s AND (%s = 'FUTURE' OR option_type=%s) ORDER BY expiry, strike""",
@@ -491,4 +539,4 @@ def resolve_contract(db, rule: defn.ContractRule, forward: Decimal | None = None
             cands = [r for r in cands if r['strike'] is not None and Decimal(r['strike']) == k] or cands
     r = cands[0]
     return {'found': True, 'instrument': store.clean(r), 'expiry': str(pick),
-            'note': 'Resolved from the instrument master now; a roll is a new deployment on the next contract (reviewed, never automatic).'}
+            'note': 'Resolved from the instrument master now; a roll is a new run on the next contract (automatic for a flat paper run, a person decides otherwise).'}

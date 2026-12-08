@@ -214,3 +214,58 @@ def rules_to_graph(d: Definition, name: str) -> dict:
     except GraphInvalid as exc:
         raise HTTPException(422, f'The graph would not compile: {exc}') from exc
     return definition
+
+
+# ---------- 1.32.0 (SI-24): AI drafting, with the deterministic reader as the fallback ----------
+
+AI_SYSTEM = ("You turn a trader's description of a trading strategy into a JSON draft for a rule engine. Answer with ONE JSON object and "
+             "nothing else: {\"symbols\": [..], \"timeframe\": \"M1|M5|M15|M30|H1|H4|D1\", \"direction\": \"BOTH|LONG_ONLY|SHORT_ONLY\", "
+             "\"long_entry\": [cond], \"long_exit\": [cond], \"short_entry\": [cond], \"short_exit\": [cond], \"stop_atr\": number|null, "
+             "\"target_r\": number|null, \"risk_pct\": number|null, \"confirm\": [{\"timeframe\": .., \"field\": .., \"op\": \">|<|>=|<=\", \"value\": .., "
+             "\"side\": \"LONG|SHORT|BOTH\"}], \"notes\": \"<=300 chars: what you assumed\"}. A cond is {\"field\": f, \"op\": "
+             "\">|<|>=|<=|CROSSES_ABOVE|CROSSES_BELOW\", \"value\": number-or-field}. Fields: close, open, high, low, ema9, ema20, ema50, ema200, "
+             "sma20, sma50, sma200, rsi14, adx14, plus_di14, minus_di14, macd, macd_signal, macd_hist, atr14, bb_upper, bb_mid, bb_lower, "
+             "donchian_high20, donchian_low20, vwap20, stoch_k, stoch_d, event_window, minutes_to_event, oc_pcr, oc_atm_iv, oc_iv_rank. "
+             "Use only what the description says; leave out what it does not.")
+
+
+def ai_draft(text: str) -> dict:
+    """An AI draft (when an AI analyst is configured), validated as a RULES definition; any failure falls back to the
+    deterministic reader and says why. Nothing is saved."""
+    import json as _json
+    from ..trading import decision
+    base = describe(text)
+    st = decision.ai_status()
+    if not st['configured']:
+        return base | {'source': 'RULE_READER', 'ai': f"not used: {st['why']}"}
+    c = decision.ai_config()
+    try:
+        if c['provider'] == 'anthropic':
+            r = decision._post(c['url'], {'x-api-key': c['key'], 'anthropic-version': '2023-06-01'},
+                               {'model': c['model'], 'max_tokens': 900, 'system': AI_SYSTEM, 'messages': [{'role': 'user', 'content': text[:2000]}]}, c['timeout'])
+            out = ''.join(b.get('text', '') for b in r.get('content', []) if isinstance(b, dict))
+        else:
+            r = decision._post(c['url'], {'Authorization': f"Bearer {c['key']}"},
+                               {'model': c['model'], 'temperature': 0, 'max_tokens': 900,
+                                'messages': [{'role': 'system', 'content': AI_SYSTEM}, {'role': 'user', 'content': text[:2000]}]}, c['timeout'])
+            out = (((r.get('choices') or [{}])[0].get('message') or {}).get('content')) or ''
+        j = _json.loads(out[out.index('{'):out.rindex('}') + 1])
+        params = {k: j.get(k) or [] for k in ('long_entry', 'long_exit', 'short_entry', 'short_exit')}
+        d = Definition(universe=Universe(applies_to=[str(x).upper() for x in j.get('symbols') or []][:100]),
+                       timeframes=Timeframes(base=j.get('timeframe') or 'H1', confirm=j.get('confirm') or []),
+                       logic=Logic(algorithm='RULES', parameters=params, direction=j.get('direction') or 'BOTH'),
+                       plan=Plan(stop_atr=Decimal(str(j['stop_atr'])) if j.get('stop_atr') else None,
+                                 target_r=Decimal(str(j['target_r'])) if j.get('target_r') else None),
+                       sizing={'method': 'RISK_PCT', 'risk_pct': str(j['risk_pct']), 'atr_multiple': str(j.get('stop_atr') or 2)} if j.get('risk_pct') else {},
+                       notes=str(j.get('notes') or '')[:4000])
+        from ..strategy_registry import validate_parameters
+        from .definition import compose
+        algorithm, p = compose(d)
+        validate_parameters(algorithm, p)
+        return {'definition': d.model_dump(mode='json'), 'source': 'AI', 'ai_model': f"{c['provider']} {c['model']}",
+                'reading': d.notes or 'AI draft', 'understood': [f"{len(params['long_entry']) + len(params['short_entry'])} entry conditions",
+                                                                  f"timeframe {d.timeframes.base}"],
+                'assumed': [d.notes] if d.notes else [], 'rule_reader': base,
+                'note': 'An AI draft to review: nothing is saved, approved or run until you save it in the Studio.'}
+    except Exception as exc:  # noqa: BLE001 - the deterministic reading stands
+        return base | {'source': 'RULE_READER', 'ai': f'AI draft not usable ({type(exc).__name__}): the rule reader drafted it instead'}

@@ -129,6 +129,8 @@ class DeploymentIn(_Strict):
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ''
     # PAPER: simulated by COREI at live prices. BROKER: real orders to the account (needs the order adapter and order sending on).
     mode: Literal['PAPER', 'BROKER'] = 'PAPER'
+    role: Literal['RUN', 'SHADOW'] = 'RUN'      # 1.32.0: SHADOW records decisions only (never orders), beside the RUN
+    origin: Literal['STRATEGIES', 'STUDIO', 'DESK', 'CHALLENGER', 'ROLL'] = 'STRATEGIES'
     sizing: Sizing = Field(default_factory=Sizing)
     signal_expiry_bars: int = Field(2, ge=1, le=500)
     protect: Protect = Field(default_factory=Protect)
@@ -535,6 +537,7 @@ def _deployment(db, deployment_id: UUID) -> dict:
 
 
 def _check_links(db, data: DeploymentIn) -> None:
+    _confirm_fits(db, data)
     version = db.execute('SELECT strategy_id, state FROM cfg_strategy_versions WHERE id=%s', (data.strategy_version_id,)).fetchone()
     if not version or version['strategy_id'] != data.strategy_id:
         raise HTTPException(422, 'The strategy version does not belong to this strategy.')
@@ -564,8 +567,21 @@ def _check_links(db, data: DeploymentIn) -> None:
         data.timeframe = None   # the version's own timeframe is no override (one key per run)
 
 
+def _confirm_fits(db, data: DeploymentIn) -> None:
+    """A run on another timeframe must keep every higher-timeframe confirmation higher than the run's timeframe."""
+    if not data.timeframe:
+        return
+    v = db.execute('SELECT parameters FROM cfg_strategy_versions WHERE id=%s', (data.strategy_version_id,)).fetchone()
+    order = ('M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1')
+    bad = [r.get('timeframe') for r in ((v or {}).get('parameters') or {}).get('confirm') or [] if r.get('timeframe') in order
+           and order.index(r['timeframe']) <= order.index(data.timeframe)]
+    if bad:
+        raise HTTPException(422, f"This version confirms entries on {', '.join(bad)}, which is not higher than the run timeframe {data.timeframe}: "
+                                 'choose a lower run timeframe or make a version with a higher confirmation timeframe.')
+
+
 def _duplicate(db, data: DeploymentIn, other=None) -> None:
-    if db.execute('SELECT 1 FROM cfg_deployments WHERE strategy_id=%s AND instrument_id=%s AND account_id=%s '
+    if db.execute("SELECT 1 FROM cfg_deployments WHERE role='RUN' AND strategy_id=%s AND instrument_id=%s AND account_id=%s "
                   'AND timeframe IS NOT DISTINCT FROM %s AND id IS DISTINCT FROM %s',
                   (data.strategy_id, data.instrument_id, data.account_id, data.timeframe, other)).fetchone():
         raise HTTPException(409, 'This strategy is already deployed on this instrument, account and timeframe.')
@@ -577,17 +593,18 @@ def create_deployment(payload: dict, response: Response, user: Principal = Depen
     data = _parse(DeploymentIn, payload)
     with store.transaction('create') as db:
         _check_links(db, data)
-        _duplicate(db, data)
+        if data.role == 'RUN':
+            _duplicate(db, data)
         ev_id, ev_source = _resolve_evidence(db, data)
-        row = db.execute('INSERT INTO cfg_deployments(id, strategy_id, strategy_version_id, instrument_id, account_id, data_mapping_id, '
-                         'allocation_weight_bps, note, proposed_by, mode, sizing, signal_expiry_bars, protect, realign, timeframe, '
-                         'evidence_backtest_id, evidence_source, sizing_source, backup_data_mapping_id, failover_after_seconds) '
-                         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
-                         (uuid4(), data.strategy_id, data.strategy_version_id, data.instrument_id, data.account_id,
-                          data.data_mapping_id, data.allocation_weight_bps, data.note, user.username, data.mode,
-                          Jsonb(data.sizing.model_dump()), data.signal_expiry_bars, Jsonb(data.protect.model_dump(exclude_none=True)), data.realign, data.timeframe,
-                          ev_id, ev_source, _sizing_source(data), data.backup_data_mapping_id, data.failover_after_seconds)).fetchone()
-        store.audit(db, user.username, 'PROPOSE', 'deployment', row['id'], None, row)
+        from .studio import runs   # 1.32.0 (SI-5): every run is created by the one run service
+        row = runs.insert_run(db, user.username, {
+            'strategy_id': data.strategy_id, 'strategy_version_id': data.strategy_version_id, 'instrument_id': data.instrument_id,
+            'account_id': data.account_id, 'data_mapping_id': data.data_mapping_id, 'allocation_weight_bps': data.allocation_weight_bps,
+            'note': data.note, 'proposed_by': user.username, 'mode': data.mode, 'sizing': data.sizing.model_dump(mode='json'),
+            'signal_expiry_bars': data.signal_expiry_bars, 'protect': data.protect.model_dump(mode='json', exclude_none=True), 'realign': data.realign,
+            'timeframe': data.timeframe, 'evidence_backtest_id': ev_id, 'evidence_source': ev_source, 'sizing_source': _sizing_source(data),
+            'backup_data_mapping_id': data.backup_data_mapping_id, 'failover_after_seconds': data.failover_after_seconds},
+            origin=data.origin, role=data.role)
         return _deployment(db, row['id'])
 
 
@@ -608,7 +625,10 @@ def update_deployment(deployment_id: UUID, payload: dict, response: Response, us
             raise HTTPException(422, 'Changing the strategy, instrument, account or timeframe needs a reason (at least 5 characters).')
         if before['status'] == 'ENDED':
             raise HTTPException(422, 'This deployment has ended. Create a new one instead.')
-        _duplicate(db, data, deployment_id)
+        if before.get('role', 'RUN') == 'RUN':   # a shadow run sits beside its RUN by design
+            _duplicate(db, data, deployment_id)
+        if before.get('role') == 'SHADOW' and data.mode != 'PAPER':
+            raise HTTPException(422, 'A shadow run is a paper run.')
         ev_id, ev_source = _resolve_evidence(db, data, before)
         after = db.execute("UPDATE cfg_deployments SET strategy_id=%s, instrument_id=%s, account_id=%s, strategy_version_id=%s, data_mapping_id=%s, allocation_weight_bps=%s, note=%s, "
                            "mode=%s, sizing=%s, signal_expiry_bars=%s, protect=%s, realign=%s, timeframe=%s, evidence_backtest_id=%s, evidence_source=%s, sizing_source=%s, backup_data_mapping_id=%s, failover_after_seconds=%s, "

@@ -4,6 +4,31 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.32.0] · 2026-12-08 · Agent: Claude
+- **Strategy Studio completion and navigation clean-up** (DEC-181, MW-75). Migration 104. Closes the seven partial
+  items of 1.31.0 and the two F&O / timeframe follow-ups. Removed from the Strategies page (capability kept, in the
+  Studio, old addresses redirect): Strategy workflow, Strategy case & gates, Robustness, Regime fitness, Capacity,
+  Research log, Options structures, Health & decay, Decisions & why, Champion / challenger.
+  - **One run service** (SI-5): `studio/runs.py` creates every run (Strategies, Studio, desk, challenger, roll) with its
+    origin. **SHADOW runs** beside the RUN: paper, signals-only forever, never ordered (even by hand).
+  - **Go-live applies execution and risk** (SI-8): handoff, order type, time in force to the run's policy; risk keys as
+    strategy limits through the risk module.
+  - **Champion / challenger live** (SI-15): the challenger runs as a shadow; evaluation adds the live signals' result.
+  - **Context as rule inputs** (SI-18): event_window, minutes_to_event, minutes_since_event, oc_pcr, oc_atm_iv,
+    oc_iv_rank, oc_max_pain_gap_pct, oc_age_min — point-in-time in runtime, backtest, optimise and preview.
+  - **Options structures through the order engine** (SI-20): OMS execution (paper or broker account; live behind
+    `studio.options_live` and a Risk approver), hedges first, never re-sent; triggers open and close on a run's target.
+  - **AI drafting** (SI-24) with the rule reader as fallback; `describe` takes `use_ai`.
+  - **F&O contract rolls** (SI-31): automatic for a flat paper run; a proposal otherwise; `POST /api/studio/deployments/{id}/roll`.
+  - **Timeframe fit** (SI-32): refused at create; an existing misfit run holds entries visibly instead of stopping.
+  - **Navigation** (SI-7): Strategies is the book; the Studio has one stepper with status, "All tools" as a menu, and
+    the same sub-tabs per stage (Prove: Funnel / Robustness / Regime / Capacity / Research log / Jobs; Go live: Gates /
+    Case & compliance / Runs / Start a run / Options; Watch: Health / Why / Challenger). Build shows the layer forms for
+    every algorithm, a parameter editor for non-Rules algorithms, and an execution form.
+- Tests: `tests/test_studio_completion.py` (8), studio and intelligence suites, full backend suite, UI suite.
+- Not verified: live option legs against a broker (order-engine answers simulated in tests); a WORKING leg is resolved by
+  a person, not polled; the live server. Next: verify on the server after the update.
+
 ## [1.31.0] · 2026-12-08 · Agent: Claude
 - **Strategy Studio re-architecture and one strategy flow** (DEC-180, MW-74), built from the design "COREI Strategy
   Studio & one strategy flow — design" with the owner's proposed defaults. Migration 103. Package `studio/`, API

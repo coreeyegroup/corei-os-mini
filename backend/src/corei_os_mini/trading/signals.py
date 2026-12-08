@@ -244,6 +244,10 @@ def process(db, sig: dict, dep: dict, now: datetime, actor: str = 'runtime') -> 
     if use_idea:
         stop_loss, take_profit = D(idea['stop']), D(idea['target'])   # the idea's own levels (strategy line, swing or ATR; R target)
     pol = handoff.policy(dep)
+    if dep.get('role') == 'SHADOW':
+        # 1.32.0: a shadow run (a challenger beside its champion) records every decision and never orders, from any source.
+        return handoff.record(db, sig, dep, target=target, current=current, want=want, stop=stop_loss, take=take_profit, q=q,
+                              note=note, reasons=['SHADOW run: recorded only, never ordered'])
     if dep.get('version_state') != 'APPROVED':
         # A shadow run of a draft version (0.72.0): recorded only, whatever the hand-off says — a draft never orders.
         return handoff.record(db, sig, dep, target=target, current=current, want=want, stop=stop_loss, take=take_profit, q=q,

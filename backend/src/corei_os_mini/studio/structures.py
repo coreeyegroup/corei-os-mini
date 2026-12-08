@@ -8,9 +8,13 @@ Purpose: greeks(legs, forward, vol) (finite differences on Black-76: delta per p
 Decimal); open_run(actor, data) — hedges (bought legs) first, then shorts; an UNKNOWN leg halts the run and nothing
 after it is sent; resolve_leg(); adjust(actor, run, action) — shift the structure, close a leg or add one, refused when
 the result breaks the Greeks limits; mark(); close(); runs().
-Must never: send anything to a broker (paper only in this release: fills are simulated at the model price plus the
-configured spread); resend a leg whose outcome is UNKNOWN (a person resolves it); open a short leg before its hedge;
-use float for money.
+1.32.0 (SI-20): execution OMS sends each leg as an order ticket through the order engine (paper accounts, or a real broker
+account when Strategy settings › studio.options_live is on and a Risk approver opens it), legs resolved to the instrument
+master's option contracts; a trigger arms a structure on a run's target (LONG / SHORT / ANY) and closes it when the target
+turns away (the strategy monitor checks every minute).
+Must never: send to a broker without options_live and a Risk approver; resend a leg whose outcome is UNKNOWN (a person
+resolves it); open a short leg before its hedge; send the next leg while one is working, rejected or unknown; use float
+for money.
 Dependencies: stratintel.options (preview), riskintel.span (Black-76, market, SPAN). Consumers: studio_api.
 Architectural position: Stage 4/5 boundary, options execution on paper.
 """
@@ -42,11 +46,21 @@ class Limits(BaseModel):
     max_loss: Decimal | None = Field(None, gt=0)           # stop the run when the marked loss reaches this
 
 
+class Trigger(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    deployment_id: UUID
+    on: Literal['LONG', 'SHORT', 'ANY'] = 'ANY'
+    close_when_target_changes: bool = True
+
+
 class RunIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     preview: options.PreviewIn
     limits: Limits = Field(default_factory=Limits)
     mode: Literal['PAPER', 'LIVE'] = 'PAPER'
+    execution: Literal['MODEL', 'OMS'] = 'MODEL'        # MODEL: paper fills at the model price; OMS: real order tickets (paper or broker account)
+    account_id: UUID | None = None                      # OMS: the account the legs are sent to
+    trigger: Trigger | None = None                      # arm now, open when the run's target turns to the side
     strategy_version_id: UUID | None = None
     spread_pct: Decimal = Field(Decimal('0.5'), ge=0, le=20, description='Paper fill: model price ± this % (buy pays up, sell receives less)')
     unknown_leg: int | None = Field(None, ge=0, le=20, description='Drill: treat this leg (in sending order) as UNKNOWN')
@@ -137,9 +151,29 @@ def _market(db, und: str, pv: dict) -> tuple[Decimal, Decimal]:
     return f, vol
 
 
-def open_run(actor: str, data: RunIn) -> dict:
-    if data.mode == 'LIVE':
-        raise HTTPException(409, 'Live structure execution is not enabled in this release: structures run on paper first (owner decision 4).')
+def _check_live(db, data: RunIn, roles: frozenset) -> None:
+    from ..stratintel import settings as sis
+    if data.mode != 'LIVE':
+        if data.execution == 'OMS':
+            acc = db.execute('SELECT id FROM cfg_accounts WHERE id=%s', (str(data.account_id),)).fetchone() if data.account_id else None
+            if not acc:
+                raise HTTPException(422, 'OMS execution needs the account the legs are sent to.')
+        return
+    if not sis.get(db)['studio'].get('options_live'):
+        raise HTTPException(409, 'Live structures are off (Strategy intelligence settings › studio.options_live): structures run on paper first.')
+    if 'RISK_APPROVER' not in roles:
+        raise HTTPException(403, 'Opening a live structure needs the Risk approver role.')
+    if data.execution != 'OMS' or not data.account_id:
+        raise HTTPException(422, 'A live structure is sent through the order engine: choose OMS execution and the broker account.')
+
+
+def open_run(actor: str, data: RunIn, roles: frozenset = frozenset()) -> dict:
+    with store.transaction('write') as db:
+        _check_live(db, data, roles)
+    if data.trigger:
+        return _arm(actor, data)
+    if data.execution == 'OMS':
+        return _open_oms(actor, data)
     with store.transaction('write') as db:
         pv = options.preview(db, data.preview)
         legs = [{'kind': x['kind'], 'strike': x['strike'], 'lots': x['lots'], 'expiry_days': x['expiry_days'], 'price': x['price'], 'status': 'PENDING'}
@@ -176,8 +210,8 @@ def resolve_leg(actor: str, run_id: UUID, leg: int, outcome: Literal['FILLED', '
     with store.transaction('write') as db:
         r = _load(db, run_id)
         legs, events = r['legs'], r['events']
-        if leg >= len(legs) or legs[leg]['status'] != 'UNKNOWN':
-            raise HTTPException(409, 'That leg is not UNKNOWN.')
+        if leg >= len(legs) or legs[leg]['status'] not in ('UNKNOWN', 'WORKING'):
+            raise HTTPException(409, 'That leg is not unknown or working.')
         lim = r['limits']
         legs[leg]['status'] = outcome
         if outcome == 'FILLED':
@@ -188,7 +222,11 @@ def resolve_leg(actor: str, run_id: UUID, leg: int, outcome: Literal['FILLED', '
             for x in legs:
                 if x['status'] == 'NOT_SENT':
                     x['status'] = 'PENDING'
-            status = _send(legs, Decimal(lim['spread_pct']), None, events)
+            if r['execution'] == 'OMS':   # the remaining legs go through the order engine (new keys: nothing is re-sent)
+                n = sum(1 for e in events if e.get('event') == 'LEG_RESOLVED')
+                status = _send_oms(actor, r['id'], legs, r['underlying'], r['account_id'], r['mode'], Decimal(lim['lot_size']), events, n)
+            else:
+                status = _send(legs, Decimal(lim['spread_pct']), None, events)
         f, vol = _market(db, r['underlying'], lim['preview'])
         row = db.execute('UPDATE si_structure_runs SET legs=%s, events=%s, status=%s, greeks=%s, updated_at=now() WHERE id=%s RETURNING *',
                          (Jsonb(legs), Jsonb(events), status, Jsonb(greeks(legs, f, vol, Decimal(lim['lot_size']))), str(run_id))).fetchone()
@@ -266,7 +304,50 @@ def mark(db, r: dict) -> dict:
             'max_loss_hit': bool(stop), 'breaches': _breaches(greeks(r['legs'], f, vol, Decimal(lim['lot_size'])), lim)}
 
 
+def _close_oms(actor: str, r: dict, reason: str) -> dict:
+    """Close an order-engine structure: buy back the shorts first, then sell the hedges (it stays hedged while closing).
+    A closing order that does not fill halts the close; nothing is re-sent."""
+    from ..trading import oms
+    legs, events = [dict(x) for x in r['legs']], list(r['events'])
+    realised, status = Decimal(r['pnl']), 'CLOSED'
+    for i in sorted((i for i in range(len(legs)) if legs[i]['status'] == 'FILLED'), key=lambda i: (legs[i]['lots'] > 0, i)):
+        leg = legs[i]
+        try:
+            o = oms.ticket(actor, oms.TicketIn(account_id=r['account_id'], instrument_id=leg['instrument_id'], side='SELL' if leg['lots'] > 0 else 'BUY',
+                                               quantity=Decimal(leg['quantity']), mode='BROKER' if r['mode'] == 'LIVE' else 'PAPER',
+                                               ticket_key=f"st{str(r['id'])[:8]}c{i}", reason=f'close structure leg {i}: {reason}'[:500]))
+        except HTTPException as exc:
+            o = {'state': 'REJECTED', 'reasons': [str(exc.detail)]}
+        if o.get('state') != 'FILLED':
+            leg['close_status'] = o.get('state') or 'UNKNOWN'
+            events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'CLOSE_HALTED', 'leg': i, 'detail': f"closing order {leg['close_status']}"})
+            status = 'HALTED'
+            break
+        px = Decimal(str(o.get('avg_fill_price')))
+        realised += (px - Decimal(leg['filled_price'])) * Decimal(leg['lots']) * (Decimal(leg['quantity']) / abs(Decimal(leg['lots'])))
+        leg['status'], leg['exit_price'] = 'CLOSED', str(px.quantize(C2))
+        events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'LEG_CLOSED', 'leg': i, 'price': leg['exit_price'], 'order_id': str(o.get('id'))})
+    events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'CLOSED' if status == 'CLOSED' else 'CLOSING_HALTED', 'by': actor, 'reason': reason})
+    with store.transaction('write') as db:
+        row = db.execute('UPDATE si_structure_runs SET legs=%s, events=%s, status=%s, pnl=%s, updated_at=now() WHERE id=%s RETURNING *',
+                         (Jsonb(_j(legs)), Jsonb(_j(events)), status, realised.quantize(C2), str(r['id']))).fetchone()
+        store.audit(db, actor, 'CLOSE_STRUCTURE_RUN', 'si_structure_run', r['id'], None, store.clean(dict(row)), reason)
+        return store.clean(row)
+
+
 def close(actor: str, run_id: UUID, reason: str) -> dict:
+    with store.transaction('read') as db:
+        r0 = db.execute('SELECT * FROM si_structure_runs WHERE id=%s', (str(run_id),)).fetchone()
+    if r0 and r0['execution'] == 'OMS' and r0['status'] in ('OPEN', 'HALTED'):
+        if any(x['status'] in ('UNKNOWN', 'WORKING') for x in r0['legs']):
+            raise HTTPException(409, 'A leg is unknown or still working: resolve it before closing.')
+        return _close_oms(actor, dict(r0), reason)
+    if r0 and r0['status'] == 'ARMED':
+        with store.transaction('write') as db:
+            row = db.execute("UPDATE si_structure_runs SET status='CLOSED', events = events || %s::jsonb, updated_at=now() WHERE id=%s RETURNING *",
+                             (Jsonb([{'at': datetime.now(timezone.utc).isoformat(), 'event': 'DISARMED', 'by': actor, 'reason': reason}]), str(run_id))).fetchone()
+            store.audit(db, actor, 'CLOSE_STRUCTURE_RUN', 'si_structure_run', run_id, None, store.clean(dict(row)), reason)
+            return store.clean(row)
     with store.transaction('write') as db:
         r = _load(db, run_id)
         if r['status'] == 'CLOSED':
@@ -293,3 +374,162 @@ def runs(db) -> list[dict]:
                 x['mark'] = {'problem': exc.detail}
         out.append(x)
     return out
+
+
+# ---------- 1.32.0: order-engine legs, triggers ----------
+
+def _plan(db, data: RunIn) -> tuple[dict, list[dict], Decimal, Decimal, dict]:
+    pv = options.preview(db, data.preview)
+    legs = [{'kind': x['kind'], 'strike': x['strike'], 'lots': x['lots'], 'expiry_days': x['expiry_days'], 'price': x['price'], 'status': 'PENDING'}
+            for x in pv['legs']]
+    f, vol = Decimal(pv['forward']), Decimal(pv['vol_pct']) / 100
+    lim = data.limits.model_dump(mode='json')
+    problems = _breaches(greeks([{**x, 'status': 'FILLED'} for x in legs], f, vol, data.preview.lot_size), lim)
+    if problems:
+        raise HTTPException(409, 'The structure breaks its Greeks limits before it is opened: ' + '; '.join(problems))
+    return pv, legs, f, vol, lim
+
+
+def _limits_blob(data: RunIn, lim: dict) -> dict:
+    return {**lim, 'lot_size': str(data.preview.lot_size), 'spread_pct': str(data.spread_pct), 'strike_step': str(data.preview.strike_step),
+            'preview': data.preview.model_dump(mode='json')}
+
+
+def _arm(actor: str, data: RunIn) -> dict:
+    with store.transaction('write') as db:
+        dep = db.execute('SELECT id, status FROM cfg_deployments WHERE id=%s', (str(data.trigger.deployment_id),)).fetchone()
+        if not dep:
+            raise HTTPException(404, 'The trigger run was not found.')
+        pv, legs, f, vol, lim = _plan(db, data)   # validated now; priced again when it opens
+        req = data.model_dump(mode='json')
+        req['trigger'] = None
+        row = db.execute("""INSERT INTO si_structure_runs(id, strategy_version_id, underlying, mode, status, structure, legs, limits, events, reason, created_by,
+                            execution, account_id, trigger, request) VALUES (%s,%s,%s,%s,'ARMED',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                         (uuid4(), str(data.strategy_version_id) if data.strategy_version_id else None, data.preview.underlying, data.mode,
+                          data.preview.structure, Jsonb(_j(legs)), Jsonb(_j(_limits_blob(data, lim))),
+                          Jsonb([{'at': datetime.now(timezone.utc).isoformat(), 'event': 'ARMED', 'detail': f"opens when run {data.trigger.deployment_id} turns {data.trigger.on}"}]),
+                          data.reason, actor, data.execution, str(data.account_id) if data.account_id else None,
+                          Jsonb(data.trigger.model_dump(mode='json')), Jsonb(req))).fetchone()
+        store.audit(db, actor, 'ARM_STRUCTURE_RUN', 'si_structure_run', row['id'], None, store.clean(dict(row)), data.reason)
+        return store.clean(row)
+
+
+def _contract(db, und: str, leg: dict) -> dict | None:
+    """The option (or future) contract a leg points at: same underlying, type and strike, expiry nearest the leg's days."""
+    target = datetime.now(timezone.utc).date() + timedelta(days=int(leg['expiry_days']))
+    if leg['kind'] == 'FUT':
+        return db.execute("""SELECT id, symbol, lot_size FROM cfg_instruments WHERE underlying=%s AND asset_class='FUTURE' AND expiry >= current_date
+                             ORDER BY abs(expiry - %s::date), expiry LIMIT 1""", (und, target)).fetchone()
+    return db.execute("""SELECT id, symbol, lot_size FROM cfg_instruments WHERE underlying=%s AND asset_class='OPTION' AND option_type=%s AND strike=%s
+                         AND expiry >= current_date ORDER BY abs(expiry - %s::date), expiry LIMIT 1""", (und, leg['kind'], Decimal(str(leg['strike'])), target)).fetchone()
+
+
+def _send_oms(actor: str, run_id, legs: list[dict], und: str, account_id, mode: str, lot_size: Decimal, events: list, n: int) -> str:
+    """Hedges first; each leg one ticket (idempotent key); stop at the first leg that is not FILLED."""
+    from ..trading import oms
+    order = sorted((i for i in range(len(legs)) if legs[i].get('status') == 'PENDING'), key=lambda i: (legs[i]['lots'] < 0, i))
+    for k, i in enumerate(order):
+        leg = legs[i]
+        with store.transaction('read') as db:
+            ins = _contract(db, und, leg)
+        if not ins:
+            leg['status'] = 'REJECTED'
+            events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'LEG_REJECTED', 'leg': i,
+                           'detail': f"no {leg['kind']} {leg.get('strike') or ''} contract of {und} in the instrument master"})
+            for j in order[k + 1:]:
+                legs[j]['status'] = 'NOT_SENT'
+            return 'HALTED'
+        qty = Decimal(abs(leg['lots'])) * (Decimal(str(ins['lot_size'])) if ins.get('lot_size') else lot_size)
+        try:
+            o = oms.ticket(actor, oms.TicketIn(account_id=account_id, instrument_id=ins['id'], side='BUY' if leg['lots'] > 0 else 'SELL', quantity=qty,
+                                               mode='BROKER' if mode == 'LIVE' else 'PAPER', ticket_key=f'st{str(run_id)[:8]}l{i}n{n}',
+                                               reason=f'structure leg {i}: {leg["kind"]} {leg.get("strike") or ""}'[:500]))
+        except HTTPException as exc:
+            o = {'state': 'REJECTED', 'id': None, 'reasons': [str(exc.detail)]}
+        leg |= {'order_id': str(o.get('id')) if o.get('id') else None, 'instrument_id': str(ins['id']), 'symbol': ins['symbol'], 'quantity': str(qty)}
+        state = o.get('state')
+        if state == 'FILLED':
+            leg['status'], leg['filled_price'] = 'FILLED', str(Decimal(str(o.get('avg_fill_price') or leg['price'])).quantize(C2))
+            events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'LEG_FILLED', 'leg': i, 'side': 'BUY' if leg['lots'] > 0 else 'SELL',
+                           'price': leg['filled_price'], 'order_id': leg['order_id']})
+            continue
+        leg['status'] = 'UNKNOWN' if state == 'UNKNOWN' else ('REJECTED' if state in ('REJECTED', 'CANCELLED', 'EXPIRED') else 'WORKING')
+        events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': f"LEG_{leg['status']}", 'leg': i, 'order_id': leg['order_id'],
+                       'detail': '; '.join(o.get('reasons') or []) if isinstance(o.get('reasons'), list) else str(o.get('reasons') or '')})
+        for j in order[k + 1:]:
+            legs[j]['status'] = 'NOT_SENT'
+        return 'HALTED'
+    return 'OPEN'
+
+
+def _open_oms(actor: str, data: RunIn, run_id=None) -> dict:
+    with store.transaction('write') as db:
+        pv, legs, f, vol, lim = _plan(db, data)
+        events = [{'at': datetime.now(timezone.utc).isoformat(), 'event': 'PLANNED', 'detail': f"{pv['structure']} {len(legs)} legs through the order engine"}]
+        if run_id:
+            row = db.execute("UPDATE si_structure_runs SET status='OPENING', legs=%s, events=events || %s::jsonb, updated_at=now() WHERE id=%s RETURNING *",
+                             (Jsonb(_j(legs)), Jsonb(events), str(run_id))).fetchone()
+        else:
+            row = db.execute("""INSERT INTO si_structure_runs(id, strategy_version_id, underlying, mode, status, structure, legs, limits, events, reason, created_by,
+                                execution, account_id, request) VALUES (%s,%s,%s,%s,'OPENING',%s,%s,%s,%s,%s,%s,'OMS',%s,%s) RETURNING *""",
+                             (uuid4(), str(data.strategy_version_id) if data.strategy_version_id else None, data.preview.underlying, data.mode,
+                              data.preview.structure, Jsonb(_j(legs)), Jsonb(_j(_limits_blob(data, lim))), Jsonb(events), data.reason, actor,
+                              str(data.account_id), Jsonb(data.model_dump(mode='json')))).fetchone()
+            store.audit(db, actor, 'OPEN_STRUCTURE_RUN', 'si_structure_run', row['id'], None, store.clean(dict(row)), data.reason)
+        rid, events = row['id'], list(row['events'])
+    status = _send_oms(actor, rid, legs, data.preview.underlying, data.account_id, data.mode, data.preview.lot_size, events, 0)
+    with store.transaction('write') as db:
+        row = db.execute('UPDATE si_structure_runs SET legs=%s, events=%s, status=%s, greeks=%s, updated_at=now() WHERE id=%s RETURNING *',
+                         (Jsonb(_j(legs)), Jsonb(_j(events)), status, Jsonb(greeks(legs, f, vol, data.preview.lot_size)), str(rid))).fetchone()
+        return store.clean(row)
+
+
+def _latest_target(db, deployment_id, since) -> str | None:
+    r = db.execute('SELECT target FROM si_traces WHERE deployment_id=%s AND at >= %s ORDER BY at DESC LIMIT 1', (str(deployment_id), since)).fetchone()
+    return r['target'] if r else None
+
+
+def auto_due(holder: str = 'strategy-monitor') -> int:
+    """ARMED structures open when their run's target turns to the trigger side; OPEN ones with a trigger close when it turns
+    away. Called by the strategy monitor."""
+    from ..stratintel import settings as sis
+    with store.transaction('read') as db:
+        if not sis.get(db).get('structures', {}).get('auto_entry', True):
+            return 0
+        armed = [dict(r) for r in db.execute("SELECT * FROM si_structure_runs WHERE status='ARMED'").fetchall()]
+        open_ = [dict(r) for r in db.execute("SELECT * FROM si_structure_runs WHERE status='OPEN' AND trigger <> '{}'::jsonb").fetchall()]
+        targets = {}
+        for r in armed + open_:
+            targets[r['id']] = _latest_target(db, r['trigger']['deployment_id'], r['created_at'])
+    n = 0
+    for r in armed:
+        t, want = targets[r['id']], r['trigger'].get('on', 'ANY')
+        if t in ('LONG', 'SHORT') and (want == 'ANY' or t == want):
+            data = RunIn.model_validate(r['request'])
+            try:
+                if data.execution == 'OMS':
+                    _open_oms(holder, data, r['id'])
+                    with store.transaction('write') as db:
+                        db.execute('UPDATE si_structure_runs SET trigger=trigger || %s WHERE id=%s', (Jsonb({'opened_on': t}), str(r['id'])))
+                else:
+                    with store.transaction('write') as db:
+                        pv, legs, f, vol, lim = _plan(db, data)
+                        events = list(r['events']) + [{'at': datetime.now(timezone.utc).isoformat(), 'event': 'TRIGGERED', 'detail': f'run target {t}'}]
+                        status = _send(legs, data.spread_pct, None, events)
+                        db.execute('UPDATE si_structure_runs SET legs=%s, events=%s, status=%s, greeks=%s, trigger=trigger || %s, updated_at=now() WHERE id=%s',
+                                   (Jsonb(_j(legs)), Jsonb(_j(events)), status, Jsonb(greeks(legs, f, vol, data.preview.lot_size)),
+                                    Jsonb({'opened_on': t}), str(r['id'])))
+                n += 1
+            except HTTPException as exc:
+                with store.transaction('write') as db:
+                    db.execute("UPDATE si_structure_runs SET events = events || %s::jsonb, updated_at=now() WHERE id=%s",
+                               (Jsonb([{'at': datetime.now(timezone.utc).isoformat(), 'event': 'TRIGGER_REFUSED', 'detail': str(exc.detail)[:300]}]), str(r['id'])))
+    for r in open_:
+        t, opened = targets[r['id']], r['trigger'].get('opened_on')
+        if r['trigger'].get('close_when_target_changes', True) and opened and t and t != opened:
+            try:
+                close(holder, r['id'], f'trigger: run target turned {t}')
+                n += 1
+            except HTTPException:
+                pass
+    return n

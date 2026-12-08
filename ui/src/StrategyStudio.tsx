@@ -1403,16 +1403,12 @@ export default function StrategyStudio() {
   const [section, setSection] = useSection('Strategy Studio', 'flow-start', allSections);
   useEffect(() => { publishSections('Strategy Studio', explorerSections); }, []);
   const flow = section.startsWith('flow-');
+  // 1.32.0: one stepper, inside the flow; the older tools show a way back instead of a second copy of it.
   return <>
-    <nav className="sflow-bar" aria-label="Strategy flow">
-      {FLOW.map(({ id, label, hint }, i) => <button key={id} type="button" title={hint} aria-current={section === id ? 'page' : undefined}
-        onClick={() => setSection(id)}>{i + 1}. {label}</button>)}
+    {!flow && <nav className="sflow-bar" aria-label="Strategy flow"><button type="button" onClick={() => setSection('flow-start')}>← Strategy flow</button>
       <span className="sflow-sep">All tools:</span>
-      <button type="button" aria-current={!flow && !['scan', 'scan-strategy', 'results', 'observe'].includes(section) ? 'page' : undefined}
-        onClick={() => setSection('templates')}>Workflow builder</button>
-      <button type="button" aria-current={['scan', 'scan-strategy', 'results', 'observe'].includes(section) ? 'page' : undefined}
-        onClick={() => setSection('scan')}>Signal scanner</button>
-    </nav>
+      <button type="button" aria-current={!['scan', 'scan-strategy', 'results', 'observe'].includes(section) ? 'page' : undefined} onClick={() => setSection('templates')}>Workflow builder</button>
+      <button type="button" aria-current={['scan', 'scan-strategy', 'results', 'observe'].includes(section) ? 'page' : undefined} onClick={() => setSection('scan')}>Signal scanner</button></nav>}
     {flow ? <StudioFlow stage={section as FlowId} go={setSection} /> : <StudioTools />}
   </>;
 }

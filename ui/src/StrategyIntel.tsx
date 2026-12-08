@@ -7,6 +7,7 @@
  * Must never: decide anything itself, hide a reason or failing check the backend gave, or act without a reason. */
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './Configuration';
+import { openStudio } from './nav';
 import { ago, Kpis, money, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 
 const SI = 'strategy-intel';
@@ -21,15 +22,17 @@ function useSimple(): [boolean, (v: boolean) => void] {
   return [simple, (v: boolean) => { set(v); try { localStorage.setItem('si-simple', v ? '1' : '0'); } catch { /* per-viewer convenience only */ } }];
 }
 
-function useStrategyPick(): [string, (id: string) => void, Row[]] {
-  const [d] = useData<Row>(`${SI}/cases`, 0);
+// 1.32.0: a fixed strategy (the Studio passes the one it has open) hides the picker; standalone screens keep it.
+function useStrategyPick(fixed?: string): [string, (id: string) => void, Row[]] {
+  const [d] = useData<Row>(fixed ? null : `${SI}/cases`, 0);
   const [id, setId] = useState(() => { try { return new URL(window.location.href).searchParams.get('si_strategy') ?? ''; } catch { return ''; } });
   const items: Row[] = d?.items ?? [];
-  useEffect(() => { if (!id && items.length) setId(items[0].strategy_id); }, [id, items.length]);
-  return [id, setId, items];
+  useEffect(() => { if (!fixed && !id && items.length) setId(items[0].strategy_id); }, [id, items.length, fixed]);
+  return [fixed ?? id, setId, items];
 }
 
 function StrategyPicker({ id, setId, items }: { id: string; setId: (id: string) => void; items: Row[] }) {
+  if (!items.length) return null;
   return <label>Strategy <select aria-label="Strategy case" value={id} onChange={e => setId(e.target.value)}>
     {items.map(c => <option key={c.strategy_id} value={c.strategy_id}>{c.code} · {c.stage.toLowerCase()}</option>)}</select></label>;
 }
@@ -45,7 +48,7 @@ export function StrategyCockpit({ ctx }: { ctx: Ctx }) {
   return <section className="intel"><Msg error={error} />
     <div className="intel-bar"><label>Stage <select value={stage} onChange={e => setStage(e.target.value)}><option value="">All</option>{STAGES.map(s => <option key={s}>{s}</option>)}</select></label>
       <label><input type="checkbox" checked={!simple} onChange={e => setSimple(!e.target.checked)} /> Pro columns</label>
-      <button onClick={() => ctx.open('si-case')}>Open a case</button><button onClick={() => ctx.open('si-live')}>Health & decay</button><button onClick={reload}>Refresh</button></div>
+      <button onClick={() => openStudio(undefined, 'flow-watch', undefined, 'health')}>Health & decay</button><button onClick={reload}>Refresh</button></div>
     <Kpis items={[['Strategies', all.length], ['Research', count('RESEARCH') + count('DRAFT') + count('IDEA')], ['Validated', count('VALIDATED')],
       ['Paper', count('PAPER')], ['Pilot', count('PILOT'), '', count('PILOT') ? 'warn' : ''], ['Live', count('LIVE')],
       ['Decaying', all.filter(c => c.decay === 'DECAY').length, 'Edge decay against the backtest', all.some(c => c.decay === 'DECAY') ? 'warn' : ''],
@@ -57,7 +60,7 @@ export function StrategyCockpit({ ctx }: { ctx: Ctx }) {
         <td>{c.health ?? '–'}</td><td>{decayPill(c.decay)}</td><td className={Number(c.pnl_today) >= 0 ? 'up' : 'down'}>{c.pnl_today != null ? num(c.pnl_today, 2) : '–'}</td>
         {!simple && <><td>{c.stage_mismatch ? <span className="cfg-pill warn">{String(c.observed_stage).toLowerCase()}</span> : '='}</td><td>{c.owner || '–'}</td>
           <td>{c.box_type || '–'}{c.algo_id ? ` · ${c.algo_id}` : ''}</td><td>{ago(c.updated_at)}</td></>}
-        <td><small>{c.next_action}</small></td></tr>)}
+        <td><small>{c.next_action}</small> <button onClick={() => openStudio('', 'flow-live', c.code, 'gates')}>Open in Studio</button></td></tr>)}
         {d && !items.length && <tr><td colSpan={12} className="cfg-note">No strategies yet: create one in Strategies & evidence or the Strategy Studio.</td></tr>}</tbody></table>
     <p className="cfg-note">Every strategy has one case: its stage, the gates G0–G6 that let it move (each with measured checks and the threshold of its mode), and its history.
       Retail, professional and institutional modes set the thresholds (Strategy intelligence settings). Nothing here trades: deployments and versions still do.</p>
@@ -66,8 +69,8 @@ export function StrategyCockpit({ ctx }: { ctx: Ctx }) {
 
 /* ---------- Strategy case: idea, gates, move, waive, assistant, history ---------- */
 
-export function StrategyCase({ ctx }: { ctx: Ctx }) {
-  const [id, setId, items] = useStrategyPick();
+export function StrategyCase({ ctx, strategyId, embedded }: { ctx: Ctx; strategyId?: string; embedded?: boolean }) {
+  const [id, setId, items] = useStrategyPick(strategyId);
   const [d, error, reload] = useData<Row>(id ? `${SI}/cases/${id}` : null, 30_000, [id]);
   const [form, setForm] = useState<Row>({}), [reason, setReason] = useState(''), [err, setErr] = useState(''), [msg, setMsg] = useState('');
   const [gates, setGates] = useState<Row[] | null>(null), [answer, setAnswer] = useState<Row | null>(null), [question, setQuestion] = useState('');
@@ -119,9 +122,9 @@ export function StrategyCase({ ctx }: { ctx: Ctx }) {
         <button onClick={assistant}>Explain</button></div>
       {answer && <div className="cfg-note"><p>{answer.text}</p>{answer.ai_text && <p><b>AI analyst</b> ({answer.ai_model}): {answer.ai_text}</p>}
         {!!answer.ai_risks?.length && <p>Risks: {answer.ai_risks.join('; ')}</p>}{answer.ai && <p><small>{answer.ai}</small></p>}<small>The assistant drafts; it changes nothing.</small></div>}
-      <h4>Versions</h4>
+      {!embedded && <><h4>Versions</h4>
       <table className="cfg-table compact"><thead><tr><th>Version</th><th>State</th><th>Rule</th><th>Definition</th><th>Approved by</th></tr></thead>
-        <tbody>{(d.versions ?? []).map((x: Row) => <tr key={x.id}><td>v{x.number}</td><td>{pill(x.state)}</td><td>{x.algorithm}</td><td><small>{x.definition_kind} {String(x.definition_hash ?? '').slice(0, 10)}</small></td><td>{x.approved_by ?? '–'}</td></tr>)}</tbody></table>
+        <tbody>{(d.versions ?? []).map((x: Row) => <tr key={x.id}><td>v{x.number}</td><td>{pill(x.state)}</td><td>{x.algorithm}</td><td><small>{x.definition_kind} {String(x.definition_hash ?? '').slice(0, 10)}</small></td><td>{x.approved_by ?? '–'}</td></tr>)}</tbody></table></>}
       <h4>History</h4>
       <table className="cfg-table compact"><tbody>{(d.history ?? []).map((e: Row) => <tr key={e.id}><td>{when(e.at)}</td><td>{pill(e.kind)}</td>
         <td>{e.from_stage ? `${e.from_stage} → ${e.to_stage}` : e.to_stage ?? ''}{e.gate ? ` ${e.gate}` : ''}</td><td>{e.actor}</td><td>{e.reason}</td></tr>)}</tbody></table>
@@ -136,8 +139,8 @@ function BacktestPick({ backtests, bt, setBt }: { backtests: Row[]; bt: string; 
     {backtests.map(b => <option key={b.id} value={b.id}>{b.broker_symbol} {b.timeframe} · {String(b.range_from).slice(0, 10)}→{String(b.range_to).slice(0, 10)} · {b.metrics?.trades} trades · net {b.metrics?.net_pnl}</option>)}</select></label>;
 }
 
-export function StrategyResearch({ ctx, kind }: { ctx: Ctx; kind: 'robustness' | 'regime' | 'capacity' }) {
-  const [id, setId, items] = useStrategyPick();
+export function StrategyResearch({ ctx, kind, strategyId }: { ctx: Ctx; kind: 'robustness' | 'regime' | 'capacity'; strategyId?: string }) {
+  const [id, setId, items] = useStrategyPick(strategyId);
   const [d] = useData<Row>(id ? `${SI}/cases/${id}` : null, 0, [id]);
   const [bt, setBt] = useState(''), [res, setRes] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const last = (d?.runs ?? []).find((r: Row) => r.kind === kind.toUpperCase());
@@ -177,8 +180,8 @@ export function StrategyResearch({ ctx, kind }: { ctx: Ctx; kind: 'robustness' |
   </section>;
 }
 
-export function StrategyResearchLog() {
-  const [id, setId, items] = useStrategyPick();
+export function StrategyResearchLog({ strategyId }: { strategyId?: string } = {}) {
+  const [id, setId, items] = useStrategyPick(strategyId);
   const [all, setAll] = useState(false);
   const [d, error] = useData<Row>(`${SI}/research/log${all || !id ? '' : `?strategy_id=${id}`}`, 30_000, [id, all]);
   return <section className="intel"><Msg error={error} />
@@ -299,14 +302,15 @@ export function StrategyChallengers({ ctx }: { ctx: Ctx }) {
   const end = async (id: string, outcome: string) => { const r = ask(`${outcome.toLowerCase()} this challenger? Reason:`); if (!r) return;
     try { await api(`${SI}/challengers/${id}/end`, 'POST', { outcome, reason: r }); reload(); } catch (x) { setErr((x as Error).message); } };
   return <section className="intel"><Msg error={error || err} />
-    <p className="cfg-note">A challenger version is replayed on the champion's own data since it started (a shadow run: nothing trades) and compared with the champion on net, Sharpe,
-      hit rate and profit factor without a worse drawdown. Promotion stays the owner's: approve the challenger version and change the deployment.</p>
+    <p className="cfg-note">A challenger version runs live beside the champion as a shadow run (same instrument and account, every decision recorded, never ordered), and is also
+      replayed on the champion's own data since it started. It is compared on net, Sharpe, hit rate and profit factor without a worse drawdown, and on the live signals' result;
+      a challenger that is not better live is not proposed. Promotion stays the owner's: approve the challenger version and change the deployment.</p>
     <table className="cfg-table compact"><thead><tr><th>Strategy</th><th>Instrument</th><th>Champion</th><th>Challenger</th><th>Status</th><th>Better on</th><th>Started</th><th></th></tr></thead>
       <tbody>{(d?.items ?? []).map((c: Row) => <tr key={c.id}><td>{c.code}</td><td>{c.symbol}</td><td>v{c.champion_number}</td><td>v{c.challenger_number}</td><td>{pill(c.status, c.status === 'PROMOTE' ? 'ok' : '')}</td>
         <td>{(c.result?.better_on ?? []).join(', ') || '–'}</td><td>{ago(c.started_at)}</td>
         <td>{(ctx.canOps || ctx.canRisk) && ['RUNNING', 'PROMOTE'].includes(c.status) && <><button onClick={() => void evaluate(c.id)}>Evaluate</button>
           <button onClick={() => void end(c.id, 'KEEP')}>Keep champion</button><button onClick={() => void end(c.id, 'PROMOTE')}>Mark promoted</button></>}</td></tr>)}</tbody></table>
-    {res && <pre className="cfg-note" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify({ verdict: res.verdict, better_on: res.better_on, champion: res.champion, challenger: res.challenger }, null, 2)}</pre>}
+    {res && <pre className="cfg-note" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify({ verdict: res.verdict, better_on: res.better_on, live: res.live, champion: res.champion, challenger: res.challenger }, null, 2)}</pre>}
     {(ctx.canOps || ctx.canRisk) && <form className="cfg-form" onSubmit={start} aria-label="Start a challenger"><h4>Start a challenger</h4>
       <label>Champion (running deployment) <select value={champ} onChange={e => setChamp(e.target.value)}><option value="">— choose —</option>
         {(deps?.items ?? []).filter((x: Row) => x.status === 'ACTIVE').map((x: Row) => <option key={x.id} value={x.id}>{x.strategy_code} · {x.instrument_symbol} · {x.account_code}</option>)}</select></label>

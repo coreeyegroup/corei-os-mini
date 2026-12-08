@@ -120,6 +120,9 @@ def run(actor: str, data: OptimiseIn) -> dict:
         raise HTTPException(422, f'Only {len(bars)} closed {tf} bars; at least {need * (2 if data.walk_forward_folds else 1)} are needed.')
     custom = [d for d in engine.custom_definitions() if tf in (d.get('timeframes') or engine.TIMEFRAMES)]
     rows = engine.features(bars, tf, custom, market)
+    from ..studio import context   # 1.32.0 (SI-18)
+    with store.transaction('read') as cdb:
+        rows = context.enrich(cdb, data.account_id, data.broker_symbol, bars, rows, tf, market)
     walks = {json.dumps(c, sort_keys=True): algorithms.run(data.algorithm, c, bars, rows) for c in combos}
 
     realism = dict(fill_model=data.fill_model, latency_bars=data.latency_bars, slippage_bps=data.slippage_bps,

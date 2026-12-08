@@ -268,6 +268,9 @@ def run(actor: str, data: BacktestIn) -> dict:
                                  'Collect or backfill more history (Market data › Backfill, or Market intelligence › Get history).')
     custom = [d for d in engine.custom_definitions() if tf in (d.get('timeframes') or engine.TIMEFRAMES)]
     rows = engine.features(bars, tf, custom, market)
+    from ..studio import context   # 1.32.0 (SI-18): the same context features as the runtime
+    with store.transaction('read') as cdb:
+        rows = context.enrich(cdb, data.account_id, data.broker_symbol, bars, rows, tf, market)
     walk = algorithms.run(algo, params, bars, rows)
     if data.cost_model == 'SCHEDULE' and ins.get('id'):
         from . import costs

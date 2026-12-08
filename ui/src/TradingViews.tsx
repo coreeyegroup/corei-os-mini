@@ -6,10 +6,10 @@
  * Purpose: each stage's Overview / Work / Monitor / Configure sections over /api/trading.
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
-import { StrategyCase, StrategyChallengers, StrategyCockpit, StrategyIntelSettings, StrategyLeaderboard, StrategyLive, StrategyOptions, StrategyPortfolio, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
+import { StrategyCockpit, StrategyIntelSettings, StrategyLeaderboard, StrategyPortfolio } from './StrategyIntel';
 import { LimitOptions, RiskApprovals, RiskAttribution, RiskBrokersLiquidity, RiskCases, RiskCockpit, RiskConcentration, RiskCorrelation, RiskExplain, RiskHealth, RiskModels, RiskPlaybooks, RiskProfileBudgets, RiskReports, RiskSettings, RiskSpan, RiskStates, RiskUtilisation, RiskWhatIf } from './RiskIntel';
 import { PaperAccounts } from './PaperAccounts';
-import { StrategyWorkflow, openWorkflow } from './StrategyWorkflow';
+import { openWorkflow } from './StrategyWorkflow';
 import { StrategyLibrary } from './StrategyLibrary';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, Choice, Field, StrategyRegistry, StrategyDeployments } from './Configuration';
@@ -17,7 +17,7 @@ import { useViewVisible } from './visibility';
 import FloatingWindow from './FloatingWindow';
 import StageShell, { DeploymentFilter, ago, key, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
 import { useRecordField } from './workspaceLinks';
-import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, saveTicketDraft, watchTicketScope, useScanEvidence } from './nav';
+import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, saveTicketDraft, watchTicketScope, useScanEvidence, STUDIO_REDIRECTS } from './nav';
 import GraphWorkbench from './calc/GraphWorkbench';
 import { AlgoBlotter, AlgoTicket } from './ExecutionAlgos';
 import { AlgorithmEquations, BlendEditor, Formulas, ResearchAll, SignalBoardLive, SignalCorrelation, SignalDashboard, SignalExplain, SignalFlips, SignalLibrary, SignalResearch, SignalTimeframes } from './SignalLibrary';
@@ -411,7 +411,6 @@ function Performance() {
 
 export function StrategiesView() {
   const sections: Section[] = [
-    { id: 'workflow', label: 'Strategy workflow', group: 'Overview', hint: 'Build or scan, then follow one saved version from testing through evidence, deployment and runtime.', render: ctx => <StrategyWorkflow ctx={ctx} /> },
     { id: 'registry', label: 'Strategies & evidence', group: 'Overview', hint: 'Create, version and review strategies. Open an approved version to start a deployment.', render: ctx => <StrategyRegistry roles={ctx.user.roles ?? []} /> },
     { id: 'deployments', label: 'Deployments', group: 'Monitor', hint: 'Configure Paper and broker deployments with their instrument, account and feed.', render: ctx => <StrategyDeployments roles={ctx.user.roles ?? []} /> },
     { id: 'overview', label: 'Dashboard', group: 'Monitor', hint: 'Every strategy at once: position and P&L, last signal and decision, drift, and how its decisions reach execution — pause, resume, change handoff.', render: ctx => <StrategyDashboard ctx={ctx} /> },
@@ -433,24 +432,22 @@ export function StrategiesView() {
     { id: 'algorithms', label: 'Strategy rules', group: 'Configure', hint: 'The rule sets a version can use, each with its equation, strength formula and parameters.', render: () => <AlgorithmEquations /> },
     { id: 'formulas', label: 'Calculations & formulas', group: 'Configure', hint: 'Every algorithm’s rule, sizing (fixed, value, % of equity at an ATR stop), protective exits, backtest fills and metrics, walk-forward and drift.', render: () => <Formulas stage="Strategies" /> },
     { id: 'graphs', label: 'Calculation graphs', group: 'Configure', hint: 'Strategy rules, sizing and stop/target as graphs (n8n-style): draft, check on stored bars, propose and approve; an approved rule graph runs as a strategy (Strategies › Strategies & evidence › algorithm Calculation graph).', render: ctx => <GraphWorkbench ctx={ctx} purposes={['STRATEGY_RULE', 'SIZING', 'PROTECTIVE']} /> },
-    // 1.30.0 strategy intelligence: one case per strategy with gates, research depth, live health, the book of strategies
-    { id: 'si-cockpit', label: 'Strategy cockpit', group: 'Overview', hint: 'Every strategy\'s stage, gates, health, decay and next step at once (Simple or Pro columns).', render: ctx => <StrategyCockpit ctx={ctx} /> },
-    { id: 'si-case', label: 'Strategy case & gates', group: 'Overview', hint: 'One strategy: its idea, the gates G0–G6 with their checks, moves, waivers, the assistant and the history.', render: ctx => <StrategyCase ctx={ctx} /> },
-    { id: 'si-robustness', label: 'Robustness', group: 'Work', hint: 'Monte Carlo, noise, costs, parameter sensitivity, walk-forward, PBO and deflated Sharpe as one 0–100 score.', render: ctx => <StrategyResearch ctx={ctx} kind="robustness" /> },
-    { id: 'si-regime', label: 'Regime fitness', group: 'Work', hint: 'Where it makes money: trend × volatility, session, events; proposes the allowed regimes.', render: ctx => <StrategyResearch ctx={ctx} kind="regime" /> },
-    { id: 'si-capacity', label: 'Capacity', group: 'Work', hint: 'How large it can trade before slippage eats the edge.', render: ctx => <StrategyResearch ctx={ctx} kind="capacity" /> },
-    { id: 'si-log', label: 'Research log', group: 'Work', hint: 'Every test ever run per strategy, so the number of tries is visible.', render: () => <StrategyResearchLog /> },
+    // 1.32.0 (DEC-181): this page is the book of strategies; one strategy's work (case, gates, robustness, regime, capacity, research log,
+    // options, health, why, challenger) lives in the Strategy Studio, and those old addresses redirect there (nav.STUDIO_REDIRECTS).
+    { id: 'si-cockpit', label: 'Strategy book', group: 'Overview', hint: 'Every strategy\'s stage, gates, health, decay and next step at once (Simple or Pro columns); open one in the Studio.', render: ctx => <StrategyCockpit ctx={ctx} /> },
     { id: 'si-leaderboard', label: 'Leaderboard', group: 'Work', hint: 'Strategies ranked on evidence with admission tests.', render: () => <StrategyLeaderboard /> },
-    { id: 'si-options', label: 'Options structures', group: 'Work', hint: 'Spreads, straddles, strangles, condors, flies, calendars: payoff, breakevens, max loss and SPAN-style margin.', render: () => <StrategyOptions /> },
-    { id: 'si-live', label: 'Health & decay', group: 'Monitor', hint: 'Each running deployment: health 0–100, edge decay, live vs backtest.', render: ctx => <StrategyLive ctx={ctx} /> },
-    { id: 'si-why', label: 'Decisions & why', group: 'Monitor', hint: 'Why it did or didn\'t trade: every decision with its stage, reasons and inputs, and the market context now.', render: () => <StrategyWhy /> },
-    { id: 'si-challengers', label: 'Champion / challenger', group: 'Monitor', hint: 'A new version proves itself on the champion\'s data before it replaces it.', render: ctx => <StrategyChallengers ctx={ctx} /> },
     { id: 'si-portfolio', label: 'Strategy portfolio', group: 'Monitor', hint: 'Strategies as a book: correlation, diversification and allocation proposals.', render: ctx => <StrategyPortfolio ctx={ctx} /> },
     { id: 'si-settings', label: 'Strategy intelligence settings', group: 'Configure', hint: 'Mode (retail / professional / institutional), gate thresholds, decay, regime check, allocation, assistant.', render: ctx => <StrategyIntelSettings ctx={ctx} /> },
     { id: 'runtime-settings', label: 'Runtime switch', group: 'Configure', hint: 'Pause or resume every strategy at once.',
       render: ctx => <SettingsForm canEdit={ctx.canRisk} fields={['runtime_enabled']} intro="Paused: no deployment is evaluated and no new signal is raised; orders already working stay as they are. Pause one deployment from Strategies › Deployments." /> },
   ];
-  return <StageShell view="Strategies" sections={sections} groupLabels={{ Overview: 'Strategies', Work: 'Test & research', Monitor: 'Run & monitor', Configure: 'Advanced' }} defaultSection="workflow" initialTabs={['workflow', 'registry', 'library', 'research', 'deployments']} />;
+  useEffect(() => {   // an old address (Strategies › Strategy workflow, › Strategy case …) opens the Studio stage that holds it now
+    const q = new URLSearchParams(window.location.search), section = q.get('section') ?? '';
+    if (q.get('view') !== 'Strategies' || !STUDIO_REDIRECTS[section]) return;
+    if (section === 'workflow' && (q.get('strategy_version') || q.get('strategy'))) openWorkflow(q.get('strategy') ?? '', q.get('strategy_version') ?? undefined);
+    else goto('Strategies', section);
+  }, []);
+  return <StageShell view="Strategies" sections={sections} groupLabels={{ Overview: 'Book', Work: 'Research tools', Monitor: 'Run & allocate', Configure: 'Settings' }} defaultSection="si-cockpit" initialTabs={['si-cockpit', 'registry', 'library', 'research', 'deployments']} />;
 }
 
 /* ---------- Stage 5 · Risk ---------- */

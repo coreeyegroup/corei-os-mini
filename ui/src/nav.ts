@@ -19,7 +19,30 @@ export function publishSections(view: View, list: StageSection[]) {
   window.dispatchEvent(new CustomEvent('corei-stage-sections', { detail: { view } }));
 }
 
+/** 1.32.0: the Strategies screens that duplicated the Studio were removed; their addresses open the Studio stage (and sub-tab)
+ * that now holds them, so old links and bookmarks still land in the right place. */
+export const STUDIO_REDIRECTS: Record<string, [string, string]> = {
+  workflow: ['flow-build', ''], 'si-case': ['flow-live', 'case'], 'si-options': ['flow-live', 'options'],
+  'si-robustness': ['flow-prove', 'robustness'], 'si-regime': ['flow-prove', 'regime'], 'si-capacity': ['flow-prove', 'capacity'], 'si-log': ['flow-prove', 'log'],
+  'si-live': ['flow-watch', 'health'], 'si-why': ['flow-watch', 'why'], 'si-challengers': ['flow-watch', 'challenger'],
+};
+
+/** Open the Studio on a version (or on a strategy's latest version, by code) at a stage and optional sub-tab. */
+export function openStudio(version?: string, stage = 'flow-build', strategyCode?: string, tab?: string) {
+  if (version !== undefined || strategyCode !== undefined) {
+    setUrlParam('studio_version', version || null);
+    setUrlParam('studio_strategy', version ? null : strategyCode || null);
+  }
+  setUrlParam('studio_tab', tab || null);
+  window.dispatchEvent(new CustomEvent('corei-studio-open', { detail: { version: version ?? '', strategy: strategyCode ?? '', tab: tab ?? '' } }));
+  goto('Strategy Studio', stage);
+}
+
 export function goto(view: View, section?: string) {
+  if (view === 'Strategies' && section && STUDIO_REDIRECTS[section]) {
+    const [stage, tab] = STUDIO_REDIRECTS[section];
+    return openStudio(undefined, stage, undefined, tab);
+  }
   if (section) { pending[view] = section; pendingAt[view] = Date.now(); }
   window.dispatchEvent(new CustomEvent('corei-goto', { detail: { view, section } }));
 }

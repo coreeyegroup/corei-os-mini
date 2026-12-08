@@ -553,11 +553,38 @@ for _k, _v in ALGORITHMS.items():
     _v['description'] = _v['model'].__doc__
 
 
+_TF_ORDER = ('M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1')
+
+
 def run(algorithm: str, parameters: dict, bars: list[dict], rows: list[dict]) -> list[dict]:
     spec = ALGORITHMS[algorithm]
-    p = spec['model'].model_validate(parameters)
+    params = dict(parameters or {})
+    tf = params.get('timeframe', 'H1')
+    # 1.32.0: a run moved to a timeframe at or above a confirmation timeframe holds its entries (fails closed, visibly)
+    # instead of stopping; exits still pass. New runs like this are refused by the registry.
+    bad = [r for r in params.get('confirm') or [] if r.get('timeframe') in _TF_ORDER and tf in _TF_ORDER
+           and _TF_ORDER.index(r['timeframe']) <= _TF_ORDER.index(tf)]
+    if bad:
+        params['confirm'] = [r for r in params['confirm'] if r not in bad]
+    p = spec['model'].model_validate(params)
     walk = regime_filter(spec['run'](bars, rows, p), rows, p.allowed_regimes, p.blocked_volatility)
-    return confirm_filter(walk, bars, p.timeframe, p.confirm) if p.confirm else walk
+    walk = confirm_filter(walk, bars, p.timeframe, p.confirm) if p.confirm else walk
+    return _hold_entries(walk, f"entries held: confirmation on {', '.join(r['timeframe'] for r in bad)} is not higher than the run timeframe {tf}") if bad else walk
+
+
+def _hold_entries(walk: list[dict], why: str) -> list[dict]:
+    state, out = 'FLAT', []
+    for w in walk:
+        new = None
+        if w['target'] != state and (w['target'] == 'FLAT' or state != 'FLAT'):
+            new = 'FLAT'   # exits (and reversals, as exits) pass; no new entry
+        changed = new is not None and new != state
+        if changed:
+            state = new
+        held = not changed and state == 'FLAT' and w['target'] in ('LONG', 'SHORT') and w.get('change')
+        out.append({'target': state, 'change': changed, 'strength': w['strength'] if changed else 0,
+                    'reason': (w['reason'] if w['target'] == 'FLAT' else f'exit; {why}') if changed else (why if held else '')})
+    return out
 
 
 def _htf_rows(bars: list[dict], base: str, tf: str) -> tuple[list, list[dict]]:

@@ -40,6 +40,7 @@ class Reason(BaseModel):
 class DescribeIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     text: str = Field(min_length=10, max_length=2000)
+    use_ai: bool = True
 
 
 class NextIn(BaseModel):
@@ -100,7 +101,8 @@ def create(payload: dict, user: Principal = Depends(_act)):
 
 @router.post('/describe')
 def describe(payload: dict, _: Principal = Depends(require_operator)):
-    return views.describe(parse(DescribeIn, payload).text)
+    data = parse(DescribeIn, payload)
+    return views.ai_draft(data.text) if data.use_ai else views.describe(data.text) | {'source': 'RULE_READER'}
 
 
 @router.post('/guided')
@@ -213,6 +215,12 @@ def pipeline(deployment_id: UUID, payload: dict, user: Principal = Depends(_act)
     return _j(service.set_pipeline(user.username, deployment_id, data.pipeline, data.reason))
 
 
+@router.post('/deployments/{deployment_id}/roll')
+def roll(deployment_id: UUID, user: Principal = Depends(_risk)):
+    from .studio import rolls
+    return _j(rolls.roll_now(user.username, deployment_id, user.roles))
+
+
 @router.get('/groups')
 def groups(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
@@ -245,7 +253,7 @@ def structure_runs(response: Response, _: str = Depends(require_operator)):
 
 @router.post('/structures', status_code=201)
 def structure_open(payload: dict, user: Principal = Depends(_act)):
-    return _j(structures.open_run(user.username, parse(structures.RunIn, payload)))
+    return _j(structures.open_run(user.username, parse(structures.RunIn, payload), user.roles))
 
 
 @router.post('/structures/{run_id}/adjust')
