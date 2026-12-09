@@ -4,6 +4,37 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.35.0] · 2026-12-09 · Agent: Claude
+- **Access & Organisations redesigned, task first** (DEC-184, MW-78, AC-17…AC-20). Every 1.33–1.34 capability kept;
+  no browser pop-ups, no raw JSON in the common path, names instead of codes, every audited change asks its reason in
+  a dialog that states the effect.
+- **Developer: New organisation** (Platform · Organisations): one wizard — Firm / Individual / Family → details (team
+  size sets suggested roles and approvals) → owner (invitation code, the default, or a temporary password they must
+  change) → plan, people limit, live trading (off by default) → review → the code or login to hand over. Organisation
+  page: overview, people, plan & limits, advanced (isolation tier move / rollback), developer entries; Enter with a
+  reason dialog; suspend, reactivate, archive, new owner invitation.
+- **Team and the person page:** counts (people, waiting approval, reviews due, without two-factor, suspended), search
+  and filter; Add person (temporary password or invitation, role cards, all or chosen accounts, optional limits). The
+  person page: roles in words with approve / refuse / end, trading limits, security (two-factor, sessions, reset
+  password, sign out everywhere), activity; suspend, reinstate, remove (type the login).
+- **Person trading limits (enforced):** largest order value and daily loss stop become USER-scope risk limits; live
+  yes/no and allowed markets are checked in the order engine before risk (closing a position always passes).
+  Migration 108 (`org_memberships.restrictions`, `title`).
+- **Roles** as cards (can / cannot / holders, copy into a custom role, grouped permission editor); one **Approvals**
+  inbox; **Access reviews** grouped by person with Keep all; **Activity** with CSV export; **Settings** as cards
+  (organisation, security, approvals & duties with separation-of-duty rules, sign-up & invitations, developer access);
+  **Platform settings** as cards with the raw value under Advanced; jurisdictions edited in a form.
+- Endpoints: `/access/overview`, `/access/people/{id}` (+ `limits`, `reset-password`, `end-sessions`),
+  `/access/approvals`, `/access/activity`, `/access/platform/organisations`, `/access/platform/tenants/{id}`
+  (+ `people`, `owner-invite`). Roles list holders and plain-language text; DIRECT-approval organisations activate a
+  new person's role at once.
+- Tests: `backend/tests/test_access_people.py`; access, permissions, tiers, order, trading and execution suites; UI
+  `ui/tests/trading.cjs` (wizard steps, organisation page, Team, person page, limits, approvals, settings, roles);
+  migration 108 replayed as the server role.
+- Not built (recorded as gaps): CSV import of people (AC-18), platform-side lock / reset two-factor of a user (AC-19),
+  the delegate accepting a family link (AC-20: the holder's act is the consent, as before). Not verified on the live
+  server screens until deployed.
+
 ## [1.34.1] · 2026-12-09 · Agent: Claude
 - **Deploy fix: database update deadlocked with the running app.** Migration 105 changes about 120 tables in one
   transaction; the running COREI services held locks on some of them (seen on the server on pf_positions), and

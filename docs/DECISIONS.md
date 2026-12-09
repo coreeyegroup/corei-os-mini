@@ -2275,3 +2275,27 @@ build all four (permissions, codes, tier moves, connectors); also fix the failed
 - **Not verified / open:** the new venues against their real sandboxes; DATABASE-tier instance operations; per-
   organisation firm currency and risk settings (AC-14); persistent FIX sessions (AC-15); tier-aware jobs beyond orders and
   risk (AC-16).
+
+## DEC-184 · Access & Organisations, task first (1.35.0)
+Source: the owner's review of 9 Dec 2026 (Access felt incomplete, unclear, not like top companies; "keep this simple,
+user friendly and professional") and the approved spec "Access & Organisations — how top companies do it, for a
+trading platform"; the four spec decisions took their recommended defaults (one Access menu with sections; owner by
+invitation by default or temporary password; family access View by default, Trade switchable; person limits = order
+value, daily loss, markets, live yes/no).
+- **Pattern:** the admin consoles of Google Workspace, Microsoft Entra, Okta and Stripe, and the user / trader set-up of
+  Interactive Brokers, Saxo and broker back offices: a list with counts and search, one page per person or
+  organisation with tabs, wizards for creation, a dialog stating the effect for every change, plain-language roles,
+  one approvals inbox. Rare and expert options stay under Advanced; nothing is removed.
+- **Person limits are risk limits,** not a second limit engine: order value and daily loss write USER-scope limits
+  checked by `risk.check` (one authority); live and markets are an entitlement check in `oms.place` before risk, so an
+  order outside them never reaches risk or a broker. A flatten (risk-reducing close) always passes.
+- **New organisation** creates the organisation, its settings from team size (1 → single owner, direct; 2–5 → lean,
+  direct; 6+ → full duties, second person), the owner (temporary password with forced change, or a 14-day invitation)
+  and the owner grant, in one audited transaction. Live trading is off unless ticked.
+- **Password reset by an organisation** is allowed only for people whose home organisation it is and who hold no
+  platform role (a firm cannot take over a developer's or another firm's login).
+- **Alternatives considered:** separate "Users", "Groups", "Policies" menus as in cloud consoles (rejected: too many
+  places for a trading firm; one Access menu with sections); a separate person-limit engine (rejected: two
+  authorities); delegate acceptance before access (deferred, AC-20).
+- **Not verified / open:** the screens on the live server; CSV import (AC-18); platform lock / two-factor reset (AC-19);
+  delegate acceptance (AC-20); per-organisation firm currency (AC-14).

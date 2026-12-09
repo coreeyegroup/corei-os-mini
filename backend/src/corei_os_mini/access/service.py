@@ -200,7 +200,10 @@ def update_tenant(actor: str, tenant_id: UUID, changes: dict, reason: str) -> di
 
 
 def list_tenants(db) -> list[dict]:
-    return [store.clean(dict(r)) for r in db.execute("""SELECT t.*, (SELECT count(*) FROM org_memberships m WHERE m.tenant_id=t.id AND m.status='ACTIVE') AS members
+    return [store.clean(dict(r)) for r in db.execute("""SELECT t.*, (SELECT count(*) FROM org_memberships m WHERE m.tenant_id=t.id AND m.status='ACTIVE') AS members,
+                                                               (SELECT string_agg(DISTINCT u.username, ', ') FROM org_grants g JOIN org_memberships m ON m.id=g.membership_id
+                                                                  JOIN cfg_users u ON u.id=m.user_id WHERE m.tenant_id=t.id AND g.role_code='OWNER'
+                                                                   AND g.status='ACTIVE') AS owners
                                                         FROM org_tenants t ORDER BY t.code""").fetchall()]
 
 
@@ -220,7 +223,7 @@ def add_membership(db, actor: str, tenant_id, user_id, kind: str = 'MEMBER') -> 
 
 
 def list_members(db, tenant_id) -> list[dict]:
-    rows = db.execute("""SELECT m.*, u.username, u.display_name, u.email, u.status AS user_status, u.mfa_enabled_at IS NOT NULL AS mfa,
+    rows = db.execute("""SELECT m.*, u.username, u.display_name, u.email, u.status AS user_status, u.mfa_enabled_at IS NOT NULL AS mfa, u.last_login_at,
                                 COALESCE((SELECT json_agg(json_build_object('id', g.id, 'role_code', g.role_code, 'status', g.status, 'scope_kind', g.scope_kind,
                                           'scope_ids', g.scope_ids, 'ends_at', g.ends_at, 'origin', g.origin, 'approved_by', g.approved_by, 'proposed_by', g.proposed_by)
                                           ORDER BY g.created_at) FROM org_grants g WHERE g.membership_id=m.id AND g.status IN ('PROPOSED','ACTIVE','SUSPENDED')), '[]') AS grants
@@ -244,7 +247,10 @@ def add_member(actor: str, tenant_id, *, username: str, display_name: str | None
             store.audit(db, actor, 'CREATE', 'user', u['id'], None, oa._public(u), 'added to an organisation')
         m = add_membership(db, actor, tenant_id, u['id'], kind)
         if role_code:
-            _propose(db, actor, tenant_id, m['id'], role_code, 'TENANT', [], None, 'role on joining')
+            g = _propose(db, actor, tenant_id, m['id'], role_code, 'TENANT', [], None, 'role on joining')
+            t = db.execute('SELECT * FROM org_tenants WHERE id=%s', (str(tenant_id),)).fetchone()
+            if t and tenant_settings(dict(t))['grant_approval'] == 'DIRECT':   # 1.35.0: same rule as any other grant
+                _activate(db, actor, g, direct=True)
         return {'membership': store.clean(m), 'user': {'id': str(u['id']), 'username': u['username']}}
 
 
@@ -270,8 +276,11 @@ def set_member_status(actor: str, tenant_id, membership_id: UUID, status: str, r
 
 def list_roles(db, tenant_id) -> list[dict]:
     custom = [store.clean(dict(r)) for r in db.execute('SELECT * FROM org_roles WHERE tenant_id=%s OR tenant_id IS NULL ORDER BY code', (str(tenant_id),)).fetchall()]
+    held = {r['role_code']: r['n'] for r in db.execute("""SELECT role_code, count(DISTINCT membership_id) AS n FROM org_grants
+                                                          WHERE tenant_id=%s AND status='ACTIVE' GROUP BY 1""", (str(tenant_id),)).fetchall()}
     return [{'code': c, 'name': t['name'], 'kind': t['kind'], 'description': t['description'], 'permissions': sorted(t['permissions']),
-             'template': True} for c, t in cat.TEMPLATES.items()] + [r | {'template': False} for r in custom]
+             'template': True, 'holders': held.get(c, 0), **cat.ROLE_TEXT.get(c, {})} for c, t in cat.TEMPLATES.items()] + \
+        [r | {'template': False, 'holders': held.get(r['code'], 0), 'summary': r.get('description') or ''} for r in custom]
 
 
 def save_role(actor: str, tenant_id, code: str, name: str, description: str, permissions: list[str], version: int | None) -> dict:

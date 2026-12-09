@@ -13,6 +13,8 @@ Architectural position: API layer.
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -375,7 +377,120 @@ def invite(payload: InviteIn, c: Ctx = Depends(ctx)):
     return _j(svc.create_invite(c.actor, None, payload.purpose, None, payload.days, payload.note))
 
 
+# ---------- 1.35.0 (DEC-184): task-first screens ----------
+
+@router.get('/overview')
+def org_overview(c: Ctx = Depends(_need('org.view'))):
+    from .access import people
+    with store.transaction('read') as db:
+        return _j(people.overview(db, c.tenant_id) | {'organisation': {k: (c.r['tenant'] or {}).get(k) for k in ('id', 'name', 'kind', 'code')}})
+
+
+@router.get('/people/{membership_id}')
+def person_page(membership_id: UUID, c: Ctx = Depends(_need('org.view'))):
+    from .access import people
+    with store.transaction('read') as db:
+        return _j(people.person(db, c.tenant_id, membership_id))
+
+
+class LimitsIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    max_order_value: Decimal | None = Field(None, gt=0, max_digits=24, decimal_places=4)
+    max_daily_loss: Decimal | None = Field(None, gt=0, max_digits=24, decimal_places=4)
+    live_allowed: bool = True
+    markets: list[str] = Field(default_factory=list, max_length=20)
+    title: str | None = Field(None, max_length=80)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.put('/people/{membership_id}/limits')
+def person_limits(membership_id: UUID, payload: LimitsIn, c: Ctx = Depends(_need('org.members.manage', 'risk.limit.edit'))):
+    from .access import people
+    return _j(people.set_limits(c.actor, c.tenant_id, membership_id, max_order_value=payload.max_order_value, max_daily_loss=payload.max_daily_loss,
+                                live_allowed=payload.live_allowed, markets=payload.markets, title=payload.title, reason=payload.reason))
+
+
+class PasswordResetIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    temporary_password: str = Field(min_length=8, max_length=200)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post('/people/{membership_id}/reset-password')
+def person_reset(membership_id: UUID, payload: PasswordResetIn, c: Ctx = Depends(_need('org.members.manage', 'security.users.lock'))):
+    from .access import people
+    return _j(people.reset_password(c.actor, c.tenant_id, membership_id, payload.temporary_password, payload.reason))
+
+
+@router.post('/people/{membership_id}/end-sessions')
+def person_end_sessions(membership_id: UUID, payload: ReasonIn, c: Ctx = Depends(_need('security.sessions.manage', 'org.members.manage'))):
+    from .access import people
+    return _j(people.end_sessions(c.actor, c.tenant_id, membership_id, payload.reason))
+
+
+@router.get('/approvals')
+def approvals_inbox(c: Ctx = Depends(_need('org.view'))):
+    from .access import people
+    with store.transaction('read') as db:
+        return _j(people.approvals(db, c.tenant_id, c.actor))
+
+
+@router.get('/activity')
+def org_activity(c: Ctx = Depends(_need('audit.view', 'org.members.manage', 'org.admin'))):
+    from .access import people
+    with store.transaction('read') as db:
+        return _j({'items': people.activity(db, c.tenant_id)})
+
+
 # ---------- platform (developer) console ----------
+
+class OrganisationIn(BaseModel):
+    """1.35.0: the New organisation wizard — the organisation and its owner's login in one step."""
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['FIRM', 'INDIVIDUAL', 'FAMILY']
+    name: str = Field(min_length=2, max_length=120)
+    code: str | None = Field(None, pattern=r'^[A-Za-z0-9_-]{2,40}$')
+    jurisdiction: str = 'GLOBAL'
+    base_currency: str = Field('USD', pattern=r'^[A-Z]{3,5}$')
+    team_size: Literal['1', '2-5', '6-50', '50+'] | None = None
+    owner_username: str = Field(pattern=r'^[A-Za-z0-9._@-]{3,80}$')
+    owner_name: str = Field('', max_length=120)
+    owner_email: str | None = Field(None, max_length=200)
+    temporary_password: str | None = Field(None, max_length=200)
+    invite: bool = False
+    plan: str = Field('STANDARD', max_length=40)
+    live_trading: bool = False
+    max_people: int | None = Field(None, ge=1, le=100000)
+
+
+@router.post('/platform/organisations', status_code=201)
+def p_new_organisation(payload: OrganisationIn, c: Ctx = Depends(_platform('platform.tenants.manage'))):
+    from .access import people
+    return _j(people.create_organisation(c.actor, kind='INDIVIDUAL' if payload.kind == 'FAMILY' else payload.kind, name=payload.name, code=payload.code,
+                                         jurisdiction=payload.jurisdiction, base_currency=payload.base_currency, team_size=payload.team_size,
+                                         owner_username=payload.owner_username, owner_name=payload.owner_name, owner_email=payload.owner_email,
+                                         password=payload.temporary_password, invite=payload.invite, plan=payload.plan,
+                                         live_trading=payload.live_trading, family=payload.kind == 'FAMILY', max_people=payload.max_people))
+
+
+@router.get('/platform/tenants/{tenant_id}')
+def p_tenant(tenant_id: UUID, c: Ctx = Depends(_platform('platform.tenants.manage', 'platform.enter.any', 'platform.access.log'))):
+    from .access import people
+    with store.transaction('read') as db:
+        return _j(people.org_detail(db, tenant_id))
+
+
+@router.get('/platform/tenants/{tenant_id}/people')
+def p_tenant_people(tenant_id: UUID, c: Ctx = Depends(_platform('platform.tenants.manage', 'platform.enter.any', 'platform.access.log'))):
+    with store.transaction('read') as db:
+        return {'items': svc.list_members(db, tenant_id)}
+
+
+@router.post('/platform/tenants/{tenant_id}/owner-invite')
+def p_owner_invite(tenant_id: UUID, c: Ctx = Depends(_platform('platform.tenants.manage'))):
+    """A new one-time code that makes its user an owner of this organisation (lost owner sign-in, new owner)."""
+    return _j(svc.create_invite(c.actor, tenant_id, 'JOIN', 'OWNER', 14, 'owner invitation from the platform'))
+
 
 @router.get('/platform/tenants')
 def p_tenants(c: Ctx = Depends(_platform('platform.tenants.manage', 'platform.enter.any', 'platform.access.log'))):

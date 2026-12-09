@@ -152,6 +152,9 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
     at APPROVED: the dispatcher sends it after this transaction commits."""
     at = at or datetime.now(timezone.utc)
     require_trading_account(db, actor, account_id)
+    from ..access import people as _people   # 1.35.0: what this person's page allows (live accounts, markets)
+    if not flatten:   # closing a position always passes (risk reduction)
+        _people.person_may_place(db, actor, account_id, instrument_id)
     cid = client_order_id(seed)
     existing = db.execute('SELECT * FROM oms_orders WHERE client_order_id=%s', (cid,)).fetchone()
     if existing:

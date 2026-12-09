@@ -138,6 +138,36 @@ TEMPLATES: dict[str, dict] = {
     'OBSERVER': {'name': 'Observer (classic)', 'kind': 'LEGACY', 'description': 'The classic read-only role.', 'permissions': frozenset(_VIEW + ('audit.view',))},
 }
 
+# 1.35.0 (DEC-184): what each role means to the people who pick it — shown on role cards and person pages.
+ROLE_TEXT: dict[str, dict] = {
+    'OWNER': {'summary': 'Everything in the organisation, including adding admins.', 'can': ['Every action and setting'],
+              'cannot': ['Nothing withheld: keep to one or two people']},
+    'FIRM_ADMIN': {'summary': 'Runs the team and the broker connections.', 'can': ['Add and remove people', 'Assign roles', 'Connect brokers and accounts', 'Change settings'],
+                   'cannot': ['Approve own role grants', 'Trade (unless also a Trader)']},
+    'SECURITY_OFFICER': {'summary': 'Guards sign-in and approves access.', 'can': ['Approve role grants', 'Two-factor and session policy', 'Lock people', 'Access reviews'],
+                         'cannot': ['Trade', 'Change strategies']},
+    'PORTFOLIO_MANAGER': {'summary': 'Allocates capital and approves strategies for the books.', 'can': ['Allocate and rebalance', 'Approve strategy versions', 'Propose runs'],
+                          'cannot': ['Edit risk limits']},
+    'TRADER': {'summary': 'Trades the accounts given.', 'can': ['Place, change and cancel orders', 'Start and stop desks', 'Send manual signals'],
+               'cannot': ['Edit limits', 'Approve strategies', 'Add people']},
+    'QUANT': {'summary': 'Builds and tests strategies.', 'can': ['Create and edit strategies', 'Backtests and research', 'Import data'],
+              'cannot': ['Place orders', 'Start live runs']},
+    'RISK_MANAGER': {'summary': 'Sets limits and controls live trading.', 'can': ['Set and tighten limits', 'Kill switches', 'Approve live runs', 'Release halts'],
+                     'cannot': ['Place new orders']},
+    'COMPLIANCE': {'summary': 'Rules, restricted lists and reports.', 'can': ['Edit compliance rules', 'Reports and surveillance', 'Read all trading'],
+                   'cannot': ['Trade']},
+    'OPERATIONS': {'summary': 'Back office: reconciliation and statements.', 'can': ['Reconcile with brokers', 'Statements, fees, corporate actions', 'Cancel orders'],
+                   'cannot': ['Place orders', 'Edit strategies']},
+    'AUDITOR': {'summary': 'Reads everything in scope.', 'can': ['Read accounts, trading, risk and audit', 'Export (watermarked)'], 'cannot': ['Change anything']},
+    'FAMILY_VIEWER': {'summary': 'Sees the shared accounts.', 'can': ['See balances, positions and P&L of shared accounts'], 'cannot': ['Trade', 'Change anything']},
+    'DELEGATE_TRADER': {'summary': 'Trades the shared accounts within limits.', 'can': ['Place and cancel orders on shared accounts'],
+                        'cannot': ['Move money', 'Change settings']},
+    'ADMIN': {'summary': 'Classic administrator (from before organisations).', 'can': ['People, settings, connections'], 'cannot': ['Trade unless also Trading operations']},
+    'TRADING_OPS': {'summary': 'Classic trading operations role.', 'can': ['Orders, desks, strategies, operations'], 'cannot': ['Approve live runs']},
+    'RISK_APPROVER': {'summary': 'Classic risk approver role.', 'can': ['Limits, approvals, live runs'], 'cannot': ['Add people']},
+    'OBSERVER': {'summary': 'Classic read-only role.', 'can': ['Read'], 'cannot': ['Change anything']},
+}
+
 PLATFORM_ROLES: dict[str, dict] = {
     'PLATFORM_OWNER': {'name': 'Developer / platform owner', 'description': 'Every access and every control, in every organisation.',
                        'permissions': PLATFORM_PERMS, 'inside': 'OWNER'},
@@ -176,7 +206,7 @@ def legacy_of(perms) -> frozenset[str]:
 
 def public() -> dict:
     return {'groups': GROUPS, 'permissions': [{'code': c, 'label': l, 'group': c.split('.')[0]} for c, l in PERMISSIONS.items()],
-            'templates': [{'code': c, 'name': t['name'], 'kind': t['kind'], 'description': t['description'],
+            'templates': [{'code': c, 'name': t['name'], 'kind': t['kind'], 'description': t['description'], **ROLE_TEXT.get(c, {}),
                            'permissions': sorted(t['permissions'])} for c, t in TEMPLATES.items()],
             'platform_roles': [{'code': c, 'name': r['name'], 'description': r['description'], 'permissions': sorted(r['permissions']),
                                 'inside': r['inside']} for c, r in PLATFORM_ROLES.items()],
