@@ -5,7 +5,7 @@ note for the next agent or person: what changed, gap IDs, decision (DEC) and wor
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
 ## [1.36.0] · 2026-12-10 · Agent: Claude
-- **The owner's two design rules, written and enforced** (DEC-187, MW-81; audit "Density and explanations audit —
+- **The owner's two design rules, written and enforced** (DEC-187, MW-82; audit "Density and explanations audit —
   COREI workstation"): rule D (no blank space, readable type, tight spacing) and rule E (explain once) are in AGENTS.md
   with numbers; `scripts/check_density.py` (CI: scripts/tests/test_density.py) fails the build on a breach.
 - **Readable type, one scale:** every stylesheet rewritten to an 11 px floor (125 rules were 8–10.5 px; em sizes are
@@ -22,6 +22,19 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   "Show explanations again". Warnings, errors, blocking reasons, LIVE and stale data are never folded.
 - Tests: density check (and its breach detection); UI: first-visit popover once and never again, long note as (i) with
   popover, field hint as placeholder + (i), instrument identity hint behind (i); all UI suites pass.
+## [1.35.3] · 2026-12-09 · Agent: Claude
+- **Library formulas "Unknown" after a restart** (owner's check of the live site, MW-81): Strategy library › Try it
+  answered "Unknown study SUPERTREND" (also TSMOM) on Nifty Bank bars that were collected, while EMA_TREND, DONCHIAN
+  and CPR worked. Cause: two background tasks loaded the library at once after a restart; the second read a
+  half-filled registry (the check was "not empty", not "finished") and `signal_library.LIBRARY` kept that half copy
+  until the next restart.
+- Fix: `strategy_lib._ensure()` loads under a lock and marks the registry loaded only after every family module has
+  registered; other threads wait. `LIBRARY` is marked full only once loading has finished. No formula, score or
+  catalogue entry changed.
+- Tests: `test_strategy_library_load.py` (fresh interpreter, family imports slowed, one thread starts loading and
+  seven read part-way through: every thread sees all 100) — failed before the fix (a thread saw 31 of 100), passes after.
+- Not verified: on the live server until deployed. The "needs …" labels in the library's Data column are fixed
+  metadata (options, second symbol…) and do not change with backfill; that is expected.
 
 ## [1.35.2] · 2026-12-09 · Agent: Claude
 - **Passwords: at least 6 characters** (owner's rule, DEC-186, restating DEC-110): one minimum in Production and
