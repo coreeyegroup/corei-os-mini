@@ -2323,3 +2323,19 @@ hidden main buttons.
   and chrome title bar (the colour most windows already used), +1 px type, 40 px title bar, 32 px controls, fit to the
   screen, sticky action row. Menus, the command palette and help pop-ups keep their raised menu colour (they are
   menus, not windows).
+
+## DEC-187 · Density and explain-once, written and enforced (1.36.0, MW-82)
+Source: the owner, 9–10 Dec 2026: the core design concept from the start — "no blank space, each pixel should carry
+information, readable font size, reduced spacing, neat clean look" — and explanations needed the first time only.
+Audit: Claude Doc "Density and explanations audit — COREI workstation" (805 always-on notes, 156 field hints, 25 type
+sizes with 125 rules under 11 px, 141 paddings/gaps of 12 px+). Owner's decisions: smallest text 11 px; no "Got it" on
+every (i) (only main explanations show once, nothing to click); first visit as default; explanations must never move
+buttons or cover windows when they appear or go; field hints into placeholders and (i).
+- **Rules D and E** in AGENTS.md (section 4) with numbers; `scripts/check_density.py` fails CI on type below 11 px,
+  padding/gap of 12 px+ outside structural offsets, inline chart fonts below 11, and field hints drawn as captions.
+- **Mechanisms, not screen-by-screen text edits:** tokens (density.css), the shared stat strip (Kpis), one-line empty
+  states, `Info intro` (opens once as a popover), automatic folding of long notes (MutationObserver in Info.tsx), Field
+  placeholder + (i). Popovers draw over the page (portal), so reading an explanation never moves the layout.
+- **Never folded:** errors, warnings, blocking reasons, LIVE/money, stale data, units, confirmation effects.
+- **Not yet:** a per-screen pass on wording (each note keeps its text, now behind (i)); visual sign-off on the live
+  server after deploy.

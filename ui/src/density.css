@@ -1,0 +1,52 @@
+/* Density rule D (1.36.0, DEC-187): "no blank space, every pixel carries information, readable type, tight spacing".
+ * Why: the owner's core design rule from the start; later screens drifted (cards, 12–24 px paddings, 8–10.5 px type,
+ * tall tiles holding one number, empty boxes). Loaded after every screen stylesheet and before windows.css.
+ * Purpose: the type and spacing scale as tokens (every stylesheet uses these values), and the shared patterns that
+ * removed blank space: one-line stat strips, one-line empty states, flat lists instead of cards.
+ * Must never: hide a value, a control or a warning; go below 11 px; change behaviour.
+ * Consumers: every screen. Checked by scripts/check_density.py (fails the build on a breach). */
+
+:root {
+  --fs-1: max(11px, calc(var(--ui-size, 12px) - 1px));   /* captions, table headers */
+  --fs-2: max(11px, var(--ui-size, 12px));               /* body, tables, fields */
+  --fs-3: max(12px, calc(var(--ui-size, 12px) + 1px));   /* section titles */
+  --fs-4: max(13px, calc(var(--ui-size, 12px) + 2px));   /* page and window titles */
+  --sp-1: 2px; --sp-2: 4px; --sp-3: 6px; --sp-4: 8px;
+  --row: 22px;
+}
+.density-comfortable { --sp-1: 3px; --sp-2: 6px; --sp-3: 8px; --sp-4: 10px; --row: 26px; }
+
+/* Stat strips: label and value on one line, side by side, wrapping as needed (was 48–60 px tiles with one number). */
+.intel-kpis { display: flex !important; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) 10px !important; margin: var(--sp-2) 0 !important;
+  padding: 2px var(--sp-3); border: 1px solid var(--line); border-radius: 3px; background: var(--chrome); grid-template-columns: none !important; }
+.intel-kpi { display: inline-flex !important; flex-direction: row !important; align-items: baseline; gap: var(--sp-3) !important; padding: 0 !important;
+  border: 0 !important; border-radius: 0 !important; min-height: 0 !important; background: none !important; line-height: var(--row); }
+.intel-kpi small { font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
+.intel-kpi b { font-size: var(--fs-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.intel-kpi.warn b { color: var(--warn, #d9a400); } .intel-kpi.up b { color: var(--up, #3fb950); } .intel-kpi.down b { color: var(--down, #f85149); }
+.pd-kpis, .pa-kpis { gap: var(--sp-2) !important; }
+.pd-kpi, .pa-kpis > div { padding: var(--sp-1) var(--sp-3) !important; }
+
+/* Empty states: one line in the panel's own body, with its action — never a padded placeholder box. */
+:is(.cfg-empty, .sb-empty, .mb-empty, .pd-empty, .studio-empty, .wc-empty, .tb-empty, .pa-empty, .panel-empty, .infra-empty, .ex-empty, .empty, .acc-empty) {
+  padding: var(--sp-2) var(--sp-3) !important; min-height: 0 !important; text-align: left !important; font-size: var(--fs-2); }
+.acc-empty { flex-direction: row !important; justify-content: flex-start; border: 0 !important; gap: var(--sp-4) !important; }
+
+/* Explanations folded into ⓘ (Info.tsx): a long note is one small ⓘ — it neither takes a line of text nor moves anything
+ * when read; the popover draws over the page. */
+.help-icon :is(p, div).cfg-note.note-tip { display: inline-flex !important; width: 16px; height: 16px; min-width: 16px; margin: 0 var(--sp-2) 0 0; padding: 0 !important;
+  overflow: hidden; vertical-align: middle; color: transparent !important; font-size: 0 !important; line-height: 0; border: 1px solid var(--muted); border-radius: 50%;
+  cursor: help; -webkit-line-clamp: unset; position: relative; flex: none; }
+.help-icon :is(p, div).cfg-note.note-tip::before { content: 'i' !important; position: absolute; inset: 0; display: grid; place-items: center; border: 0 !important;
+  width: auto !important; height: auto !important; left: 0 !important; top: 0 !important; color: var(--muted); font: italic 600 11px/1 Georgia, serif; font-size: 11px !important; }
+.help-icon :is(p, div).cfg-note.note-tip:hover, .help-icon :is(p, div).cfg-note.note-tip:focus-visible { border-color: var(--accent); outline: none; }
+.help-icon :is(p, div).cfg-note.note-tip:hover::before { color: var(--text); }
+/* Short notes stay one line, never expand in place (no layout shift). */
+.help-icon :is(p, div).cfg-note:not(.note-tip) { -webkit-line-clamp: 1; }
+
+/* Field labels carry their ⓘ beside the text; no caption under the field. */
+.cfg-field > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
+
+/* Section rows and headers: no decorative padding. */
+.ws-head { min-height: var(--row); }
+.page-head, .cfg-head { min-height: 0; }

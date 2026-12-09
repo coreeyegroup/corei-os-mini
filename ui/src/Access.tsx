@@ -10,6 +10,7 @@ import { api, TwoFactor, type Session } from './Configuration';
 import { goto } from './nav';
 import StageShell, { Msg, pill, useData, when, type Row, type Section } from './StageShell';
 import './access.css';
+import { Info } from './Info';
 
 const A = 'access';
 
@@ -56,12 +57,14 @@ function useConfirm(done?: () => void): [ReactNode, (a: Ask) => void] {
   return [node, a => setAsk(a)];
 }
 
+/* The action row of a section. Its purpose is the section's explanation: behind an ⓘ (rule E), never a sentence on screen. */
 function Bar({ purpose, children }: { purpose: string; children?: ReactNode }) {
-  return <div className="acc-bar"><p>{purpose}</p><span className="acc-bar-actions">{children}</span></div>;
+  return <div className="acc-bar"><span className="acc-bar-actions">{children}</span><Info label="About this section">{purpose}</Info></div>;
 }
 
+/* Counts as one stat strip (rule D): label and value side by side on one line. */
 function Stats({ items }: { items: [string, ReactNode, string?][] }) {
-  return <div className="acc-stats">{items.map(([label, value, tone]) => <div key={label} className={`acc-stat ${tone ?? ''}`}><b>{value ?? '–'}</b><span>{label}</span></div>)}</div>;
+  return <div className="intel-kpis acc-stats">{items.map(([label, value, tone]) => <div key={label} className={`intel-kpi ${tone ?? ''}`}><small>{label}</small><b>{value ?? '–'}</b></div>)}</div>;
 }
 
 function Empty({ text, children }: { text: string; children?: ReactNode }) {
@@ -203,7 +206,7 @@ function MyAccount() {
       <section className="acc-card"><h4>My organisations</h4>
         <ul className="acc-list">{(me.organisations ?? []).map((o: Row) => <li key={o.id}><span><b>{o.name}</b> {pill(kindWord(o.kind))} {o.membership === 'OWNER' && <small>owner</small>}</span>
           {o.id === me.tenant?.id ? <small>current</small> : <button onClick={() => void switchOrganisation(o.id)}>Switch</button>}</li>)}</ul>
-        {me.platform && <p className="cfg-note">As the developer you can create, open and enter any organisation: <button className="linkish" onClick={() => goto('Access', 'platform-orgs')}>Platform · Organisations</button>.</p>}</section>
+        {me.platform && <button className="linkish" onClick={() => goto('Access', 'platform-orgs')}>Platform · Organisations ↗</button>}</section>
     </div>
     <section className="acc-card"><h4>My roles here</h4>
       {!main.length && !classic.length && !(me.platform_roles ?? []).length && <p className="cfg-note">No role yet: ask your administrator.</p>}
