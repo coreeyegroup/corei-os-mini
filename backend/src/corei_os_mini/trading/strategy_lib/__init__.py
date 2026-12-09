@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import threading
 from typing import Callable
 
 from fastapi import HTTPException
@@ -73,9 +74,29 @@ def _load() -> None:
             importlib.import_module(f'{__name__}.{m.name}')
 
 
+_LOCK = threading.RLock()
+_STATE = {'loaded': False, 'loading': False}
+
+
+def loaded() -> bool:
+    """True once every family module has registered its formulas (1.35.2)."""
+    return _STATE['loaded']
+
+
 def _ensure() -> dict[str, dict]:
-    if not REGISTRY:
-        _load()
+    """The whole registry. The first caller loads it under a lock; other threads wait until loading has finished instead
+    of reading a half-filled registry (1.35.2). A module that reads the registry while it is itself being imported by
+    the loading thread gets what is registered so far, as before."""
+    if _STATE['loaded']:
+        return REGISTRY
+    with _LOCK:
+        if not _STATE['loaded'] and not _STATE['loading']:
+            _STATE['loading'] = True
+            try:
+                _load()
+                _STATE['loaded'] = True
+            finally:
+                _STATE['loading'] = False
     return REGISTRY
 
 
