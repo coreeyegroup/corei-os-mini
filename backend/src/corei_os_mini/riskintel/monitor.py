@@ -59,8 +59,9 @@ def _accounts(db) -> list[tuple[str, str]]:
 
 
 def _scopes(db, account_id: str) -> dict:
-    b = db.execute('SELECT c.provider_id FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s', (account_id,)).fetchone()
-    return {'ACCOUNT': account_id, 'BROKER': str(b['provider_id']) if b and b.get('provider_id') else None}
+    b = db.execute('SELECT c.provider_id, a.tenant_id FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s', (account_id,)).fetchone()
+    return {'ACCOUNT': account_id, 'BROKER': str(b['provider_id']) if b and b.get('provider_id') else None,
+            'FIRM': str(b['tenant_id']) if b and b.get('tenant_id') else None}   # 1.34.0: the account's organisation
 
 
 def measure(db, account_id: str, mode: str, now: datetime, kinds: set[str]) -> dict[str, Decimal]:
@@ -113,6 +114,14 @@ def measure(db, account_id: str, mode: str, now: datetime, kinds: set[str]) -> d
     return out
 
 
+def _tenant(db, account_id):
+    """1.34.0: the organisation an account belongs to (None when unknown: every organisation's playbooks, as before)."""
+    if not account_id:
+        return None
+    row = db.execute('SELECT tenant_id FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
+    return row['tenant_id'] if row else None
+
+
 def losing_streak(db, account_id: str, mode: str, since: datetime) -> int:
     n = 0
     for f in db.execute('SELECT realised_pnl FROM oms_fills WHERE account_id=%s AND mode=%s AND at >= %s AND realised_pnl <> 0 ORDER BY at DESC LIMIT 50',
@@ -159,7 +168,7 @@ def _record(db, scope: str, target_id: str, mode: str, kind: str, value: Decimal
                (uuid4(), event, 'CRITICAL' if level >= 100 else ('WARN' if level >= 80 else 'INFO'), scope, target_id, kind, value, threshold,
                 pct, msg, Jsonb({'mode': mode, 'level': level, 'projection_minutes': projection, 'account_id': account_id})))
     ctx = {'event': event, 'kind': kind, 'level': level, 'mode': mode, 'message': msg}
-    for pb in playbooks.match(db, event, kind, level, scope):
+    for pb in playbooks.match(db, event, kind, level, scope, _tenant(db, account_id or (target_id if scope == 'ACCOUNT' else None))):
         playbooks.run(db, pb, f'{event}:{kind}:{scope}:{target_id}:{mode}:{level}:{day}:{pb["code"]}', scope, target_id, ctx, deferred)
     return 1
 
@@ -283,7 +292,7 @@ def _signals(db, now: datetime, deferred: list) -> int:
                                                                    reason=f'{name}: {detail}'), trigger=f'SIGNAL:{name}')
                 n += 1
             ctx = {'event': 'SIGNAL', 'kind': name, 'message': f'{name}: {detail}'}
-            for pb in playbooks.match(db, 'SIGNAL', name, None, 'ACCOUNT'):
+            for pb in playbooks.match(db, 'SIGNAL', name, None, 'ACCOUNT', _tenant(db, account_id)):
                 playbooks.run(db, pb, f'SIGNAL:{name}:{account_id}:{day}:{pb["code"]}', 'ACCOUNT', account_id, ctx, deferred)
     for r in db.execute("SELECT * FROM risk_states WHERE trigger LIKE 'SIGNAL:%%'").fetchall():   # the signal cleared: release
         name = r['trigger'].split(':', 1)[1]
@@ -316,7 +325,7 @@ def _behaviour(db, now: datetime, deferred: list) -> int:
                    "WHERE NOT EXISTS (SELECT 1 FROM risk_events WHERE kind='BEHAVIOUR' AND target_id=%s AND message=%s AND at > now() - interval '1 hour')",
                    (uuid4(), account_id, why, Jsonb({'mode': mode}), account_id, why))
         ctx = {'event': 'BEHAVIOUR', 'message': why, 'mode': mode}
-        for pb in playbooks.match(db, 'BEHAVIOUR', None, None, 'ACCOUNT'):
+        for pb in playbooks.match(db, 'BEHAVIOUR', None, None, 'ACCOUNT', _tenant(db, account_id)):
             playbooks.run(db, pb, f'BEHAVIOUR:{account_id}:{mode}:{now:%Y%m%d%H}:{pb["code"]}', 'ACCOUNT', account_id, ctx, deferred)
         n += 1
     return n
@@ -328,7 +337,7 @@ def _square_off(db, now: datetime, last: datetime | None, deferred: list) -> int
     for sq in timecontrols.due_square_offs(db, now, last):
         scope, tid = sq.get('scope', 'FIRM'), sq.get('target_id')
         ctx = {'event': 'SQUARE_OFF', 'message': f"square-off at {sq['time']} ({scope.lower()})"}
-        for pb in playbooks.match(db, 'SQUARE_OFF', None, None, scope):
+        for pb in playbooks.match(db, 'SQUARE_OFF', None, None, scope, sq.get('tenant_id')):
             playbooks.run(db, pb, f'SQUARE_OFF:{scope}:{tid}:{now:%Y%m%d}:{pb["code"]}', scope, tid, ctx, deferred)
         n += 1
     return n
@@ -346,7 +355,7 @@ def _holding(db, now: datetime, deferred: list) -> int:
         if held <= int(D(lim['value'])):
             continue
         ctx = {'event': 'MAX_HOLDING', 'message': f"{p['symbol']} held {held} min (limit {D(lim['value']).normalize()})"}
-        for pb in playbooks.match(db, 'MAX_HOLDING', None, None, 'POSITION'):
+        for pb in playbooks.match(db, 'MAX_HOLDING', None, None, 'POSITION', _tenant(db, p['account_id'])):
             playbooks.run(db, pb, f'MAX_HOLDING:{p["id"]}:{p["opened_at"]:%Y%m%d%H%M}:{pb["code"]}', 'POSITION', p['id'], ctx, deferred)
         n += 1
     return n
@@ -457,7 +466,8 @@ async def run_forever() -> None:
         try:
             interval = int((await asyncio.to_thread(_interval)))
             if await asyncio.to_thread(_lease, me, interval):
-                await asyncio.to_thread(tick, me)
+                from ..access import tiers   # 1.34.0: the shared tables, then each organisation's own schema
+                await asyncio.to_thread(tiers.each, tick, me)
         except Exception:  # noqa: BLE001 - keep the loop alive (database restarting, …)
             log.exception('Risk monitor cycle failed')
         await asyncio.sleep(interval)

@@ -223,7 +223,7 @@ def _strategy_rows(db, codes: list[str]) -> dict[str, dict]:
         return {}
     rows = db.execute("""SELECT s.code, s.applies_to, v.number, v.algorithm, v.parameters FROM cfg_strategies s LEFT JOIN LATERAL (
             SELECT number, algorithm, parameters FROM cfg_strategy_versions WHERE strategy_id=s.id AND state='APPROVED' ORDER BY number DESC LIMIT 1
-        ) v ON true WHERE s.code = ANY(%s) AND s.status='ACTIVE'""", (codes,)).fetchall()
+        ) v ON true WHERE s.code = ANY(%s) AND s.status='ACTIVE' AND s.tenant_id = corei_ctx_tenant()""", (codes,)).fetchall()
     found = {r['code']: dict(r) for r in rows}
     missing = [c for c in codes if c not in found]
     if missing:
@@ -715,7 +715,7 @@ def save(db, actor: str, data: ProfileIn, profile_id: UUID | None = None) -> dic
     check_formula(data.profile)
     body = Jsonb(data.profile.model_dump())
     if profile_id is None:
-        if db.execute('SELECT 1 FROM ei_profiles WHERE code=%s', (data.code,)).fetchone():
+        if db.execute('SELECT 1 FROM ei_profiles WHERE code=%s AND tenant_id=corei_ctx_tenant()', (data.code,)).fetchone():
             raise HTTPException(409, f'A profile named {data.code} exists already: open it to change it.')
         row = db.execute('INSERT INTO ei_profiles(id, code, name, profile, created_by, updated_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), data.code, data.name, body, actor, actor)).fetchone()

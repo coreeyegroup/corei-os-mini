@@ -8,6 +8,8 @@ as_tenant(id) — run a block of code for one organisation (jobs that act for a 
 Must never: leave a request without its organisation once a session exists (signed-in requests always get one, HOME by
 default); widen a request to all organisations unless asked (tenant_all is only for platform cross-organisation reads).
 No context = system context (background jobs), which sees every organisation, as before this release.
+1.34.0: an organisation moved to its own schema reads and writes it (search path) with corei.tier on; everyone else no
+longer sees its original rows in the shared tables (corei.moved). Jobs run once more per moved organisation (tiers.each).
 Dependencies: config_store (connections), operator_auth token hashing. Consumers: api middleware, config_store.transaction.
 Architectural position: access layer, below every query.
 """
@@ -37,13 +39,44 @@ def current() -> UUID | None:
     return UUID(t) if t else None
 
 
+_moved: dict = {'at': 0.0, 'rows': {}}
+
+
+def moved(db, fresh: bool = False) -> dict[str, dict]:
+    """1.34.0: organisations living in their own schema or database {tenant_id: {isolation, target}} (cached 5 s)."""
+    import time
+    if fresh or time.monotonic() - _moved['at'] > 5:
+        try:
+            rows = db.execute("SELECT id, isolation, isolation_target FROM org_tenants WHERE isolation <> 'POOLED'").fetchall()
+            _moved['rows'] = {str(r['id']): {'isolation': r['isolation'], 'target': r['isolation_target']} for r in rows}
+        except Exception:  # noqa: BLE001 - before migration 107 (or 105): nothing has moved
+            if not db.autocommit:
+                db.rollback()
+            _moved['rows'] = {}
+        _moved['at'] = time.monotonic()
+    return _moved['rows']
+
+
+def forget_moves() -> None:
+    _moved['at'] = 0.0
+
+
 def apply(db) -> None:
     t = _tenant.get()
-    if t:
-        db.execute("SELECT set_config('corei.tenant_id', %s, false), set_config('corei.tenant_all', %s, false)",
-                   (t, 'on' if _all.get() else 'off'))
-        if not db.autocommit:
-            db.commit()   # session-level settings stay; the caller's transaction starts clean (SET TRANSACTION ISOLATION must come first)
+    moves = moved(db)
+    if not t and not moves:
+        return
+    tier = moves.get(t or '', {})
+    in_schema = tier.get('isolation') == 'SCHEMA' and tier.get('target')
+    db.execute("SELECT set_config('corei.tenant_id', %s, false), set_config('corei.tenant_all', %s, false), "
+               "set_config('corei.moved', %s, false), set_config('corei.tier', %s, false)",
+               (t or '', 'on' if _all.get() else 'off', ','.join(sorted(moves)), 'on' if in_schema else 'off'))
+    if in_schema:   # the organisation's own tables first; platform tables (users, catalogue) from the shared schema
+        from psycopg import sql
+        base = db.execute('SELECT current_schema() AS s').fetchone()['s']
+        db.execute(sql.SQL('SET search_path TO {}, {}').format(sql.Identifier(tier['target']), sql.Identifier(base)))
+    if not db.autocommit:
+        db.commit()   # session-level settings stay; the caller's transaction starts clean (SET TRANSACTION ISOLATION must come first)
 
 
 @contextmanager

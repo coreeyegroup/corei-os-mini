@@ -136,7 +136,11 @@ def engaged(db, scopes: dict[str, str | None]) -> list[dict]:
     rows = db.execute('SELECT * FROM risk_kill_switches WHERE engaged').fetchall()
     out = []
     for r in rows:
-        if r['scope'] == 'FIRM' or (scopes.get(r['scope']) and str(r['target_id']) == str(scopes[r['scope']])):
+        if r['scope'] == 'FIRM':
+            from ..riskintel.states import firm_covers
+            if firm_covers(dict(r), scopes):
+                out.append(dict(r))
+        elif scopes.get(r['scope']) and str(r['target_id']) == str(scopes[r['scope']]):
             out.append(dict(r))
     return out
 
@@ -146,7 +150,8 @@ def engage(actor: str, data: KillIn, automatic: bool = False, db=None) -> dict:
         raise HTTPException(422, 'A firm-wide kill switch has no target; every other scope needs one.')
 
     def run(c):
-        found = c.execute("SELECT * FROM risk_kill_switches WHERE engaged AND scope=%s AND COALESCE(target_id, %s::uuid)=%s::uuid",
+        found = c.execute("SELECT * FROM risk_kill_switches WHERE engaged AND scope=%s AND COALESCE(target_id, %s::uuid)=%s::uuid "
+                          "AND (scope <> 'FIRM' OR tenant_id = corei_ctx_tenant())",
                           (data.scope, portfolio.NIL, str(data.target_id or portfolio.NIL))).fetchone()
         if found:
             return dict(found)
@@ -337,7 +342,10 @@ def applicable(db, scopes: dict, source: str | None = None, soft: bool = False) 
     out: dict[str, dict] = {}
     rows = db.execute('SELECT * FROM risk_limits WHERE enabled AND (expires_at IS NULL OR expires_at > now()) '
                       'AND (effective_from IS NULL OR effective_from <= now()) AND hard = %s', (not soft,)).fetchall()
+    from ..riskintel.states import firm_covers
     for r in rows:
+        if r['scope'] == 'FIRM' and not firm_covers(dict(r), scopes):
+            continue
         if r['scope'] != 'FIRM':
             want = scopes.get(r['scope'])
             ids = {str(x) for x in want} if isinstance(want, (list, tuple, set)) else ({str(want)} if want else set())
@@ -951,15 +959,19 @@ def firm_exposure(db, order: dict, mode: str, qty: Decimal) -> dict:
       gross_after: Σ|position value| + the growth every working order (and this one) could add if it filled;
       net_after:   the worst net value in this instrument across accounts: max(|N + buys|, |N − sells|).
     Anything that cannot be valued (no price, no FX rate to the firm currency) is a problem: the order is refused."""
-    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f'risk:firm:{mode}',))
+    tenant = (db.execute('SELECT tenant_id FROM cfg_accounts WHERE id=%s', (str(order['account_id']),)).fetchone() or {}).get('tenant_id')
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f'risk:firm:{tenant}:{mode}',))
     ccy = (db.execute('SELECT firm_currency FROM tr_settings WHERE id').fetchone() or {}).get('firm_currency')
     problems: list[str] = []
     if not ccy:
         return {'currency': None, 'gross_after': ZERO, 'net_after': ZERO,
                 'problems': ['FIRM_CURRENCY_MISSING: set the firm reporting currency (Risk › Trading day & firm)']}
+    # 1.34.0: the firm is the account's organisation; other organisations' books never count towards its limit
     accounts = [r['account_id'] for r in db.execute(
-        'SELECT account_id FROM pf_positions WHERE mode=%s AND quantity <> 0 UNION SELECT account_id FROM oms_orders '
-        'WHERE mode=%s AND state = ANY(%s) UNION SELECT %s::uuid', (mode, mode, list(WORKING_STATES), str(order['account_id']))).fetchall()]
+        'SELECT x.account_id FROM (SELECT account_id FROM pf_positions WHERE mode=%s AND quantity <> 0 UNION SELECT account_id FROM oms_orders '
+        'WHERE mode=%s AND state = ANY(%s)) x JOIN cfg_accounts a ON a.id=x.account_id '
+        'WHERE a.tenant_id = (SELECT tenant_id FROM cfg_accounts WHERE id=%s) UNION SELECT %s::uuid',
+        (mode, mode, list(WORKING_STATES), str(order['account_id']), str(order['account_id']))).fetchall()]
     iid_order = str(order['instrument_id'])
     gross = ZERO
     held: dict[tuple, Decimal] = {}

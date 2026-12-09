@@ -90,7 +90,7 @@ def seed(db) -> int:
     n = 0
     for p in BUILT_IN:
         n += db.execute('INSERT INTO risk_playbooks(id, code, name, trigger, steps, modes, built_in, updated_by) VALUES (%s,%s,%s,%s,%s,%s,true,%s) '
-                        'ON CONFLICT (code) DO NOTHING', (uuid4(), p['code'], p['name'], Jsonb(p['trigger']), Jsonb(p['steps']),
+                        'ON CONFLICT (tenant_id, code) DO NOTHING', (uuid4(), p['code'], p['name'], Jsonb(p['trigger']), Jsonb(p['steps']),
                                                           p.get('modes', ALL_MODES), 'system')).rowcount
     return n
 
@@ -106,7 +106,7 @@ def save(actor: str, data: PlaybookIn, playbook_id: UUID | None = None) -> dict:
     with store.transaction('write') as db:
         if playbook_id is None:
             row = db.execute('INSERT INTO risk_playbooks(id, code, name, trigger, steps, modes, enabled, updated_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) '
-                             'ON CONFLICT (code) DO NOTHING RETURNING *', (uuid4(), data.code, data.name, Jsonb(trig), Jsonb(steps), data.modes,
+                             'ON CONFLICT (tenant_id, code) DO NOTHING RETURNING *', (uuid4(), data.code, data.name, Jsonb(trig), Jsonb(steps), data.modes,
                                                                           data.enabled, actor)).fetchone()
             if not row:
                 raise HTTPException(409, f'A playbook {data.code} already exists.')
@@ -133,10 +133,13 @@ def delete(actor: str, playbook_id: UUID, reason: str) -> None:
         store.audit(db, actor, 'DELETE_RISK_PLAYBOOK', 'risk_playbook', playbook_id, dict(before), None, reason)
 
 
-def match(db, event: str, kind: str | None = None, level: int | None = None, scope: str | None = None) -> list[dict]:
+def match(db, event: str, kind: str | None = None, level: int | None = None, scope: str | None = None, tenant_id=None) -> list[dict]:
+    """1.34.0: with tenant_id, only that organisation's playbooks (an event in one organisation never runs another's)."""
     mode = settings.get(db)['mode']
     out = []
     for p in listing(db):
+        if tenant_id and p.get('tenant_id') and str(p['tenant_id']) != str(tenant_id):
+            continue
         t = p['trigger']
         if not p['enabled'] or mode not in p['modes'] or t.get('event') != event:
             continue
@@ -281,7 +284,7 @@ def decide(actor: str, action_id: UUID, approve: bool, reason: str) -> dict:
         row = db.execute("SELECT * FROM risk_actions WHERE id=%s AND status='WAITING' FOR UPDATE", (str(action_id),)).fetchone()
         if not row:
             raise HTTPException(404, 'This step is no longer waiting.')
-        pb = db.execute('SELECT * FROM risk_playbooks WHERE code=%s', (row['playbook_code'],)).fetchone()
+        pb = db.execute('SELECT * FROM risk_playbooks WHERE code=%s AND tenant_id=%s', (row['playbook_code'], row['tenant_id'])).fetchone()
         db.execute('DELETE FROM risk_actions WHERE id=%s', (str(action_id),))
         store.audit(db, actor, 'APPROVE_RISK_ACTION' if approve else 'REJECT_RISK_ACTION', 'risk_action', action_id, dict(row), None, reason)
         if not approve:
@@ -309,7 +312,7 @@ def escalate(db) -> int:
 def simulate(db, code: str, scope: str, target_id) -> dict:
     """What the playbook would do on this scope now — steps, approvals, the orders it would cancel and the positions it
     would close. Nothing is written."""
-    pb = db.execute('SELECT * FROM risk_playbooks WHERE code=%s', (code,)).fetchone()
+    pb = db.execute('SELECT * FROM risk_playbooks WHERE code=%s AND tenant_id=corei_ctx_tenant()', (code,)).fetchone()
     if not pb:
         raise HTTPException(404, 'Playbook not found.')
     mode = settings.get(db)['mode']

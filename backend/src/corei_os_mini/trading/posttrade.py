@@ -196,7 +196,8 @@ def _book_evidence(reply: dict, adapter: str) -> dict:
     account = reply.get('account')
     return {'order_scope': ('CURRENT_IST_DAY' if adapter == 'UPSTOX' else 'CURRENT_WORKING_SET')
             if isinstance(reply.get('orders'), list) else 'UNAVAILABLE',
-            'money_basis': ('UPSTOX_EQUITY_SEGMENT_MARGIN' if adapter == 'UPSTOX' else 'MT5_ACCOUNT_BALANCE_AND_MARGIN')
+            'money_basis': ('UPSTOX_EQUITY_SEGMENT_MARGIN' if adapter == 'UPSTOX' else f'{adapter}_ACCOUNT' if adapter in VENUE_BOOKS
+                            else 'MT5_ACCOUNT_BALANCE_AND_MARGIN')
             if isinstance(money, dict) and any(_known_decimal(value) is not None for value in money.values()) else 'UNAVAILABLE',
             'currency': 'INR' if adapter == 'UPSTOX' else account.get('AccountCurrency') if isinstance(account, dict) else None}
 
@@ -237,6 +238,9 @@ def _upstox_book(up: brokers.Upstox) -> dict:
     return reply
 
 
+VENUE_BOOKS = {'BINANCE': 'Binance', 'BYBIT': 'Bybit', 'IBKR': 'Ibkr', 'FIX_ORDERS': 'FixOrders'}
+
+
 def fetch_book(account_id, actor: str, days: int = BOOK_DAYS_MIN) -> dict:
     """The broker's book now, normalised to the bridge's shape; stored. `days`: how much deal history to ask for (MT5;
     Upstox serves the current day's trades only)."""
@@ -248,6 +252,10 @@ def fetch_book(account_id, actor: str, days: int = BOOK_DAYS_MIN) -> dict:
             reply = brokers.mt5_call(account_id, actor, 'book', {'days': max(1, min(int(days), BOOK_DAYS_MAX))}, 'Read positions and deals for reconciliation', 60)
         elif adapter == 'UPSTOX':
             reply = _upstox_book(brokers.Upstox(account_id, actor, 'Read broker book for reconciliation'))
+        elif adapter in VENUE_BOOKS:   # 1.34.0: Binance, Bybit, IBKR (FIX: the venue statement)
+            from . import venues
+            reply = getattr(venues, VENUE_BOOKS[adapter])(account_id, actor, 'Read the venue book for reconciliation').book()
+            reply['evidence'] = {**_book_evidence(reply, adapter), 'deals_basis': 'per order (looked up by client ID)'}
         else:
             raise HTTPException(409, 'This account has no broker connection for orders: ' + '; '.join(cap['reasons']))
         if not isinstance(reply, dict) or not all(isinstance(reply.get(k), list) for k in ('positions', 'deals')):
@@ -457,7 +465,7 @@ def book_days(last: datetime | None, now: datetime) -> int:
 def _working_state(row: dict, adapter: str) -> bool | None:
     """Map stable active/terminal states. Pending, ambiguous and unrecognized states stay unknown."""
     state = row.get('state')
-    if adapter == 'MT5_BRIDGE':
+    if adapter == 'MT5_BRIDGE' or adapter in VENUE_BOOKS:   # venue books use the bridge's state names
         if state in ('PLACED', 'PARTIAL'):
             return True
         if state in ('CANCELED', 'FILLED', 'REJECTED', 'EXPIRED'):

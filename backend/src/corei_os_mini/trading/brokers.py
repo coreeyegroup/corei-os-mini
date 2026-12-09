@@ -32,7 +32,8 @@ from uuid import UUID
 from .. import config_store as store
 from ..md.bridge_client import BridgeError, BridgeTransport, bridge_of
 
-ORDER_ENVIRONMENTS = {'MT5_BRIDGE': ('DEMO', 'LIVE'), 'UPSTOX': ('LIVE',)}
+ORDER_ENVIRONMENTS = {'MT5_BRIDGE': ('DEMO', 'LIVE'), 'UPSTOX': ('LIVE',), 'BINANCE': ('DEMO', 'LIVE'), 'BYBIT': ('DEMO', 'LIVE'),
+                      'IBKR': ('DEMO', 'LIVE'), 'FIX_ORDERS': ('DEMO', 'LIVE')}
 ADAPTERS = tuple(ORDER_ENVIRONMENTS)
 
 
@@ -178,9 +179,37 @@ def capability(db, account_id) -> dict:
                     reasons.append("STATIC_IP_UNKNOWN: this server's outgoing IP could not be determined; orders wait until it can be checked")
                 elif here != str(row['registered_egress_ip']):
                     reasons.append(f"STATIC_IP_MISMATCH: this server sends from {here}, the broker expects {row['registered_egress_ip']}")
+    elif (venue := _venue(db, row)):
+        adapter = venue
+        reasons += _venue_reasons(db, row, venue)
     else:
         reasons.append(f"ORDER_ADAPTER_NOT_AVAILABLE: no order adapter for {row['platform']}")
     return {'adapter': adapter if not reasons else None, 'wanted': adapter, 'reasons': reasons}
+
+
+def _venue(db, row: dict) -> str | None:
+    """1.34.0: crypto exchanges, IBKR and FIX order routing (trading.venues)."""
+    from . import venues
+    settings = db.execute('SELECT settings FROM cfg_connections c JOIN cfg_accounts a ON a.connection_id=c.id WHERE a.id=%s',
+                          (str(row['id']),)).fetchone()['settings'] or {}
+    row['_settings'] = settings
+    return venues.venue_of(row['platform'], settings, row.get('adapter'))
+
+
+def _venue_reasons(db, row: dict, venue: str) -> list[str]:
+    from . import venues
+    settings, env = row.get('_settings') or {}, row['environment']
+    out = []
+    said = venues.environment_of(venue, settings)
+    if said and said != env:
+        out.append(f'VENUE_ENVIRONMENT_MISMATCH: the {venue} address is a {said.lower()} endpoint but the connection is {env.lower()}')
+    if venue == 'IBKR':
+        acct = (db.execute('SELECT external_account_id FROM cfg_accounts WHERE id=%s', (str(row['id']),)).fetchone() or {}).get('external_account_id') or ''
+        if env == 'LIVE' and acct.upper().startswith('D'):
+            out.append('VENUE_ENVIRONMENT_MISMATCH: an IBKR paper account (D…) on a live connection')
+        if env == 'DEMO' and acct and not acct.upper().startswith('D'):
+            out.append('VENUE_ENVIRONMENT_MISMATCH: an IBKR live account on a demo connection (paper accounts start with D)')
+    return out
 
 
 # ---------- MT5 through the bridge ----------

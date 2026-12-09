@@ -259,9 +259,11 @@ BEGIN
               AND table_name NOT LIKE 'intel\_%' AND table_name NOT LIKE 'oc\_%'
               AND NOT (table_name = ANY(platform))
   LOOP
-    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS tenant_id uuid', t);
-    EXECUTE format('UPDATE %I SET tenant_id = %L WHERE tenant_id IS NULL', t, '00000000-0000-0000-0000-000000000001');
-    EXECUTE format('ALTER TABLE %I ALTER COLUMN tenant_id SET NOT NULL', t);
+    -- A constant default fills existing rows without rewriting them and without firing row triggers (insert-only
+    -- tables such as the audit log and order events refuse UPDATE); the default is then dropped so the fill trigger
+    -- decides for new rows.
+    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS tenant_id uuid NOT NULL DEFAULT %L', t, '00000000-0000-0000-0000-000000000001');
+    EXECUTE format('ALTER TABLE %I ALTER COLUMN tenant_id DROP DEFAULT', t);
     EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (tenant_id)', left(t, 50) || '_tenant', t);
     link := NULL; parent := NULL;
     SELECT array_agg(column_name::text) INTO cols FROM information_schema.columns

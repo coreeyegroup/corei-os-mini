@@ -199,7 +199,7 @@ def setup_report(response: Response, _: Principal = Depends(current_user)):
 def setup_policy(payload: setup_gates.PolicyIn, response: Response, user: Principal = Depends(current_user)):
     """Gate levels: Administrator or Risk approver; loosening a LIVE gate waits for a second person."""
     _no_store(response)
-    if not user.has('ADMIN', 'RISK_APPROVER'):
+    if not user.may('org.settings.edit', 'ADMIN', 'RISK_APPROVER'):
         raise HTTPException(403, 'Changing gate levels needs Administrator or Risk approver.')
     return _j(setup_gates.set_policy(user.username, payload))
 
@@ -207,7 +207,7 @@ def setup_policy(payload: setup_gates.PolicyIn, response: Response, user: Princi
 @router.post('/setup/policy/approve')
 def setup_policy_approve(payload: _Reason, response: Response, user: Principal = Depends(current_user)):
     _no_store(response)
-    if not user.has('ADMIN', 'RISK_APPROVER'):
+    if not user.may('org.settings.edit', 'ADMIN', 'RISK_APPROVER'):
         raise HTTPException(403, 'Approving gate levels needs Administrator or Risk approver.')
     return _j(setup_gates.approve_pending(user.username, payload.reason))
 
@@ -215,7 +215,7 @@ def setup_policy_approve(payload: _Reason, response: Response, user: Principal =
 @router.post('/setup/policy/reject')
 def setup_policy_reject(payload: _Reason, response: Response, user: Principal = Depends(current_user)):
     _no_store(response)
-    if not user.has('ADMIN', 'RISK_APPROVER'):
+    if not user.may('org.settings.edit', 'ADMIN', 'RISK_APPROVER'):
         raise HTTPException(403, 'Rejecting gate levels needs Administrator or Risk approver.')
     return _j(setup_gates.reject_pending(user.username, payload.reason))
 
@@ -362,7 +362,7 @@ def strategy_clone_timeframe(payload: governance.CloneIn, response: Response, us
 def risk_preset(payload: governance.PresetIn, response: Response, user: Principal = Depends(current_user)):
     """dry_run: what the profile would set (anyone); otherwise create or tighten the account's limits (Risk approver)."""
     _no_store(response)
-    if not payload.dry_run and not user.has('RISK_APPROVER'):
+    if not payload.dry_run and not user.may('risk.limit.edit', 'RISK_APPROVER'):
         raise HTTPException(403, 'Applying limits needs the Risk approver role.')
     return _j(governance.apply_preset(user.username, payload))
 

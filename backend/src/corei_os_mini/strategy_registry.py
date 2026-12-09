@@ -230,7 +230,7 @@ def create_strategy(payload: dict, response: Response, user: Principal = Depends
         raise HTTPException(422, 'A strategy with a first draft must be active.')
     parameters = validate_parameters(first.algorithm, first.parameters) if first else None
     with store.transaction('create') as db:
-        if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (data.code,)).fetchone():
+        if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant()', (data.code,)).fetchone():
             raise HTTPException(409, 'A strategy with this code already exists.')
         row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status, applies_to) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
                          (uuid4(), data.code, data.name, data.description, data.status, _applies(db, data.applies_to))).fetchone()
@@ -654,9 +654,9 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
                user: Principal = Depends(current_user)):
     _no_store(response)
     data = _parse(Transition, payload)
-    if action == 'activate' and not user.has('RISK_APPROVER'):
+    if action == 'activate' and not user.may('strategy.run.activate', 'RISK_APPROVER'):
         raise HTTPException(403, 'Activating a deployment needs the Risk approver role.')
-    if action != 'activate' and not user.has('RISK_APPROVER', 'TRADING_OPS'):
+    if action != 'activate' and not user.may('trading.desk.run', 'RISK_APPROVER', 'TRADING_OPS'):
         raise HTTPException(403, 'This action needs the Trading operations or Risk approver role.')
     allowed = {'activate': ('PROPOSED', 'PAUSED'), 'pause': ('ACTIVE',), 'end': ('PROPOSED', 'ACTIVE', 'PAUSED')}[action]
     target = {'activate': 'ACTIVE', 'pause': 'PAUSED', 'end': 'ENDED'}[action]

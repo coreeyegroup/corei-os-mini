@@ -185,7 +185,8 @@ def option_book(db, mode: str = 'BROKER', now: datetime | None = None) -> dict:
 
 def check(db, order: dict, mode: str, qty: Decimal, now: datetime) -> list[str]:
     """FIRM factor limits and option greek limits after this order (and every working order, as if filled)."""
-    limits = db.execute("SELECT kind, factor, value FROM risk_limits WHERE scope='FIRM' AND enabled AND factor IS NOT NULL").fetchall()
+    limits = db.execute("SELECT kind, factor, value FROM risk_limits WHERE scope='FIRM' AND enabled AND factor IS NOT NULL "
+                          "AND tenant_id = (SELECT tenant_id FROM cfg_accounts WHERE id=%s)", (str(order['account_id']),)).fetchall()
     if not limits:
         return []
     from .risk import WORKING_STATES

@@ -337,6 +337,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/api/access/settings'))return ok({organisation:{name:'Home organisation',kind:'FIRM',jurisdiction:'GLOBAL',base_currency:'USD',registration:{}},
      effective:{self_approval:{mode:'SECOND_PERSON',cooling_off_minutes:15},grant_approval:'SECOND_PERSON',duty_set:'FULL',mfa_required:true,session_minutes:720,ip_allow:[],transparency:null},
      transparency:'OPEN',jurisdiction:{code:'GLOBAL',notes:'Default profile.',rules:{}},ceilings:{self_approval_modes:['SECOND_PERSON','COOLING_OFF']}});
+   if(url.endsWith('/api/access/endpoints'))return ok({count:2,unmapped:0,items:[{method:'POST',path:'/api/trading/orders',permission:'trading.order.place',classic:['RISK_APPROVER','TRADING_OPS'],you:true},
+     {method:'POST',path:'/api/trading/risk/limits',permission:'risk.limit.edit',classic:['RISK_APPROVER'],you:false}]});   // 1.34.0 permission map
+   if(url.includes('/api/access/platform/tier-moves'))return ok({items:[{id:'tm1',tenant_id:'t-p',from_tier:'POOLED',to_tier:'SCHEMA',target:'org_p_carol',state:'SWITCHED',
+     steps:[{step:'preflight'},{step:'pause'},{step:'copy'},{step:'structure'},{step:'verify'},{step:'switch'},{step:'resume'}],requested_by:'alice',reason:'contract',created_at:'2026-12-09T08:00:00Z'}]});
    if(url.endsWith('/trading/paper-accounts'))return ok({items:[{id:'pap-1',code:'PAPER_INR',currency:'INR',status:'ACTIVE',scope:'INDIA'}]});   // 0.95.0 basket accounts
    if(url.includes('/api/oc/')){const q=new URL(url,'https://x').searchParams;
      if(url.includes('/oc/underlyings'))return ok({items:[{underlying:'NIFTY',exchange:'NSE',contracts:120},{underlying:'BANKNIFTY',exchange:'NSE',contracts:80}]});
@@ -2243,7 +2247,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok($$('button').some(b=>b.textContent==='Approve'),'a proposed grant can be approved by a second person');
   $$('.cfg-nav button').find(b=>b.textContent.trim()==='Organisation settings').click();await settle(8);
   assert.match(w.document.body.textContent,/Self-approval/);
-  console.log('PASS: organisations and access: switcher with the platform\'s organisations, Access sections, grants awaiting approval, organisation settings.');}
+  // 1.34.0: the permission map and the isolation tiers
+  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Permission map').click();await settle(8);
+  assert.match(w.document.body.textContent,/trading\.order\.place/);
+  assert.match(w.document.body.textContent,/risk\.limit\.edit/);
+  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Platform · Organisations').click();await settle(8);
+  assert.ok($$('button').some(b=>b.textContent==='Own schema')&&$$('button').some(b=>b.textContent==='Dedicated database'),'tier moves offered for other organisations');
+  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Platform · Isolation tiers').click();await settle(8);
+  assert.match(w.document.body.textContent,/preflight → pause → copy → structure → verify → switch → resume/);
+  console.log('PASS: organisations and access: switcher with the platform\'s organisations, Access sections, grants awaiting approval, organisation settings, permission map, isolation tiers.');}
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
  console.log('PASS: home shows how COREI works: eight stages with live figures and the user\'s path.');

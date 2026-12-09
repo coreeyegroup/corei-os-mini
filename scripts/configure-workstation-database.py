@@ -14,7 +14,7 @@ PSQL = '/usr/lib/postgresql/18/bin/psql'
 DATA_DIRECTORY = '/var/lib/postgresql/18/corei_os_mini'
 
 
-def invoke(sql, password=None):
+def invoke(sql, password=None, show_error=False):
     # Do not inherit another project's PGHOST/PGPORT/PGSERVICE or .pgpass settings.
     env = {k: v for k, v in os.environ.items() if not k.startswith('PG')}
     env.update(PGCONNECT_TIMEOUT='5', PGPASSFILE='/dev/null')
@@ -26,6 +26,9 @@ def invoke(sql, password=None):
         args += ['-h', '127.0.0.1', '-U', ROLE, '-d', DATABASE]
     result = subprocess.run(args, input=sql, text=True, capture_output=True, cwd='/tmp', env=env)
     if result.returncode:
+        if show_error:   # migrations carry no credentials: show PostgreSQL's own error lines (never the input SQL)
+            lines = [l for l in result.stderr.splitlines() if l.split(':', 1)[0].strip() in ('ERROR', 'DETAIL', 'HINT', 'CONTEXT', 'psql')]
+            raise RuntimeError('Database update failed; nothing was changed (all migrations run in one transaction).\n' + '\n'.join(lines[:12]))
         # SQL errors can include input lines. Never forward credential SQL or URLs.
         raise RuntimeError('PostgreSQL operation failed. Check cluster availability, ownership and credentials; existing passwords were not changed.')
     return result.stdout.strip()
@@ -113,7 +116,7 @@ def main():
     files = sorted((Path(__file__).resolve().parents[1] / 'backend/sql').glob('[0-9][0-9][0-9]_*.sql'))
     if not files:
         sys.exit('No project migrations found.')
-    invoke(migration_sql(files), password)
+    invoke(migration_sql(files), password, show_error=True)
     # Roll back the probe: no sample trading records are left behind.
     invoke("""BEGIN;
 INSERT INTO corei_paper_runs(run_id,instrument_id,strategy_id,execution_mode,request_json,result_json)

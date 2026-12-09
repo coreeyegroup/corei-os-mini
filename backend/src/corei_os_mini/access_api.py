@@ -104,6 +104,7 @@ def me(response: Response, c: Ctx = Depends(ctx)):
     return _j({'username': c.actor, 'tenant': {k: t.get(k) for k in ('id', 'code', 'name', 'kind', 'status', 'jurisdiction', 'base_currency')},
                'settings': svc.tenant_settings(t) if t else {}, 'organisations': orgs, 'platform_roles': c.r['platform_roles'],
                'via_platform': c.r['via_platform'], 'permissions': sorted(c.r['permissions']), 'classic_roles': sorted(c.r['legacy']),
+               'duty_permissions': sorted(c.r.get('fine', ())), 'granted_classic_roles': sorted(c.r.get('classic_roles', ())),
                'grants': c.r['grants'], 'unread_notices': notices,
                'platform': bool(c.r['platform_roles']) or (str(c.tenant_id) == str(HOME) and 'ADMIN' in (c.user.get('roles') or []))})
 
@@ -124,6 +125,20 @@ def switch(payload: SwitchIn, request: Request, c: Ctx = Depends(ctx)):
 def decide(permission: str, account_id: UUID | None = None, c: Ctx = Depends(ctx)):
     with store.transaction('read') as db:
         return dec.decide(db, c.user, c.tenant_id, permission, account_id)
+
+
+@router.get('/endpoints')
+def endpoints(c: Ctx = Depends(ctx)):
+    """1.34.0 (DEC-183): the permission each endpoint needs, the classic roles that could always call it, and whether
+    you may call it now — so an administrator sees exactly what a role grants."""
+    from .access import routes as access_routes
+    fine, classic = c.r.get('fine', frozenset()), c.r.get('classic_roles', frozenset())
+    rows = []
+    for row in access_routes.routes_table():
+        p = row['permission'] or ''
+        mine = p == access_routes.AUTH or any(x in fine for x in p.split('|')) or bool(classic & set(row['classic']))
+        rows.append(row | {'you': mine})
+    return _j({'items': rows, 'count': len(rows), 'unmapped': sum(1 for r in rows if not r['permission'])})
 
 
 @router.get('/catalogue')
@@ -408,6 +423,38 @@ def p_update(tenant_id: UUID, payload: TenantPatch, c: Ctx = Depends(_platform('
     data = payload.model_dump()
     reason = data.pop('reason')
     return _j(svc.update_tenant(c.actor, tenant_id, data, reason))
+
+
+class TierIn(BaseModel):
+    """1.34.0 (DEC-183): move an organisation to its own schema or dedicated database (pause, copy, verify, switch)."""
+    model_config = ConfigDict(extra='forbid')
+    to: Literal['SCHEMA', 'DATABASE']
+    target: str | None = Field(None, max_length=60)        # schema name, or COREI_TIER_DB_… environment variable
+    url: str | None = Field(None, max_length=300)          # the dedicated instance's web address (DATABASE)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class ReasonOnly(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/platform/tenants/{tenant_id}/tier')
+def p_tier(tenant_id: UUID, payload: TierIn, c: Ctx = Depends(_platform('platform.tenants.manage', 'platform.database'))):
+    from .access import tiers
+    return _j(tiers.move(c.actor, tenant_id, payload.to, payload.reason, payload.target, payload.url))
+
+
+@router.post('/platform/tenants/{tenant_id}/tier/rollback')
+def p_tier_rollback(tenant_id: UUID, payload: ReasonOnly, c: Ctx = Depends(_platform('platform.tenants.manage', 'platform.database'))):
+    from .access import tiers
+    return _j(tiers.rollback(c.actor, tenant_id, payload.reason))
+
+
+@router.get('/platform/tier-moves')
+def p_tier_moves(tenant_id: UUID | None = None, c: Ctx = Depends(_platform('platform.tenants.manage', 'platform.database', 'platform.access.log'))):
+    from .access import tiers
+    return _j({'items': tiers.moves(tenant_id)})
 
 
 @router.get('/platform/settings')

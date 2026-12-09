@@ -2240,3 +2240,38 @@ scalable. Design: "COREI multi-user, firm and developer access — architecture"
   permission; codes are unique platform-wide; schema/database-per-organisation moves are not automated; crypto and
   multi-asset broker adapters are not built. Not legal advice: public onboarding where serving others needs a licence
   is the owner's decision per jurisdiction.
+
+## DEC-183 · Fine permissions, per-organisation codes, isolation tiers and new venues (1.34.0)
+Source: the owner's instructions of 9 Dec 2026 — fix the four open access items now, while the platform is young, and
+build all four (permissions, codes, tier moves, connectors); also fix the failed 1.33.0 deploy.
+- **The 1.33.0 deploy failure:** migration 105 filled `tenant_id` with an UPDATE, which the insert-only triggers on audit
+  and event tables refuse; all migrations run in one transaction, so nothing changed on the server. 105 now adds the
+  column with the home organisation as its default (no row is updated) and drops the default. The deploy script prints
+  the database's own ERROR / DETAIL / HINT / CONTEXT lines on failure.
+- **Fine permissions:** each endpoint answers to one permission (ordered rules in `access/routes.py`, a test fails if one
+  has none). A person's permissions come from two places: duty roles (checked against the endpoint's permission) and
+  the four classic roles (checked by the endpoint's original role guard, so they keep exactly what they had). Handlers
+  that decided by role inline now ask `Principal.may(permission, *classic roles)`. New codes: `trading.view`,
+  `risk.case.manage`. Previews and calculations that change nothing need only the matching view permission.
+- **Codes per organisation:** unique constraints become (organisation, code); "firm-wide" means the order's
+  organisation for limits, kill switches, trading states, playbooks and firm exposure; look-ups by code add
+  `tenant_id = corei_ctx_tenant()` (the request's organisation, else home) so they are exact even without row-level
+  security.
+- **Isolation tiers:** an organisation moves from the shared tables to its own schema, or to a dedicated database run by
+  its own COREI instance. Preflight refuses while an order is APPROVED, SUBMITTED, UNKNOWN, CANCEL_PENDING or
+  REPLACE_PENDING; a firm-wide HALTED state pauses the organisation; copy, verify (rows + checksum per table) and switch
+  commit together. The organisation's requests then run with `search_path = its schema, shared`; its original shared
+  rows stay (insert-only rows are never deleted) but are hidden from everyone else (`corei.moved`). Rollback copies new
+  and changed rows back (insert-only rows are kept) and renames the schema as evidence. The dedicated-database address
+  lives in a server environment variable named on the move, never in the database.
+- **Venues:** Binance (spot, USDⓈ-M), Bybit v5, Interactive Brokers (Client Portal Web API through the person's own
+  gateway session: COREI never holds the IBKR password; confirmation questions are answered only for message IDs the
+  account lists) and FIX 4.2/4.4 order routing (a session per action). Ambiguous answers (5xx, 429, timeouts, unknown
+  bodies, dropped FIX sessions after the send) are Lost: the order is UNKNOWN, looked up by its client ID, never resent.
+  FIX cumulative quantity and average price become fills of the difference, each once.
+- **Alternatives considered:** permission checks inside every handler (rejected: 724 edits, easy to miss one; the
+  route map is complete by test); deleting a moved organisation's shared rows (rejected: insert-only audit); CCXT for
+  crypto (rejected: an extra dependency, and order-safety classification must be ours).
+- **Not verified / open:** the new venues against their real sandboxes; DATABASE-tier instance operations; per-
+  organisation firm currency and risk settings (AC-14); persistent FIX sessions (AC-15); tier-aware jobs beyond orders and
+  risk (AC-16).

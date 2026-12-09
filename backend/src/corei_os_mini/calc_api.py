@@ -265,7 +265,7 @@ class ReasonIn(BaseModel):
 @router.post('/graphs/{code}/versions/{n}/{action}')
 def version_action(code: str, n: int, action: Literal['propose', 'approve', 'reject', 'retire'], body: ReasonIn, user: Principal = Depends(_ops)):
     with store.transaction('write') as db:
-        return T.to_jsonable(cstore.clean_version(cstore.transition(db, user.username, user.has('RISK_APPROVER'), code, n, action, body.reason)))
+        return T.to_jsonable(cstore.clean_version(cstore.transition(db, user.username, user.may('strategy.version.approve', 'RISK_APPROVER'), code, n, action, body.reason)))
 
 
 @router.get('/graphs/{code}/usage')

@@ -182,7 +182,7 @@ def execution_of(out: OutputCfg, env: str | None = None) -> dict:
 
 def _row(db, desk_id: UUID, user, lock: bool = False) -> dict:
     row = db.execute('SELECT * FROM ws_workspaces WHERE id=%s' + (' FOR UPDATE' if lock else ''), (str(desk_id),)).fetchone()
-    if not row or (not row['shared'] and row['owner'] != user.username and not user.has('ADMIN')):
+    if not row or (not row['shared'] and row['owner'] != user.username and not user.may('org.admin', 'ADMIN')):
         raise HTTPException(404, 'Workspace not found.')
     return dict(row)
 
@@ -258,7 +258,7 @@ def public(db, row: dict, summary: dict | None = None) -> dict:
 
 def listing(db, user) -> list[dict]:
     rows = [dict(r) for r in db.execute('SELECT * FROM ws_workspaces WHERE shared OR owner=%s OR %s ORDER BY name, created_at',
-                                         (user.username, user.has('ADMIN'))).fetchall()]
+                                         (user.username, user.may('org.admin', 'ADMIN'))).fetchall()]
     sums = _summary(db, [r['id'] for r in rows])
     return [public(db, r, sums.get(str(r['id']), {})) for r in rows]
 
@@ -308,7 +308,7 @@ def library_strategy(db, user, data: LibraryStrategyIn) -> dict:
     from ..strategy_registry import validate_parameters
     from . import strategy_lib
     code = f'LIB_{data.kind}_{data.timeframe}'
-    row = db.execute('SELECT * FROM cfg_strategies WHERE code=%s', (code,)).fetchone()
+    row = db.execute('SELECT * FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant()', (code,)).fetchone()
     if row:
         if row['status'] != 'ACTIVE':
             raise HTTPException(422, f'{code} is retired: reactivate it in Strategies to use it again.')
@@ -342,7 +342,7 @@ def engine_strategy(db, user, data: EngineStrategyIn) -> dict:
                                                       'components': [{'kind': c.get('kind'), 'weight': c.get('weight', 1)} for c in data.components]})
     digest = hashlib.sha256(json.dumps(parameters, sort_keys=True, default=str).encode()).hexdigest()[:6].upper()
     code = f'ENG_{digest}_{data.timeframe}'
-    row = db.execute('SELECT * FROM cfg_strategies WHERE code=%s', (code,)).fetchone()
+    row = db.execute('SELECT * FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant()', (code,)).fetchone()
     if row:
         return {**store.clean(row), 'created': False}
     row = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status) VALUES (%s,%s,%s,%s,%s) RETURNING *',
@@ -432,7 +432,7 @@ def promote(user, desk_id: UUID, data: PromoteIn) -> dict:
         from . import governance
         days = data.days or max(int(governance.evidence_policy(db)['min_history_days'] or 0), 30)
     if data.step == 'BACKTEST':
-        if not user.has('TRADING_OPS', 'RISK_APPROVER'):
+        if not user.may('strategy.backtest', 'TRADING_OPS', 'RISK_APPROVER'):
             raise HTTPException(403, 'A backtest needs the Trading operations or Risk approver role.')
         if not src:
             raise HTTPException(422, 'No collected bars for this workspace: start a collection plan for one of its instruments on one of its sources (Market data).')
@@ -442,7 +442,7 @@ def promote(user, desk_id: UUID, data: PromoteIn) -> dict:
                                                         range_from=end - timedelta(days=days), range_to=end, quantity=qty,
                                                         spread_ticks=data.spread_ticks, commission_per_lot=data.commission_per_lot))
     else:
-        if not user.has('RISK_APPROVER'):
+        if not user.may('strategy.version.approve', 'RISK_APPROVER'):
             raise HTTPException(403, 'Approving a version needs the Risk approver role.')
         if data.version is None:
             raise HTTPException(422, 'Send the version you are approving (it may have changed).')
@@ -596,7 +596,7 @@ def create(db, user, data: DeskIn) -> dict:
 
 
 def _may_edit(row: dict, user) -> None:
-    if row['owner'] != user.username and not user.has('ADMIN', 'TRADING_OPS', 'RISK_APPROVER'):
+    if row['owner'] != user.username and not user.may('trading.desk.run', 'ADMIN', 'TRADING_OPS', 'RISK_APPROVER'):
         raise HTTPException(403, 'Only the owner, trading operations or a risk approver can change this workspace.')
 
 
@@ -1022,7 +1022,7 @@ def release_run(db, user, desk_id: UUID, deployment_id: UUID, version: int) -> d
 def delete(db, user, desk_id: UUID, version: int) -> None:
     desk = _row(db, desk_id, user, lock=True)
     _check_version(desk, version)
-    if desk['owner'] != user.username and not user.has('ADMIN'):
+    if desk['owner'] != user.username and not user.may('org.admin', 'ADMIN'):
         raise HTTPException(403, 'Only the owner can delete this workspace.')
     if desk['state'] != 'STOPPED':
         raise HTTPException(422, 'Stop the workspace before deleting it.')
@@ -1144,7 +1144,7 @@ def import_layout(db, user, number: int) -> dict:
     ins = [str(r['id']) for r in db.execute('SELECT id FROM cfg_instruments WHERE symbol = ANY(%s) ORDER BY symbol', (symbols,)).fetchall()]
     if w.instrument and str(w.instrument) not in ins:
         ins.insert(0, str(w.instrument))
-    strats = [{'strategy_id': str(r['id'])} for r in db.execute('SELECT id FROM cfg_strategies WHERE code = ANY(%s) ORDER BY code', (codes,)).fetchall()]
+    strats = [{'strategy_id': str(r['id'])} for r in db.execute('SELECT id FROM cfg_strategies WHERE code = ANY(%s) AND tenant_id = corei_ctx_tenant() ORDER BY code', (codes,)).fetchall()]
     accounts = list(dict.fromkeys(str(a) for a in ([w.account] if w.account else []) + list(w.mapping_accounts)))
     sources = []
     if w.source:

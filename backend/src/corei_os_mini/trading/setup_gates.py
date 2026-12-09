@@ -440,7 +440,7 @@ class OverrideIn(BaseModel):
 
 
 def request_override(user, data: OverrideIn) -> dict:
-    if not user.has('ADMIN', 'RISK_APPROVER', 'TRADING_OPS'):
+    if not user.may('org.settings.edit', 'ADMIN', 'RISK_APPROVER', 'TRADING_OPS'):
         raise HTTPException(403, 'Overrides need Trading operations, Risk approver or Administrator.')
     with store.transaction('write') as db:
         pol = policy(db)
@@ -467,7 +467,7 @@ def request_override(user, data: OverrideIn) -> dict:
 
 
 def approve_override(user, override_id: UUID) -> dict:
-    if not user.has('ADMIN', 'RISK_APPROVER'):
+    if not user.may('risk.approve', 'ADMIN', 'RISK_APPROVER'):
         raise HTTPException(403, 'Approving an override needs Risk approver or Administrator.')
     with store.transaction('write') as db:
         o = db.execute('SELECT * FROM setup_overrides WHERE id=%s FOR UPDATE', (str(override_id),)).fetchone()
@@ -490,7 +490,7 @@ def revoke_override(user, override_id: UUID, reason: str) -> dict:
         o = db.execute('SELECT * FROM setup_overrides WHERE id=%s FOR UPDATE', (str(override_id),)).fetchone()
         if not o or o['revoked_at']:
             raise HTTPException(404, 'Override not found.')
-        if o['requested_by'] != user.username and not user.has('ADMIN', 'RISK_APPROVER'):
+        if o['requested_by'] != user.username and not user.may('risk.approve', 'ADMIN', 'RISK_APPROVER'):
             raise HTTPException(403, 'Only the requester, a Risk approver or an Administrator can revoke it.')
         row = db.execute('UPDATE setup_overrides SET revoked_by=%s, revoked_at=now(), revoke_reason=%s WHERE id=%s RETURNING *',
                          (user.username, reason, str(override_id))).fetchone()

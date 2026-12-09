@@ -47,18 +47,26 @@ def order_scopes(db, account_id, instrument_id, deployment: dict | None, actor: 
     if out['DEPLOYMENT']:
         out['DESK'] = [str(r['workspace_id']) for r in db.execute('SELECT workspace_id FROM ws_runs WHERE deployment_id=%s',
                                                                    (out['DEPLOYMENT'],)).fetchall()]
-    broker = db.execute('SELECT c.provider_id FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
+    broker = db.execute('SELECT c.provider_id, a.tenant_id FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
                         (str(account_id),)).fetchone()
     out['BROKER'] = str(broker['provider_id']) if broker and broker.get('provider_id') else None
+    # 1.34.0: "firm-wide" means the account's organisation, never every organisation on the platform
+    out['FIRM'] = str(broker['tenant_id']) if broker and broker.get('tenant_id') else None
     if actor:
         user = db.execute('SELECT id FROM cfg_users WHERE username=%s', (actor,)).fetchone()
         out['USER'] = str(user['id']) if user else None
     return out
 
 
+def firm_covers(row: dict, scopes: dict) -> bool:
+    """1.34.0: a firm-wide row covers an order of the same organisation (rows and orders without one: as before)."""
+    firm = scopes.get('FIRM')
+    return not firm or not row.get('tenant_id') or str(row['tenant_id']) == str(firm)
+
+
 def _covers(row: dict, scopes: dict) -> bool:
     if row['scope'] == 'FIRM':
-        return True
+        return firm_covers(row, scopes)
     want = scopes.get(row['scope'])
     ids = {str(x) for x in want} if isinstance(want, (list, tuple, set)) else ({str(want)} if want else set())
     return str(row['target_id']) in ids
@@ -83,7 +91,7 @@ def set_state(db, actor: str, data: StateIn, trigger: str = 'MANUAL', playbook: 
     if (data.scope == 'FIRM') != (data.target_id is None):
         raise HTTPException(422, 'A firm-wide state has no target; every other scope needs one.')
     tid = str(data.target_id) if data.target_id else None
-    before = db.execute('SELECT * FROM risk_states WHERE scope=%s AND target_id IS NOT DISTINCT FROM %s FOR UPDATE', (data.scope, tid)).fetchone()
+    before = db.execute("SELECT * FROM risk_states WHERE scope=%s AND target_id IS NOT DISTINCT FROM %s AND (scope <> 'FIRM' OR tenant_id = corei_ctx_tenant()) FOR UPDATE", (data.scope, tid)).fetchone()
     if before and RANK[before['state']] > RANK[data.state]:
         raise HTTPException(409, f"This scope is already {before['state']}; release it first to set a looser state.")
     if before:

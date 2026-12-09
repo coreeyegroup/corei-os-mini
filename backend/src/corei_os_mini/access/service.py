@@ -47,6 +47,9 @@ def role_perms(db, tenant_id, code: str) -> frozenset[str]:
     return frozenset(p for p in (r['permissions'] if r else []) if p in cat.TENANT_PERMS)
 
 
+CLASSIC_CODES = frozenset(('ADMIN', 'TRADING_OPS', 'RISK_APPROVER', 'OBSERVER'))
+
+
 def resolve(db, user: dict, tenant_id) -> dict:
     """What a person may do in one organisation: permissions, classic roles, grants, and whether they are a member
     or acting through a platform role."""
@@ -57,8 +60,15 @@ def resolve(db, user: dict, tenant_id) -> dict:
     if m and m['status'] == 'ACTIVE':
         grants = [dict(r) for r in db.execute(f'SELECT g.* FROM org_grants g WHERE g.membership_id=%s AND {ACTIVE_GRANT}', (m['id'],)).fetchall()]
     perms: set[str] = set()
+    fine: set[str] = set()        # 1.34.0: permissions from duty roles (not the four classic roles): checked per endpoint
+    classic_grants: set[str] = set()
     for g in grants:
-        perms |= role_perms(db, tenant_id, g['role_code'])
+        rp = role_perms(db, tenant_id, g['role_code'])
+        perms |= rp
+        if g['role_code'] in CLASSIC_CODES:
+            classic_grants.add(g['role_code'])
+        else:
+            fine |= rp
     classic = set(user.get('roles') or []) if tenant_id == str(HOME) else set()
     for r in classic:
         perms |= cat.TEMPLATES.get(r, {}).get('permissions', frozenset())
@@ -70,12 +80,19 @@ def resolve(db, user: dict, tenant_id) -> dict:
             if not (m and m['status'] == 'ACTIVE'):
                 via_platform = True
             perms |= cat.TEMPLATES[inside]['permissions']
-    if t and t['status'] != 'ACTIVE' and not platform_roles:
-        perms &= {'org.view', 'account.view', 'portfolio.view', 'audit.view'}   # suspended: read only
+            fine |= cat.TEMPLATES[inside]['permissions']
+    active = t is None or t['status'] == 'ACTIVE'
+    if not active and not platform_roles:
+        read = {'org.view', 'account.view', 'portfolio.view', 'audit.view'}   # suspended: read only
+        perms &= read
+        fine &= read
     perms |= cat.platform_perms(platform_roles)
-    legacy = cat.legacy_of(perms) | (classic if t is None or t['status'] == 'ACTIVE' else set())
+    legacy = cat.legacy_of(perms) | (classic if active else set())
+    classic_all = classic | classic_grants
+    classic_roles = classic_all if active or platform_roles else ({'OBSERVER'} if classic_all else set())
     return {'tenant': dict(t) if t else None, 'membership': dict(m) if m else None, 'grants': grants, 'permissions': frozenset(perms),
             'legacy': frozenset(legacy), 'platform_roles': platform_roles, 'via_platform': via_platform,
+            'fine': frozenset(fine), 'classic_roles': frozenset(classic_roles),
             'member': bool(m and m['status'] == 'ACTIVE') or (tenant_id == str(HOME) and bool(classic))}
 
 
@@ -166,6 +183,9 @@ def update_tenant(actor: str, tenant_id: UUID, changes: dict, reason: str) -> di
             raise HTTPException(404, 'Organisation not found.')
         if str(tenant_id) == str(HOME) and changes.get('status') not in (None, 'ACTIVE'):
             raise HTTPException(409, 'The home organisation cannot be suspended or archived.')
+        if changes.get('isolation') not in (None, before['isolation']):   # 1.34.0: only the move procedure changes the tier
+            raise HTTPException(409, 'Move the organisation with Platform › Organisations › Isolation tier (pause, copy, verify, switch); '
+                                     'the tier is not edited directly.')
         sets, args = [], []
         for k, v in changes.items():
             if k in allowed and v is not None:

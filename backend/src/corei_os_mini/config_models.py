@@ -172,6 +172,23 @@ class RestApiSettings(_Strict):
     market_data_stream: Literal['AUTO', 'V3', 'REST'] = 'AUTO'
     # 1.21.0: ON keeps a portfolio stream per logged-in account (order updates looked up at once); OFF: 15 s look-ups only.
     order_updates_stream: Literal['ON', 'OFF'] = 'ON'
+    # 1.34.0: order venues over REST (trading/venues.py). Empty: told by the official host (Binance, Bybit); IBKR is chosen here.
+    venue: Literal['BINANCE', 'BYBIT', 'IBKR'] | None = None
+    binance_market: Literal['SPOT', 'USDM'] = 'SPOT'
+    bybit_category: Literal['spot', 'linear', 'inverse', 'option'] = 'linear'
+    recv_window_ms: Annotated[int, Field(ge=1000, le=60000)] = 5000
+    timeout_seconds: Annotated[int, Field(ge=3, le=60)] = 15
+    # IBKR Client Portal Gateway on this machine uses its own certificate: verification may be turned off for localhost only.
+    tls_verify: bool = True
+    ibkr_tif: Literal['DAY', 'GTC'] = 'DAY'
+    ibkr_confirm_ids: Annotated[list[Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_]{1,20}$')]], Field(max_length=30)] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def local_only_without_verification(self) -> 'RestApiSettings':
+        import urllib.parse as _u
+        if not self.tls_verify and (_u.urlsplit(self.api_base_url).hostname or '') not in ('localhost', '127.0.0.1', '::1'):
+            raise ValueError('tls_verify may be off only for a gateway on this machine (localhost)')
+        return self
 
     @field_validator('api_base_url', 'notifier_webhook_url')
     @classmethod
@@ -213,6 +230,12 @@ class FixSettings(_Strict):
     # Market data: how deep to subscribe (1 = top of book) and whether updates come as full snapshots.
     md_depth: Annotated[int, Field(ge=1, le=10)] = 1
     md_snapshots_only: bool = False
+    # 1.34.0: order routing on this session (trading/venues.py FixOrders). Off: market data only, as before.
+    orders: bool = False
+    login_required: bool = True
+    security_exchange: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r'^[!-~]{0,16}$')] = ''
+    time_in_force: Literal['0', '1', '3'] = '0'
+    timeout_seconds: Annotated[int, Field(ge=3, le=60)] = 15
 
     @field_validator('host')
     @classmethod

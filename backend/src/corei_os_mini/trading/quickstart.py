@@ -72,7 +72,7 @@ def options(db) -> dict:
 def _code(db, base: str) -> str:
     base = re.sub(r'[^A-Z0-9_]', '_', base.upper())[:40].strip('_') or 'STRATEGY'
     code, n = base, 2
-    while db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (code,)).fetchone():
+    while db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant()', (code,)).fetchone():
         code, n = f'{base}_{n}', n + 1
     return code
 
@@ -98,7 +98,7 @@ def start(user, data: QuickIn) -> dict:
     ver = reg.create_version(strat['id'], {'algorithm': preset['algorithm'], 'parameters': {**preset['parameters'], 'timeframe': data.timeframe},
                                            'notes': 'Quick start preset'}, Response(), user)
     steps.append(f"version {ver['number']} ({preset['algorithm']})")
-    approved = user.has('RISK_APPROVER')
+    approved = user.may('strategy.version.approve', 'RISK_APPROVER')
     if approved:
         ver = reg.approve_version(ver['id'], {'version': ver['version']}, Response(), user)
         steps.append('approved')

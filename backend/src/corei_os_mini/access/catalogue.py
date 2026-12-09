@@ -1,4 +1,4 @@
-"""Permission catalogue and role templates (1.33.0, DEC-182).
+"""Permission catalogue and role templates (1.33.0, DEC-182; 1.34.0 DEC-183: trading.view, risk.case.manage).
 
 Why it exists: roles are bundles; permissions are the unit. One catalogue serves the platform team, individuals and firms,
 so a five-person prop shop and a large asset manager use the same model with different role sets.
@@ -39,6 +39,7 @@ PERMISSIONS: dict[str, str] = {
     'account.edit': 'Edit accounts and connections',
     'account.credentials.rotate': 'Replace or revoke API keys (never display them)',
     'trading.operate': 'Operate trading (umbrella: Trading operations)',
+    'trading.view': 'See orders, fills, desks and runs',
     'trading.order.place': 'Place and amend orders',
     'trading.order.cancel': 'Cancel orders',
     'trading.desk.run': 'Start and stop desks and runs',
@@ -59,6 +60,7 @@ PERMISSIONS: dict[str, str] = {
     'risk.limit.loosen': 'Loosen limits (second person)',
     'risk.kill.switch': 'Use kill switches',
     'risk.live.approve': 'Approve live trading',
+    'risk.case.manage': 'Open and work risk cases, reports and monitors',
     'compliance.view': 'See compliance',
     'compliance.rules.edit': 'Edit compliance rules and restricted lists',
     'compliance.reports': 'Produce regulatory reports',
@@ -97,7 +99,7 @@ def _p(*prefixes: str, plus: tuple[str, ...] = (), minus: tuple[str, ...] = ()) 
     return frozenset(out - set(minus))
 
 
-_VIEW = ('org.view', 'account.view', 'portfolio.view', 'strategy.view', 'risk.view', 'data.view')
+_VIEW = ('org.view', 'account.view', 'portfolio.view', 'strategy.view', 'risk.view', 'data.view', 'trading.view')
 TEMPLATES: dict[str, dict] = {
     'OWNER': {'name': 'Owner', 'kind': 'BOTH', 'description': 'Every permission inside the organisation.', 'permissions': TENANT_PERMS},
     'FIRM_ADMIN': {'name': 'Firm admin', 'kind': 'FIRM', 'description': 'Users, roles, grants, settings, connections.',
@@ -113,7 +115,8 @@ TEMPLATES: dict[str, dict] = {
     'QUANT': {'name': 'Quant / researcher', 'kind': 'FIRM', 'description': 'Strategies, backtests, research; no live runs.',
               'permissions': _p('strategy', 'data', plus=_VIEW, minus=('strategy.run.activate', 'strategy.version.approve'))},
     'RISK_MANAGER': {'name': 'Risk manager', 'kind': 'FIRM', 'description': 'Limits, kill switches, approvals, live runs.',
-                     'permissions': _p('risk', plus=_VIEW + ('strategy.run.activate', 'strategy.version.approve', 'trading.order.cancel', 'audit.view'))},
+                     'permissions': _p('risk', plus=_VIEW + ('strategy.run.activate', 'strategy.version.approve', 'trading.order.cancel', 'trading.desk.run',
+                                                              'audit.view'))},
     'COMPLIANCE': {'name': 'Compliance', 'kind': 'FIRM', 'description': 'Rules, restricted lists, surveillance, reports; reads all trading.',
                    'permissions': _p('compliance', plus=_VIEW + ('audit.view', 'audit.export'))},
     'OPERATIONS': {'name': 'Operations / back office', 'kind': 'FIRM', 'description': 'Reconciliation, statements, corporate actions, fees.',
@@ -123,7 +126,8 @@ TEMPLATES: dict[str, dict] = {
     'FAMILY_VIEWER': {'name': 'Family viewer', 'kind': 'INDIVIDUAL', 'description': 'Sees the shared accounts only.',
                       'permissions': frozenset(('org.view', 'account.view', 'portfolio.view'))},
     'DELEGATE_TRADER': {'name': 'Delegate trader', 'kind': 'INDIVIDUAL', 'description': 'Trades the shared accounts within their limits.',
-                        'permissions': frozenset(('org.view', 'account.view', 'portfolio.view', 'trading.operate', 'trading.order.place', 'trading.order.cancel'))},
+                        'permissions': frozenset(('org.view', 'account.view', 'portfolio.view', 'trading.view', 'trading.operate', 'trading.order.place',
+                                                   'trading.order.cancel'))},
     # The four roles of releases before 1.33.0, kept as templates so existing people keep exactly what they had.
     'ADMIN': {'name': 'Admin (classic)', 'kind': 'LEGACY', 'description': 'The classic administrator role.',
               'permissions': _p('org', 'account', 'security', plus=_VIEW + ('audit.view', 'audit.export', 'integration.keys.manage'))},
