@@ -247,7 +247,8 @@ export function useSection<T extends string>(view: View, initial: T, valid: read
 }
 
 /* Every destination, for the search, the navigator and links. */
-export const DESTINATIONS: { view: View; section?: string; label: string; group: string; keywords?: string }[] = [
+/* 1.35.1: `platform` marks a destination only the developer team (platform roles) can open. */
+export const DESTINATIONS: { view: View; section?: string; label: string; group: string; keywords?: string; platform?: boolean }[] = [
   { view: 'My Workspaces', label: 'My Workspaces', group: 'Home', keywords: 'saved custom desk layout market trade lifecycle' },
   { view: 'Overview', label: 'Home', group: 'Home', keywords: 'today attention dashboard' },
   { view: 'Market data', section: 'live', label: 'Live prices', group: 'Market data', keywords: 'quotes bid ask feeds collectors' },
@@ -280,6 +281,20 @@ export const DESTINATIONS: { view: View; section?: string; label: string; group:
   { view: 'Configuration', section: 'audit', label: 'Audit log', group: 'Controls', keywords: 'history changes' },
   { view: 'Configuration', section: 'database', label: 'Database', group: 'Controls', keywords: 'postgres postgresql table row column sql edit delete' },
   { view: 'Operations', label: 'Monitor', group: 'System', keywords: 'status health attention' },
+  { view: 'Access', section: 'me', label: 'My account', group: 'Access', keywords: 'profile password two-factor 2fa sessions login who am i my roles' },
+  { view: 'Access', section: 'members', label: 'Team (people)', group: 'Access', keywords: 'users people members add person invite staff limits' },
+  { view: 'Access', section: 'roles', label: 'Roles', group: 'Access', keywords: 'permissions custom role trader quant risk manager owner' },
+  { view: 'Access', section: 'approvals', label: 'Approvals', group: 'Access', keywords: 'approve grant role request consent inbox' },
+  { view: 'Access', section: 'delegations', label: 'Family & delegates', group: 'Access', keywords: 'family delegate advisor share accounts view trade' },
+  { view: 'Access', section: 'reviews', label: 'Access reviews', group: 'Access', keywords: 'recertify review keep remove' },
+  { view: 'Access', section: 'activity', label: 'Access activity', group: 'Access', keywords: 'audit who changed access log export' },
+  { view: 'Access', section: 'permissions', label: 'Permission map', group: 'Access', keywords: 'endpoint permission can i' },
+  { view: 'Access', section: 'settings', label: 'Organisation settings', group: 'Access', keywords: 'security approvals duties invitations sign-up transparency' },
+  { view: 'Access', section: 'platform-orgs', label: 'Platform · Organisations (new firm or individual)', group: 'Access', platform: true, keywords: 'developer create firm individual family organisation tenant owner login enter' },
+  { view: 'Access', section: 'platform-users', label: 'Platform · Users', group: 'Access', platform: true, keywords: 'developer logins platform roles' },
+  { view: 'Access', section: 'platform-settings', label: 'Platform · Settings', group: 'Access', platform: true, keywords: 'developer onboarding ceilings jurisdictions' },
+  { view: 'Access', section: 'platform-tiers', label: 'Platform · Isolation tiers', group: 'Access', platform: true, keywords: 'schema dedicated database move' },
+  { view: 'Access', section: 'platform-log', label: 'Platform · Access log', group: 'Access', platform: true, keywords: 'developer entries consent emergency' },
   { view: 'Infrastructure', section: 'health', label: 'System health', group: 'System', keywords: 'server postgres disk services' },
   { view: 'Infrastructure', section: 'tables', label: 'Database console (tables & structure)', group: 'System', keywords: 'postgres excel edit rows columns migration structure database tables' },
   { view: 'Infrastructure', section: 'history', label: 'History query', group: 'System', keywords: 'duckdb parquet' },

@@ -33,6 +33,12 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  const input=w.document.querySelector('[aria-label="Search commands"]');Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(input,'Two rows');input.dispatchEvent(new w.Event('input',{bubbles:true}));await tick();
  const opts=w.document.querySelectorAll('[role="option"]');assert.equal(opts.length,1);opts[0].click();await tick();assert.equal(w.document.querySelectorAll('.group').length,2);assert.equal(w.document.querySelector('.groups').style.flexDirection,'column');
  assert.equal(w.document.querySelector('[aria-label="Command palette"]'),null);
+ // 1.35.1: Access sections are in Go to anything; developer-only ones only for the developer team
+ const findCmd=async q=>{w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'p',ctrlKey:true,shiftKey:true,bubbles:true}));await tick();
+   const i=w.document.querySelector('[aria-label="Search commands"]');Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(i,q);i.dispatchEvent(new w.Event('input',{bubbles:true}));await tick();
+   const n=[...w.document.querySelectorAll('[role="option"]')].map(o=>o.textContent);w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await tick();return n;};
+ assert.ok((await findCmd('Team (people)')).some(t=>t.includes('Access › Team (people)')),'Access › Team in Go to anything');
+ assert.ok(!(await findCmd('Platform · Organisations')).some(t=>t.includes('Access ›')),'developer-only destinations hidden from a non-developer');
  click('Help');await tick();click('Keyboard shortcuts & workbench guide');await tick();assert.ok(w.document.querySelector('[aria-label="Workbench guide"]'));
  w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await tick();assert.equal(w.document.querySelector('[aria-label="Workbench guide"]'),null);
 

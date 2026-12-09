@@ -235,12 +235,15 @@ export default function Sidebar({ view, overview }: { view: View; overview: Over
   if (view === 'Strategy Studio') return <StageTree view={view} />;
   if (view === 'Flow') return <Pane title="Calculation flow"><StageTree view={view} /></Pane>;
   if (view === 'Option chain') return <Pane title="Option chain"><StageTree view={view} /></Pane>;
+  if (view === 'Access') return <Pane title="Access & organisations"><StageTree view="Access" /></Pane>;
   if (view === 'Overview' || view === 'Operations') return <>
     <Pane title="Problems" count={problems || undefined}><Problems overview={overview} /></Pane>
     <Pane title="Trading flow"><FlowList view={view} open={v => goto(v)} /></Pane>
     <Pane title="Feeds" count={overview ? `${overview.feeds.live}/${overview.feeds.collectors}` : undefined}><Feeds /></Pane>
     <Pane title="Market watch"><MarketWatch /></Pane>
   </>;
+  // A screen that publishes its own sections lists them; only a screen without sections falls back to a short Go to list.
+  if (stageSections[view]?.length) return <Pane title={view}><StageTree view={view} /></Pane>;
   return <Pane title="Go to">{DESTINATIONS.filter(d => d.group !== 'Home').slice(0, 12).map(d =>
     <button key={d.label} className="sb-row" onClick={() => goto(d.view, d.section)}>{d.group} › {d.label}</button>)}</Pane>;
 }

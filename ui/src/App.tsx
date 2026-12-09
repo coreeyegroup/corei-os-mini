@@ -2,7 +2,7 @@ import { FirstRunMode } from './PlatformMode';
 import { useEffect, useRef, useState } from "react";
 import Configuration from "./Configuration";
 import Infrastructure, { Health, SignIn } from "./Infrastructure";
-import AccessView, { OrgSwitcher } from "./Access";
+import AccessView, { OrgSwitcher, useMe } from "./Access";
 import MarketData from "./MarketData";
 import Intelligence from "./Intelligence";
 import OptionChainView from "./OptionChain";
@@ -94,6 +94,7 @@ export default function App() {
   useSettings();
   installNoteToggle();
   installStripScroll();
+  const [me] = useMe();   // 1.35.1: platform-only destinations appear in Go to anything only for the developer team
   const [launch] = useState(() => launchContext(window.location.search));
   const [appearance,setAppearance]=useState<Appearance>(()=>{try{return restoreAppearance(localStorage.getItem(appearanceKey));}catch{return {...defaultAppearance};}});
   const [pinned,setPinned]=useState<View[]>(()=>{try{const x=JSON.parse(localStorage.getItem('corei-os-mini.pins.v1')||'[]');return Array.isArray(x)?views.filter(v=>x.includes(v)):[];}catch{return [];}});
@@ -416,7 +417,7 @@ export default function App() {
     return null;
   }
   const commands:Command[] = [
-    ...DESTINATIONS.map(d=>({section:'Go to',label:`${d.group} › ${d.label}`,keywords:d.keywords,run:()=>{goto(d.view,d.section);go(d.view);}})),
+    ...DESTINATIONS.filter(d=>!d.platform||me?.platform).map(d=>({section:'Go to',label:`${d.group} › ${d.label}`,keywords:d.keywords,run:()=>{goto(d.view,d.section);go(d.view);}})),
     // View: what is shown and how it looks
     {section:'View',group:'Commands',label:'Command palette',shortcut:'Ctrl+Shift+P',run:()=>setPalette(true)},
     {section:'View',group:'Commands',label:'Settings',shortcut:'Ctrl+,',run:()=>open('Settings')},
