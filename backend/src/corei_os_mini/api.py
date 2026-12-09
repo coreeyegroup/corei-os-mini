@@ -30,6 +30,8 @@ from .research_api import router as research_router
 from .db_admin_api import router as db_admin_router
 from .broker_login import oauth_router, router as broker_login_router
 from . import config_store
+from .access import context as _access_context
+from .access.gate import platform_gate as _platform_gate
 from .credentials import storage_ready as credential_storage_ready
 from .config import get_settings
 from .contracts import PaperRunRequest, PaperRunResult
@@ -116,17 +118,17 @@ app.include_router(admin_router)
 app.include_router(strategy_router)
 app.include_router(controls_router)
 app.include_router(evidence_router)
-app.include_router(infra_router)
-app.include_router(md_router)
+app.include_router(infra_router, dependencies=[Depends(_platform_gate(True))])
+app.include_router(md_router, dependencies=[Depends(_platform_gate(False))])
 app.include_router(research_router)
 from .oc_api import router as oc_router  # noqa: E402
 app.include_router(oc_router)
 app.include_router(calc_router)
-app.include_router(db_admin_router)
+app.include_router(db_admin_router, dependencies=[Depends(_platform_gate(True))])
 app.include_router(broker_login_router)
 app.include_router(oauth_router)
 app.include_router(routes_router)
-app.include_router(bridge_router)
+app.include_router(bridge_router, dependencies=[Depends(_platform_gate(False))])
 app.include_router(bridge_enrol_router)
 app.include_router(intel_router)
 from .riskintel_api import router as riskintel_router  # noqa: E402  (1.28.0 risk intelligence)
@@ -135,6 +137,8 @@ from .stratintel_api import router as stratintel_router  # noqa: E402  (1.30.0 s
 app.include_router(stratintel_router)
 from .studio_api import router as studio_router  # noqa: E402  (1.31.0 Strategy Studio)
 app.include_router(studio_router)
+from .access_api import router as access_router  # noqa: E402  (1.33.0 organisations and access)
+app.include_router(access_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)
@@ -164,6 +168,22 @@ async def _gateway_error(request: _Request, exc: GatewayError):
     body = {'code': exc.code, 'message': exc.message, 'request_id': _int_request_id(request), **({'detail': exc.detail} if exc.detail else {})}
     return JSONResponse({'error': body}, status_code=exc.status,
                         headers={**exc.headers, 'X-Request-ID': _int_request_id(request), 'Cache-Control': 'no-store', 'X-COREI-Error': exc.code})
+
+
+@app.middleware('http')
+async def _tenant_context(request: _Request, call_next):
+    """1.33.0 (DEC-182): every signed-in request acts for one organisation; row-level security reads it."""
+    from .operator_auth import COOKIE as _COOKIE
+    token = request.cookies.get(_COOKIE, '')
+    if not token or not request.url.path.startswith('/api'):
+        return await call_next(request)
+    from starlette.concurrency import run_in_threadpool
+    tenant = await run_in_threadpool(_access_context.session_tenant, token)
+    tokens = _access_context.set_tenant(tenant)
+    try:
+        return await call_next(request)
+    finally:
+        _access_context.reset(tokens)
 
 
 @app.middleware('http')

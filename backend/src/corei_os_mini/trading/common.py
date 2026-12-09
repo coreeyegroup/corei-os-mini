@@ -274,10 +274,14 @@ def require_trading_account(db, actor: str, account_id) -> None:
     """C-24: a person with assigned trading accounts acts on orders of those accounts only. Platform users without an
     assignment (NULL) and system actors (runtime, paper, broker, integrations) are not limited here — their own
     controls apply. Raises 403 naming the account."""
+    from ..access import service as access   # 1.33.0: grants in the account's organisation decide; the classic rule stays for HOME
+    decided = access.can_trade_account(db, actor, account_id)
+    if decided is True:
+        return
     row = db.execute('SELECT trade_account_scope FROM cfg_users WHERE username=%s', (actor,)).fetchone()
     scope = row['trade_account_scope'] if row else None
-    if scope is None or UUID(str(account_id)) in scope:
+    if decided is None and (scope is None or UUID(str(account_id)) in scope):
         return
     acc = db.execute('SELECT code FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
     raise HTTPException(403, f"{actor} is not assigned to trade account {acc['code'] if acc else account_id}. "
-                             'An administrator assigns trading accounts under Configuration › Users.')
+                             'An administrator assigns trading accounts under Configuration › Users (home) or Access › Members (role grant scope).')

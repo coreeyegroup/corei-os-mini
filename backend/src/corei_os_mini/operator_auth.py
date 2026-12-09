@@ -56,6 +56,9 @@ class Principal:
     account_scope: frozenset[UUID] | None = None
     mfa_enabled: bool = False
     mfa_setup_required: bool = False
+    tenant_id: UUID | None = None                 # 1.33.0: the organisation this session acts for (None = home)
+    platform_roles: frozenset[str] = frozenset()  # 1.33.0: developer / platform roles
+    permissions: frozenset[str] = frozenset()     # 1.33.0: permissions in the current organisation
 
     def has(self, *roles: str) -> bool:
         return bool(self.roles.intersection(roles))
@@ -114,11 +117,19 @@ def _token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
-def _principal(row: dict, setup_required: bool = False) -> Principal:
+def _principal(row: dict, setup_required: bool = False, resolved: dict | None = None) -> Principal:
     scope = row.get('account_scope')
-    return Principal(row['username'], frozenset(row['roles']), row['id'], row['display_name'],
+    roles = frozenset(resolved['legacy']) if resolved else frozenset(row['roles'])
+    return Principal(row['username'], roles, row['id'], row['display_name'],
                      row['must_change_password'], None if scope is None else frozenset(scope),
-                     bool(row.get('mfa_enabled_at')), setup_required and not row.get('mfa_enabled_at'))
+                     bool(row.get('mfa_enabled_at')), setup_required and not row.get('mfa_enabled_at'),
+                     row.get('tenant_id'), frozenset(row.get('platform_roles') or ()),
+                     frozenset(resolved['permissions']) if resolved else frozenset())
+
+
+def _resolve(db, row: dict) -> dict:
+    from .access import service as access
+    return access.resolve(db, row, row.get('tenant_id'))
 
 
 # Paths a user may still use before a password change or two-factor set-up.
@@ -134,15 +145,22 @@ def session_user(request: Request) -> Principal:
         row = db.execute(
             "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u "
             "WHERE s.token_hash=%s AND s.expires_at > now() AND u.id=s.user_id AND u.status='ACTIVE' "
-            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at",
+            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at, "
+            "u.platform_roles, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id",
             (_token_hash(token),)).fetchone()
         from . import mfa
-        setup = bool(row) and not row['mfa_enabled_at'] and mfa.required(db, row['roles'])
+        resolved = _resolve(db, dict(row)) if row else None
+        setup = bool(row) and not row['mfa_enabled_at'] and mfa.required(db, sorted(resolved['legacy']))
     if not row:
         raise HTTPException(401, 'Sign in to access operational records')
     if request.method not in ('GET', 'HEAD'):
         mutation_guard(request)
-    principal = _principal(row, setup)
+    principal = _principal(dict(row), setup, resolved)
+    if resolved['tenant'] and resolved['tenant']['status'] == 'SUSPENDED' and not principal.platform_roles and request.method not in ('GET', 'HEAD') \
+            and not request.url.path.startswith(('/api/operator/', '/api/access/')):
+        raise HTTPException(423, 'This organisation is suspended: it is read-only until the platform reactivates it.')
+    if not resolved['member'] and not resolved['via_platform'] and not request.url.path.startswith(('/api/operator/', '/api/access/')):
+        raise HTTPException(403, 'You are no longer a member of this organisation: switch organisation (account menu).')
     if principal.must_change_password and request.url.path not in _SETUP_PATHS[:3]:
         raise HTTPException(403, 'Change your password before continuing.')
     if principal.mfa_setup_required and request.url.path not in _SETUP_PATHS:
@@ -280,17 +298,19 @@ def login(payload: Login, request: Request, response: Response):
             db.execute('UPDATE cfg_users SET failed_attempts=0, locked_until=NULL, last_login_at=now() WHERE id=%s', (row['id'],))
             db.execute('DELETE FROM cfg_sessions WHERE expires_at <= now()')
             token = secrets.token_urlsafe(32)
-            db.execute("INSERT INTO cfg_sessions(token_hash, user_id, expires_at) VALUES (%s,%s, now() + %s * interval '1 second')",
-                       (_token_hash(token), row['id'], TTL))
+            db.execute("INSERT INTO cfg_sessions(token_hash, user_id, expires_at, tenant_id) VALUES (%s,%s, now() + %s * interval '1 second', %s)",
+                       (_token_hash(token), row['id'], TTL, row.get('home_tenant_id')))
             store.audit(db, row['username'], 'SIGN_IN', 'user', row['id'], None, None)
             from . import mfa
-            setup = not row['mfa_enabled_at'] and mfa.required(db, row['roles'])
+            row = dict(row) | {'tenant_id': row.get('home_tenant_id')}
+            resolved = _resolve(db, row)
+            setup = not row['mfa_enabled_at'] and mfa.required(db, sorted(resolved['legacy']))
     # Raised after commit so the failure count and its audit record are kept.
     if failure:
         raise HTTPException(401, failure)
     response.set_cookie(COOKIE, token, max_age=TTL, httponly=True, secure=True, samesite='strict', path='/api')
     response.headers['Cache-Control'] = 'no-store'
-    return _session_body(_principal(row, setup))
+    return _session_body(_principal(row, setup, resolved))
 
 
 def _session_body(user: Principal) -> dict:
@@ -301,7 +321,8 @@ def _session_body(user: Principal) -> dict:
         mode = {'mode': 'PRODUCTION', 'password_min': platform_mode.password_min_for('PRODUCTION')}
     return {'username': user.username, 'display_name': user.display_name, 'roles': sorted(user.roles),
             'must_change_password': user.must_change_password, 'platform_mode': mode['mode'], 'password_min': mode['password_min'],
-            'account_scoped': user.account_scope is not None, 'mfa_enabled': user.mfa_enabled, 'mfa_setup_required': user.mfa_setup_required}
+            'account_scoped': user.account_scope is not None, 'mfa_enabled': user.mfa_enabled, 'mfa_setup_required': user.mfa_setup_required,
+            'tenant_id': str(user.tenant_id) if user.tenant_id else None, 'platform_roles': sorted(user.platform_roles)}
 
 
 @router.get('/session')
@@ -559,8 +580,18 @@ def _admins_remaining(db, excluding: UUID) -> int:
                       (excluding,)).fetchone()['n']
 
 
+def home_or_platform(user: Principal = Depends(current_user)) -> Principal:
+    """1.33.0: platform-wide screens (classic user admin, infrastructure, database, feeds, catalogue, firm policies) belong
+    to the home organisation's administrators and to platform roles; members of other organisations use their own
+    organisation's screens (Access)."""
+    from .access.context import HOME
+    if user.platform_roles or user.tenant_id is None or str(user.tenant_id) == str(HOME):
+        return user
+    raise HTTPException(403, 'This is a platform-wide screen: your organisation is administered under Access › Members and settings.')
+
+
 @admin_router.get('/users')
-def list_users(response: Response, _: Principal = Depends(require_role('ADMIN'))):
+def list_users(response: Response, _: Principal = Depends(require_role('ADMIN')), __: Principal = Depends(home_or_platform)):
     response.headers['Cache-Control'] = 'no-store'
     with store.transaction('read') as db:
         rows = db.execute('SELECT u.*, (SELECT count(*) FROM cfg_sessions s WHERE s.user_id=u.id AND s.expires_at>now()) AS active_sessions '
@@ -569,7 +600,7 @@ def list_users(response: Response, _: Principal = Depends(require_role('ADMIN'))
 
 
 @admin_router.get('/user-account-options')
-def user_account_options(response: Response, _: Principal = Depends(require_role('ADMIN'))):
+def user_account_options(response: Response, _: Principal = Depends(require_role('ADMIN')), __home: Principal = Depends(home_or_platform)):
     response.headers['Cache-Control'] = 'no-store'
     with store.transaction('read') as db:
         rows = db.execute('SELECT id, code FROM cfg_accounts ORDER BY code').fetchall()
@@ -577,7 +608,7 @@ def user_account_options(response: Response, _: Principal = Depends(require_role
 
 
 @admin_router.post('/users', status_code=201)
-def create_user(payload: UserCreate, response: Response, admin: Principal = Depends(require_role('ADMIN')), _: Principal = Depends(require_reauth)):
+def create_user(payload: UserCreate, response: Response, admin: Principal = Depends(require_role('ADMIN')), __home: Principal = Depends(home_or_platform), _: Principal = Depends(require_reauth)):
     response.headers['Cache-Control'] = 'no-store'
     password_rules(payload.temporary_password, payload.username)
     with store.transaction('create') as db:
@@ -591,11 +622,15 @@ def create_user(payload: UserCreate, response: Response, admin: Principal = Depe
                          (uuid4(), payload.username, payload.display_name, hash_password(payload.temporary_password),
                           roles, scope, trade)).fetchone()
         store.audit(db, admin.username, 'CREATE', 'user', row['id'], None, _public(row))
+        from .access import service as access
+        from .access.context import HOME
+        db.execute('UPDATE cfg_users SET home_tenant_id=%s WHERE id=%s', (str(HOME), row['id']))
+        access.sync_legacy(db, row['id'])   # 1.33.0: a member of the home organisation with matching grants
     return _public(row)
 
 
 @admin_router.put('/users/{user_id}')
-def update_user(user_id: UUID, payload: UserUpdate, response: Response, admin: Principal = Depends(require_role('ADMIN')), _: Principal = Depends(require_reauth)):
+def update_user(user_id: UUID, payload: UserUpdate, response: Response, admin: Principal = Depends(require_role('ADMIN')), __home: Principal = Depends(home_or_platform), _: Principal = Depends(require_reauth)):
     response.headers['Cache-Control'] = 'no-store'
     roles = sorted(set(payload.roles))
     with store.transaction('update') as db:
@@ -625,11 +660,13 @@ def update_user(user_id: UUID, payload: UserUpdate, response: Response, admin: P
         if payload.status != 'ACTIVE' or roles != sorted(before['roles']) or scope_changed:
             db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (user_id,))
         store.audit(db, admin.username, 'UPDATE', 'user', user_id, _public(before), _public(after))
+        from .access import service as access
+        access.sync_legacy(db, user_id)   # 1.33.0: the home organisation's grants follow the classic screen
     return _public(after)
 
 
 @admin_router.post('/users/{user_id}/mfa-reset')
-def reset_mfa(user_id: UUID, payload: MfaReset, response: Response, admin: Principal = Depends(require_role('ADMIN')), _: Principal = Depends(require_reauth)):
+def reset_mfa(user_id: UUID, payload: MfaReset, response: Response, admin: Principal = Depends(require_role('ADMIN')), __home: Principal = Depends(home_or_platform), _: Principal = Depends(require_reauth)):
     """A user lost their phone: their two-factor set-up is removed (they set it up again at next sign-in). Sessions end."""
     response.headers['Cache-Control'] = 'no-store'
     with store.transaction('update') as db:
@@ -644,7 +681,7 @@ def reset_mfa(user_id: UUID, payload: MfaReset, response: Response, admin: Princ
 
 
 @admin_router.post('/users/{user_id}/password')
-def reset_password(user_id: UUID, payload: PasswordReset, response: Response, admin: Principal = Depends(require_role('ADMIN')), _: Principal = Depends(require_reauth)):
+def reset_password(user_id: UUID, payload: PasswordReset, response: Response, admin: Principal = Depends(require_role('ADMIN')), __home: Principal = Depends(home_or_platform), _: Principal = Depends(require_reauth)):
     response.headers['Cache-Control'] = 'no-store'
     if user_id == admin.user_id:
         raise HTTPException(422, 'Use Change password for your own account.')

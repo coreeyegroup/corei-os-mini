@@ -4,6 +4,35 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.33.0] · 2026-12-09 · Agent: Claude
+- **Organisations and access: developer, individual and firm logins** (DEC-182, MW-76, gap section AC). Migration 105.
+  - **Organisations** (individual or firm); today's data is the HOME organisation; an organisation switcher in the top
+    bar; the new **Access** screen (my access, members & grants, roles, separation of duties, access reviews, family &
+    delegates, notices & platform access, invitations, organisation settings, and the platform console).
+  - **Isolation:** `tenant_id` on 118 organisation tables, filled from the parent record, guarded by forced PostgreSQL
+    row-level security (request organisation set per connection; background jobs unchanged). Market data, instruments,
+    providers, reference data, intelligence and option chains stay shared.
+  - **Developer login (platform roles):** owner with every access and control in every organisation; engineer,
+    operations, support, security, compliance roles; every entry logged with a reason; OPEN / NOTIFY / CONSENT
+    transparency, emergency entry, consent requests; platform settings (onboarding, ceilings, catalogue writes, duty
+    sets, review period) and editable jurisdiction rule profiles (GLOBAL, IN, US, GB, EU, SG, AE).
+  - **Individuals:** sign-up when an onboarding mode allows it (per jurisdiction), own organisation, own brokers and
+    accounts (any venue, any number), family view / delegate trader / advisor access to named accounts.
+  - **Firms:** 12 duty templates plus the 4 classic roles and custom roles; one person may hold several; grants with
+    scope (organisation, account groups, accounts), second-person or direct approval, end dates, 90-day reviews
+    (unreviewed grants suspended), separation of duties BLOCK / WARN / COMPENSATE; self-approval SECOND_PERSON /
+    COOLING_OFF / PAPER_ONLY / DAILY_REVIEW within platform ceilings, each self-approval recorded.
+  - **Decision function** `GET /api/access/decide` (ceiling → membership + two-factor → grant → scope → policy).
+  - The classic four roles keep working everywhere (derived from grants in the current organisation); the classic
+    user screen, infrastructure, database, feeds, bridges, firm policies and the shared catalogue belong to HOME and
+    platform roles.
+  - Test clocks: option-chain tests no longer depend on 8 Dec 2026 being in the future (IST market date).
+- Tests: `tests/test_access.py` (5 end-to-end scenarios incl. row-level security as a non-superuser), the full backend
+  suite, the UI suite (organisation switcher and Access screen).
+- Not done (AC-10..13): every existing endpoint still checks the classic roles (not fine permissions); codes are unique
+  across organisations; schema/database-per-organisation moves are not automated; crypto and multi-asset broker
+  adapters are not built.
+
 ## [1.32.0] · 2026-12-08 · Agent: Claude
 - **Strategy Studio completion and navigation clean-up** (DEC-181, MW-75). Migration 104. Closes the seven partial
   items of 1.31.0 and the two F&O / timeframe follow-ups. Removed from the Strategies page (capability kept, in the

@@ -302,9 +302,25 @@ def get_entity(entity: Entity, record_id: UUID, response: Response, _: str = Dep
     return row
 
 
+def _catalogue_guard(entity: str, request: Request) -> None:
+    """1.33.0: instruments and providers are one catalogue shared by every organisation: the platform edits it, or every
+    organisation's admins when Platform › Settings › catalogue_writes is ORG_ADMINS."""
+    if entity not in ('instruments', 'providers'):
+        return
+    from .access import gate
+    if gate.platform_ok(request):
+        return
+    from .access import service as access
+    with store.transaction('read') as db:
+        mode = (access._setting(db, 'catalogue_writes', {}) or {}).get('mode', 'PLATFORM_ONLY')
+    if mode != 'ORG_ADMINS':
+        raise HTTPException(403, 'Instruments and providers are a shared catalogue edited by the platform (Platform › Settings › catalogue_writes).')
+
+
 @router.post('/{entity}', status_code=201)
-def create_entity(entity: Entity, payload: dict, response: Response, actor: str = Depends(editor)):
+def create_entity(entity: Entity, payload: dict, response: Response, request: Request, actor: str = Depends(editor)):
     _no_store(response)
+    _catalogue_guard(entity, request)
     created = store.create(actor, entity, parse(store.SPECS[entity].model, payload))
     if entity == 'accounts' and isinstance(created, dict) and created.get('id') and not created.get('change_request'):
         # A new MT5 account uses the default bridge node at once (Setup › Bridge nodes), so no route is typed by hand.
@@ -319,17 +335,19 @@ def create_entity(entity: Entity, payload: dict, response: Response, actor: str 
 
 
 @router.put('/{entity}/{record_id}')
-def update_entity(entity: Entity, record_id: UUID, payload: dict, response: Response,
+def update_entity(entity: Entity, record_id: UUID, payload: dict, response: Response, request: Request,
                   actor: str = Depends(editor)):
     _no_store(response)
+    _catalogue_guard(entity, request)
     version = parse(VersionIn, {'version': payload.pop('version', None)}).version
     reason = str(payload.pop('reason', '') or '')[:500]   # needed when an identifying field changes (store.IDENTITY)
     return _pending(response, store.update(actor, entity, record_id, parse(store.SPECS[entity].model, payload), version, reason=reason))
 
 
 @router.delete('/{entity}/{record_id}', status_code=204)
-def delete_entity(entity: Entity, record_id: UUID, version: int = Query(ge=1),
+def delete_entity(entity: Entity, record_id: UUID, request: Request, version: int = Query(ge=1),
                   actor: str = Depends(editor)):
+    _catalogue_guard(entity, request)
     store.delete(actor, entity, record_id, version)
     return Response(status_code=204, headers={'Cache-Control': 'no-store'})
 

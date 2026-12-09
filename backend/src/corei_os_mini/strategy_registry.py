@@ -671,7 +671,8 @@ def transition(deployment_id: UUID, action: Literal['activate', 'pause', 'end'],
             if structural:
                 raise HTTPException(422, 'Resolve these before activating: ' + ', '.join(b.replace('_', ' ').lower() for b in structural) + '.')
             from . import platform_mode
-            if current['environment'] == 'LIVE' and not platform_mode.second_person_ok(db, before['proposed_by'], user.username):
+            if current['environment'] == 'LIVE' and not platform_mode.second_person_ok(db, before['proposed_by'], user.username, since=before['updated_at'],
+                                                                                         subject=f'activate deployment {deployment_id}'):
                 raise HTTPException(422, 'On LIVE accounts a different person must activate the deployment than the one who proposed it.')
             problem = activation_policy_problem(db, current)
             if problem:

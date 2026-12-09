@@ -10,10 +10,12 @@ per read, labelled from the first read after the horizon, and the report says th
 """
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import importlib
 import importlib.util
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from corei_os_mini.fno import chain, costs, ev, intelligence, regime, signals
@@ -131,7 +133,12 @@ class Intel(to.Baskets):
         self.assertIn('after 60 min', ch['exit_rule'])
         self.assertTrue(set(ch['greeks_lot']) == {'delta', 'gamma', 'theta', 'vega'} and ch['greeks_lot']['delta'] > 0)
         # API shape and recording a desk signal (stored once)
-        api = self.ok(self.alice.post('/api/oc/intel', json={'underlying': 'NIFTY', 'settings': {'underlyings': ['NIFTY']}, 'record': True}))
+        class _At(datetime):   # the endpoint reads the clock: pin it to the test's market time (the stored chain's expiry is fixed)
+            @classmethod
+            def now(cls, tz=None):
+                return last + timedelta(seconds=30)
+        with patch('corei_os_mini.oc_api.datetime', _At):
+            api = self.ok(self.alice.post('/api/oc/intel', json={'underlying': 'NIFTY', 'settings': {'underlyings': ['NIFTY']}, 'record': True}))
         self.assertTrue(api['signal_id'])
         self.assertIn(api['regime']['regime'], regime.PLAYBOOK)
         with self.connect() as db:

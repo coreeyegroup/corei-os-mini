@@ -20,6 +20,8 @@ from . import network
 from .config_models import AlertChannelIn, DecisionIn, PolicyIn
 from .operator_auth import Principal, current_user, require_operator, require_reauth, require_role
 
+from .access.gate import platform_gate as _platform_gate  # noqa: E402  (1.33.0: firm policies are platform-wide)
+
 router = APIRouter(prefix='/api/config', tags=['controls'])
 _ops = require_role('TRADING_OPS')
 _approver = require_role('TRADING_OPS', 'RISK_APPROVER')
@@ -89,7 +91,7 @@ def list_policies(response: Response, _: str = Depends(require_operator)):
 
 @router.put('/policies/{key}')
 def set_policy(key: str, payload: dict, response: Response, user: Principal = Depends(_risk),
-               _: Principal = Depends(require_reauth)):
+               _: Principal = Depends(require_reauth), __: None = Depends(_platform_gate(True))):
     _no_store(response)
     data = _parse(PolicyIn, payload)
     return controls.set_policy(user.username, key, data.value, data.version, data.reason)
