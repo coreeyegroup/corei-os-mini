@@ -50,7 +50,7 @@
 .acc-setting .acc-summary { color: var(--muted, var(--text)); }
 .acc-setting-body { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .acc-form { display: flex; flex-direction: column; gap: 12px; }
-.acc-form label { display: flex; flex-direction: column; gap: 4px; font-size: .92em; }
+.acc-form label { display: flex; flex-direction: column; gap: 4px; }
 .acc-form input:not([type=checkbox]):not([type=radio]), .acc-form select, .acc-form textarea, .acc-filters input, .acc-filters select { width: 100%; box-sizing: border-box; }
 .acc-filters select { width: auto; }
 .acc-form label.acc-check, label.acc-check { flex-direction: row; align-items: center; gap: 8px; }
@@ -79,12 +79,6 @@ td.acc-actions { justify-content: flex-start; }
 .acc-inline select, .acc-inline input { width: auto; }
 .acc-code, .acc-pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85em; }
 .acc-pre { white-space: pre-wrap; margin: 0; }
-.acc-modal .acc-dialog { background: var(--dialog-surface, var(--surface)); color: var(--dialog-text, var(--text)); border: 1px solid var(--line); border-radius: 10px;
-  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); padding: 16px 18px; }
-.acc-modal .acc-dialog.wide { width: min(860px, calc(100vw - 32px)); }
-.acc-dialog > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.acc-dialog > header h3 { margin: 0; }
-.acc-x { border: 0; background: none; font-size: 1.4em; line-height: 1; padding: 2px 8px; }
 .acc-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 12px; flex-wrap: wrap; counter-reset: s; }
 .acc-steps li { counter-increment: s; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: .85em; color: var(--muted, var(--text)); }
 .acc-steps li::before { content: counter(s) '. '; }

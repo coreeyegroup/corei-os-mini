@@ -91,7 +91,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
 
 # Development keeps its configurable test minimum. Production applies its verifier policy when a password is set.
-PASSWORD_MIN = max(1, int(os.environ.get('COREI_PASSWORD_MIN_LENGTH', '2') or 2))   # the Development minimum
+PASSWORD_MIN = max(1, int(os.environ.get('COREI_PASSWORD_MIN_LENGTH', '6') or 6))   # the Development minimum (owner's rule: 6)
 Password = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 
 

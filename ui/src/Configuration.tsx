@@ -1816,8 +1816,8 @@ export function ChangePassword({ session, done, cancel }: { session: Session; do
   return <form className="cfg-form cfg-password" onSubmit={submit} aria-label="Change password">
     {session.must_change_password && <p className="cfg-note">Your password was set by an administrator. Choose your own password to continue.</p>}
     <Field label="Current password"><input required type="password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} /></Field>
-    <Field label="New password" hint={`At least ${session.password_min ?? 15} characters`}><input required minLength={session.password_min ?? 15} type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} /></Field>
-    <Field label="Repeat new password"><input required minLength={session.password_min ?? 15} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} /></Field>
+    <Field label="New password" hint={`At least ${session.password_min ?? 6} characters`}><input required minLength={session.password_min ?? 6} type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} /></Field>
+    <Field label="Repeat new password"><input required minLength={session.password_min ?? 6} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} /></Field>
     {error && <p role="alert" className="cfg-error">{error}</p>}
     <div className="cfg-actions"><button className="primary" disabled={busy}>Change password</button>{cancel && <button type="button" onClick={cancel}>Cancel</button>}</div>
   </form>;
@@ -1958,13 +1958,13 @@ function Users({ me }: { me: Session }) {
             <small>None selected: this person can view but not trade any account. Their sessions end when this changes.</small>
           </fieldset>}</>}
         {draft.id ? <Field label="Status"><Choice label="Status" value={draft.status} disabled={self} options={[['ACTIVE', 'Active'], ['DISABLED', 'Disabled (cannot sign in)']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>
-          : <Field label="Temporary password" hint={`At least ${me.password_min ?? 15} characters. The user must change it at first sign-in.`}><input aria-label="Temporary password" required minLength={me.password_min ?? 15} type="password" autoComplete="new-password" value={draft.temporary_password} onChange={e => setDraft({ ...draft, temporary_password: e.target.value })} /></Field>}
+          : <Field label="Temporary password" hint={`At least ${me.password_min ?? 6} characters. The user must change it at first sign-in.`}><input aria-label="Temporary password" required minLength={me.password_min ?? 6} type="password" autoComplete="new-password" value={draft.temporary_password} onChange={e => setDraft({ ...draft, temporary_password: e.target.value })} /></Field>}
         {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
         <div className="cfg-actions"><button className="primary" disabled={busy || !draft.roles.length || (draft.account_scope != null && draft.roles.join(',') !== 'OBSERVER')}>{draft.id ? 'Save changes' : 'Create user'}</button></div>
       </form>
       {draft.id && !self && <form className="cfg-credential" onSubmit={e => { e.preventDefault(); void resetPassword(); }}>
         <h3>Reset password</h3><p className="cfg-note">Sets a temporary password, unlocks the account and ends the user's sessions.</p>
-        <Field label="New temporary password"><input aria-label="New temporary password" required minLength={me.password_min ?? 15} type="password" autoComplete="new-password" value={reset} onChange={e => setReset(e.target.value)} /></Field>
+        <Field label="New temporary password"><input aria-label="New temporary password" required minLength={me.password_min ?? 6} type="password" autoComplete="new-password" value={reset} onChange={e => setReset(e.target.value)} /></Field>
         <div className="cfg-actions"><button disabled={busy}>Reset password</button></div></form>}
       {draft.id && !self && draft.mfa_enabled_at && <form className="cfg-credential" onSubmit={async e => { e.preventDefault(); setError(''); setNotice('');
         try { await api(`admin/users/${draft.id}/mfa-reset`, 'POST', { reason: mfaReason }); setMfaReason(''); setNotice('Two-factor sign-in removed. The user sets it up again; their sessions have ended.'); await load(draft.id); }

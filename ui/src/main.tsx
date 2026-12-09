@@ -15,3 +15,4 @@ import "./workstation.css";
 import "./shell.css";
 import "./dense.css";
 import "./visual.css";
+import "./windows.css";   // 1.35.2: one floating-window standard, loaded last
