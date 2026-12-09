@@ -68,10 +68,10 @@ export function Workspace({ view, sections, alone, groups = GROUPS }: { view: Vi
  * it hands on. The stages themselves are the main workspaces (rail and main tabs), so they are not repeated here. */
 export function StageBar({ view, title, hint }: { view: View; title: string; hint: string }) {
   const stage = stageOf(view);
-  if (!stage) return <header className="cfg-head page-head"><h1>{title}</h1><Info label={`About ${title}`}>{hint}</Info></header>;
+  if (!stage) return <header className="cfg-head page-head"><h1>{title}</h1><Info label={`About ${title}`} intro={`${view}:${title}`}>{hint}</Info></header>;
   return <header className="cfg-head page-head stage-head">
     <span className="st-crumb">{stage.n} · {stage.title} ›</span><h1>{title}</h1>
-    <Info label={`About ${title}`}><b>{title}:</b> {hint}<br /><b>This stage answers:</b> {stage.question}<br /><b>It hands on:</b> {stage.feeds}.</Info>
+    <Info label={`About ${title}`} intro={`${view}:${title}`}><b>{title}:</b> {hint}<br /><b>This stage answers:</b> {stage.question}<br /><b>It hands on:</b> {stage.feeds}.</Info>
   </header>;
 }
 

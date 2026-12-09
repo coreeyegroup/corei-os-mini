@@ -8,7 +8,7 @@
  */
 import { GoLive, NextStep } from './NextStep';
 import { VersionEvidence, copyToTimeframe } from './Governance';
-import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { cloneElement, Fragment, isValidElement, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import './configuration.css';
 import type { View } from './layout';
 import { goto, openSetupItem, SETUP_GROUPS, setupRowOf, takeStrategyRule, useSection, type StrategyRule } from './nav';
@@ -28,7 +28,8 @@ import { openWorkflow } from './StrategyWorkflow';
 import { useRecordField, writeRecordContext } from './workspaceLinks';
 import { homeOf, openStrategyVersion } from './nav';
 import { useViewVisible } from './visibility';
-import { Info } from './Info';
+import { helpInline, Info } from './Info';
+import { useSettings } from './userSettings';
 
 export type Row = Record<string, any>;
 type Section = 'operate' | 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
@@ -195,8 +196,17 @@ export function pendingMessage(result: Row | null): string | null {
     + 'Working alone? Add a second user (Setup › Users) or turn four-eyes off (Setup › Order sending / Controls). For a demo account, choose the broker\'s demo server instead: DEMO needs no approval.' : null;
 }
 
+/* A labelled field. 1.36.0 (DEC-187): the hint is no longer a caption under every field: an example ("e.g. …") becomes the
+ * empty field's placeholder and the whole hint sits behind an ⓘ beside the label, so a window shows only labels and
+ * values. Help text "Always shown" brings the caption back. */
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
-  return <label className="cfg-field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+  useSettings();
+  if (!hint) return <label className="cfg-field"><span>{label}</span>{children}</label>;
+  if (helpInline()) return <label className="cfg-field"><span>{label}</span>{children}<small>{hint}</small></label>;
+  const example = /(?:^|[\s(])e\.g\.?\s*(.+?)(?:\.\s|;|\)|\.?$)/i.exec(hint)?.[1]?.trim();
+  const field = isValidElement<Record<string, unknown>>(children) && ['input', 'textarea'].includes(String(children.type)) && !children.props.placeholder && example
+    ? cloneElement(children, { placeholder: example, title: hint }) : children;
+  return <label className="cfg-field"><span>{label}<Info label={`About ${label}`}>{hint}</Info></span>{field}</label>;
 }
 
 export function Choice({ value, options, onChange, disabled, label }: { value: string; options: (string | [string, string])[];

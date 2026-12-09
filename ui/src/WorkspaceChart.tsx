@@ -194,7 +194,7 @@ function ChartView({ index, pane, onPane, utc, zone, link, sync, disabled, maxim
     try {
       chart = createChart(box.current, {
         autoSize: true,
-        layout: { background: { color: 'transparent' }, textColor: css('--text', '#c9d1d9'), fontSize: 10, panes: { separatorColor: css('--line', '#30363d') } },
+        layout: { background: { color: 'transparent' }, textColor: css('--text', '#c9d1d9'), fontSize: 11, panes: { separatorColor: css('--line', '#30363d') } },
         grid: { vertLines: { visible: pane.grid, color: css('--line', '#30363d') }, horzLines: { visible: pane.grid, color: css('--line', '#30363d') } },
         crosshair: { mode: CrosshairMode.Normal },
         rightPriceScale: { borderColor: css('--line', '#30363d') },
@@ -385,15 +385,15 @@ function ChartView({ index, pane, onPane, utc, zone, link, sync, disabled, maxim
       {y1 != null && <line x1={x1} x2={x1 + wd} y1={y1} y2={y1} stroke="#26a69a" strokeDasharray="3 3" />}
       <line x1={x1} x2={x1 + wd} y1={ys} y2={ys} stroke="#ef5350" strokeWidth={1} />
       <path d={buy ? `M${x1},${ye + 12} l-5,8 h10 z` : `M${x1},${ye - 12} l-5,-8 h10 z`} fill={buy ? '#26a69a' : '#ef5350'} />
-      {di.labels && <text x={x1 + 3} y={buy ? ys + 12 : ys - 4} fontSize={10} fill={buy ? '#26a69a' : '#ef5350'}>{t.side} {t.score} · R:R {t.rr}</text>}
-      {di.outcomes && otext && <text x={x1 + wd + 3} y={(t.exit_price ? Y(t.exit_price) : ye) ?? ye} fontSize={10} fill={ocol}>{otext}{t.outcome !== 'OPEN' && t.outcome !== 'WAITING' && t.outcome !== 'NOT_FILLED' ? ` ${t.r > 0 ? '+' : ''}${t.r}R` : ''}</text>}
+      {di.labels && <text x={x1 + 3} y={buy ? ys + 12 : ys - 4} fontSize={11} fill={buy ? '#26a69a' : '#ef5350'}>{t.side} {t.score} · R:R {t.rr}</text>}
+      {di.outcomes && otext && <text x={x1 + wd + 3} y={(t.exit_price ? Y(t.exit_price) : ye) ?? ye} fontSize={11} fill={ocol}>{otext}{t.outcome !== 'OPEN' && t.outcome !== 'WAITING' && t.outcome !== 'NOT_FILLED' ? ` ${t.r > 0 ? '+' : ''}${t.r}R` : ''}</text>}
     </g>; });
   const prov = a && di.on && di.provisional && trace?.provisional?.plan && trace.provisional.decision !== 'WAIT' && lastX != null ? trace.provisional : null;
   const provSvg = prov && (() => { const pl = prov.plan, ye = Y(pl.entry), ys = Y(pl.stop), y2 = Y(pl.target2); if (ye == null || ys == null || y2 == null) return null;
     const x1 = lastX! + 6, wd = 60; return <g className="wc-dec prov" aria-label={`Provisional ${prov.decision}`}>
       <rect x={x1} width={wd} y={Math.min(ye, ys)} height={Math.abs(ys - ye)} fill="none" stroke="#ef5350" strokeDasharray="4 3" />
       <rect x={x1} width={wd} y={Math.min(ye, y2)} height={Math.abs(y2 - ye)} fill="none" stroke="#26a69a" strokeDasharray="4 3" />
-      <text x={x1} y={Math.min(ye, ys, y2) - 4} fontSize={10} fill="#ffb300">{prov.decision} {prov.score} provisional</text></g>; })();
+      <text x={x1} y={Math.min(ye, ys, y2) - 4} fontSize={11} fill="#ffb300">{prov.decision} {prov.score} provisional</text></g>; })();
   const sources: Row[] = (plans?.items ?? []).filter((p: Row) => p.status !== 'ARCHIVED');
   // 0.95.0 repair: before the fix the picker cut 'NSE_INDEX|Nifty 50' to 'NSE_INDEX'; a saved cut symbol finds its full name again
   const cut = pane.account && pane.symbol && !pane.symbol.includes('|') && !sources.some(x => x.account_id === pane.account && x.broker_symbol === pane.symbol)

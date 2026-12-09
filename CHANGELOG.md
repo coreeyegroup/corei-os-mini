@@ -4,8 +4,8 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
-## [1.35.4] · 2026-12-10 · Agent: Claude
-- **Indian instruments showed "There are no stored bars for NSE_INDEX"** (owner's check of the live site after 1.35.3,
+## [1.36.1] · 2026-12-10 · Agent: Claude
+- **Indian instruments showed "There are no stored bars for NSE_INDEX"** (owner's check of the live site after 1.35.3, released as 1.36.1,
   MW-83): Strategy library › Try it on `UPSTOX_AL3696 · NSE_INDEX|Nifty Bank` asked the server for bars of
   `NSE_INDEX`. Screens keep an instrument as one value `<account id>|<broker symbol>` and split it with `split('|')`;
   Upstox symbols carry their own `|`, so the symbol was cut. The workspace chart already split at the first `|`
@@ -17,6 +17,25 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   old code (`NSE_INDEX`), passes now; UI suite 131 PASS.
 - Not verified: on the live server until deployed. TSMOM has a 252-bar look-back, so with ~240 Nifty Bank H1 bars
   it shows "Not enough bars yet" until more history is collected (expected).
+
+## [1.36.0] · 2026-12-10 · Agent: Claude
+- **The owner's two design rules, written and enforced** (DEC-187, MW-82; audit "Density and explanations audit —
+  COREI workstation"): rule D (no blank space, readable type, tight spacing) and rule E (explain once) are in AGENTS.md
+  with numbers; `scripts/check_density.py` (CI: scripts/tests/test_density.py) fails the build on a breach.
+- **Readable type, one scale:** every stylesheet rewritten to an 11 px floor (125 rules were 8–10.5 px; em sizes are
+  floored with max(11px, …)); chart labels 11 px. Tokens `--fs-1`…`--fs-4` (11–14 px, follow the UI size setting).
+- **Tight spacing:** box paddings and gaps of 12 px or more (141) brought to 8 px, structural indents kept; tokens
+  `--sp-1`…`--sp-4`. Counts are one-line stat strips (label and value side by side) instead of tall tiles (Strategies,
+  Signals, Risk, Access…); empty states are one line. Floating windows slimmed: 30 px title bar, 26 px controls with a
+  16 px close glyph, 8 px padding, 36 px footer (same colour and 13 px type as 1.35.2); Access without cards.
+- **Explain once:** a page's explanation opens by itself once, on the first visit, as the (i) popover (nothing on the
+  page moves; no "Got it" buttons); then it stays behind the (i). Long notes (10+ words, no button inside) are a single
+  (i) everywhere and read in a popover; they no longer expand in place, so buttons keep their place. Field hints became
+  the empty field's example (placeholder) and an (i) beside the label. Access purpose lines moved behind an (i).
+  Settings › Appearance › Help text: First visit, then (i) (default) · Only behind (i) · Always shown, and
+  "Show explanations again". Warnings, errors, blocking reasons, LIVE and stale data are never folded.
+- Tests: density check (and its breach detection); UI: first-visit popover once and never again, long note as (i) with
+  popover, field hint as placeholder + (i), instrument identity hint behind (i); all UI suites pass.
 
 ## [1.35.3] · 2026-12-09 · Agent: Claude
 - **Library formulas "Unknown" after a restart** (owner's check of the live site, MW-81): Strategy library › Try it

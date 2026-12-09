@@ -736,6 +736,10 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  $('[aria-label="Close window"]')?.click();await tick();
  await startAdd('MetaTrader 4',null,false);
  fill($('#cfg-add-account [aria-label="Environment"]'),'DEMO');fill(byLabel('Account number or ID'),'700123');fill(byLabel('Server'),'new');await tick();
+ // 1.36.0 rule E: the hint is the empty field's example and an ⓘ beside its label, not a caption under it
+ assert.equal(byLabel('MT4 server name').getAttribute('placeholder'),'VTMarkets-Live');
+ assert.ok(byLabel('MT4 server name').closest('label').querySelector('.info-btn'),'the hint sits behind an ⓘ');
+ assert.equal(byLabel('MT4 server name').closest('label').querySelector('small'),null,'no caption under the field');
  fill(byLabel('MT4 server name'),'ICMarkets-Live07');fill(byLabel('MT4 server addresses'),'198.51.100.21:443');fill(byLabel('Password'),'mt4-pass');await tick();
  await submit($('#cfg-add-account'));await tick();await tick();await tick();
  assert.equal(venues.at(-1).connection.platform,'MT4');assert.deepEqual(venues.at(-1).connection.settings.access_points.map(p=>p.host),['198.51.100.21']);
@@ -1102,7 +1106,10 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  // Identifying fields are changeable; saving asks for a reason that goes to the audit log.
  nav('Instruments').click();await tick();await tick();
  vis('.cfg-table tbody tr')[0].click();await tick();
- assert.match($('.fw').textContent,/Changeable; a reason is asked when saving/);
+ // 1.36.0: field hints sit behind the ⓘ beside the label (rule E)
+ byLabel('Symbol').closest('label').querySelector('.info-btn').click();await tick();
+ assert.match($('.info-pop').textContent,/Changeable; a reason is asked when saving/);
+ w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await tick();
  const oldSym=byLabel('Symbol').value;fill(byLabel('Symbol'),oldSym+'X');await tick();
  pmAnswers.push('clearer broker-neutral name');await submit($('.fw .cfg-form'));for(let i=0;i<3;i++)await tick();
  const renamed=JSON.parse(requests.filter(r=>r.method==='PUT'&&r.url.includes('/config/instruments/')).at(-1).body);

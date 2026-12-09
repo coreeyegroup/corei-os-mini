@@ -72,7 +72,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    builtin:false,version:1,status:'APPROVED',definition:{...CALC.version.definition,purpose:'STRATEGY_RULE',parameters:[]}};
  const registeredStrategies=[{id:'existing-strategy',code:'EMA_EXISTING',name:'Existing EMA strategy',status:'ACTIVE'}];
  w.fetch=async(url,options={})=>{
-   const method=options.method||'GET';const body=options.body?JSON.parse(options.body):undefined;calls.push({url,method,body});
+   const method=options.method||'GET';const body=options.body?JSON.parse(options.body):undefined;if(!url.includes('operator/prefs'))calls.push({url,method,body});   // 1.36.0: preference saves (explanations seen) are not screen writes
    if(url.endsWith('/strategy-versions/draft-version/evidence'))return ok({version_id:'draft-version',number:3,timeframe:'M5',state:draftApproved?'APPROVED':'DRAFT',stage:'DRAFT',ok_for_approval:false,ok_for_live:false,
      policy:{profile:'PROFESSIONAL',allow_exception:true},backtest:null,exception:null,
      checks:[{code:'BACKTEST',ok:false,applies:true,found:'no backtest',need:'a backtest of this version, its parameters and timeframe',fix:'Run a backtest of EMA_EXISTING v3.'}],
@@ -760,7 +760,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal($$('[aria-label="Strategy library"] tbody tr').length,1);
  $('[aria-label="Strategy library"] tbody tr').click();await settle(3);
  assert.match($('[aria-label="Supertrend details"]').textContent,/5\. Supertrend.*Equation.*bands = \(H\+L\)\/2.*multiplier30\.5 … 10/);
- // 1.35.4: an Upstox symbol carries its own '|' (NSE_INDEX|Nifty Bank); Try it must ask for the whole symbol, not 'NSE_INDEX'.
+ // 1.36.1: an Upstox symbol carries its own '|' (NSE_INDEX|Nifty Bank); Try it must ask for the whole symbol, not 'NSE_INDEX'.
  fill($('[aria-label="SUPERTREND instrument"]'),'u1|NSE_INDEX|Nifty Bank');await settle(3);
  {const q=new URL(calls.filter(c=>c.url.includes('/trading/chart/data?')).at(-1).url,'https://x').searchParams;
   assert.equal(q.get('account_id'),'u1');assert.equal(q.get('symbol'),'NSE_INDEX|Nifty Bank','Try it keeps the Upstox symbol whole');}
@@ -965,7 +965,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  console.log('PASS: risk: kill switches tick one or many targets from the Limits list with one reason; release asks for a reason inline.');
  nav('Limits').click();await settle(8);
  assert.match($('[aria-label="Risk profiles"]').textContent,/DEMO accounts below the minimum: VTM_A has no MAX_DAILY_LOSS/);
- const beforePreset=calls.filter(c=>c.method!=='GET').length;
+ const beforePreset=calls.filter(c=>c.method!=='GET'&&!c.url.includes('operator/prefs')).length;
  fill($('[aria-label="Preset account"]'),'a1');fill($('[aria-label="Preset equity"]'),'10000');await settle(2);
  assert.ok($$('.gv-preset button').find(b=>b.textContent==='Apply').disabled,'apply only after a preview');
  await submit($('.gv-preset'));await settle(4);
@@ -975,7 +975,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  promptAnswer='size the demo account';$$('.gv-preset button').find(b=>b.textContent==='Apply').click();await settle(6);
  assert.equal(calls.findLast(c=>c.url.endsWith('/risk/presets')).body.dry_run,false);
  assert.match($('[aria-label="Risk profiles"]').textContent,/Applied to VTM_A/);
- assert.equal(calls.filter(c=>c.method!=='GET').length,beforePreset+2,'a preview and one apply, nothing else');
+ assert.equal(calls.filter(c=>c.method!=='GET'&&!c.url.includes('operator/prefs')).length,beforePreset+2,'a preview and one apply, nothing else');
  promptAnswer='institutional desk';fill($('[aria-label="strategy_evidence profile"]'),'INSTITUTIONAL');await settle(6);
  assert.deepEqual(calls.findLast(c=>c.url.endsWith('/governance/strategy_evidence')).body,{profile:'INSTITUTIONAL',overrides:{},reason:'institutional desk'});
  console.log('PASS: risk: profile presets preview first, keep tighter limits, apply with a reason; governance profiles change with a reason.');
@@ -1418,10 +1418,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.match($('.mw-mapping').textContent,/EMA_EXISTING.*EURUSD.*VTM_A/,'matching existing deployment is shown inside the desk');
   assert.match($('.mw-mapping').textContent,/APPROVE/,'actual execution handoff is shown');
   assert.ok(button('Inspect mapped deployment'),'exact deployment evidence can be opened in the same workspace');
-  const beforeInspect=calls.filter(c=>c.method!=='GET').length;
+  const beforeInspect=calls.filter(c=>c.method!=='GET'&&!c.url.includes('operator/prefs')).length;
   button('Inspect mapped deployment').click();await settle(4);
   assert.ok(calls.some(c=>c.url.includes('workspaces/snapshot?')&&c.url.includes('deployment=mapped-eur')&&c.url.includes('account=a1')&&c.url.includes('source=a1')&&c.url.includes('mode=PAPER')));
-  assert.equal(calls.filter(c=>c.method!=='GET').length,beforeInspect,'inspection does not change existing deployment or runtime');
+  assert.equal(calls.filter(c=>c.method!=='GET'&&!c.url.includes('operator/prefs')).length,beforeInspect,'inspection does not change existing deployment or runtime');
   button('Save workspaces').click();await settle(6);
   assert.ok(!button('Start scan').disabled,'saved valid scan is available');
   button('Start scan').click();await settle(6);
@@ -2259,7 +2259,14 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  // 1.33.0: organisations and access — the switcher in the top bar, the Access view, a proposed grant waiting for a second person
  {const sw=w.document.querySelector('[aria-label="Organisation"]');assert.ok(sw,'the organisation switcher');
   assert.deepEqual([...sw.querySelectorAll('optgroup')].map(g=>g.label),['My organisations','Platform: enter (logged)']);
-  await go('Access');await settle(8);
+  await go('Access');await settle(14);
+  // 1.36.0 rule E: the page explanation opens once by itself as a popover (nothing on the page moves), then never again
+  const pops=()=>[...w.document.querySelectorAll('.info-pop[role=note]')];
+  assert.ok(pops().some(p=>/organisation/i.test(p.textContent)),'first visit: the page explanation opens by itself');
+  w.document.body.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true}));await settle(2);
+  assert.equal(pops().length,0,'any click closes it');
+  await go('Overview');await settle(4);await go('Access');await settle(14);
+  assert.equal(pops().length,0,'a page seen once does not open its explanation by itself again');
   // 1.35.1: the explorer lists the Access sections (not other screens' links), and My account says who is signed in
   if(!w.document.querySelector('.explorer')){w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'b',ctrlKey:true,bubbles:true}));await settle(4);}
   const side=[...w.document.querySelectorAll('.explorer .sb-row')].map(b=>b.textContent.trim());
@@ -2291,6 +2298,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok($$('button').some(b=>b.textContent==='Approve'),'a proposed role can be approved by a second person');
   $$('.acc-tabs button').find(b=>b.textContent==='Trading limits').click();await settle(4);
   assert.match(w.document.body.textContent,/Largest order value/);
+  // rule E: a long note is folded into an ⓘ and read in a popover; reading it moves nothing
+  const tip=[...w.document.querySelectorAll('.note-tip')].find(n=>/strategy limits still apply/.test(n.textContent));
+  assert.ok(tip,'the long limits note is an ⓘ');
+  tip.click();await settle(2);
+  assert.ok(pops().some(p=>/strategy limits still apply/.test(p.textContent)),'clicking the ⓘ shows the note');
+  w.document.body.click();await settle(2);
   assert.match(w.document.body.textContent,/Forex and CFDs/);
   sec('Approvals').click();await settle(8);
   assert.match(w.document.body.textContent,/Role requests/);

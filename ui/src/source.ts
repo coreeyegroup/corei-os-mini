@@ -1,5 +1,5 @@
 /**
- * One instrument source as a single select value: "<account id>|<broker symbol>" (1.35.4).
+ * One instrument source as a single select value: "<account id>|<broker symbol>" (1.36.1).
  *
  * Why it exists: Upstox broker symbols themselves contain "|" (NSE_INDEX|Nifty Bank, NSE_FO|58872). Screens split the
  * value with split('|') and kept only the part before the symbol's own "|", so every Indian instrument asked the

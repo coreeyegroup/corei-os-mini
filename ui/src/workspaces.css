@@ -8,13 +8,13 @@
 .tab-ico { order: -2; display: inline-flex; width: 14px; height: 14px; opacity: .75; }
 .tab-ico svg { width: 14px; height: 14px; }
 .tab.active .tab-ico { opacity: 1; }
-.tab button[data-n]::after { content: attr(data-n); order: -1; display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 3px; font-size: 10px; font-weight: 700;
+.tab button[data-n]::after { content: attr(data-n); order: -1; display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 3px; font-size: 11px; font-weight: 700;
   background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
 .tab.active { box-shadow: inset 0 2px 0 var(--accent); }
 .tab-tools { position: sticky; right: 0; margin-left: auto; display: flex; align-items: center; gap: 2px; padding: 0 6px; background: inherit; flex: 0 0 auto;
   border-left: 1px solid var(--line); }
 .tab-tools button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid transparent; background: transparent; color: var(--muted); padding: 3px 8px; border-radius: 4px;
-  font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+  font-size: 12px; cursor: pointer; white-space: nowrap; }
 .tab-tools button span[aria-hidden] { font-size: 13px; line-height: 1; }
 .tab-tools button:hover { color: var(--text); background: var(--hover); border-color: var(--line); }
 .tab-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -26,16 +26,16 @@
 .st-steps li { display: flex; align-items: center; flex: 0 0 auto; }
 .st-steps li + li::before { content: ''; width: 14px; height: 1px; background: var(--line); margin: 0 2px; }
 .st-steps button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 12px;
-  padding: 2px 10px 2px 3px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+  padding: 2px 10px 2px 3px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .st-steps button:hover { color: var(--text); border-color: var(--accent); }
-.st-n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 10.5px; font-weight: 700; background: var(--line); color: var(--text); }
+.st-n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 11px; font-weight: 700; background: var(--line); color: var(--text); }
 .st-steps li.before .st-n { background: color-mix(in srgb, var(--ready) 35%, var(--line)); }
 .st-steps li.on button { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 700; }
 .st-steps li.on .st-n { background: var(--accent); color: var(--canvas, #000); }
 .st-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .st-title h1 { margin: 0; font-size: 15px; white-space: nowrap; }
 .st-title p { margin: 0; color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-bar .st-question { margin: 0; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-bar .st-question { margin: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-bar .st-question b { color: var(--text); font-weight: 600; }
 
 /* ---- Workspace index: chips on the left, panes and open/close on the right ---- */
@@ -74,9 +74,9 @@
 .sw-tab.active button[role="tab"] { color: var(--text); font-weight: 600; }
 .sw-tab button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sw-tools { display: flex; align-items: center; gap: 2px; padding: 0 6px; flex: 0 0 auto; border-left: 1px solid var(--line); }
-.sw-tools button { border: 1px solid transparent; background: transparent; color: var(--muted); padding: 2px 7px; border-radius: 3px; cursor: pointer; font-size: 11.5px; white-space: nowrap; }
+.sw-tools button { border: 1px solid transparent; background: transparent; color: var(--muted); padding: 2px 7px; border-radius: 3px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 .sw-tools button:hover { color: var(--text); background: var(--hover); border-color: var(--line); }
-.sw-tools select { font-size: 11.5px; max-width: 150px; padding: 1px 4px; }
+.sw-tools select { font-size: 12px; max-width: 150px; padding: 1px 4px; }
 .sw-body { min-width: 0; padding-top: 8px; }
 
 .sw-handle { flex: 0 0 7px; cursor: col-resize; position: relative; }
@@ -94,7 +94,7 @@
 .sw-multi .sw-body { padding: 6px; }
 /* "All panels": the sub-tabs already list the items, so its bar holds only open/close all. */
 .ws-index.ws-index-slim { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; }
-.mb-tabs-label { align-self: center; padding: 0 8px 0 2px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.mb-tabs-label { align-self: center; padding: 0 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 /* One left edge for header, sub-tab bar and items on every domain screen. */
 .cfg-main > .cfg-head, .cfg-main > .st-bar, .cfg-main > .sw, .cfg-main > .st-start { margin-left: 0; margin-right: 0; }
 .st-crumb { color: var(--muted); font-size: 12px; white-space: nowrap; }

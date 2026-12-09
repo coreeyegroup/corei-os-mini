@@ -464,7 +464,7 @@ export default function App() {
   const live=overview?.order_sending.filter(o=>o.enabled).map(o=>o.environment)??[];
   const multi=layout.groups.length>1;
   return (
-    <div data-studio-active={active === 'Strategy Studio' ? true : undefined} className={`app help-${setting<string>('workbench.help')==='INLINE'?'inline':'icon'} density-${appearance.density.toLowerCase()} ${appearance.wrapTabs?"wrap-tabs":""} ${showLeft?"with-sidebar":""} ${narrow?"narrow":""}`}>
+    <div data-studio-active={active === 'Strategy Studio' ? true : undefined} className={`app help-${helpInline()?'inline':'icon'} density-${appearance.density.toLowerCase()} ${appearance.wrapTabs?"wrap-tabs":""} ${showLeft?"with-sidebar":""} ${narrow?"narrow":""}`}>
       <a className="skip-workspace" href="#workspace-content" onClick={event => {
         event.preventDefault();
         document.getElementById("workspace-content")?.focus();
