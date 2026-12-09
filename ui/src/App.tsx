@@ -2,6 +2,7 @@ import { FirstRunMode } from './PlatformMode';
 import { useEffect, useRef, useState } from "react";
 import Configuration from "./Configuration";
 import Infrastructure, { Health, SignIn } from "./Infrastructure";
+import AccessView, { OrgSwitcher } from "./Access";
 import MarketData from "./MarketData";
 import Intelligence from "./Intelligence";
 import OptionChainView from "./OptionChain";
@@ -73,14 +74,15 @@ const descriptions: Record<View, string> = {
   "Post-trade": "8 · Post-trade: reconciliation, TCA, reports, audit, compliance",
   Operations: "Connection health, service status and operational records",
   Infrastructure: "Server and database health, PostgreSQL tables (view and edit), SQL console and edit log",
+  Access: "Organisations, members, roles and grants, separation of duties, delegations, organisation settings, and the developer (platform) console",
   Settings: "Workspace layout and navigation preferences",
   Flow: "Calculation flow: every calculation, formula and equation as nodes and wires (n8n-style), with live values",
 };
-const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow'};
+const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow',Access:'Access'};
 /* The rail: home, then the trading flow in order (1 market data → 8 post-trade), watching, setting up. */
-const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Infrastructure'];
-const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow'};
-const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22};
+const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Access','Infrastructure'];
+const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow',Access:'Access & organisations'};
+const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22,Access:26};
 function stored() {
   try {
     return initialLayout(localStorage.getItem(key));
@@ -391,6 +393,7 @@ export default function App() {
   function body(view: View) {
     if (view === "Configuration") return <Configuration/>;
     if (view === "Infrastructure") return <Infrastructure/>;
+    if (view === "Access") return <AccessView/>;
     if (view === "Market data") return <MarketData/>;
     if (view === "Settings") return <SettingsView appearance={appearance} themes={themes} setAppearance={appearancePatch} resetAppearance={()=>setAppearance({...defaultAppearance})}
       layout={layout} setLayout={p=>patch(p)} resetLayout={()=>{if(!allowLayoutChange())return;patch({...defaults(layout.workspace)});log("Layout reset");}}
@@ -473,6 +476,7 @@ export default function App() {
           <span>Go to anything…</span><kbd>Ctrl K</kbd>
         </button>
         <TopBarStatus overview={overview} signedOut={signedOut} setup={setupState} live={live} open={(v,section)=>{if(section)goto(v,section);go(v);}}/>
+        {!signedOut && <OrgSwitcher/>}
         <TopBarRight overview={overview} layout={layout} patch={p=>patch(p)} open={(v,section)=>{if(section)goto(v,section);go(v);}} onBell={()=>patch({bottom:true})}/>
       </header>
       {overview?.platform_mode&&overview.platform_mode.chosen===false&&<FirstRunMode admin={(overview?.user.roles??[]).includes('ADMIN')}

@@ -147,9 +147,15 @@ def is_solo(db) -> bool:
     return get(db)['operating'] == 'SOLO'
 
 
-def second_person_ok(db, first: str | None, actor: str) -> bool:
-    """The one four-eyes rule: a different person, or anyone when the firm runs as a single user (SOLO)."""
-    return not first or first != actor or is_solo(db)
+def second_person_ok(db, first: str | None, actor: str, *, since=None, subject: str = '', live: bool = True) -> bool:
+    """The one four-eyes rule: a different person, or anyone when the firm runs as a single user (SOLO), or — 1.33.0 —
+    the self-approval mode the organisation chose (cooling-off, paper only, or daily review by a second person), each
+    self-approval recorded for review."""
+    if not first or first != actor or is_solo(db):
+        return True
+    from .access import context, service as access
+    tenant = context.current()
+    return bool(tenant) and access.self_approval_ok(db, tenant, actor, since=since, subject=subject, live=live)
 
 
 class OperatingIn(BaseModel):

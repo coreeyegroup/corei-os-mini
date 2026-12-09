@@ -88,6 +88,8 @@ _log = logging.getLogger(__name__)
 def transaction(operation: str = 'write') -> Iterator[psycopg.Connection]:
     try:
         with _connect(get_settings().database_url) as db:
+            from .access import context as _access_context   # 1.33.0: the request's organisation for row-level security
+            _access_context.apply(db)
             yield db
     except HTTPException:
         raise

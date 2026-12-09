@@ -25,6 +25,7 @@ record and hands one thing to the next. Setup feeds every stage; Monitor and the
 | 6 | Portfolio intelligence | What do we hold, what is it worth, how is capital split? | positions, equity, partitions, copy links | `trading/portfolio.py`, `partitions.py`, `copytrade.py` | Portfolio |
 | 7 | Execution intelligence | How does an order reach the broker, what happened? | orders, order events, fills | `trading/oms.py`, `execution.py`, `brokers.py`, `routing.py` | Orders |
 | 8 | Post-trade | Does our record match the broker's? What did it cost? | broker book and deals, breaks, recon runs | `trading/posttrade.py` | Post-trade |
+| — | Access (all stages) | Who is acting, for which organisation, with which permission? | organisations (individual or firm), memberships, role grants with scope and end date, separation of duties, delegations, platform (developer) roles, access log, consents; row-level security on every organisation table | `access/`, `access_api.py`, `sql/105_tenants_access.sql` | Access, organisation switcher |
 
 ## One trade, end to end
 

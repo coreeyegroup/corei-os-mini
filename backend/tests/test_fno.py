@@ -221,10 +221,13 @@ class Fno(tmd.MarketData):
                  for k in (25950, 26000, 26050) for t in ('CE', 'PE')]
         out = rules.sync_contracts('alice', None, 'NIFTY', fetch=lambda path, params: items if path == '/v2/option/contract' and params['instrument_key'] == 'NSE_INDEX|Nifty 50' else [])
         self.assertEqual((out['contracts'], out['expiries']), (6, 1))
-        today = datetime.now(UTC).date()
+        today = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).date()   # the Indian market date (IST), as the chain screens use
         self.assertTrue(any(u['underlying'] == 'NIFTY' and u['contracts'] == 6 for u in self.ok(self.alice.get('/api/oc/underlyings'))['items']))
         exp = self.ok(self.alice.get('/api/oc/expiries?underlying=NIFTY'))['items']
-        self.assertEqual([e['expiry'] for e in exp], [EXPIRY.isoformat()] if EXPIRY >= today else [])
+        if EXPIRY >= today:
+            self.assertEqual([e['expiry'] for e in exp], [EXPIRY.isoformat()])
+        else:   # once the synced expiry has passed, it is no longer offered (the exchange calendar's dates may be)
+            self.assertNotIn(EXPIRY.isoformat(), [e['expiry'] for e in exp])
         # a chain read: stored append-only; a second ask within max age reuses it; levels reach the chart symbol
         calls = []
         fetch = lambda path, params: calls.append(params) or payload()   # noqa: E731

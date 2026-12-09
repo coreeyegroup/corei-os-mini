@@ -2206,3 +2206,37 @@ to clean up the navigation (the duplicate screens removed, their capability kept
   and the same sub-tabs in every stage; the older workflow builder and scanner are under "All tools".
 - **Not verified:** live structures against a real broker (the order engine's answers are simulated in the new tests);
   a WORKING leg is not polled for its later fill (a person resolves it); the live server.
+
+## DEC-182 · Organisations, memberships, role grants and the developer login (1.33.0)
+Source: the owner's instructions of 9 Dec 2026 — a developer login with every access and control; individual logins
+that see only their own accounts (any broker, forex, crypto, any country, many accounts and instruments); firm logins
+where one person may hold one or many duties as the firm's admin authorises; every option kept open; flexible and
+scalable. Design: "COREI multi-user, firm and developer access — architecture" (claude.ai doc).
+- **Organisations (tenants):** INDIVIDUAL or FIRM. Data existing before this release belongs to HOME. Screens call them
+  organisations ("workspace" is already the name of desks in My workspaces).
+- **Isolation:** every organisation table carries `tenant_id`, filled by a trigger from the parent record (account,
+  connection, run, strategy, version, order, desk) or the request's organisation; FORCE row-level security compares it
+  with the request's organisation (set per connection by the API middleware). No organisation context = system context
+  (background jobs), which sees all, as before. Shared platform data: instruments, providers, market data, reference
+  data, market intelligence, option chains, environment switches, firm policies.
+- **People:** a person has memberships; each membership holds role grants (role + scope TENANT/GROUP/ACCOUNT + approver
+  + start/end). The classic four roles keep working everywhere: they are derived from the grants in the current
+  organisation (umbrella permissions org.admin, trading.operate, risk.approve, org.view). HOME users keep their classic
+  roles, mirrored as LEGACY grants (the classic user screen keeps them in step).
+- **Developer login:** platform roles above all organisations. The platform owner has every access and control and
+  may enter any organisation; each entry needs a reason and is logged; the organisation is notified or asked for
+  consent according to OPEN / NOTIFY / CONSENT (platform default per kind, organisation override). Emergency entry is
+  always possible and notifies. The home organisation's administrators act as platform while
+  `home_admins_are_platform` is on (keeps today's single-firm install unchanged). Broker secrets stay write-only for
+  everyone.
+- **Platform-wide screens** (infrastructure, database, feeds, bridges, firm policies, the shared catalogue, the classic
+  user screen) belong to HOME and platform roles; other organisations use Access.
+- **Options kept open (settings, not code):** onboarding modes (owner/family, in-house, invited firms, public
+  individuals, public firms) with per-jurisdiction overrides; self-approval SECOND_PERSON / COOLING_OFF / PAPER_ONLY /
+  DAILY_REVIEW within platform ceilings; grant approval SECOND_PERSON or DIRECT; duty sets FULL / LEAN / SINGLE_OWNER /
+  INDIVIDUAL / CUSTOM; separation-of-duty rules BLOCK / WARN / COMPENSATE; review period; jurisdictions as editable
+  rule profiles; catalogue writes PLATFORM_ONLY or ORG_ADMINS; isolation tier recorded per organisation.
+- **Not done (recorded as AC-10..13):** every existing endpoint still checks the classic roles rather than a fine
+  permission; codes are unique platform-wide; schema/database-per-organisation moves are not automated; crypto and
+  multi-asset broker adapters are not built. Not legal advice: public onboarding where serving others needs a licence
+  is the owner's decision per jurisdiction.

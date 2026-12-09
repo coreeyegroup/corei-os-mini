@@ -10,6 +10,7 @@ import { Info } from './Info';
 import { DatabaseConsole } from './DatabaseEditor';
 import './configuration.css';
 import './infrastructure.css';
+import { SignUp } from './Access';
 
 type Row = Record<string, any>;
 type Session = { username: string; roles: string[] };
@@ -69,7 +70,8 @@ export function SignIn({ done, title = "INFRASTRUCTURE" }: { done: (s: Session) 
     <form className="cfg-form" onSubmit={submit}><Field label="Username"><input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
       <Field label="Password"><input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
       {askCode && <Field label="Authenticator code" hint="6 digits from the app, or a recovery code"><input aria-label="Authenticator code" required autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
-      {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button></div></form></div>;
+      {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button></div></form>
+    <SignUp done={() => setError('')} /></div>;
 }
 
 /* ---------- health ---------- */
