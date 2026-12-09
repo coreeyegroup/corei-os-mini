@@ -1546,7 +1546,7 @@ Update: `git pull --ff-only origin main` and `bash scripts/deploy-workstation.sh
   (and DEMO when granted) orders with idempotency keys. **LIVE orders are never available to integrations.**
 * **n8n:** importable workflows A–F in `integrations/n8n/` (no keys inside). Credential: Generic Credential Type ›
   Bearer Auth › the raw key.
-* **Passwords:** minimum 2 characters (raise with `COREI_PASSWORD_MIN_LENGTH`).
+* **Passwords:** minimum 6 characters in both modes (change with `COREI_PASSWORD_MIN_LENGTH`).
 * Guide: `docs/INTEGRATION_GATEWAY.md` · decision DEC-109 · gaps: GAP register section S.
 
 ## Platform mode: Development and Production — release 0.66.0

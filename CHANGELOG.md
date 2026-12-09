@@ -4,8 +4,8 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
-## [1.35.2] · 2026-12-09 · Agent: Claude
-- **Library formulas "Unknown" after a restart** (owner's check of the live site, MW-80): Strategy library › Try it
+## [1.35.3] · 2026-12-09 · Agent: Claude
+- **Library formulas "Unknown" after a restart** (owner's check of the live site, MW-81): Strategy library › Try it
   answered "Unknown study SUPERTREND" (also TSMOM) on Nifty Bank bars that were collected, while EMA_TREND, DONCHIAN
   and CPR worked. Cause: two background tasks loaded the library at once after a restart; the second read a
   half-filled registry (the check was "not empty", not "finished") and `signal_library.LIBRARY` kept that half copy
@@ -17,6 +17,19 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   seven read part-way through: every thread sees all 100) — failed before the fix (a thread saw 31 of 100), passes after.
 - Not verified: on the live server until deployed. The "needs …" labels in the library's Data column are fixed
   metadata (options, second symbol…) and do not change with backfill; that is expected.
+
+## [1.35.2] · 2026-12-09 · Agent: Claude
+- **Passwords: at least 6 characters** (owner's rule, DEC-186, restating DEC-110): one minimum in Production and
+  Development (was 15 and 2), the Access screens (were 8), the server login setup script (was 15) and every
+  on-screen text. `COREI_PASSWORD_MIN_LENGTH` can still change it. Existing passwords keep working; a password shorter
+  than 6 still signs in and can be changed, and is asked to be changed before a sensitive action.
+- **One floating-window standard** (`ui/src/windows.css`, loaded last): detail windows, Access dialogs, password and
+  reason confirmations, Execution dialogs, picker windows and floating side panels share one surface and title bar
+  per theme, type one step larger than the panels, a 32 px close button (and dock / maximise), and stay inside the
+  screen: the body scrolls and the last action row (Save, Confirm, Create) stays visible at the bottom. Access dialogs
+  were a different colour (the menu colour): they now use the window standard. Small screens get bottom sheets.
+- Tests: platform mode, users, integration gateway, access people (6-character rule); UI suites (texts, Access dialog
+  close button).
 
 ## [1.35.1] · 2026-12-09 · Agent: Claude
 - **Access had no explorer list** (owner's check of the live site, DEC-185, AC-21): the side bar showed the first 12

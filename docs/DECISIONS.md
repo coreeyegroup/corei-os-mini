@@ -2311,3 +2311,15 @@ unclear whether the login is the developer, a firm or an individual, and the dev
   audited by the migration, idempotent). Classic roles stay: removing roles is never done silently.
 - **Alternatives considered:** dropping the classic roles (rejected: never remove access silently; folded instead);
   a separate "Profile" screen (rejected: one Access menu).
+
+## DEC-186 · Password minimum 6; one floating-window standard (1.35.2)
+Source: the owner, 9 Dec 2026: "keep the password length min 6" (repeated; DEC-110 had set 6, later raised to 15 by
+an agent without the owner's decision), and floating windows in different colours, small type, tiny close buttons and
+hidden main buttons.
+- **Passwords:** one rule, at least 6 characters in both modes; no complexity rules (DEC-109); the breached-password
+  check stays optional (DEC-158). `COREI_PASSWORD_MIN_LENGTH` still changes it. Agents must not raise it again without
+  the owner. Trade-off stated to the owner: two-factor sign-in, not length, is the protection for the developer login.
+- **Windows:** one stylesheet decides every floating surface, loaded last so screen styles cannot drift: theme surface
+  and chrome title bar (the colour most windows already used), +1 px type, 40 px title bar, 32 px controls, fit to the
+  screen, sticky action row. Menus, the command palette and help pop-ups keep their raised menu colour (they are
+  menus, not windows).

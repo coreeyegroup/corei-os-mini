@@ -1,0 +1,92 @@
+/* One floating-window standard (1.35.2, DEC-186). Loaded last, so every floating window and modal looks the same:
+ * detail windows (FloatingWindow.tsx, .fw), modal dialogs (Access .win-dialog, .cfg-modal-box confirmations,
+ * Execution .ex-dialog), picker windows (Pickers.tsx, .pw) and the side panels that float over the workstation
+ * (.ck-drawer, .oc-check, .blocker-panel).
+ * Why: the owner found windows in different colours, type too small next to the panels, tiny close buttons, and
+ * windows whose main buttons were below the screen edge.
+ * Rules: one surface and title bar per theme; type one step above the panels' type; a 32 px close button; every
+ * window fits the screen, its body scrolls and its action row stays visible.
+ * Must never: hide a control; change behaviour (only presentation); use a colour outside the theme variables. */
+
+:root {
+  --win-bg: var(--surface);
+  --win-title: var(--chrome);
+  --win-edge: color-mix(in srgb, var(--line) 55%, var(--text) 45%);
+  --win-shadow: 0 18px 50px rgba(0, 0, 0, .5), 0 2px 6px rgba(0, 0, 0, .3);
+  --win-font: calc(var(--ui-size, 12px) + 1px);
+  --win-title-font: calc(var(--ui-size, 12px) + 2px);
+  --win-ctl: 32px;
+  --win-radius: 8px;
+  --win-overlay: rgba(0, 0, 0, .55);
+}
+:root[data-theme="White"] { --win-shadow: 0 18px 50px rgba(20, 40, 70, .28), 0 2px 6px rgba(20, 40, 70, .18); --win-overlay: rgba(20, 40, 70, .35); }
+
+/* ---- the window itself ---- */
+.fw, .pw, .cfg-modal-box, .ex-dialog > form, .ex-dialog > div, .ck-drawer, .oc-check, .blocker-panel {
+  background: var(--win-bg) !important; color: var(--text);
+  border: 1px solid var(--win-edge) !important; box-shadow: var(--win-shadow) !important; font-size: var(--win-font);
+}
+.fw, .pw, .cfg-modal-box, .ex-dialog > form, .ex-dialog > div { border-radius: var(--win-radius) !important; }
+.fw { z-index: 900; }
+.fw-max, .fw-dock { border-radius: 0 !important; }
+
+/* ---- title bar: same height, type and controls everywhere ---- */
+.fw .fw-title, .pw-head { height: 40px !important; min-height: 40px; padding: 0 4px 0 14px !important; gap: 2px; background: var(--win-title) !important;
+  border-bottom: 1px solid var(--win-edge) !important; border-radius: var(--win-radius) var(--win-radius) 0 0; }
+.fw-max .fw-title, .fw-dock .fw-title { border-radius: 0; }
+.fw .fw-caption strong, .pw-head b { font-size: var(--win-title-font) !important; font-weight: 600; }
+.fw .fw-caption small { font-size: var(--win-font) !important; }
+.fw .fw-title button, .pw-head .pw-close {
+  width: var(--win-ctl) !important; height: calc(var(--win-ctl) - 2px) !important; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0 !important; border: 0 !important; border-radius: 4px; background: none; color: var(--text); opacity: .8;
+  font-size: 16px !important; line-height: 1; cursor: pointer; flex: none;
+}
+.pw-head .pw-close svg { width: 16px; height: 16px; }
+.fw .fw-title button:hover, .pw-head .pw-close:hover { opacity: 1; background: var(--hover); }
+.fw .fw-title button[aria-label="Close window"]:hover, .pw-head .pw-close:hover { background: #c4314b !important; color: #fff !important; }
+.fw .fw-title button:focus-visible, .pw-head .pw-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; opacity: 1; }
+
+/* ---- body and footer ---- */
+.fw .fw-body, .pw-body { padding: 12px 16px !important; font-size: var(--win-font); }
+.fw .fw-footer, .pw-foot { min-height: 48px; height: auto !important; padding: 8px 16px !important; gap: 8px; background: var(--win-title) !important;
+  border-top: 1px solid var(--win-edge) !important; justify-content: flex-end; flex: none; }
+.fw .fw-footer button, .pw-foot button { height: 32px !important; padding: 0 16px !important; font-size: var(--win-font); }
+
+/* Fields, labels and buttons inside a window: the window's type size, comfortable to read and to hit. */
+:is(.fw, .pw, .cfg-modal-box, .ex-dialog) :is(label, p, li, td, th, dt, dd, legend, summary, small, .cfg-note, .cfg-hint) { font-size: inherit; }
+:is(.fw, .pw, .cfg-modal-box, .ex-dialog) :is(small, .cfg-note, .cfg-hint) { font-size: calc(var(--win-font) - 1px); }
+:is(.fw, .pw, .cfg-modal-box, .ex-dialog) :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: var(--win-font); min-height: 30px; }
+:is(.fw, .pw, .cfg-modal-box, .ex-dialog) button { font-size: var(--win-font); }
+:is(.fw-body, .pw-body, .cfg-modal-box, .ex-dialog) button:not(.linkish):not(.icon-btn) { min-height: 30px; padding-left: 12px; padding-right: 12px; }
+:is(.fw, .pw, .cfg-modal-box, .ex-dialog) h3 { font-size: var(--win-title-font); }
+:is(.fw, .pw, .cfg-modal-box, .ex-dialog) h4 { font-size: calc(var(--win-font) + 1px); }
+
+/* ---- modal dialogs: centred, dimmed page, always inside the screen, actions always visible ---- */
+.win-modal, .cfg-modal, .ex-dialog, .pw-back { background: var(--win-overlay) !important; }
+.win-modal { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; }
+.cfg-modal, .ex-dialog { z-index: 1000 !important; padding: 16px; }
+.win-modal > .fw.win-dialog { position: relative; inset: auto; width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.win-modal > .fw.win-dialog.wide { width: min(900px, calc(100vw - 32px)); }
+.win-dialog .fw-title { cursor: default; }
+.win-dialog .fw-body { overflow: auto; }
+.cfg-modal-box, .ex-dialog > form, .ex-dialog > div { max-height: calc(100vh - 32px); overflow: auto; padding: 16px 18px !important; width: min(520px, calc(100vw - 32px)); }
+.ex-dialog > form, .ex-dialog > div { width: min(600px, calc(100vw - 32px)); }
+
+/* The last action row of a modal sticks to the bottom edge, so Save / Confirm is never below the screen. */
+.win-dialog .fw-body > :is(form, div) > .acc-actions:last-child,
+.win-dialog .fw-body > .acc-actions:last-child,
+.cfg-modal-box > .cfg-actions:last-child,
+.ex-dialog > form > .cfg-actions:last-child, .ex-dialog > div > .cfg-actions:last-child {
+  position: sticky; bottom: -16px; z-index: 2; margin: 8px -18px -16px; padding: 10px 18px; background: var(--win-title);
+  border-top: 1px solid var(--win-edge); display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+}
+.win-dialog .fw-body > :is(form, div) > .acc-actions:last-child, .win-dialog .fw-body > .acc-actions:last-child { bottom: -12px; margin: 8px -16px -12px; padding: 10px 16px; }
+
+/* Floating side panels over the workstation keep inside the screen too. */
+.oc-check, .blocker-panel { max-height: calc(100vh - 80px); overflow: auto; border-radius: var(--win-radius) !important; }
+
+@media (max-width: 640px) {
+  .win-modal, .cfg-modal, .ex-dialog { padding: 0; place-items: end stretch; }
+  .win-modal > .fw.win-dialog, .win-modal > .fw.win-dialog.wide, .cfg-modal-box, .ex-dialog > form, .ex-dialog > div {
+    width: 100vw !important; max-height: 92vh; border-radius: var(--win-radius) var(--win-radius) 0 0 !important; }
+}

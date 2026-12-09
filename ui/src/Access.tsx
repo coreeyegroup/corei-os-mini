@@ -26,11 +26,14 @@ export function useMe(): [Row | null, () => void] {
 
 /* ---------- shared pieces ---------- */
 
+/* A modal in the workstation's one window standard (windows.css): the same title bar, close button, surface and type
+ * as every floating window; the body scrolls and the action row stays visible at the bottom. */
 function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
-  return <div className="cfg-modal acc-modal" role="dialog" aria-modal="true" aria-label={title} onKeyDown={e => { if (e.key === 'Escape') onClose(); }}>
-    <div className={`acc-dialog${wide ? ' wide' : ''}`}>
-      <header><h3>{title}</h3><button type="button" className="acc-x" aria-label="Close" onClick={onClose}>×</button></header>
-      {children}
+  return <div className="win-modal" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={`fw win-dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
+      <div className="fw-title"><span className="fw-caption"><strong>{title}</strong></span>
+        <button type="button" title="Close (Esc)" aria-label="Close window" onClick={onClose}>✕</button></div>
+      <div className="fw-body">{children}</div>
     </div></div>;
 }
 
@@ -411,7 +414,7 @@ function ResetPassword({ p, done }: { p: Row; done: () => void }) {
     {open && <Dialog title={`Reset password for ${p.display_name || p.username}`} onClose={() => setOpen(false)}>
       <form className="acc-form" onSubmit={e => { e.preventDefault(); void act(() => api(`${A}/people/${p.membership_id}/reset-password`, 'POST', { temporary_password: pw, reason }), 'Password reset: give them the temporary password.'); }}>
         <div className="acc-effect">Their sessions end, the lock (if any) clears, and they must choose a new password at the next sign-in.</div>
-        <label>Temporary password<input type="password" autoComplete="new-password" required minLength={8} value={pw} onChange={e => setPw(e.target.value)} /></label>
+        <label>Temporary password<input type="password" autoComplete="new-password" required minLength={6} value={pw} onChange={e => setPw(e.target.value)} /></label>
         <label>Reason<input required minLength={3} value={reason} onChange={e => setReason(e.target.value)} /></label>
         <Msg error={err} notice={msg} />
         <div className="acc-actions"><button type="button" onClick={() => setOpen(false)}>Close</button><button className="primary" disabled={!!msg}>Reset password</button></div>
@@ -762,7 +765,7 @@ function NewOrganisation({ onClose, done, open }: { onClose: () => void; done: (
   const kinds: [string, string, string][] = [['FIRM', 'Firm', 'A trading firm, fund or desk with several people and duties'], ['INDIVIDUAL', 'Individual', 'One person trading their own accounts'],
     ['FAMILY', 'Family', 'A family head with members who view or trade shared accounts']];
   const steps = ['Type', 'Details', 'Owner', 'Plan', 'Review'];
-  const ok = [true, f.name.trim().length >= 2, f.owner_username.trim().length >= 3 && (f.how === 'INVITE' || f.temporary_password.length >= 8), true, true];
+  const ok = [true, f.name.trim().length >= 2, f.owner_username.trim().length >= 3 && (f.how === 'INVITE' || f.temporary_password.length >= 6), true, true];
   const create = async () => { setBusy(true); setErr('');
     try { setOut(await api(`${A}/platform/organisations`, 'POST', { kind: f.kind, name: f.name, code: f.code || null, jurisdiction: f.jurisdiction, base_currency: f.base_currency,
       team_size: f.kind === 'FIRM' ? f.team_size : null, owner_username: f.owner_username, owner_name: f.owner_name, owner_email: f.owner_email || null,
@@ -795,7 +798,7 @@ function NewOrganisation({ onClose, done, open }: { onClose: () => void; done: (
         <label>Owner's login<input required pattern="[A-Za-z0-9._@\-]{3,80}" value={f.owner_username} onChange={e => setF({ ...f, owner_username: e.target.value })} /></label></div>
         <div className="acc-radio"><label><input type="radio" checked={f.how === 'INVITE'} onChange={() => setF({ ...f, how: 'INVITE' })} /> Send an invitation code — they choose their own password (recommended)</label>
           <label><input type="radio" checked={f.how === 'PASSWORD'} onChange={() => setF({ ...f, how: 'PASSWORD' })} /> Set a temporary password now — they must change it at first sign-in</label></div>
-        {f.how === 'PASSWORD' && <label>Temporary password (at least 8 characters)<input type="password" autoComplete="new-password" value={f.temporary_password} onChange={e => setF({ ...f, temporary_password: e.target.value })} /></label>}</>}
+        {f.how === 'PASSWORD' && <label>Temporary password (at least 6 characters)<input type="password" autoComplete="new-password" value={f.temporary_password} onChange={e => setF({ ...f, temporary_password: e.target.value })} /></label>}</>}
       {step === 3 && <div className="acc-grid two">
         <label>Plan<input value={f.plan} onChange={e => setF({ ...f, plan: e.target.value.toUpperCase() })} /></label>
         <label>Most people (optional)<input type="number" min={1} value={f.max_people} onChange={e => setF({ ...f, max_people: e.target.value })} placeholder="platform ceiling" /></label>

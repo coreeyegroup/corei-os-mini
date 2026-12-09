@@ -253,7 +253,7 @@ def compute(kind: str, params: dict | None, bars: list[dict], ctx: dict | None =
 
 class _Library(dict):
     """Every formula of the strategy library by code, filled on first use (0.71.0); KINDS stays the 12 core formulas.
-    1.35.2: marked full only once the library has finished loading, so a read during loading can never freeze a half
+    1.35.3: marked full only once the library has finished loading, so a read during loading can never freeze a half
     copy (that left SUPERTREND and TSMOM 'Unknown' on the live server until a restart)."""
     _full = False
 

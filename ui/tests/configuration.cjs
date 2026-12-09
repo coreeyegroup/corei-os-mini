@@ -61,7 +61,7 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
    if(url.endsWith('/config/platform-mode')&&method==='PUT'){const b=JSON.parse(options.body);modePuts.push(b);
      if(b.mode==='PRODUCTION'&&pm.mode!=='PRODUCTION'&&b.confirm!=='PRODUCTION')return {ok:false,status:422,json:async()=>({detail:'To switch to Production, confirm by typing PRODUCTION.'})};
      const dev=b.mode==='DEVELOPMENT',allow=dev&&b.allow_live_in_development;
-     pm={...pm,mode:b.mode,allow_live_in_development:allow,live_blocked:dev&&!allow,password_min:dev?2:6,reset_allowed:dev,version:pm.version+1,updated_by:'risk-ops',reason:b.reason};
+     pm={...pm,mode:b.mode,allow_live_in_development:allow,live_blocked:dev&&!allow,password_min:6,reset_allowed:dev,version:pm.version+1,updated_by:'risk-ops',reason:b.reason};
      return ok({...pm,live_switched_off:dev&&!allow});}
    if(url.endsWith('/config/platform-mode/reset-test-data')){resets.push(JSON.parse(options.body));return ok({reset:[{old:'PAPER_USD',new:'PAPER_USD_R2'}],skipped:[{code:'PAPER_RUN',why:'PAPER_RUN still has 1 active run(s).'}]});}
    if(url.endsWith('/config/platform-mode'))return ok(pm);
@@ -1079,7 +1079,7 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  nav('Platform mode').click();for(let i=0;i<4;i++)await tick();
  const pmPane=()=>$('[aria-label="Platform mode"]');
  assert.match(pmPane().textContent,/Production.*Real trading rules/);
- assert.match(pmPane().querySelector('[aria-label="What each mode does"]').textContent,/PasswordsAt least 2 characters \(COREI_PASSWORD_MIN_LENGTH\)At least 15 characters/);
+ assert.match(pmPane().querySelector('[aria-label="What each mode does"]').textContent,/PasswordsAt least 6 charactersAt least 6 characters/);
  assert.equal(button('Reset test data…'),undefined,'no reset in Production');
  pmAnswers.push('start testing');button('Switch to Development…').click();for(let i=0;i<4;i++)await tick();
  assert.deepEqual([modePuts[0].mode,modePuts[0].allow_live_in_development,modePuts[0].reason,modePuts[0].version],['DEVELOPMENT',false,'start testing',1]);

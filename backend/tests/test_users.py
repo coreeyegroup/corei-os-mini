@@ -206,11 +206,11 @@ class UsersAndRolesTests(unittest.TestCase):
         with self.connect() as db:
             db.execute("INSERT INTO cfg_users (id, username, display_name, password_hash, roles, must_change_password) "
                        "VALUES (%s, 'legacyops', 'Legacy', %s, ARRAY['TRADING_OPS'], false)",
-                       (uuid4(), hash_password('short-test')))
-        operator, session = self.sign_in('legacyops', 'short-test')
-        self.assertEqual(session['password_min'], 15)
-        self.assertEqual(operator.post('/api/operator/reauth', json={'password': 'short-test'}).status_code, 409)
-        real = {'current_password': 'short-test', 'new_password': 'Long-synthetic-password'}
+                       (uuid4(), hash_password('short')))
+        operator, session = self.sign_in('legacyops', 'short')
+        self.assertEqual(session['password_min'], 6)
+        self.assertEqual(operator.post('/api/operator/reauth', json={'password': 'short'}).status_code, 409)
+        real = {'current_password': 'short', 'new_password': 'Long-synthetic-password'}
         self.assertEqual(operator.post('/api/operator/password', json=real).status_code, 200)
         self.assertEqual(operator.post('/api/operator/reauth', json={'password': real['new_password']}).status_code, 200)
 

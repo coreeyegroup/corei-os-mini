@@ -79,13 +79,13 @@ _STATE = {'loaded': False, 'loading': False}
 
 
 def loaded() -> bool:
-    """True once every family module has registered its formulas (1.35.2)."""
+    """True once every family module has registered its formulas (1.35.3)."""
     return _STATE['loaded']
 
 
 def _ensure() -> dict[str, dict]:
     """The whole registry. The first caller loads it under a lock; other threads wait until loading has finished instead
-    of reading a half-filled registry (1.35.2). A module that reads the registry while it is itself being imported by
+    of reading a half-filled registry (1.35.3). A module that reads the registry while it is itself being imported by
     the loading thread gets what is registered so far, as before."""
     if _STATE['loaded']:
         return REGISTRY

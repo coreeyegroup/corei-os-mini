@@ -1,4 +1,4 @@
-"""Loading the strategy library from several threads at once (1.35.2).
+"""Loading the strategy library from several threads at once (1.35.3).
 
 Why it exists: on the live server two background tasks loaded the library at the same moment after a restart; one saw a
 half-filled registry, signal_library.LIBRARY kept that half copy, and formulas such as SUPERTREND and TSMOM answered
