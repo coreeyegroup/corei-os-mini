@@ -4,6 +4,15 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.34.1] · 2026-12-09 · Agent: Claude
+- **Deploy fix: database update deadlocked with the running app.** Migration 105 changes about 120 tables in one
+  transaction; the running COREI services held locks on some of them (seen on the server on pf_positions), and
+  PostgreSQL cancelled the update as a deadlock (nothing was changed). The database step now pauses the COREI services
+  while migrations are pending (deploy starts them again), waits at most 60 s for any lock, retries a deadlock or lock
+  timeout up to 3 times, and starts the services again if the update still fails. Nothing pending: services untouched.
+- Tests: `scripts/tests/test_database_setup.py` (pause, retry, restart on failure, nothing pending); migrations
+  105–107 replayed as the server role on a 1.32-era database.
+
 ## [1.34.0] · 2026-12-09 · Agent: Claude
 - **Fixes the failed 1.33.0 deploy.** Migration 105 updated `tenant_id` on insert-only tables (audit, order events,
   decisions…), which refuse updates; the deploy rolled back with no change. 105 now adds the column with a default
