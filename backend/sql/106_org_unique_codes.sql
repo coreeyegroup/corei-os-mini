@@ -26,7 +26,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = r.old_name AND conrelid = to_regclass(r.tbl)) THEN
       EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', r.tbl, r.old_name);
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = r.tbl || '_tenant_' || r.col || '_key') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = r.tbl || '_tenant_' || r.col || '_key' AND conrelid = to_regclass(r.tbl)) THEN
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I UNIQUE (tenant_id, %I)', r.tbl, r.tbl || '_tenant_' || r.col || '_key', r.col);
     END IF;
   END LOOP;
