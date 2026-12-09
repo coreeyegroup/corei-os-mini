@@ -97,3 +97,11 @@ button.danger { border-color: var(--live, #c62828); color: var(--live, #c62828);
   .acc-table td { display: block; border: 0; padding: 2px 0; }
   .acc-person-head { flex-direction: column; }
 }
+/* 1.35.1: who is signed in, first on My account */
+.acc-identity { border-left: 4px solid var(--ok, #2e7d32); }
+.acc-identity.warn { border-left-color: var(--warn, #c98a00); }
+.acc-identity h3 { margin: 0; }
+.acc-identity h3 small { font-weight: normal; color: var(--muted, var(--text)); margin-left: 6px; }
+.acc-kicker { font-size: .78em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted, var(--text)); }
+.acc-dl dd .linkish { margin-left: 8px; }
+button.linkish { border: 0; background: none; padding: 0; color: var(--accent, #1e66d0); cursor: pointer; text-decoration: underline; font: inherit; }

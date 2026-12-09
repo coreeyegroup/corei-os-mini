@@ -102,12 +102,21 @@ def me(response: Response, c: Ctx = Depends(ctx)):
             orgs.insert(0, dict(h) | {'membership': 'MEMBER'})
         notices = db.execute('SELECT count(*) AS n FROM org_notices WHERE tenant_id=%s AND read_at IS NULL', (str(c.tenant_id),)).fetchone()['n'] \
             if 'org.notices.read' in c.r['permissions'] else 0
+        # 1.35.1: the person's own sign-in facts for My account (never a secret: no hash, no key, no session token).
+        u = db.execute("""SELECT display_name, email, mfa_enabled_at, last_login_at, must_change_password FROM cfg_users WHERE id=%s""",
+                       (str(c.user['id']),)).fetchone()
+        s = db.execute('SELECT count(*) AS n, max(last_seen_at) AS last FROM cfg_sessions WHERE user_id=%s AND expires_at > now()',
+                       (str(c.user['id']),)).fetchone()
+        account = {'display_name': u['display_name'], 'email': u['email'], 'two_factor': bool(u['mfa_enabled_at']),
+                   'last_sign_in': u['last_login_at'], 'must_change_password': u['must_change_password'],
+                   'sessions': {'active': s['n'], 'last_seen': s['last']}} if u else {}
+        mem = db.execute("SELECT id FROM org_memberships WHERE user_id=%s AND tenant_id=%s AND status='ACTIVE'", (str(c.user['id']), str(c.tenant_id))).fetchone()
     t = c.r['tenant'] or {}
     return _j({'username': c.actor, 'tenant': {k: t.get(k) for k in ('id', 'code', 'name', 'kind', 'status', 'jurisdiction', 'base_currency')},
                'settings': svc.tenant_settings(t) if t else {}, 'organisations': orgs, 'platform_roles': c.r['platform_roles'],
                'via_platform': c.r['via_platform'], 'permissions': sorted(c.r['permissions']), 'classic_roles': sorted(c.r['legacy']),
                'duty_permissions': sorted(c.r.get('fine', ())), 'granted_classic_roles': sorted(c.r.get('classic_roles', ())),
-               'grants': c.r['grants'], 'unread_notices': notices,
+               'grants': c.r['grants'], 'unread_notices': notices, 'account': account, 'membership_id': str(mem['id']) if mem else None,
                'platform': bool(c.r['platform_roles']) or (str(c.tenant_id) == str(HOME) and 'ADMIN' in (c.user.get('roles') or []))})
 
 
@@ -423,8 +432,12 @@ def person_reset(membership_id: UUID, payload: PasswordResetIn, c: Ctx = Depends
 
 
 @router.post('/people/{membership_id}/end-sessions')
-def person_end_sessions(membership_id: UUID, payload: ReasonIn, c: Ctx = Depends(_need('security.sessions.manage', 'org.members.manage'))):
+def person_end_sessions(membership_id: UUID, payload: ReasonIn, c: Ctx = Depends(ctx)):
     from .access import people
+    with store.transaction('read') as db:   # 1.35.1: anyone may sign themselves out everywhere (My account)
+        own = db.execute('SELECT 1 FROM org_memberships WHERE id=%s AND user_id=%s', (str(membership_id), str(c.user['id']))).fetchone()
+    if not own:
+        c.need('security.sessions.manage', 'org.members.manage')
     return _j(people.end_sessions(c.actor, c.tenant_id, membership_id, payload.reason))
 
 

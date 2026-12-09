@@ -326,7 +326,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/api/access/me'))return ok({username:'alice',tenant:{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',status:'ACTIVE',jurisdiction:'GLOBAL',base_currency:'USD'},
      settings:{self_approval:{mode:'SECOND_PERSON'},grant_approval:'SECOND_PERSON',duty_set:'FULL'},organisations:[{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',membership:'MEMBER'}],
      platform_roles:['PLATFORM_OWNER'],via_platform:false,permissions:['org.view','org.members.manage','org.grants.approve','org.reviews.decide','org.delegations.manage','org.settings.edit','org.roles.manage','org.sod.manage'],
-     classic_roles:['ADMIN','OBSERVER'],grants:[{id:'g1',role_code:'ADMIN',scope_kind:'TENANT'}],unread_notices:2,platform:true});
+     classic_roles:['ADMIN','OBSERVER'],grants:[{id:'g1',role_code:'ADMIN',scope_kind:'TENANT'}],unread_notices:2,platform:true,membership_id:'m1',
+     account:{display_name:'Alice',two_factor:false,last_sign_in:'2026-12-09T08:00:00Z',must_change_password:false,sessions:{active:2,last_seen:'2026-12-09T08:00:00Z'}}});
    if(url.endsWith('/api/access/platform/tenants'))return ok({items:[{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',status:'ACTIVE',members:2,jurisdiction:'GLOBAL',plan:'STANDARD',isolation:'POOLED',origin:'MIGRATION'},
      {id:'t-p',code:'P-CAROL',name:'Carol',kind:'INDIVIDUAL',status:'ACTIVE',members:1,jurisdiction:'GB',plan:'STANDARD',isolation:'POOLED',origin:'SIGNUP'}]});
    if(url.endsWith('/api/access/members'))return ok({items:[{id:'m1',username:'alice',display_name:'Alice',kind:'MEMBER',status:'ACTIVE',mfa:true,grants:[{id:'g1',role_code:'ADMIN',status:'ACTIVE',scope_kind:'TENANT',scope_ids:[],origin:'LEGACY'}]},
@@ -2254,6 +2255,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  {const sw=w.document.querySelector('[aria-label="Organisation"]');assert.ok(sw,'the organisation switcher');
   assert.deepEqual([...sw.querySelectorAll('optgroup')].map(g=>g.label),['My organisations','Platform: enter (logged)']);
   await go('Access');await settle(8);
+  // 1.35.1: the explorer lists the Access sections (not other screens' links), and My account says who is signed in
+  if(!w.document.querySelector('.explorer')){w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'b',ctrlKey:true,bubbles:true}));await settle(4);}
+  const side=[...w.document.querySelectorAll('.explorer .sb-row')].map(b=>b.textContent.trim());
+  assert.ok(side.includes('Team')&&side.includes('Platform · Organisations'),'Access sections in the explorer: '+side.join('|'));
+  assert.ok(!side.some(t=>/Market data ›/.test(t)),'no unrelated links in the Access explorer');
+  [...w.document.querySelectorAll('.explorer .sb-row')].find(b=>b.textContent.trim()==='My account').click();await settle(8);
+  assert.match(w.document.querySelector('.acc-identity').textContent,/Developer · Platform owner/);
+  assert.match(w.document.body.textContent,/Two-factor sign-in.*off.*Set up/is);
+  assert.match(w.document.body.textContent,/turn on two-factor sign-in/);
   const sec=name=>{const b=$$('.cfg-nav button').find(b=>b.textContent.trim()===name);assert.ok(b,`Access section ${name}`);return b;};
   for(const name of ['My account','Team','Roles','Approvals','Settings','Permission map','Platform · Organisations','Platform · Settings','Platform · Users','Platform · Isolation tiers','Platform · Access log'])sec(name);
   // the developer starts on Organisations: a one-step New organisation wizard and an organisation page

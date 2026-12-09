@@ -6,7 +6,8 @@
  * Must never: show a platform section to someone without a platform role; show an invitation code or temporary
  * password again after its dialog closes; save an audited change without its reason; use browser pop-ups. */
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { api } from './Configuration';
+import { api, TwoFactor, type Session } from './Configuration';
+import { goto } from './nav';
 import StageShell, { Msg, pill, useData, when, type Row, type Section } from './StageShell';
 import './access.css';
 
@@ -150,35 +151,68 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
     </form></Dialog>;
 }
 
+function TwoFactorDialog({ onClose }: { onClose: () => void }) {
+  const [session, , reload] = useData<Session>('operator/session', 0);
+  return <Dialog title="Two-factor sign-in" onClose={onClose}>
+    {session ? <TwoFactor session={session} done={() => { reload(); onClose(); }} cancel={onClose} /> : <p className="cfg-note">Loading…</p>}</Dialog>;
+}
+
+/* Who this login is, in one line: the developer (platform), an organisation's owner or member, or an individual. */
+function identity(me: Row): { title: string; text: string; tone: string } {
+  const t = me.tenant ?? {}, owner = (me.grants ?? []).some((g: Row) => g.role_code === 'OWNER' && g.status === 'ACTIVE');
+  const role = (me.platform_roles ?? []).map((r: string) => nice(r.replace('PLATFORM_', ''))).join(', ');
+  if ((me.platform_roles ?? []).length) return { title: `Developer · Platform ${role.toLowerCase()}`, tone: 'warn',
+    text: `Every access and control on the platform. You are working inside ${t.name} (${kindWord(t.kind).toLowerCase()})${me.via_platform ? ', entered as the platform (logged)' : owner ? ' as its owner' : ''}. Create and enter organisations from Platform · Organisations.` };
+  if (t.kind === 'INDIVIDUAL') return { title: 'Individual', tone: 'ok', text: `Your personal organisation ${t.name}: your own accounts${owner ? ', you are its owner' : ''}.` };
+  return { title: owner ? `Firm owner · ${t.name}` : `Firm member · ${t.name}`, tone: 'ok', text: owner ? 'Everything in this firm, including adding administrators.' : 'What you can do depends on the roles below.' };
+}
+
 function MyAccount() {
   const [me, reload] = useMe();
   const [cat] = useData<Row>(`${A}/catalogue`, 0);
   const names = useRoleNames();
-  const [pw, setPw] = useState(false);
+  const [pw, setPw] = useState(false), [tf, setTf] = useState(false);
+  const [confirm, ask] = useConfirm(reload);
   if (!me) return <p className="cfg-note">Loading…</p>;
+  const id = identity(me), acc: Row = me.account ?? {};
   const groups: Record<string, string[]> = {};
   for (const p of (cat?.permissions ?? []) as Row[]) if ((me.permissions ?? []).includes(p.code) && p.group !== 'platform') (groups[cat?.groups?.[p.group] ?? p.group] ??= []).push(p.label);
+  const grants: Row[] = me.grants ?? [];
+  const main = grants.filter(g => names[g.role_code]?.kind !== 'LEGACY'), classic = grants.filter(g => names[g.role_code]?.kind === 'LEGACY');
+  const roleCard = (g: Row) => <div key={g.id} className="acc-role-mini"><b>{names[g.role_code]?.name ?? nice(g.role_code)}</b>
+    <small>{names[g.role_code]?.summary ?? ''}</small><small>{g.scope_kind === 'TENANT' ? 'All accounts' : `${g.scope_ids?.length ?? 0} account(s) / group(s)`}{g.ends_at ? ` · until ${when(g.ends_at)}` : ''}</small></div>;
   return <div className="acc-page">
-    <Bar purpose="Your sign-in, your organisations and what you can do here.">
+    <Bar purpose="Who you are signed in as, your sign-in security, your organisations and what you can do here.">
       <button onClick={() => setPw(true)}>Change password</button><button onClick={reload}>Refresh</button></Bar>
+    <section className={`acc-card acc-identity ${id.tone}`}><span className="acc-kicker">Signed in as</span>
+      <h3>{acc.display_name || me.username} <small>{me.username}</small></h3>
+      <p><b>{id.title}</b></p><p>{id.text}</p></section>
     <div className="acc-grid two">
-      <section className="acc-card"><h4>{me.username}</h4>
-        <p>{me.tenant?.name} · {pill(kindWord(me.tenant?.kind))} {me.via_platform && pill('entered as platform', 'warn')}</p>
-        <p className="cfg-note">Jurisdiction {me.tenant?.jurisdiction} · base currency {me.tenant?.base_currency}</p>
-        <p className="cfg-note">Two-factor sign-in and active sessions: your account menu (top right) › Two-factor sign-in.</p></section>
+      <section className="acc-card"><h4>Sign-in & security</h4><dl className="acc-dl">
+        <dt>Two-factor sign-in</dt><dd>{acc.two_factor ? pill('On', 'ok') : pill('Off', 'warn')} <button className="linkish" onClick={() => setTf(true)}>{acc.two_factor ? 'Manage' : 'Set up'}</button></dd>
+        <dt>Password</dt><dd>{acc.must_change_password ? 'Temporary: change it now' : 'Set by you'} <button className="linkish" onClick={() => setPw(true)}>Change</button></dd>
+        <dt>Last sign-in</dt><dd>{acc.last_sign_in ? when(acc.last_sign_in) : '–'}</dd>
+        <dt>Active sessions</dt><dd>{acc.sessions?.active ?? 0}{acc.sessions?.last_seen ? ` · last seen ${when(acc.sessions.last_seen)}` : ''}
+          {acc.sessions?.active > 1 && me.membership_id && <button className="linkish" onClick={() => ask({ title: 'Sign out everywhere', confirm: 'Sign out', danger: true,
+            effect: <>All your sessions end, this one included; you sign in again.</>, run: reason => api(`${A}/people/${me.membership_id}/end-sessions`, 'POST', { reason }) })}>Sign out everywhere</button>}</dd>
+        {acc.email && <><dt>Email</dt><dd>{acc.email}</dd></>}</dl>
+        {!acc.two_factor && (me.platform_roles ?? []).length > 0 && <p className="cfg-error">The developer login can do everything: turn on two-factor sign-in.</p>}</section>
       <section className="acc-card"><h4>My organisations</h4>
-        <ul className="acc-list">{(me.organisations ?? []).map((o: Row) => <li key={o.id}><span><b>{o.name}</b> {pill(kindWord(o.kind))}</span>
+        <ul className="acc-list">{(me.organisations ?? []).map((o: Row) => <li key={o.id}><span><b>{o.name}</b> {pill(kindWord(o.kind))} {o.membership === 'OWNER' && <small>owner</small>}</span>
           {o.id === me.tenant?.id ? <small>current</small> : <button onClick={() => void switchOrganisation(o.id)}>Switch</button>}</li>)}</ul>
-        {me.platform && <p className="cfg-note">As the developer you can enter any other organisation from Platform · Organisations (logged).</p>}</section>
+        {me.platform && <p className="cfg-note">As the developer you can create, open and enter any organisation: <button className="linkish" onClick={() => goto('Access', 'platform-orgs')}>Platform · Organisations</button>.</p>}</section>
     </div>
     <section className="acc-card"><h4>My roles here</h4>
-      {!(me.grants ?? []).length && !(me.platform_roles ?? []).length && <p className="cfg-note">No role yet: ask your administrator.</p>}
-      <div className="acc-grid">{(me.grants ?? []).map((g: Row) => <div key={g.id} className="acc-role-mini"><b>{names[g.role_code]?.name ?? nice(g.role_code)}</b>
-        <small>{names[g.role_code]?.summary ?? ''}</small><small>{g.scope_kind === 'TENANT' ? 'All accounts' : `${g.scope_ids?.length ?? 0} account(s) / group(s)`}{g.ends_at ? ` · until ${when(g.ends_at)}` : ''}</small></div>)}
-        {(me.platform_roles ?? []).map((r: string) => <div key={r} className="acc-role-mini platform"><b>{nice(r.replace('PLATFORM_', 'Platform '))}</b><small>Developer team role</small></div>)}</div></section>
-    <section className="acc-card"><h4>What I can do here</h4>
-      <div className="acc-grid">{Object.entries(groups).map(([g, labels]) => <div key={g}><b>{g}</b><ul className="acc-can">{labels.map(l => <li key={l}>{l}</li>)}</ul></div>)}</div></section>
+      {!main.length && !classic.length && !(me.platform_roles ?? []).length && <p className="cfg-note">No role yet: ask your administrator.</p>}
+      <div className="acc-grid">{(me.platform_roles ?? []).map((r: string) => { const p = (cat?.platform_roles ?? []).find((x: Row) => x.code === r);
+        return <div key={r} className="acc-role-mini platform"><b>{p?.name ?? nice(r.replace('PLATFORM_', 'Platform '))}</b><small>{p?.description ?? 'Developer team role'}</small><small>Every organisation</small></div>; })}
+        {main.map(roleCard)}</div>
+      {classic.length > 0 && <details><summary>Classic roles from before organisations ({classic.length}) — kept, not needed when you are Owner</summary><div className="acc-grid">{classic.map(roleCard)}</div></details>}</section>
+    <section className="acc-card"><details><summary><b>What I can do here</b> ({(me.permissions ?? []).length} permissions)</summary>
+      <div className="acc-grid">{Object.entries(groups).map(([g, labels]) => <div key={g}><b>{g}</b><ul className="acc-can">{labels.map(l => <li key={l}>{l}</li>)}</ul></div>)}</div></details></section>
     {pw && <PasswordDialog onClose={() => setPw(false)} />}
+    {tf && <TwoFactorDialog onClose={() => { setTf(false); reload(); }} />}
+    {confirm}
   </div>;
 }
 

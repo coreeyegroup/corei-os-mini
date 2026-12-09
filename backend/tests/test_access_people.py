@@ -115,3 +115,46 @@ class AccessPeople(ta.Access):
         self.assertEqual((roles['TRADER']['holders'], roles['OWNER']['holders']), (1, 1))
         self.assertIn('Place, change and cancel orders', roles['TRADER']['can'])
         self.assertEqual(Decimal(lim['limits']['max_daily_loss']), Decimal('2000'))
+
+    def test_my_account_identity_sessions_and_home_owner(self):
+        """1.35.1: /access/me carries the person's own sign-in facts (no secrets) and membership; anyone may sign
+        themselves out everywhere but not someone else; the platform owner owns the home organisation (migration 109)."""
+        me = self.ok(self.alice.get(f'{A}/me'))
+        self.assertEqual(set(me['account']), {'display_name', 'email', 'two_factor', 'last_sign_in', 'must_change_password', 'sessions'})
+        self.assertGreaterEqual(me['account']['sessions']['active'], 1)
+        self.assertNotIn('password_hash', str(me))
+        # migration 109: a platform owner who is a home member gets Owner there (idempotent, audited)
+        with self.raw() as db:
+            db.execute("UPDATE cfg_users SET platform_roles=ARRAY['PLATFORM_OWNER'] WHERE username='alice'")
+            db.execute("""INSERT INTO org_memberships(id, tenant_id, user_id, kind, status, invited_by)
+                          SELECT gen_random_uuid(), '00000000-0000-0000-0000-000000000001', id, 'MEMBER', 'ACTIVE', 'test' FROM cfg_users u WHERE username='alice'
+                           AND NOT EXISTS (SELECT 1 FROM org_memberships m WHERE m.user_id=u.id AND m.tenant_id='00000000-0000-0000-0000-000000000001')""")
+            sql = (__import__('pathlib').Path(__file__).resolve().parents[1] / 'sql' / '109_home_owner.sql').read_text()
+            db.execute(sql)
+            db.execute(sql)
+            db.commit()
+            owners = db.execute("""SELECT count(*) AS n FROM org_grants g JOIN org_memberships m ON m.id=g.membership_id JOIN cfg_users u ON u.id=m.user_id
+                                     WHERE u.username='alice' AND g.role_code='OWNER' AND g.status='ACTIVE'""").fetchone()['n']
+            audited = db.execute("SELECT count(*) AS n FROM cfg_audit_log WHERE actor='migration' AND entity='org_grant' AND after_state->>'role_code'='OWNER'").fetchone()['n']
+        self.assertEqual((owners, audited), (1, 1), 'one Owner grant, one audit row, even when run twice')
+        me = self.ok(self.alice.get(f'{A}/me'))
+        self.assertTrue(me['membership_id'])
+        self.assertTrue(any(o['membership'] == 'OWNER' for o in me['organisations'] if o['code'] == 'HOME'))
+        # a trader with no people rights: own sessions yes, someone else's no
+        self.ok(self.alice.post(f'{A}/platform/organisations', json={
+            'kind': 'FIRM', 'name': 'Beta Desk', 'team_size': '2-5', 'owner_username': 'omar', 'temporary_password': tmd.PASSWORD}), 201)
+        with self.raw() as db:
+            db.execute("UPDATE cfg_users SET must_change_password=false WHERE username='omar'")
+            db.commit()
+        omar = self.client()
+        self.ok(omar.post('/api/operator/login', json={'username': 'omar', 'password': tmd.PASSWORD}))
+        added = self.ok(omar.post(f'{A}/members', json={'username': 'tina', 'password': tmd.PASSWORD, 'role_code': 'TRADER'}), 201)
+        with self.raw() as db:
+            db.execute("UPDATE cfg_users SET must_change_password=false WHERE username='tina'")
+            db.commit()
+        tina = self.client()
+        self.ok(tina.post('/api/operator/login', json={'username': 'tina', 'password': tmd.PASSWORD}))
+        omar_mid = self.ok(omar.get(f'{A}/me'))['membership_id']
+        self.ok(tina.post(f'{A}/people/{omar_mid}/end-sessions', json={'reason': 'not mine'}), 403)
+        self.ok(tina.post(f'{A}/people/{added["membership"]["id"]}/end-sessions', json={'reason': 'lost my laptop'}))
+        self.ok(tina.get(f'{A}/me'), 401)

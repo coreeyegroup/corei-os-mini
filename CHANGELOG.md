@@ -4,6 +4,22 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.35.1] · 2026-12-09 · Agent: Claude
+- **Access had no explorer list** (owner's check of the live site, DEC-185, AC-21): the side bar showed the first 12
+  links of other screens (Market data, Setup). It now lists the Access sections, grouped Me / Organisation /
+  Oversight / Settings & platform, only those the person may open; any screen that publishes sections lists them.
+- **Go to anything (Ctrl+K)** finds every Access section (Team, Roles, Approvals, My account, New organisation…);
+  developer-only sections appear only for the developer team.
+- **My account says who is signed in:** a first card "Developer · Platform owner" (or Firm owner / member,
+  Individual) and the organisation being worked in; sign-in & security on the page (two-factor on/off with Set up /
+  Manage, password, last sign-in, active sessions, sign out everywhere); classic roles folded away; the permission list
+  folded. `/access/me` adds `account` (no secrets) and `membership_id`; anyone may sign themselves out everywhere.
+- **The platform owner owns the home organisation** (migration 109): an approved, audited Owner grant and OWNER
+  membership for each active home member holding PLATFORM_OWNER; classic roles kept.
+- Tests: `test_access_people.py` (me facts, own vs others' sessions, migration 109 twice → one grant, one audit row);
+  UI: explorer list, identity card, two-factor row (`trading.cjs`), Ctrl+K Access and developer-only filter
+  (`workbench.cjs`); migration 109 run twice as the server role.
+
 ## [1.35.0] · 2026-12-09 · Agent: Claude
 - **Access & Organisations redesigned, task first** (DEC-184, MW-78, AC-17…AC-20). Every 1.33–1.34 capability kept;
   no browser pop-ups, no raw JSON in the common path, names instead of codes, every audited change asks its reason in

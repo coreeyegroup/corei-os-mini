@@ -2299,3 +2299,15 @@ value, daily loss, markets, live yes/no).
   authorities); delegate acceptance before access (deferred, AC-20).
 - **Not verified / open:** the screens on the live server; CSV import (AC-18); platform lock / two-factor reset (AC-19);
   delegate acceptance (AC-20); per-organisation firm currency (AC-14).
+
+## DEC-185 · Access navigation, identity and the home owner (1.35.1)
+Source: the owner's check of the live 1.35.0 site, 9 Dec 2026 — the Access explorer showed unrelated links, it was
+unclear whether the login is the developer, a firm or an individual, and the developer held only classic roles.
+- **Explorer and search:** Access publishes its sections like other stage screens; the side bar lists them; the Go to
+  list gains every Access destination, with developer-only ones filtered by the person's platform roles.
+- **Identity first:** My account opens with who is signed in and in which organisation; sign-in security is shown
+  and managed there (the existing two-factor flow), not behind the account menu.
+- **Home owner:** the platform owner receives an Owner grant in the home organisation by migration (approved and
+  audited by the migration, idempotent). Classic roles stay: removing roles is never done silently.
+- **Alternatives considered:** dropping the classic roles (rejected: never remove access silently; folded instead);
+  a separate "Profile" screen (rejected: one Access menu).
