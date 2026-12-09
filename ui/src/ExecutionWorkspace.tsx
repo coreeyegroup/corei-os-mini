@@ -22,6 +22,7 @@ import WorkspaceChart, { defaultChart, type ChartSettings, type Drawing } from '
 import { NextStep } from './NextStep';
 import { goto } from './nav';
 import ExecutePanel from './ExecutePanel';
+import { splitSource } from './source';
 
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 export type Recipe = Record<string, any>;
@@ -137,7 +138,7 @@ export default function ExecutionWorkspace({ w, patch, locked }: { w: W; patch: 
         <label>Instrument <select aria-label="EI instrument" value={w.instrument ?? ''} onChange={e => patch({ instrument: e.target.value || null, source: null, account: null, symbol: '' })}>
           <option value="">Choose…</option>{(instruments?.items ?? []).map((i: Row) => <option key={i.id} value={i.id}>{i.symbol} · {i.name} ({i.sources} source{i.sources === 1 ? '' : 's'})</option>)}</select></label>
         <label>Broker source <select aria-label="EI source" value={account && symbol ? `${account}|${symbol}` : ''} disabled={!w.instrument}
-          onChange={e => { const [a, s] = e.target.value.split('|'); patch({ source: a || null, account: a || null, symbol: s ?? '' }); }}>
+          onChange={e => { const [a, s] = splitSource(e.target.value); patch({ source: a || null, account: a || null, symbol: s ?? '' }); }}>
           <option value="">Choose…</option>{(sources?.sources ?? []).map((s: Row) => <option key={`${s.account_id}|${s.broker_symbol}`} value={`${s.account_id}|${s.broker_symbol}`}>
             {s.account_code} · {s.broker_symbol}{s.provider_name ? ` · ${s.provider_name}` : ''}</option>)}</select></label>
         <label>Decision timeframe <select aria-label="EI timeframe" value={recipe.timeframe} onChange={e => setRecipe({ timeframe: e.target.value })}>{TFS.map(t => <option key={t}>{t}</option>)}</select></label>

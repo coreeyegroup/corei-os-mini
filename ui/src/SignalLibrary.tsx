@@ -15,6 +15,7 @@ import { goto } from './nav';
 import { openGraph } from './calc/ports';
 import { openFormula } from './calc/FormulaGraph';
 import { utcShort } from './userSettings';
+import { splitSource } from './source';
 
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 const scoreCls = (s: any) => s == null ? 'sig-none' : s >= 60 ? 'sig-l3' : s >= 20 ? 'sig-l2' : s > 0 ? 'sig-l1' : s <= -60 ? 'sig-s3' : s <= -20 ? 'sig-s2' : s < 0 ? 'sig-s1' : 'sig-zero';
@@ -51,7 +52,7 @@ export function Formulas({ stage, features = false }: { stage: string; features?
   const [q, setQ] = useState(''), [src, setSrc] = useState(''), [tf, setTf] = useState('H1'), [live, setLive] = useState<Row | null>(null), [liveErr, setLiveErr] = useState('');
   useEffect(() => {
     if (!features || !src) { setLive(null); return; }
-    const [a, s] = src.split('|');
+    const [a, s] = splitSource(src);
     void api(`intel/instrument/${a}/${encodeURIComponent(s)}?timeframe=${tf}&limit=10`).then(d => { setLive(d); setLiveErr(''); }).catch(e => { setLive(null); setLiveErr((e as Error).message); });
   }, [features, src, tf]);
   const rows: Row[] = (data?.stages?.[stage] ?? []).filter((f: Row) => !q || `${f.name} ${f.equation} ${f.notes ?? ''} ${f.variables ?? ''}`.toLowerCase().includes(q.toLowerCase()));
@@ -206,7 +207,7 @@ function Inputs({ inputs }: { inputs?: Row | null }) {
 
 export function SignalExplain() {
   const [f] = useFocus();
-  const [account, symbol] = f.src.split('|');
+  const [account, symbol] = splitSource(f.src);
   const [data, error] = useData<Row>(f.src ? `trading/signal-library/explain?account_id=${account}&symbol=${encodeURIComponent(symbol)}&timeframe=${f.tf}` : null, 60_000, [f.src, f.tf]);
   const [big, setBig] = useState('');
   const chosen = (data?.items ?? []).find((r: Row) => r.code === big);
@@ -230,7 +231,7 @@ export function SignalExplain() {
 
 export function SignalTimeframes() {
   const [f] = useFocus();
-  const [account, symbol] = f.src.split('|');
+  const [account, symbol] = splitSource(f.src);
   const [data, error] = useData<Row>(f.src ? `trading/signal-library/instrument?account_id=${account}&symbol=${encodeURIComponent(symbol)}` : null, 60_000, [f.src]);
   const [cell, setCell] = useState<Row | null>(null);
   const tfs: string[] = data?.timeframes ?? [];
@@ -251,7 +252,7 @@ export function SignalTimeframes() {
 
 export function SignalCorrelation() {
   const [f] = useFocus();
-  const [account, symbol] = f.src.split('|');
+  const [account, symbol] = splitSource(f.src);
   const [data, error] = useData<Row>(f.src ? `trading/signal-library/correlation?account_id=${account}&symbol=${encodeURIComponent(symbol)}&timeframe=${f.tf}` : null, 0, [f.src, f.tf]);
   const codes: string[] = data?.codes ?? [];
   const cls = (r: number | null) => r == null ? 'sig-none' : r >= 0.8 ? 'sig-l3' : r >= 0.5 ? 'sig-l2' : r >= 0.2 ? 'sig-l1' : r <= -0.5 ? 'sig-s2' : r <= -0.2 ? 'sig-s1' : 'sig-zero';
@@ -321,7 +322,7 @@ export function ResearchAll() {
   const [days, setDays] = useState(180), [hz, setHz] = useState('1, 2, 5, 10, 20');
   const [res, setRes] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const run = async () => {
-    const [account_id, symbol] = f.src.split('|'); setBusy(true); setErr('');
+    const [account_id, symbol] = splitSource(f.src); setBusy(true); setErr('');
     try { setRes(await api('trading/signal-library/research-all', 'POST', { account_id, symbol, timeframe: f.tf, days, horizons: hz.split(/[ ,]+/).filter(Boolean).map(Number) })); }
     catch (x) { setErr((x as Error).message); setRes(null); } finally { setBusy(false); }
   };
@@ -352,7 +353,7 @@ export function SignalResearch() {
   const kind = kinds.find(k => k.kind === f.kind);
   const run = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
-    const [account_id, symbol] = String(f.src).split('|');
+    const [account_id, symbol] = splitSource(f.src);
     try { setRes(await api('trading/signal-library/research', 'POST', { account_id, symbol, timeframe: f.timeframe, kind: f.kind, parameters: f.parameters, threshold: Number(f.threshold),
       exit_threshold: f.exit_threshold === '' ? null : Number(f.exit_threshold), days: Number(f.days), horizons: String(f.horizons).split(/[ ,]+/).filter(Boolean).map(Number) })); } catch (x) { setErr((x as Error).message); setRes(null); } finally { setBusy(false); }
   };
@@ -432,7 +433,7 @@ export function BlendEditor({ value, change }: { value: Row; change: (v: Row) =>
   const sig = JSON.stringify([comps, entry, exit, value.timeframe]);
   useEffect(() => { setPrev(null); }, [sig]);
   const preview = async () => {
-    const [account_id, symbol] = src.split('|');
+    const [account_id, symbol] = splitSource(src);
     try { setPrev(await api('trading/signal-library/blend-preview', 'POST', { account_id, symbol, timeframe: value.timeframe ?? 'H1', components: comps.map(c => ({ ...c, weight: Number(c.weight ?? 1) })), entry: Number(entry), exit: Number(exit) })); setErr(''); }
     catch (x) { setErr((x as Error).message); setPrev(null); }
   };

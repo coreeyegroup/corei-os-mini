@@ -16,6 +16,7 @@ import { useViewVisible } from './visibility';
 import './configuration.css';
 import './infrastructure.css';
 import './marketdata.css';
+import { splitSource } from './source';
 
 type Row = Record<string, any>;
 type Tab = 'workspace' | 'dashboard' | 'live' | 'plans' | 'quality' | 'gaps' | 'events' | 'backfill' | 'controls' | 'archive' | 'formulas';
@@ -473,7 +474,7 @@ function ImportBars({ canEdit, plans }: { canEdit: boolean; plans: Row[] }) {
   const sources = [...new Map(plans.map((p: Row) => [`${p.account_id}|${p.broker_symbol}`, `${p.account_code} · ${p.broker_symbol}`])).entries()];
   async function send(e: FormEvent) {
     e.preventDefault(); setMsg(''); setOk('');
-    const [account_id, broker_symbol] = String(f.source).split('|');
+    const [account_id, broker_symbol] = splitSource(f.source);
     try { const r = await api('md/imports', 'POST', { account_id, broker_symbol, timeframe: f.timeframe, vendor: f.vendor, licence: f.licence, reason: f.reason, csv: f.csv });
       setOk(`Imported ${r.rows_added} bars; ${r.rows_skipped} already there were kept.`); setF(blank); await reload(); }
     catch (err) { setMsg((err as Error).message); }

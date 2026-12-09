@@ -11,6 +11,7 @@ import { api, Choice, Field } from './Configuration';
 import { Formulas } from './SignalLibrary';
 import { goto, openAccountView, openOrder, useAccountView } from './nav';
 import StageShell, { ago, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
+import { splitSource } from './source';
 
 /** 1.26.0 (CR-39): `loading` (data not yet received) is shown as "Loading…", never as the empty message, so an empty
  * list is only ever said when the server answered with nothing. */
@@ -97,7 +98,7 @@ export function Optimise({ ctx }: { ctx: Ctx }) {
     source: '', from: from.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10), folds: '4', in_sample_pct: '70', spread_ticks: '0', min_trades: '5', fill_model: 'NEXT_OPEN', latency_bars: '0' });
   const [out, setOut] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const run = async (e: FormEvent) => { e.preventDefault(); setErr(''); setBusy(true);
-    try { const [account_id, broker_symbol] = f.source.split('|');
+    try { const [account_id, broker_symbol] = splitSource(f.source);
       setOut(await api('trading/optimisations', 'POST', { algorithm: f.algorithm, base_parameters: JSON.parse(f.base), grid: JSON.parse(f.grid), objective: f.objective, account_id, broker_symbol,
         range_from: `${f.from}T00:00:00Z`, range_to: `${f.to}T23:59:59Z`, walk_forward_folds: Number(f.folds), in_sample_pct: Number(f.in_sample_pct), spread_ticks: Number(f.spread_ticks), min_trades: Number(f.min_trades),
         fill_model: f.fill_model, latency_bars: Number(f.latency_bars) }));
