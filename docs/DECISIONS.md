@@ -2324,7 +2324,7 @@ hidden main buttons.
   screen, sticky action row. Menus, the command palette and help pop-ups keep their raised menu colour (they are
   menus, not windows).
 
-## DEC-187 · Density and explain-once, written and enforced (1.36.0)
+## DEC-187 · Density and explain-once, written and enforced (1.36.0, MW-82)
 Source: the owner, 9–10 Dec 2026: the core design concept from the start — "no blank space, each pixel should carry
 information, readable font size, reduced spacing, neat clean look" — and explanations needed the first time only.
 Audit: Claude Doc "Density and explanations audit — COREI workstation" (805 always-on notes, 156 field hints, 25 type

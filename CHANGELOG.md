@@ -22,6 +22,7 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   "Show explanations again". Warnings, errors, blocking reasons, LIVE and stale data are never folded.
 - Tests: density check (and its breach detection); UI: first-visit popover once and never again, long note as (i) with
   popover, field hint as placeholder + (i), instrument identity hint behind (i); all UI suites pass.
+
 ## [1.35.3] · 2026-12-09 · Agent: Claude
 - **Library formulas "Unknown" after a restart** (owner's check of the live site, MW-81): Strategy library › Try it
   answered "Unknown study SUPERTREND" (also TSMOM) on Nifty Bank bars that were collected, while EMA_TREND, DONCHIAN
