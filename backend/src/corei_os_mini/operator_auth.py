@@ -59,9 +59,17 @@ class Principal:
     tenant_id: UUID | None = None                 # 1.33.0: the organisation this session acts for (None = home)
     platform_roles: frozenset[str] = frozenset()  # 1.33.0: developer / platform roles
     permissions: frozenset[str] = frozenset()     # 1.33.0: permissions in the current organisation
+    fine_permissions: frozenset[str] = frozenset()  # 1.34.0: permissions from duty roles (checked per endpoint)
+    classic_roles: frozenset[str] | None = None   # 1.34.0: the four classic roles actually granted (None: same as roles)
+    via_permission: bool = False                  # 1.34.0: this request is allowed by the endpoint's fine permission
 
     def has(self, *roles: str) -> bool:
         return bool(self.roles.intersection(roles))
+
+    def may(self, permission: str, *roles: str) -> bool:
+        """1.34.0: a duty-role permission, or one of the classic roles that could always do it."""
+        classic = self.roles if self.classic_roles is None else self.classic_roles
+        return permission in self.fine_permissions or bool(classic.intersection(roles))
 
 
 # ---------- passwords ----------
@@ -124,7 +132,9 @@ def _principal(row: dict, setup_required: bool = False, resolved: dict | None = 
                      row['must_change_password'], None if scope is None else frozenset(scope),
                      bool(row.get('mfa_enabled_at')), setup_required and not row.get('mfa_enabled_at'),
                      row.get('tenant_id'), frozenset(row.get('platform_roles') or ()),
-                     frozenset(resolved['permissions']) if resolved else frozenset())
+                     frozenset(resolved['permissions']) if resolved else frozenset(),
+                     frozenset(resolved.get('fine', ())) if resolved else frozenset(),
+                     frozenset(resolved['classic_roles']) if resolved and 'classic_roles' in resolved else None)
 
 
 def _resolve(db, row: dict) -> dict:
@@ -159,13 +169,35 @@ def session_user(request: Request) -> Principal:
     if resolved['tenant'] and resolved['tenant']['status'] == 'SUSPENDED' and not principal.platform_roles and request.method not in ('GET', 'HEAD') \
             and not request.url.path.startswith(('/api/operator/', '/api/access/')):
         raise HTTPException(423, 'This organisation is suspended: it is read-only until the platform reactivates it.')
+    t = resolved['tenant'] or {}
+    if t.get('isolation') == 'DATABASE' and not request.url.path.startswith(('/api/operator/', '/api/access/')):
+        raise HTTPException(409, f"This organisation runs on its dedicated instance{': ' + t['isolation_url'] if t.get('isolation_url') else ''}. "
+                                 'Sign in there, or switch organisation (account menu).')
     if not resolved['member'] and not resolved['via_platform'] and not request.url.path.startswith(('/api/operator/', '/api/access/')):
         raise HTTPException(403, 'You are no longer a member of this organisation: switch organisation (account menu).')
     if principal.must_change_password and request.url.path not in _SETUP_PATHS[:3]:
         raise HTTPException(403, 'Change your password before continuing.')
     if principal.mfa_setup_required and request.url.path not in _SETUP_PATHS:
         raise HTTPException(403, 'Set up two-factor sign-in (an authenticator app) before continuing: your account menu › Two-factor sign-in.')
-    return principal
+    return _endpoint_permission(request, principal)
+
+
+def _endpoint_permission(request: Request, principal: Principal) -> Principal:
+    """1.34.0 (DEC-183): every endpoint answers to one fine permission. Duty roles are checked against it; the four
+    classic roles keep exactly the endpoints their route guards allowed before."""
+    route = request.scope.get('route')
+    if route is None or not hasattr(route, 'dependant'):
+        return principal
+    from dataclasses import replace
+
+    from .access import routes as access_routes
+    verdict, permission = access_routes.check(route, request.method, principal.fine_permissions,
+                                              principal.roles if principal.classic_roles is None else principal.classic_roles)
+    if verdict == 'DENY':
+        from .access import catalogue
+        raise HTTPException(403, f'This action needs the permission "{catalogue.PERMISSIONS.get(permission, permission)}" ({permission}) '
+                                 'in this organisation. An administrator can grant it (Access › Members).')
+    return replace(principal, via_permission=verdict == 'PERMISSION')
 
 
 def current_user(user: Principal = Depends(session_user)) -> Principal:
@@ -191,10 +223,11 @@ def scoped_accounts(user: Principal, account_id: UUID | None = None) -> list[UUI
 
 def require_role(*roles: str):
     def dependency(user: Principal = Depends(current_user)) -> Principal:
-        if not user.has(*roles):
+        if not (user.via_permission or user.has(*roles)):
             names = ' or '.join(r.replace('_', ' ').title() for r in roles)
             raise HTTPException(403, f'This action needs the {names} role.')
         return user
+    dependency.classic_roles = frozenset(roles)   # 1.34.0: read by access.routes to keep classic roles' reach exact
     return dependency
 
 

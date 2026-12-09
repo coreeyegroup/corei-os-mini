@@ -23,9 +23,9 @@ record and hands one thing to the next. Setup feeds every stage; Monitor and the
 | 4 | Strategy intelligence | Which rules run where, are they working? Where is each strategy, what is missing, is it still working? | versions, deployments, runtime, backtests, optimisations, drift, strategy cases and gates, research runs, live metrics, decision traces, challengers, allocations | `strategy_registry.py`, `trading/algorithms.py`, `runtime.py`, `backtest.py`, `optimise.py`, `strategy_health.py`, `stratintel/*` (cases, gates, definitions, research, live, portfolio, options, explain), `studio/*` (definition, views and AI drafting, research jobs, service, structures through the order engine with triggers, runs — the one run service, context features, contract rolls) | Strategy Studio (one strategy, seven stages), Strategies (the book) |
 | 5 | Risk intelligence | Allowed? How big? Exposure? What could we lose? How close are we? What happens next? | limits, kill switches, trading states, utilisation, risk events, playbooks and actions, cases, profiles, budgets, model runs, reports, stress scenarios, SPAN parameters, order-book depth | `trading/risk.py`, `var.py`, `riskintel/*` (monitor, states, playbooks, whatif, models, analytics, span, depth, correlation, graphs) | Risk |
 | 6 | Portfolio intelligence | What do we hold, what is it worth, how is capital split? | positions, equity, partitions, copy links | `trading/portfolio.py`, `partitions.py`, `copytrade.py` | Portfolio |
-| 7 | Execution intelligence | How does an order reach the broker, what happened? | orders, order events, fills | `trading/oms.py`, `execution.py`, `brokers.py`, `routing.py` | Orders |
+| 7 | Execution intelligence | How does an order reach the broker, what happened? | orders, order events, fills | `trading/oms.py`, `execution.py`, `adapters.py`, `brokers.py` (MT5 bridge, Upstox), `venues.py` (Binance, Bybit, IBKR, FIX orders, 1.34.0), `routing.py` | Orders |
 | 8 | Post-trade | Does our record match the broker's? What did it cost? | broker book and deals, breaks, recon runs | `trading/posttrade.py` | Post-trade |
-| — | Access (all stages) | Who is acting, for which organisation, with which permission? | organisations (individual or firm), memberships, role grants with scope and end date, separation of duties, delegations, platform (developer) roles, access log, consents; row-level security on every organisation table | `access/`, `access_api.py`, `sql/105_tenants_access.sql` | Access, organisation switcher |
+| — | Access (all stages) | Who is acting, for which organisation, with which permission? | organisations (individual or firm), memberships, role grants with scope and end date, separation of duties, delegations, platform (developer) roles, access log, consents; row-level security on every organisation table; one permission per endpoint (permission map); codes per organisation; isolation tiers (own schema / dedicated database: pause, copy, verify, switch, rollback) | `access/` (routes, tiers), `access_api.py`, `sql/105`–`107` | Access, organisation switcher, permission map, isolation tiers |
 
 ## One trade, end to end
 
@@ -42,7 +42,8 @@ record and hands one thing to the next. Setup feeds every stage; Monitor and the
 8. **Paper** fills at the live bid/ask plus slippage, in the same transaction. **Real (demo or live)**: the order stops
    at APPROVED (held for a second person on LIVE when four-eyes applies); the **dispatcher** re-checks kill switches
    and order sending, pre-checks at the broker, commits SUBMITTED, then sends — MT5 through the terminal bridge (routes
-   in priority order), Upstox through its API — and records the answer: fills per deal, ACKNOWLEDGED, REJECTED, or
+   in priority order), Upstox through its API, and (1.34.0) Binance, Bybit, Interactive Brokers and FIX order venues —
+   and records the answer: fills per deal, ACKNOWLEDGED, REJECTED, or
    UNKNOWN when no answer came. UNKNOWN and working orders are looked up by their tag; nothing is ever sent twice.
 9. **Portfolio** updates the position in the fill's transaction; P&L at the live mid; equity and drawdown feed risk;
    copy links turn a master fill into follower orders; partitions and weights set the next order's size.

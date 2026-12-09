@@ -436,7 +436,7 @@ def clone_to_timeframe(actor: str, data: CloneIn) -> dict:
                 base = base[: -len(tf) - 1]
         suffix = f'_{data.timeframe}'
         code = data.code or f'{base[:32 - len(suffix)]}{suffix}'
-        if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (code,)).fetchone():
+        if db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant()', (code,)).fetchone():
             raise HTTPException(409, f'A strategy {code} already exists. Choose another code.')
         params['timeframe'] = data.timeframe
         s = db.execute('INSERT INTO cfg_strategies(id, code, name, description, status, applies_to) '

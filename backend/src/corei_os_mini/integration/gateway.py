@@ -346,7 +346,7 @@ def _scoped_codes(db, c: Client, instruments: list[str] | None, strategies: list
     else:
         symbols = None
     if strategies:
-        rows = db.execute('SELECT id, code FROM cfg_strategies WHERE code = ANY(%s)', (strategies,)).fetchall()
+        rows = db.execute('SELECT id, code FROM cfg_strategies WHERE code = ANY(%s) AND tenant_id = corei_ctx_tenant()', (strategies,)).fetchall()
         if len(rows) != len(set(strategies)):
             raise GatewayError(404, 'INVALID_STRATEGY', 'One or more strategies are not in the catalogue.')
         for r in rows:

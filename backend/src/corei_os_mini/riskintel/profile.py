@@ -58,6 +58,7 @@ class ProfileIn(BaseModel):
 
 def _existing(db, scope: str, target_id, kind: str) -> dict | None:
     r = db.execute("SELECT * FROM risk_limits WHERE scope=%s AND target_id IS NOT DISTINCT FROM %s AND kind=%s AND factor IS NULL "
+                   "AND (scope <> 'FIRM' OR tenant_id = corei_ctx_tenant()) "
                    "AND applies_to='BOTH' AND expires_at IS NULL", (scope, str(target_id) if target_id else None, kind)).fetchone()
     return dict(r) if r else None
 

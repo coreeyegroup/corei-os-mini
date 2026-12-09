@@ -114,7 +114,7 @@ class FxIn(BaseModel):
 
 def _connection(db) -> str:
     """COREI's built-in simulator provider and connection, created on first use."""
-    c = db.execute('SELECT id FROM cfg_connections WHERE code=%s', (CONNECTION_CODE,)).fetchone()
+    c = db.execute('SELECT id FROM cfg_connections WHERE code=%s AND tenant_id=corei_ctx_tenant()', (CONNECTION_CODE,)).fetchone()
     if c:
         return str(c['id'])
     p = db.execute('SELECT id FROM cfg_providers WHERE code=%s', (PROVIDER_CODE,)).fetchone()
@@ -222,7 +222,7 @@ def listing(db, include_archived: bool = False) -> list[dict]:
 
 def create(actor: str, data: PaperIn, cloned_from=None) -> dict:
     with store.transaction('create') as db:
-        if db.execute('SELECT 1 FROM cfg_accounts WHERE code=%s', (data.code,)).fetchone():
+        if db.execute('SELECT 1 FROM cfg_accounts WHERE code=%s AND tenant_id=corei_ctx_tenant()', (data.code,)).fetchone():
             raise HTTPException(409, f'An account {data.code} already exists. Choose another code.')
         if data.price_source_id and not db.execute("SELECT 1 FROM cfg_connections WHERE id=%s AND purpose IN ('MARKET_DATA','BOTH')",
                                                    (str(data.price_source_id),)).fetchone():

@@ -39,7 +39,7 @@ from .persistence import PersistenceNotConfigured, _connect
 # (read-only, through the MT5 SDK); sending orders is built per platform later. An
 # account on a platform not listed reports the blocker instead of implying it works.
 DATA_ADAPTERS: set[str] = {'MT5', 'REST_API', 'FIX'}  # REST_API: Upstox market data only (md/upstox_reader.py)
-ORDER_ADAPTERS: set[str] = {'MT5', 'REST_API'}  # MT5 through the terminal bridge, Upstox order API (trading/brokers.py)
+ORDER_ADAPTERS: set[str] = {'MT5', 'REST_API'}  # MT5 bridge, Upstox; 1.34.0: Binance, Bybit, IBKR, FIX orders (trading/venues.py)
 AVAILABLE_ADAPTERS = DATA_ADAPTERS
 
 
@@ -76,6 +76,19 @@ UNIQUE_MESSAGES = {
     'cfg_symbol_mappings_instrument_scope': 'This instrument is already mapped on this connection (or for this account).',
     'cfg_account_groups_code_key': 'An account group with this code already exists.',
     'cfg_account_routes_label': 'This account already has a route with this name.',
+    # 1.34.0: codes are unique inside one organisation
+    'cfg_connections_tenant_code_key': 'A connection with this code already exists in this organisation.',
+    'cfg_accounts_tenant_code_key': 'An account with this code already exists in this organisation.',
+    'cfg_account_groups_tenant_code_key': 'An account group with this code already exists in this organisation.',
+    'cfg_strategies_tenant_code_key': 'A strategy with this code already exists in this organisation.',
+    'calc_graphs_tenant_code_key': 'A calculation with this code already exists in this organisation.',
+    'risk_playbooks_tenant_code_key': 'A playbook with this code already exists in this organisation.',
+    'sig_definitions_tenant_code_key': 'A signal with this code already exists in this organisation.',
+    'int_clients_tenant_code_key': 'An integration with this code already exists in this organisation.',
+    'ei_profiles_tenant_code_key': 'An execution profile with this code already exists in this organisation.',
+    'risk_stress_scenarios_tenant_name_key': 'A scenario with this name already exists in this organisation.',
+    'risk_limits_one_org': 'This scope already has a limit of this kind.',
+    'risk_kill_one_engaged_org': 'This kill switch is already engaged.',
 }
 
 
@@ -305,8 +318,12 @@ def account_readiness(row: dict, controls: dict[str, dict], context: dict | None
         not row.get('session_token_expires_at') or row['session_token_expires_at'] <= _now())
     if oauth_login_needed:
         data.append('BROKER_LOGIN_NEEDED_TODAY')
-    trading = list(data)
-    if row['platform'] not in ORDER_ADAPTERS or (row['platform'] == 'REST_API' and 'upstox' not in api_base):
+    from .trading.venues import venue_of as _venue_of   # 1.34.0: crypto exchanges, IBKR, FIX order routing
+    venue = _venue_of(row['platform'], row.get('connection_settings') or {})
+    trading = [x for x in data if not (venue and x == 'ADAPTER_NOT_AVAILABLE')]
+    if venue:
+        pass
+    elif row['platform'] not in ORDER_ADAPTERS or (row['platform'] == 'REST_API' and 'upstox' not in api_base):
         trading.append('ORDER_ADAPTER_NOT_AVAILABLE')
     elif row['platform'] == 'MT5' and row.get('adapter') != 'TERMINAL_BRIDGE' and not row.get('route_count'):
         trading.append('ORDER_NEEDS_BRIDGE')  # MT5 orders go through the COREI terminal bridge (a route or the server's bridge)

@@ -55,7 +55,7 @@ def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
         if p:
             src[iid] = (str(p['account_id']), f['broker_symbol'], str(p['id']))
     sig_codes = list(dec.engine.signals)
-    defs = db.execute("""SELECT id, code, name FROM sig_definitions WHERE status='ACTIVE' AND (cardinality(%s::text[]) = 0 OR code = ANY(%s))
+    defs = db.execute("""SELECT id, code, name FROM sig_definitions WHERE status='ACTIVE' AND tenant_id = corei_ctx_tenant() AND (cardinality(%s::text[]) = 0 OR code = ANY(%s))
                          ORDER BY code""", (sig_codes, sig_codes)).fetchall()
     rows, totals = [], {k: 0 for k in ('feeds_live', 'mi_ready', 'si_live', 'signals_today', 'pass', 'hold', 'risk_ok', 'risk_no',
                                          'orders_today', 'working', 'unknown', 'rejected', 'open_positions', 'breaks')}
@@ -152,7 +152,7 @@ def flow(db, user, desk_id: UUID, config=None, live: bool = False) -> dict:
         totals['open_positions'] += r['post']['open']
         totals['breaks'] += br
         rows.append(r)
-    kills = db.execute("""SELECT scope, reason, engaged_at FROM risk_kill_switches WHERE engaged AND (scope='FIRM'
+    kills = db.execute("""SELECT scope, reason, engaged_at FROM risk_kill_switches WHERE engaged AND ((scope='FIRM' AND tenant_id = corei_ctx_tenant())
                           OR (scope='ACCOUNT' AND target_id = ANY(%s)) OR (scope='INSTRUMENT' AND target_id = ANY(%s))
                           OR (scope='STRATEGY' AND target_id = ANY(%s)) OR (scope='DEPLOYMENT' AND target_id = ANY(%s)))""",
                        (accounts, ins_ids, list({str(d['strategy_id']) for d in dep_rows.values()}), deps)).fetchall()

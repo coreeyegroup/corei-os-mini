@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.34.0] · 2026-12-09 · Agent: Claude
+- **Fixes the failed 1.33.0 deploy.** Migration 105 updated `tenant_id` on insert-only tables (audit, order events,
+  decisions…), which refuse updates; the deploy rolled back with no change. 105 now adds the column with a default
+  instead (no row updated). The deploy prints the database's own error lines when an update fails.
+- **Fine permissions on every endpoint** (DEC-183, MW-77, AC-10). All 724 endpoints map to one permission; duty roles
+  are checked against it (trader: orders yes, limits and strategies no; quant: strategies and backtests yes, orders no;
+  risk manager: limits and kill switches yes, orders no); the classic four roles keep exactly their reach; new
+  **Access › Permission map**; `trading.view` and `risk.case.manage` added.
+- **Codes per organisation** (AC-11, migration 106): the same account / connection / strategy / playbook codes in two
+  organisations; one firm-wide limit, kill switch and trading state per organisation, applying to its orders only.
+- **Isolation tiers** (AC-12, migration 107): move an organisation to its own schema or a dedicated database (pause,
+  copy, verify every table, switch, resume; rollback); **Platform › Isolation tiers** shows every move step by step;
+  the tier is no longer edited by hand.
+- **New venues** (AC-13): Binance (spot, USDⓈ-M futures), Bybit v5, Interactive Brokers (Client Portal Web API) and FIX
+  4.2/4.4 order routing, with reconciliation book reads; `docs/PROVIDER_CAPABILITIES.md` regenerated.
+- Tests: `test_permissions.py`, `test_tiers.py`, `test_venues.py` (adapter kit and full lifecycles through the order
+  engine), the full backend suite, the UI suite (permission map, isolation tiers), a replay of migrations 105–107 on
+  a copy of the server path with insert-only rows.
+- Not verified: the venues against their real sandboxes; a dedicated instance in operation. Open: AC-14 (per-organisation
+  firm currency and risk settings), AC-15 (persistent FIX sessions), AC-16 (tier-aware jobs beyond orders and risk).
+
 ## [1.33.0] · 2026-12-09 · Agent: Claude
 - **Organisations and access: developer, individual and firm logins** (DEC-182, MW-76, gap section AC). Migration 105.
   - **Organisations** (individual or firm); today's data is the HOME organisation; an organisation switcher in the top

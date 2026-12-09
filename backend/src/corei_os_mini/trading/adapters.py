@@ -14,6 +14,7 @@ Purpose:
   * Failures reach the engine as exactly one of brokers.NotSent (nothing reached the broker), brokers.Refused (the
     broker said no) or brokers.Lost (sent, outcome unknown — never re-sent); Unsupported for an operation the
     adapter does not offer.
+1.34.0: Binance, Bybit, IBKR and FIX order routing join through trading.venues (the same kit).
 Must never: decide risk, change order state outside settle (which hands back to the engine), resend after Lost, or
 claim a capability it does not implement (tests/test_adapter_contract.py, the conformance kit, checks).
 Dependencies: trading.brokers (transports: MT5 bridge, Upstox client), trading.execution / posttrade (booking).
@@ -179,6 +180,93 @@ class Paper(Adapter):
             position_model='NETTING per book', statements='every fill (internal)', order_rate='none')
 
 
+class _Venue(Adapter):
+    """1.34.0: an adapter over a trading.venues transport (crypto exchanges, IBKR, FIX order routing)."""
+    transport = ''
+
+    def _t(self, o: dict, actor: str, purpose: str):
+        from . import venues
+        return getattr(venues, self.transport)(o['account_id'], actor, purpose)
+
+    def place(self, o, payload, cfg, actor):
+        return {'data': self._t(o, actor, f'Send an order to {self.name}').place(o)}
+
+    def settle(self, order_id, result):
+        from . import execution
+        return execution.acknowledged(order_id, (result.get('data') or {}).get('order_id'))
+
+    def lookup(self, o, actor):
+        return self._t(o, actor, f'Look an order up at {self.name}').found(o)
+
+    def cancel(self, o, actor):
+        self._t(o, actor, f'Cancel an order at {self.name}').cancel(o)
+
+    def modify(self, o, changes, actor):
+        unsupported = set(changes) - set(self.capabilities().modify_fields)
+        if unsupported:
+            raise Unsupported(f"{self.name} amends {', '.join(self.capabilities().modify_fields)} only")
+        return {'adapter': self.name, **self._t(o, actor, f'Amend an order at {self.name}').modify(o, changes)}
+
+
+class Binance(_Venue):
+    """Binance spot and USDⓈ-M futures (REST, HMAC-signed, client order ID = the order's tag)."""
+    name, transport = 'BINANCE', 'Binance'
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            name=self.name, description='Binance spot and USDⓈ-M futures (crypto) through the REST API with an IP-restricted key',
+            orders='BROKER', market_data=False, environments=['DEMO', 'LIVE'], asset_classes=['CRYPTO'],
+            order_types=['MARKET', 'LIMIT', 'STOP'], time_in_force=['GTC', 'IOC'], native_modify=True, modify_fields=['limit_price'],
+            partial_fills=True, attached_stops=False, position_model='spot balances; futures one-way NETTING', status_by_client_id=True,
+            client_id='newClientOrderId (36 characters)', statements='trades per order (myTrades / userTrades)',
+            order_rate='per connection (setting); venue weight limits answered as uncertain', exchange_rate='none',
+            regulatory=['API key restricted to this server IP', 'futures amend = limit price only; spot amend = cancel and place'])
+
+
+class Bybit(_Venue):
+    """Bybit v5 unified (spot, linear and inverse perpetuals and futures, options)."""
+    name, transport = 'BYBIT', 'Bybit'
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            name=self.name, description='Bybit v5 unified API (crypto spot, perpetuals, futures, options)', orders='BROKER', market_data=False,
+            environments=['DEMO', 'LIVE'], asset_classes=['CRYPTO'], order_types=['MARKET', 'LIMIT', 'STOP'], time_in_force=['GTC', 'IOC'],
+            native_modify=True, modify_fields=['limit_price', 'stop_price', 'quantity'], partial_fills=True, attached_stops=False,
+            position_model='NETTING (one-way) per category', status_by_client_id=True, client_id='orderLinkId (36 characters)',
+            statements='executions per order', order_rate='per connection (setting); venue limits answered as uncertain', exchange_rate='none',
+            regulatory=['API key restricted to this server IP'])
+
+
+class Ibkr(_Venue):
+    """Interactive Brokers through the Client Portal Web API (the person's own gateway session)."""
+    name, transport = 'IBKR', 'Ibkr'
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            name=self.name, description='Interactive Brokers (stocks, options, futures, forex, bonds worldwide) through the Client Portal Web API',
+            orders='BROKER', market_data=False, environments=['DEMO', 'LIVE'], asset_classes=['EQUITY', 'OPTION', 'FUTURE', 'FX', 'INDEX', 'COMMODITY', 'BOND'],
+            order_types=['MARKET', 'LIMIT', 'STOP'], time_in_force=['DAY', 'GTC', 'IOC'], native_modify=True,
+            modify_fields=['limit_price', 'stop_price', 'quantity'], partial_fills=True, attached_stops=False, position_model='NETTING (per contract)',
+            status_by_client_id=True, client_id='cOID / order_ref', statements='executions of the last 7 days',
+            order_rate='per connection (setting)', exchange_rate='none',
+            regulatory=['the person signs in to their own gateway (no IBKR password in COREI)', 'warnings confirmed only for listed message IDs'])
+
+
+class FixOrders(_Venue):
+    """Any FIX 4.2 / 4.4 order venue (prime brokers, ECNs, exchanges)."""
+    name, transport = 'FIX_ORDERS', 'FixOrders'
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            name=self.name, description='FIX 4.2 / 4.4 order routing (forex prime brokers, ECNs, exchanges)', orders='BROKER', market_data=False,
+            environments=['DEMO', 'LIVE'], asset_classes=['FX', 'METAL', 'INDEX', 'COMMODITY', 'CRYPTO', 'EQUITY', 'FUTURE', 'OPTION'],
+            order_types=['MARKET', 'LIMIT', 'STOP'], time_in_force=['DAY', 'GTC', 'IOC'], native_modify=True,
+            modify_fields=['limit_price', 'stop_price', 'quantity'], partial_fills=True, attached_stops=False, position_model='venue (drop copy)',
+            status_by_client_id=True, client_id='ClOrdID 11 (OrderStatusRequest H)', statements='execution reports; positions from the venue statement',
+            order_rate='per connection (setting)', exchange_rate='none',
+            regulatory=['session per action with ResetSeqNumFlag; venues that need one persistent session: see the gap register'])
+
+
 class FixReader(Adapter):
     """FIX market-data sessions (read only): prices in, no orders out."""
     name = 'FIX_READER'
@@ -188,7 +276,7 @@ class FixReader(Adapter):
                             environments=['DEMO', 'LIVE'], asset_classes=['FX', 'METAL', 'INDEX', 'COMMODITY', 'CRYPTO', 'EQUITY'])
 
 
-ALL: list[Adapter] = [Mt5Bridge(), Upstox(), Paper(), FixReader()]
+ALL: list[Adapter] = [Mt5Bridge(), Upstox(), Binance(), Bybit(), Ibkr(), FixOrders(), Paper(), FixReader()]
 _BY_NAME = {a.name: a for a in ALL}
 
 

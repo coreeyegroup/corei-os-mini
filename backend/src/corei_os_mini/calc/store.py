@@ -61,7 +61,7 @@ def ensure_builtins(db) -> None:
             continue
         if row is None:
             gid = db.execute('INSERT INTO calc_graphs(id, code, name, purpose, description, builtin, created_by) VALUES (%s,%s,%s,%s,%s,true,%s) '
-                             'ON CONFLICT (code) DO UPDATE SET builtin = true RETURNING id',
+                             'ON CONFLICT (tenant_id, code) DO UPDATE SET builtin = true RETURNING id',
                              (uuid4(), code, b['name'], b['purpose'], b['description'], 'platform')).fetchone()['id']
             n = 1
         else:
@@ -106,7 +106,7 @@ def version(db, code: str, n: int | None = None) -> dict | None:
 
 def _graph_row(db, code: str, lock: bool = False) -> dict:
     ensure_builtins(db)
-    row = db.execute('SELECT * FROM calc_graphs WHERE code = %s' + (' FOR UPDATE' if lock else ''), (code,)).fetchone()
+    row = db.execute('SELECT * FROM calc_graphs WHERE code = %s AND tenant_id = corei_ctx_tenant()' + (' FOR UPDATE' if lock else ''), (code,)).fetchone()
     if row is None:
         raise HTTPException(404, f'There is no calculation graph {code}.')
     return dict(row)
@@ -117,7 +117,7 @@ def create(db, actor: str, code: str, name: str, purpose: str, description: str,
     if definition.get('purpose') != purpose:
         raise HTTPException(422, f"The definition's purpose ({definition.get('purpose')}) must be the graph's purpose ({purpose}).")
     d, h = _check(definition)
-    if db.execute('SELECT 1 FROM calc_graphs WHERE code = %s', (code,)).fetchone():
+    if db.execute('SELECT 1 FROM calc_graphs WHERE code = %s AND tenant_id = corei_ctx_tenant()', (code,)).fetchone():
         raise HTTPException(409, f'A calculation graph called {code} already exists.')
     gid = db.execute('INSERT INTO calc_graphs(id, code, name, purpose, description, created_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id',
                      (uuid4(), code, name, purpose, description, actor)).fetchone()['id']
@@ -233,12 +233,12 @@ def bind(db, actor: str, kind: str, target: str, code: str, n: int | None, param
             is_dep = bool(db.execute('SELECT 1 FROM cfg_deployments WHERE id=%s', (str(_U(target)),)).fetchone())
         except ValueError:
             pass
-        if not is_dep and not db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s', (target,)).fetchone():
+        if not is_dep and not db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant()', (target,)).fetchone():
             raise HTTPException(404, f'There is no deployment or strategy {target} to size.')
     if kind == 'RISK_CHECK':   # 1.29.0: enforced in the pre-trade gate; the target says where it applies
         if str(parameters.get('mode', 'ENFORCE')).upper() not in ('ENFORCE', 'ADVISORY'):
             raise HTTPException(422, 'A risk check binding is ENFORCE (refuses) or ADVISORY (warns).')
-        found = target == 'FIRM' or bool(db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s UNION SELECT 1 FROM cfg_instruments WHERE symbol=%s',
+        found = target == 'FIRM' or bool(db.execute('SELECT 1 FROM cfg_strategies WHERE code=%s AND tenant_id=corei_ctx_tenant() UNION SELECT 1 FROM cfg_instruments WHERE symbol=%s',
                                                     (target, target)).fetchone())
         if not found:
             try:
@@ -251,7 +251,7 @@ def bind(db, actor: str, kind: str, target: str, code: str, n: int | None, param
         if not found:
             raise HTTPException(404, f'A risk check applies to FIRM, an account, a run, a desk (id), a strategy (code) or an instrument (symbol); {target} is none of these.')
     if kind == 'SIGNAL_DEFINITION':
-        d = db.execute('SELECT code, kind, parameters FROM sig_definitions WHERE code = %s', (target,)).fetchone()
+        d = db.execute('SELECT code, kind, parameters FROM sig_definitions WHERE code = %s AND tenant_id = corei_ctx_tenant()', (target,)).fetchone()
         if d is None:
             raise HTTPException(404, f'There is no signal definition {target}.')
         names = {p['name'] for p in v['definition'].get('parameters', [])}
@@ -268,7 +268,7 @@ def bind(db, actor: str, kind: str, target: str, code: str, n: int | None, param
     row = db.execute('INSERT INTO calc_bindings(id, kind, target, graph_version_id, parameters, created_by, reason) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                      (uuid4(), kind, target, v['id'], Jsonb(_jsonable(parameters)), actor, reason)).fetchone()
     if kind == 'SIGNAL_DEFINITION':
-        db.execute('DELETE FROM sig_live WHERE definition_id = (SELECT id FROM sig_definitions WHERE code = %s)', (target,))
+        db.execute('DELETE FROM sig_live WHERE definition_id = (SELECT id FROM sig_definitions WHERE code = %s AND tenant_id = corei_ctx_tenant())', (target,))
     cs.audit(db, actor, 'BIND_CALC_GRAPH', 'calc_binding', row['id'], None if not before else cs.clean(before),
              {'kind': kind, 'target': target, 'graph': code, 'version': v['version'], 'hash': v['hash']}, reason)
     return cs.clean(row)
@@ -280,7 +280,7 @@ def unbind(db, actor: str, binding_id, reason: str) -> dict:
         raise HTTPException(404, 'No active binding with that id.')
     db.execute('UPDATE calc_bindings SET active = false, ended_by = %s, ended_at = now() WHERE id = %s', (actor, row['id']))
     if row['kind'] == 'SIGNAL_DEFINITION':
-        db.execute('DELETE FROM sig_live WHERE definition_id = (SELECT id FROM sig_definitions WHERE code = %s)', (row['target'],))
+        db.execute('DELETE FROM sig_live WHERE definition_id = (SELECT id FROM sig_definitions WHERE code = %s AND tenant_id = corei_ctx_tenant())', (row['target'],))
     cs.audit(db, actor, 'UNBIND_CALC_GRAPH', 'calc_binding', row['id'], cs.clean(row), None, reason)
     return cs.clean(row)
 

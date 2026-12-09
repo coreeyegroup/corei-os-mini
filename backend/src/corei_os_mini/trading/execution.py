@@ -461,6 +461,11 @@ def check_nodes() -> int:
     return len(ids)
 
 
+def _protect() -> None:
+    with store.transaction('write') as db:
+        oms.protect(db, _now())
+
+
 def _loop() -> None:
     last_recon = 0.0
     last_nodes = 0.0
@@ -469,12 +474,12 @@ def _loop() -> None:
         _wake.wait(2.0)
         _wake.clear()
         try:
-            with store.transaction('write') as db:
-                oms.protect(db, _now())  # paper and Upstox stops between trading cycles
+            from ..access import tiers   # 1.34.0: once for the shared tables, once in each organisation's own schema
+            tiers.each(_protect)      # paper and Upstox stops between trading cycles
             from . import algos
-            algos.tick(_now())        # execution algorithms between trading cycles (TWAP slices, iceberg clips)
-            dispatch()
-            sync()
+            tiers.each(lambda: algos.tick(_now()))   # execution algorithms (TWAP slices, iceberg clips)
+            tiers.each(dispatch)
+            tiers.each(sync)
             if _time.monotonic() - last_recon > 60:
                 last_recon = _time.monotonic()
                 from . import posttrade

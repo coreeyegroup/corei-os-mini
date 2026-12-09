@@ -1,5 +1,6 @@
-/* Access (1.33.0, DEC-182): organisations, members, roles, grants, delegations, settings, and the developer (platform)
- * console — one screen for individuals, firms and the platform team.
+/* Access (1.33.0, DEC-182; 1.34.0, DEC-183): organisations, members, roles, grants, delegations, settings, the permission
+ * map (which permission each action needs, and whether you hold it), and the developer (platform) console with
+ * organisation isolation tiers (own schema / dedicated database: pause, copy, verify, switch, rollback).
  * Why: every person acts through a membership in an organisation and the role grants it holds; the developer login has
  * every access and control, each use logged and shown to the organisation it touched.
  * Must never: show a platform section to someone without a platform role; display an invitation code again after it is
@@ -72,7 +73,8 @@ function MyAccess() {
     <p>{(me.grants ?? []).map((g: Row) => <span key={g.id}>{pill(g.role_code)} <small>{g.scope_kind !== 'TENANT' ? `${g.scope_kind.toLowerCase()} scope` : ''}{g.ends_at ? ` until ${when(g.ends_at)}` : ''}</small> </span>)}
       {me.platform_roles?.length > 0 && <> · platform: {me.platform_roles.map((r: string) => <span key={r}>{pill(r, 'warn')} </span>)}</>}</p>
     <details><summary>{me.permissions?.length} permissions (classic roles: {(me.classic_roles ?? []).join(', ')})</summary>
-      <p className="cfg-note">{(me.permissions ?? []).join(' · ')}</p></details>
+      <p className="cfg-note">{(me.permissions ?? []).join(' · ')}</p>
+      {(me.duty_permissions ?? []).length > 0 && <p className="cfg-note">Checked per action (duty roles): {me.duty_permissions.join(' · ')}</p>}</details>
     <button onClick={reload}>Refresh</button>
   </div>;
 }
@@ -268,8 +270,9 @@ function PlatformOrgs() {
           <button onClick={() => { const r = window.prompt('Reason for the access request?'); if (r) void act(() => api(`${A}/platform/consents`, 'POST', { tenant_id: t.id, reason: r, minutes: 120 }), 'Requested.'); }}>Request consent</button>
           {t.code !== 'HOME' && (t.status === 'ACTIVE' ? <button onClick={() => patch(t, { status: 'SUSPENDED' })}>Suspend</button> : <button onClick={() => patch(t, { status: 'ACTIVE' })}>Reactivate</button>)}
           {t.code !== 'HOME' && t.status !== 'ARCHIVED' && <button onClick={() => patch(t, { status: 'ARCHIVED' })}>Archive</button>}
-          <button onClick={() => { const v = window.prompt('Plan, isolation (POOLED/SCHEMA/DATABASE), features JSON — e.g. STANDARD,POOLED,{"trading.live":false}', `${t.plan},${t.isolation},${JSON.stringify(t.features ?? {})}`); if (!v) return;
-            const [plan, iso, ...rest] = v.split(','); try { patch(t, { plan, isolation: iso, features: JSON.parse(rest.join(',') || '{}') }); } catch { window.alert('Features must be JSON.'); } }}>Plan & features</button></td></tr>)}</tbody></table>
+          <button onClick={() => { const v = window.prompt('Plan, features JSON — e.g. STANDARD,{"trading.live":false}', `${t.plan},${JSON.stringify(t.features ?? {})}`); if (!v) return;
+            const [plan, ...rest] = v.split(','); try { patch(t, { plan, features: JSON.parse(rest.join(',') || '{}') }); } catch { window.alert('Features must be JSON.'); } }}>Plan & features</button>
+          {t.code !== 'HOME' && <TierActions t={t} act={act} />}</td></tr>)}</tbody></table>
     <form className="cfg-form" onSubmit={e => { e.preventDefault(); void act(() => api(`${A}/platform/tenants`, 'POST', { ...f, owner_username: f.owner_username || null }), 'Organisation created.'); }} aria-label="Create an organisation">
       <h4>Create an organisation</h4>
       <label>Code <input required value={f.code} onChange={e => setF({ ...f, code: e.target.value })} /></label>
@@ -279,6 +282,45 @@ function PlatformOrgs() {
       <label>Base currency <input value={f.base_currency} onChange={e => setF({ ...f, base_currency: e.target.value.toUpperCase() })} /></label>
       <label>Duty set <select value={f.duty_set} onChange={e => setF({ ...f, duty_set: e.target.value })}>{['FULL', 'LEAN', 'SINGLE_OWNER', 'INDIVIDUAL', 'CUSTOM'].map(x => <option key={x}>{x}</option>)}</select></label>
       <label>Owner (existing username) <input value={f.owner_username} onChange={e => setF({ ...f, owner_username: e.target.value })} /></label><button>Create</button></form></div>;
+}
+
+/* Isolation tier (1.34.0): an organisation moves to its own schema or a dedicated database by the automated procedure
+ * (no order in flight → pause → copy → verify every table → switch → resume), and back by rollback. */
+function TierActions({ t, act }: { t: Row; act: (f: () => Promise<unknown>, ok: string) => Promise<void> }) {
+  const url = `${A}/platform/tenants/${t.id}/tier`;
+  if (t.isolation !== 'POOLED')
+    return <button onClick={() => { const r = window.prompt(`Move ${t.name} back to the shared tables? Its rows are copied back. Reason:`); if (r) void act(() => api(`${url}/rollback`, 'POST', { reason: r }), 'Moved back to the shared tables.'); }}>Roll back tier</button>;
+  return <>
+    <button onClick={() => { const r = window.prompt(`Move ${t.name} to its own schema? Trading pauses for the copy (seconds). Reason:`); if (r) void act(() => api(url, 'POST', { to: 'SCHEMA', reason: r }), 'Moved to its own schema (verified).'); }}>Own schema</button>
+    <button onClick={() => { const env = window.prompt('Environment variable on this server holding the dedicated database address (COREI_TIER_DB_…):', 'COREI_TIER_DB_'); if (!env) return;
+      const web = window.prompt('Web address of the dedicated COREI instance (people are sent there):', 'https://'); const r = window.prompt('Reason:'); if (r) void act(() => api(url, 'POST', { to: 'DATABASE', target: env, url: web, reason: r }), 'Moved to its dedicated database (verified).'); }}>Dedicated database</button></>;
+}
+
+function TierMoves() {
+  const [d, error] = useData<Row>(`${A}/platform/tier-moves`, 30_000);
+  return <div className="cfg-pane"><Msg error={error} />
+    <p className="cfg-note">Every move: no order in flight → pause (firm-wide HALTED) → copy → verify (rows and checksum of every table) → switch → resume. A failure changes nothing and resumes trading.</p>
+    <table className="cfg-table compact"><thead><tr><th>When</th><th>Organisation</th><th>From → to</th><th>Target</th><th>State</th><th>Steps</th><th>By · reason</th></tr></thead>
+      <tbody>{(d?.items ?? []).map((m: Row) => <tr key={m.id}><td>{when(m.created_at)}</td><td><small>{m.tenant_id}</small></td><td>{m.from_tier.toLowerCase()} → {m.to_tier.toLowerCase()}</td>
+        <td>{m.target}</td><td>{pill(m.state, m.state === 'FAILED' ? 'live' : m.state === 'SWITCHED' || m.state === 'ROLLED_BACK' ? 'ok' : 'warn')}</td>
+        <td><small>{(m.steps ?? []).map((x: Row) => x.step + (x.error ? ` (${x.error})` : '')).join(' → ')}</small></td><td>{m.requested_by} · {m.reason}</td></tr>)}</tbody></table></div>;
+}
+
+/* The permission map (1.34.0): every action of the platform, the permission it needs, the classic roles that could
+ * always do it, and whether you can now. */
+function PermissionMap() {
+  const [d, error] = useData<Row>(`${A}/endpoints`, 300_000);
+  const [q, setQ] = useState(''), [mine, setMine] = useState('all');
+  const rows = useMemo(() => (d?.items ?? []).filter((r: Row) => (!q || `${r.method} ${r.path} ${r.permission}`.toLowerCase().includes(q.toLowerCase()))
+    && (mine === 'all' || (mine === 'yes') === r.you)), [d, q, mine]);
+  return <div className="cfg-pane"><Msg error={error} />
+    <p className="cfg-note">{d?.count ?? '…'} actions, {d?.unmapped ?? 0} without a permission. Duty roles are checked against the permission; the four classic roles keep exactly what they could always do.</p>
+    <div className="cfg-form"><label>Find <input value={q} onChange={e => setQ(e.target.value)} placeholder="orders, risk/limits, strategy.edit…" aria-label="Find an action" /></label>
+      <label>Show <select value={mine} onChange={e => setMine(e.target.value)} aria-label="Filter by access"><option value="all">all</option><option value="yes">what I can do</option><option value="no">what I cannot do</option></select></label></div>
+    <table className="cfg-table compact"><thead><tr><th>Action</th><th>Permission</th><th>Classic roles</th><th>You</th></tr></thead>
+      <tbody>{rows.slice(0, 400).map((r: Row) => <tr key={`${r.method} ${r.path}`}><td><code>{r.method} {r.path}</code></td><td>{r.permission === 'AUTH' ? 'signed in (checks its own rules)' : r.permission}</td>
+        <td><small>{(r.classic ?? []).join(', ')}</small></td><td>{r.you ? pill('yes', 'ok') : pill('no')}</td></tr>)}</tbody></table>
+    {rows.length > 400 && <p className="cfg-note">Showing 400 of {rows.length}: narrow the search.</p>}</div>;
 }
 
 function JsonSetting({ k, v, reload }: { k: string; v: Row; reload: () => void }) {
@@ -356,10 +398,12 @@ export default function AccessView() {
     s('delegations', 'Family & delegates', 'Work', 'Give view or trade access to named accounts.', () => <Delegations />, has('org.delegations.manage')),
     s('notices', 'Notices & platform access', 'Monitor', 'Platform access requests, who entered, self-approvals to review, notices.', () => <Notices />, has('org.view')),
     s('invites', 'Invitations', 'Work', 'Invite people to join (or, for the platform, to create an organisation).', () => <Invites platform={platform} />, has('org.members.manage') || platform),
+    s('permissions', 'Permission map', 'Monitor', 'Every action, the permission it needs, and whether you can do it here.', () => <PermissionMap />, has('org.view')),
     s('settings', 'Organisation settings', 'Configure', 'Self-approval, grant approval, duty set, two-factor, sessions, IP allow-list, platform access, jurisdiction and registration.', () => <OrgSettings />, has('org.view')),
     s('platform-orgs', 'Platform · Organisations', 'Configure', 'Every organisation: create, enter (logged), consent, suspend, archive, plan, isolation, features.', () => <PlatformOrgs />, platform),
     s('platform-settings', 'Platform · Settings', 'Configure', 'Onboarding modes, transparency, ceilings, catalogue writes, duty sets, review period, jurisdictions.', () => <PlatformSettings />, platform),
     s('platform-users', 'Platform · Users', 'Configure', 'Every user, their organisations and platform roles.', () => <PlatformUsers />, platform),
+    s('platform-tiers', 'Platform · Isolation tiers', 'Monitor', 'Organisation moves to an own schema or a dedicated database, and rollbacks, step by step.', () => <TierMoves />, platform),
     s('platform-log', 'Platform · Access log', 'Monitor', 'Every platform entry into an organisation and every consent.', () => <PlatformLog />, platform),
   ].filter(Boolean) as Section[];
   return <StageShell view="Access" sections={sections} groupLabels={{ Overview: 'Me', Work: 'Organisation', Monitor: 'Oversight', Configure: 'Settings & platform' }} defaultSection="me"

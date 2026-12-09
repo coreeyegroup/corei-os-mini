@@ -204,7 +204,7 @@ def _next_code(db, code: str) -> str:
     n = 2
     while True:
         cand = f'{base[:31 - len(str(n)) - 2]}_R{n}'
-        if not db.execute('SELECT 1 FROM cfg_accounts WHERE code=%s', (cand,)).fetchone():
+        if not db.execute('SELECT 1 FROM cfg_accounts WHERE code=%s AND tenant_id=corei_ctx_tenant()', (cand,)).fetchone():
             return cand
         n += 1
 

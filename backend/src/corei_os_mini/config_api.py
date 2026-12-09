@@ -76,11 +76,11 @@ def put_execution_control(environment: Literal['DEMO', 'LIVE'], payload: dict, r
     that Risk approver or Trading operations may take."""
     _no_store(response)
     data = parse(ExecutionControlIn, payload)
-    if data.trading_enabled and not user.has('RISK_APPROVER'):
+    if data.trading_enabled and not user.may('risk.live.approve', 'RISK_APPROVER'):
         raise HTTPException(403, 'Turning order sending on needs the Risk approver role.')
     if data.trading_enabled and not reauthenticated:
         raise HTTPException(428, 'Re-enter your password to confirm this action.')
-    if not data.trading_enabled and not user.has('RISK_APPROVER', 'TRADING_OPS'):
+    if not data.trading_enabled and not user.may('risk.kill.switch', 'RISK_APPROVER', 'TRADING_OPS'):
         raise HTTPException(403, 'Turning order sending off needs the Risk approver or Trading operations role.')
     return store.set_execution_control(user.username, environment, data.trading_enabled, data.reason, data.version,
                                        data.confirm_environment)

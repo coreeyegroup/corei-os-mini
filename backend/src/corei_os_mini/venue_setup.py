@@ -78,7 +78,7 @@ def _server_key(name: str) -> str:
 
 def _connection_code(db, provider_code: str, environment: str, tag: str = 'MT5') -> str:
     base = f'{provider_code}_{tag}_{environment}'[:29].rstrip('_')
-    taken = {r['code'] for r in db.execute('SELECT code FROM cfg_connections WHERE code LIKE %s', (base + '%',)).fetchall()}
+    taken = {r['code'] for r in db.execute('SELECT code FROM cfg_connections WHERE code LIKE %s AND tenant_id = corei_ctx_tenant()', (base + '%',)).fetchall()}
     code, n = base, 2
     while code in taken:
         code, n = f'{base}_{n}', n + 1
