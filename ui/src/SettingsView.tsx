@@ -20,6 +20,7 @@ import UpdatePanel from './UpdatePanel';
 import PlatformMode from './PlatformMode';
 import { defaultAppearance, type Appearance } from './appearance';
 import { SETTINGS, isModified, resetAll, resetSetting, setSetting, setting, useSettings, type SettingDef } from './userSettings';
+import { resetSeen } from './Info';
 
 type LayoutLike = { left: boolean; right: boolean; bottom: boolean; leftWidth: number; rightWidth: number; bottomHeight: number };
 type Shortcut = { section: string; label: string; shortcut?: string };
@@ -66,7 +67,8 @@ function AccountSetting({ def }: { def: SettingDef }) {
   const bad = def.type === 'text' && def.pattern && !new RegExp(def.pattern).test(draft);
   return <Row_ id={def.id} label={def.label} description={def.description} scope="ACCOUNT" modified={isModified(def.id)} onReset={() => { resetSetting(def.id); setDraft(String(def.default)); }}>
     {def.type === 'boolean' ? <input type="checkbox" aria-label={def.label} checked={!!v} onChange={e => setSetting(def.id, e.target.checked)} />
-      : def.type === 'select' ? <select aria-label={def.label} value={String(v)} onChange={e => setSetting(def.id, e.target.value)}>{def.options!.map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
+      : def.type === 'select' ? <><select aria-label={def.label} value={String(v)} onChange={e => setSetting(def.id, e.target.value)}>{def.options!.map(([o, l]) => <option key={o} value={o}>{l}</option>)}</select>
+        {def.id === 'workbench.help' && <button type="button" title="Page explanations open once more on your next visit to each page" onClick={() => resetSeen()}>Show explanations again</button>}</>
         : <input aria-label={def.label} aria-invalid={!!bad} value={draft} onChange={e => setDraft(def.id === 'trading.paperAccount' ? e.target.value.toUpperCase() : e.target.value)}
           onBlur={() => { if (!bad) setSetting(def.id, draft); }} />}
   </Row_>;

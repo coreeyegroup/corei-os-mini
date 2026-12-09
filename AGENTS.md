@@ -57,6 +57,28 @@ never narrow a market, provider, feature or setting without the owner's explicit
 - Every source file starts with a header docstring (why, purpose, must-never, dependencies, consumers). `scripts/release_check.py` fails when a backend file has no "Must never:" line (1.27.0).
 - Claims are backed by tests; say what was not verified.
 
+### Owner's design rules for every screen (DEC-187; never relax them without the owner)
+
+**Rule D — density: no blank space, every pixel carries information, readable type, tight spacing.** The reference
+screens are Home, Market data, Option chain and Risk.
+- Text is never below 11 px. Four sizes: 11 (captions, table headers), 12 (body, tables, fields), 13 (section titles),
+  14 (page and window titles); larger only for a headline figure. Use the tokens `--fs-1`…`--fs-4` (density.css).
+- Spacing 2–8 px (`--sp-1`…`--sp-4`), rows 22 px (26 px comfortable). No padding or gap of 12 px or more except
+  structural offsets (indents, list markers, icons).
+- No cards for lists or settings; counts are one-line stat strips (`Kpis`); an empty state is one line with its action.
+- Floating windows follow windows.css (one colour, 30 px title bar, 13 px type, 26 px controls, actions always visible).
+- `scripts/check_density.py` fails the build on a breach (scripts/tests/test_density.py).
+
+**Rule E — explain once.** Explanations are for the first visit; after that they sit behind an ⓘ.
+- A page or section explanation goes in the page's `<Info intro=…>`: it opens once by itself on the first visit (as a
+  popover, nothing moves), then stays behind the ⓘ. No "Got it" buttons.
+- Long notes (`p/div.cfg-note`, 10 words or more) fold into an ⓘ automatically; do not write explanation sentences on
+  screens. Field hints become the placeholder and an ⓘ beside the label (`Field`).
+- Opening or closing an explanation never moves a button or a window (popover over the page, not text in the flow).
+- Never hidden: errors, warnings, blocking reasons, LIVE and real-money state, stale data, units, and the effect line
+  of a confirmation.
+- Settings › Appearance › Help text: First visit (default) · Only behind ⓘ · Always shown; "Show explanations again".
+
 ## 5. Deploying (owner's Ubuntu server)
 
 ```

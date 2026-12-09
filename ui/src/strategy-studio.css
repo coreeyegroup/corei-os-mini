@@ -3,7 +3,7 @@
   display: grid;
   gap: 10px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px 8px;
 }
 .studio [hidden] { display: none; }
 .studio h2, .studio h3 { margin: 0; line-height: 1.35; }
@@ -15,7 +15,7 @@
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px 14px;
+  gap: 8px 8px;
 }
 .studio-nav, .studio-subnav, .studio-actions {
   display: flex;
@@ -56,7 +56,7 @@
 }
 .studio button:disabled { opacity: .55; }
 .studio-stage, .studio-canvas-toolbar, .studio-panel, .studio-empty {
-  padding: 10px 12px;
+  padding: 10px 8px;
   border: 1px solid var(--line);
   background: var(--surface);
 }
@@ -107,7 +107,7 @@
 .studio-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(130px, .55fr) auto;
-  gap: 8px 14px;
+  gap: 8px 8px;
   align-items: center;
   border-radius: 6px 6px 0 0;
 }
@@ -132,7 +132,7 @@
 .studio-form-row .studio-actions { margin-inline-start: auto; }
 .studio-draft-title { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .studio-canvas-toolbar, .studio-stage ~ .studio-panel, .studio-draft-panels > .studio-panel, .studio-empty { border-top: 0; }
-.studio-inline-notice { padding: 6px 12px; color: var(--accent); }
+.studio-inline-notice { padding: 6px 8px; color: var(--accent); }
 .studio-stack, .studio-panel { display: grid; gap: 10px; min-width: 0; }
 .studio-stack .studio-panel { border-radius: 6px; }
 .studio-draft-panels > .studio-panel { border-radius: 0 0 6px 6px; }
@@ -181,7 +181,7 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 12px;
+  padding: 8px;
   border-left: 1px solid var(--line);
   background: var(--surface);
 }
@@ -299,7 +299,7 @@
 .studio-strategy-filter {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 8px;
   min-width: 0;
   margin: 0;
   border: 1px solid var(--line);
@@ -315,7 +315,7 @@
 .studio-picker-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 8px;
   max-height: 10rem;
   overflow: auto;
 }
@@ -330,7 +330,7 @@
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 12px;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--canvas);
@@ -361,8 +361,8 @@
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 10px 12px;
+  gap: 8px 8px;
+  padding: 10px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
@@ -382,17 +382,17 @@
 /* 1.31.0 Strategy Studio flow */
 .sflow-bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line, #ddd); }
 .sflow-bar button[aria-current="page"] { font-weight: 600; border-bottom: 2px solid currentColor; }
-.sflow-sep { margin-left: 12px; opacity: .7; font-size: .85em; }
-.sflow { padding: 8px 12px; }
+.sflow-sep { margin-left: 12px; opacity: .7; font-size: max(11px, .85em); }
+.sflow { padding: 8px 8px; }
 .sflow-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-bottom: 6px; }
 .sflow-gates .cfg-pill { margin-right: 2px; }
 .sflow-pro { margin-left: auto; }
-.sflow-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.sflow-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px; align-items: start; }
 .sflow-rows { margin: 6px 0; }
 .sflow-change td { font-weight: 600; }
 .sflow-funnel li { margin: 2px 0; }
 /* 1.32.0: one stepper with status; one kind of sub-tab per stage */
-.sflow-steps .sflow-n { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 50%; border: 1px solid currentColor; font-size: 0.8em; margin-right: 2px; }
+.sflow-steps .sflow-n { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 50%; border: 1px solid currentColor; font-size: max(11px, 0.8em); margin-right: 2px; }
 .sflow-steps button.done .sflow-n { background: var(--ok, #2e7d32); color: #fff; border-color: transparent; }
 .sflow-steps .sflow-tools { margin-left: auto; }
 .sflow-tabs { border-bottom: 1px solid var(--line, #ddd); margin-bottom: 8px; }

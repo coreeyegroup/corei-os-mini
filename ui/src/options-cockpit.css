@@ -1,7 +1,7 @@
 /* Options cockpit (1.0.0): watchlist · chart + chain · signal + trade · dock; settings drawer. Theme variables only. */
 .ck { --ck-up: var(--ready); --ck-down: var(--danger); --ck-warn: var(--amber, #d29922); --ck-gap: 8px; --ck-pad: 10px;
   display: flex; flex-direction: column; gap: var(--ck-gap); font-variant-numeric: tabular-nums; }
-.ck-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px var(--ck-pad); border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ck-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px var(--ck-pad); border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .ck-top > b { font-size: 1.25em; letter-spacing: .02em; }
 .ck-top .ck-sp { flex: 1; }
 .ck-grid { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(320px, 400px); gap: var(--ck-gap); align-items: start; }
@@ -16,9 +16,9 @@
 .ck-card > header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .ck-card > header h4 { margin: 0; font-size: 1.15em; }
 .ck-card > header > small, .ck-card > header > .ck-age { margin-left: auto; }
-.ck-age { color: var(--muted); font-size: .9em; }
+.ck-age { color: var(--muted); font-size: max(11px, .9em); }
 .ck-age.stale { color: var(--ck-warn); font-weight: 600; }
-.ck-chip { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); font-size: .9em; font-weight: 600; white-space: nowrap; }
+.ck-chip { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); font-size: max(11px, .9em); font-weight: 600; white-space: nowrap; }
 .ck-chip.ok { color: var(--ck-up); border-color: var(--ck-up); }
 .ck-chip.bad { color: var(--ck-down); border-color: var(--ck-down); }
 .ck-chip.warn { color: var(--ck-warn); border-color: var(--ck-warn); }
@@ -33,25 +33,25 @@
 .ck-gauge-bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); }
 .ck-gauge-bar em { position: absolute; top: -2px; bottom: -2px; width: 1px; border-left: 1px dashed var(--muted); }
 .ck-gauge-n { font-size: 1.5em; font-weight: 700; min-width: 70px; text-align: right; }
-.ck-gauge-n small { font-size: .55em; color: var(--muted); font-weight: 400; }
+.ck-gauge-n small { font-size: max(11px, .55em); color: var(--muted); font-weight: 400; }
 .ck-range-bar { position: relative; height: 12px; background: var(--input); border: 1px solid var(--line); border-radius: 6px; }
 .ck-range-bar i { position: absolute; top: 2px; bottom: 2px; background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 3px; }
 .ck-range-bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--accent); }
 .ck-range-bar em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); }
-.ck-range-n { display: flex; justify-content: space-between; color: var(--muted); font-size: .9em; }
-.ck-h { margin: 4px 0 0; font-size: .85em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.ck-range-n { display: flex; justify-content: space-between; color: var(--muted); font-size: max(11px, .9em); }
+.ck-h { margin: 4px 0 0; font-size: max(11px, .85em); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .ck-why { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-.ck-why li { display: grid; grid-template-columns: minmax(0, 1fr) 70px 44px; gap: 6px; align-items: center; font-size: .92em; }
+.ck-why li { display: grid; grid-template-columns: minmax(0, 1fr) 70px 44px; gap: 6px; align-items: center; font-size: max(11px, .92em); }
 .ck-why li i { height: 6px; border-radius: 3px; background: var(--ck-up); justify-self: start; }
 .ck-why li i.down { background: var(--ck-down); }
 .ck-why li b { text-align: right; }
-.ck-missing { margin: 0; color: var(--muted); font-size: .88em; }
+.ck-missing { margin: 0; color: var(--muted); font-size: max(11px, .88em); }
 .ck-held { margin: 0; padding-left: 18px; color: var(--ck-warn); }
 .ck-cands { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
 .ck-cands > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); text-align: left; }
 .ck-cands > button.on { border-color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
 .ck-cands small { color: var(--muted); }
-.ck-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 0; }
+.ck-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 8px; margin: 0; }
 .ck-dl dt { color: var(--muted); } .ck-dl dd { margin: 0; }
 .ck-dl-row { grid-template-columns: repeat(6, max-content minmax(60px, auto)); }
 .ck-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ck-gap); }
@@ -60,13 +60,13 @@
 .ck-drawer { position: fixed; top: 48px; right: 0; bottom: 28px; width: min(560px, 100vw); z-index: 40; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, .35); }
 .ck-drawer > header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .ck-drawer > header h4 { margin: 0; }
-.ck-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.ck-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 8px; border-bottom: 1px solid var(--line); }
 .ck-drawer-body { flex: 1; display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 0; }
 .ck-secs { display: flex; flex-direction: column; border-right: 1px solid var(--line); overflow: auto; }
 .ck-secs > button { text-align: left; padding: 8px 10px; border: 0; background: none; color: var(--text); }
 .ck-secs > button.on { background: var(--selection); color: var(--selected-text, var(--text)); }
 .ck-secs > button i { color: var(--ck-warn); font-style: normal; }
-.ck-fields { overflow: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 10px; }
+.ck-fields { overflow: auto; padding: 8px 8px; display: flex; flex-direction: column; gap: 10px; }
 .ck-field { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; }
 .ck-field > small { grid-column: 1 / -1; color: var(--muted); }
 .ck-field.mod > label { color: var(--ck-warn); }
@@ -76,7 +76,7 @@
 @media (max-width: 1280px) { .ck-grid { grid-template-columns: 150px minmax(0, 1fr); } .ck-side { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; } }
 @media (max-width: 900px) { .ck-grid { grid-template-columns: 1fr; } .ck-rail { flex-direction: row; overflow-x: auto; } .ck-rail > button { min-width: 140px; }
   .ck-side { grid-template-columns: 1fr; } .ck-two { grid-template-columns: 1fr; } .ck-dl-row { grid-template-columns: max-content 1fr; } .ck-drawer-body { grid-template-columns: 1fr; } .ck-secs { flex-direction: row; overflow-x: auto; border-right: 0; } }
-.ck-evidence { margin: 0; padding: 4px 8px; border-left: 3px solid var(--ck-warn); color: var(--muted); font-size: .92em; }
+.ck-evidence { margin: 0; padding: 4px 8px; border-left: 3px solid var(--ck-warn); color: var(--muted); font-size: max(11px, .92em); }
 
 /* 1.2.0: the expiry dropdown in the cockpit bar */
 .ck-exp { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -86,7 +86,7 @@
 .ck-exps select { min-width: 260px; }
 
 /* 1.3.0: every index's expiry in one bar */
-.ck-expbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ck-expbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .ck-expbar .ck-exp b { color: var(--text); min-width: 0; }
 .ck-expbar .ck-exp.on b { color: var(--accent); }
 .ck-exp-help { color: var(--muted); flex-basis: 100%; }

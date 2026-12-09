@@ -6,22 +6,22 @@
 .infra-dot.OK { background: var(--ok, #2e9d5b); }
 .infra-dot.WARN { background: var(--warn, #c98a12); }
 .infra-dot.FAIL { background: var(--danger, #d0453b); }
-.infra-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.infra-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
 .infra-checks { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .infra-checks li { display: grid; grid-template-columns: 9px minmax(110px, auto) 1fr; gap: 8px; align-items: baseline; }
 .infra-check-name { font-weight: 600; white-space: nowrap; }
 .infra-check-detail { color: var(--muted); overflow-wrap: anywhere; }
 
-.infra-tables { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.infra-tables { flex: 1; min-height: 0; display: flex; gap: 8px; }
 .infra-list { width: 240px; flex: none; overflow: auto; border-right: 1px solid var(--line); padding-right: 8px; scrollbar-width: thin; }
 .infra-list .cfg-search { width: 100%; margin-bottom: 6px; }
 .infra-list-group { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 10px 0 4px; }
 .infra-list button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; border: 0; background: none; padding: 4px 6px; border-radius: 4px; cursor: pointer; color: var(--text); text-align: left; }
-.infra-list button span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: .92em; }
-.infra-list button small { color: var(--muted); font-size: .78em; }
+.infra-list button span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: max(11px, .92em); }
+.infra-list button small { color: var(--muted); font-size: max(11px, .78em); }
 .infra-list button:hover { background: var(--hover); }
 .infra-list button[aria-current="true"] { background: var(--selection); }
-.infra-empty { flex: 1; padding: 20px; color: var(--muted); }
+.infra-empty { flex: 1; padding: 8px; color: var(--muted); }
 
 .infra-sheet { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .infra-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -30,14 +30,14 @@
 .infra-why { margin: 0; }
 .infra-grid { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); outline: none; scrollbar-width: thin; background: var(--surface); }
 .infra-grid:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-.infra-grid table { border-collapse: separate; border-spacing: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.infra-grid table { border-collapse: separate; border-spacing: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; font-variant-numeric: tabular-nums; }
 .infra-grid th, .infra-grid td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 3px 8px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .infra-grid thead { position: sticky; top: 0; z-index: 2; }
 .infra-grid thead th { background: var(--chrome); font-weight: 600; vertical-align: top; }
 .infra-grid thead tr.infra-filters th { padding: 2px 4px; }
 .infra-grid thead th button { border: 0; background: none; padding: 0; font: inherit; color: var(--text); cursor: pointer; display: block; }
-.infra-grid thead th small { display: block; color: var(--muted); font-weight: 400; font-size: 10.5px; }
-.infra-filters input { width: 100%; min-width: 60px; font-size: 11.5px; padding: 1px 4px; }
+.infra-grid thead th small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
+.infra-filters input { width: 100%; min-width: 60px; font-size: 12px; padding: 1px 4px; }
 .infra-rownum { position: sticky; left: 0; z-index: 1; background: var(--chrome); color: var(--muted); text-align: right !important; min-width: 44px; user-select: none; }
 .infra-grid thead .infra-rownum { z-index: 3; }
 .infra-grid td { cursor: cell; }
