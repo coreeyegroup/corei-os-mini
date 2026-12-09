@@ -1,10 +1,16 @@
-"""Configure only PostgreSQL 18/corei_os_mini:5433; never reset existing credentials."""
+"""Configure only PostgreSQL 18/corei_os_mini:5433; never reset existing credentials.
+
+1.34.1: when migrations are pending, the COREI services are paused for the update (a running app holds table locks that
+deadlock a migration altering many tables), each lock waits at most LOCK_TIMEOUT, a deadlock or lock timeout is retried,
+and if the update still fails the services that were running are started again (nothing changed: one transaction).
+"""
 from pathlib import Path
 import hashlib
 import os
 import secrets
 import subprocess
 import sys
+import time
 from urllib.parse import urlsplit
 
 ENV_FILE = Path('/etc/corei-os-mini/workstation.env')
@@ -12,6 +18,12 @@ ROLE = 'corei_os_mini_app'
 DATABASE = 'corei_os_mini'
 PSQL = '/usr/lib/postgresql/18/bin/psql'
 DATA_DIRECTORY = '/var/lib/postgresql/18/corei_os_mini'
+# Services that use the database (deploy-workstation.py starts them again after the update).
+APP_UNITS = ('corei-os-mini-workstation', 'corei-os-mini-collector', 'corei-os-mini-intel', 'corei-os-mini-risk',
+             'corei-os-mini-md-nightly.service')
+LOCK_TIMEOUT = '60s'
+RETRYABLE = ('deadlock detected', 'lock timeout', 'could not obtain lock')
+ATTEMPTS = 3
 
 
 def invoke(sql, password=None, show_error=False):
@@ -34,6 +46,47 @@ def invoke(sql, password=None, show_error=False):
     return result.stdout.strip()
 
 
+def pending(files, password):
+    """Migration files not yet recorded (all of them on a new database)."""
+    try:
+        done = set(invoke("SELECT name FROM corei_schema_migrations;", password).split())
+    except RuntimeError:
+        done = set()
+    return [f.name for f in files if f.name not in done]
+
+
+def active_units():
+    return [u for u in APP_UNITS if subprocess.run(['systemctl', 'is-active', '--quiet', u]).returncode == 0]
+
+
+def apply_migrations(files, password):
+    """Pause the services when there is something to apply, retry deadlocks and lock timeouts, restart on failure."""
+    todo = pending(files, password)
+    if not todo:
+        invoke(migration_sql(files), password, show_error=True)   # checksums are still verified
+        return
+    paused = active_units()
+    if paused:
+        print('Pausing for the database update (' + ', '.join(todo) + '): ' + ', '.join(paused))
+        subprocess.run(['systemctl', 'stop', *paused], check=False)
+    try:
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                invoke(migration_sql(files), password, show_error=True)
+                print(f'Database updated: {len(todo)} migration(s) applied.')
+                return
+            except RuntimeError as exc:
+                if attempt == ATTEMPTS or not any(r in str(exc) for r in RETRYABLE):
+                    raise
+                print(f'Database busy ({str(exc).splitlines()[1] if len(str(exc).splitlines()) > 1 else exc}); trying again ({attempt + 1}/{ATTEMPTS}).')
+                time.sleep(5 * attempt)
+    except RuntimeError:
+        if paused:
+            subprocess.run(['systemctl', 'start', *paused], check=False)
+            print('Services started again; the database was not changed.')
+        raise
+
+
 def credential_url(password):
     return f'postgresql://{ROLE}:{password}@127.0.0.1:5433/{DATABASE}'
 
@@ -54,7 +107,7 @@ def read_password(path):
 
 
 def migration_sql(files):
-    statements = ["BEGIN;", "SELECT pg_advisory_xact_lock(187865433);", """
+    statements = ["BEGIN;", f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}';", "SELECT pg_advisory_xact_lock(187865433);", """
 CREATE TABLE IF NOT EXISTS corei_schema_migrations (
     name TEXT PRIMARY KEY,
     checksum TEXT NOT NULL,
@@ -116,7 +169,7 @@ def main():
     files = sorted((Path(__file__).resolve().parents[1] / 'backend/sql').glob('[0-9][0-9][0-9]_*.sql'))
     if not files:
         sys.exit('No project migrations found.')
-    invoke(migration_sql(files), password, show_error=True)
+    apply_migrations(files, password)
     # Roll back the probe: no sample trading records are left behind.
     invoke("""BEGIN;
 INSERT INTO corei_paper_runs(run_id,instrument_id,strategy_id,execution_mode,request_json,result_json)
