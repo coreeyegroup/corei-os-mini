@@ -421,7 +421,7 @@ def person_limits(membership_id: UUID, payload: LimitsIn, c: Ctx = Depends(_need
 
 class PasswordResetIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    temporary_password: str = Field(min_length=8, max_length=200)
+    temporary_password: str = Field(min_length=1, max_length=200)   # the one password rule decides (6)
     reason: str = Field(min_length=3, max_length=500)
 
 

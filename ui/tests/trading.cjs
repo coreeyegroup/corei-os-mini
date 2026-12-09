@@ -2272,7 +2272,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   $$('button').find(b=>b.textContent==='New organisation').click();await settle(4);
   assert.deepEqual([...w.document.querySelectorAll('.acc-steps li')].map(l=>l.textContent),['Type','Details','Owner','Plan','Review']);
   assert.match(w.document.querySelector('[role=dialog]').textContent,/Firm.*Individual.*Family/s);
-  w.document.querySelector('[role=dialog] .acc-x').click();await settle(2);
+  w.document.querySelector('[role=dialog] [aria-label="Close window"]').click();await settle(2);
   [...w.document.querySelectorAll('.acc-row')].find(r=>r.textContent.includes('Carol')).click();await settle(8);
   assert.match(w.document.body.textContent,/owner carol/);
   $$('.acc-tabs button').find(b=>b.textContent==='Advanced').click();await settle(4);

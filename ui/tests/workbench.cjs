@@ -348,7 +348,7 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  overview.platform_mode={mode:'PRODUCTION',chosen:false,allow_live_in_development:false,live_blocked:false};
  sw.dispatchEvent(new sw.Event('corei-session'));for(let i=0;i<4;i++)await tick();
  const fr=sw.document.querySelector('.first-run');assert.ok(fr,'first-run bar');
- assert.match(fr.textContent,/Production rules apply.*15 characters/);
+ assert.match(fr.textContent,/Production rules apply.*at least 6 characters/);
  [...fr.querySelectorAll('button')].find(b=>/Development — build and test/.test(b.textContent)).click();for(let i=0;i<8;i++)await tick();
  assert.deepEqual(modeCalls.at(-1),{mode:'DEVELOPMENT',allow_live_in_development:false,confirm:'DEVELOPMENT',reason:'First-run choice',version:5});
  assert.equal(sw.document.querySelector('.first-run'),null,'asked once');

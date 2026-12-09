@@ -49,7 +49,7 @@ class PlatformMode(te.Execution):
         from corei_os_mini.api import app
         from corei_os_mini.operator_auth import optional_reauth, require_reauth
         m = self.ok(self.alice.get('/api/config/platform-mode'))
-        self.assertEqual((m['mode'], m['chosen'], m['password_min_production']), ('PRODUCTION', False, 15))
+        self.assertEqual((m['mode'], m['chosen'], m['password_min_production']), ('PRODUCTION', False, 6))
         self.assertFalse(self.ok(self.alice.get('/api/config/overview'))['platform_mode']['chosen'])
         self.assertTrue(self.mode('DEVELOPMENT')['chosen'])
         app.dependency_overrides.pop(require_reauth, None)
@@ -79,12 +79,12 @@ class PlatformMode(te.Execution):
 
     def test_starts_in_production_and_only_an_administrator_switches(self):
         m = self.ok(self.alice.get('/api/config/platform-mode'))
-        self.assertEqual((m['mode'], m['password_min'], m['reset_allowed']), ('PRODUCTION', 15, False))
-        self.assertEqual(self.ok(self.alice.get('/api/operator/session'))['password_min'], 15)
+        self.assertEqual((m['mode'], m['password_min'], m['reset_allowed']), ('PRODUCTION', 6, False))
+        self.assertEqual(self.ok(self.alice.get('/api/operator/session'))['password_min'], 6)
         self.assertEqual(self.ok(self.alice.get('/api/config/overview'))['platform_mode']['mode'], 'PRODUCTION')
-        # Passwords: 15 in Production, 2 in Development, no complexity.
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'pfourteen', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcdefghijklmn'}), 422)
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'pfifteen', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcdefghijklmno'}), 201)
+        # Passwords: at least 6 in both modes (owner's rule), no complexity.
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'pfive', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcde'}), 422)
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'psix', 'display_name': 'P', 'roles': ['OBSERVER'], 'temporary_password': 'abcdef'}), 201)
         # A risk approver who is not an administrator cannot switch.
         with self.connect() as db:
             db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password) "
@@ -92,9 +92,9 @@ class PlatformMode(te.Execution):
         carol = self.sign_in('carol')
         self.mode('DEVELOPMENT', client=carol, status=403)
         dev = self.mode('DEVELOPMENT')
-        self.assertEqual((dev['mode'], dev['password_min'], dev['reset_allowed']), ('DEVELOPMENT', 2, True))
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'dtwo', 'display_name': 'D', 'roles': ['OBSERVER'], 'temporary_password': 'ab'}), 201)
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'done', 'display_name': 'D', 'roles': ['OBSERVER'], 'temporary_password': 'a'}), 422)
+        self.assertEqual((dev['mode'], dev['password_min'], dev['reset_allowed']), ('DEVELOPMENT', 6, True))
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'dsix', 'display_name': 'D', 'roles': ['OBSERVER'], 'temporary_password': 'ghijkl'}), 201)
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'dfive', 'display_name': 'D', 'roles': ['OBSERVER'], 'temporary_password': 'ghijk'}), 422)
         # Back to Production needs the typed word, and a stale version is refused.
         self.mode('PRODUCTION', version=dev['version'], status=422)
         self.mode('PRODUCTION', version=dev['version'] - 1, confirm='PRODUCTION', status=409)

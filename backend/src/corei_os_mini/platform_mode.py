@@ -8,9 +8,10 @@ Purpose:
   - get(db): the mode, whether LIVE is allowed in Development, who changed it, when and why.
   - DEVELOPMENT: PAPER and DEMO setup gates only warn (LIVE gates keep their levels); LIVE order sending is forced OFF
     and cannot be switched on, unless an administrator opened "Allow LIVE in Development" (reason + typed LIVE);
-    short passwords (COREI_PASSWORD_MIN_LENGTH, default 2); test data (paper accounts) can be reset.
+    passwords of at least 6 characters (COREI_PASSWORD_MIN_LENGTH can change it); test data (paper accounts) can be reset.
   - PRODUCTION: today's strict gates; LIVE order sending available through its own controls (Risk approver,
-    re-authentication, readiness policy, four-eyes); passwords at least 15 characters; no reset.
+    re-authentication, readiness policy, four-eyes); passwords at least 6 characters (or COREI_PASSWORD_MIN_LENGTH if
+    higher); no reset.
   - set_mode / reset_test_data: administrator only, with a reason; audited in the same transaction.
   - Operating profile (0.68.0): TEAM keeps every "a different person must…" rule. SOLO lets the one person confirm their own
     change requests, LIVE deployments and workspace starts, held LIVE orders, gate loosening and calculation versions —
@@ -38,11 +39,13 @@ from . import config_store as store
 MODES = ('DEVELOPMENT', 'PRODUCTION')
 OPERATING = ('TEAM', 'SOLO')
 KEY = 'platform_mode'
-PRODUCTION_PASSWORD_MIN = 15
+PASSWORD_MIN = 6               # the owner's rule (DEC-186): at least 6 characters, both modes
+PRODUCTION_PASSWORD_MIN = PASSWORD_MIN
 
 
 def development_password_min() -> int:
-    return max(1, int(os.environ.get('COREI_PASSWORD_MIN_LENGTH', '2') or 2))
+    # COREI_PASSWORD_MIN_LENGTH can still raise it (or lower it for Development tests); the default is the owner's 6.
+    return max(1, int(os.environ.get('COREI_PASSWORD_MIN_LENGTH', str(PASSWORD_MIN)) or PASSWORD_MIN))
 
 
 def get(db) -> dict:

@@ -63,12 +63,12 @@ class Gateway(te.Execution):
 
     # ---------- passwords (owner decision 27 Nov 2026) ----------
 
-    def test_password_minimum_is_two_characters_without_complexity(self):
-        # 0.66.0: 2 characters in Development mode (15 in Production: test_platform_mode).
+    def test_password_minimum_is_six_characters_without_complexity(self):
+        # 1.35.2 (owner's rule, DEC-186): at least 6 characters in both modes, no complexity rules.
         v = self.ok(self.alice.get('/api/config/platform-mode'))['version']
         self.ok(self.alice.put('/api/config/platform-mode', json={'mode': 'DEVELOPMENT', 'reason': 'test passwords', 'version': v}))
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'tester', 'display_name': 'Tester', 'roles': ['OBSERVER'], 'temporary_password': 'ab'}), 201)
-        self.ok(self.alice.post('/api/admin/users', json={'username': 'tester2', 'display_name': 'T2', 'roles': ['OBSERVER'], 'temporary_password': 'a'}), 422)
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'tester', 'display_name': 'Tester', 'roles': ['OBSERVER'], 'temporary_password': 'abcdef'}), 201)
+        self.ok(self.alice.post('/api/admin/users', json={'username': 'tester2', 'display_name': 'T2', 'roles': ['OBSERVER'], 'temporary_password': 'abcde'}), 422)
 
     # ---------- authentication ----------
 
