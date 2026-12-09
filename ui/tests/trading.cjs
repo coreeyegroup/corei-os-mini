@@ -337,6 +337,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/api/access/settings'))return ok({organisation:{name:'Home organisation',kind:'FIRM',jurisdiction:'GLOBAL',base_currency:'USD',registration:{}},
      effective:{self_approval:{mode:'SECOND_PERSON',cooling_off_minutes:15},grant_approval:'SECOND_PERSON',duty_set:'FULL',mfa_required:true,session_minutes:720,ip_allow:[],transparency:null},
      transparency:'OPEN',jurisdiction:{code:'GLOBAL',notes:'Default profile.',rules:{}},ceilings:{self_approval_modes:['SECOND_PERSON','COOLING_OFF']}});
+   // 1.35.0: task-first Access
+   if(url.endsWith('/api/access/overview'))return ok({people:2,active:2,suspended:0,without_two_factor:1,pending_approvals:1,reviews_due:0,accounts:{DEMO:2},organisation:{id:'t-home',name:'Home organisation',kind:'FIRM'}});
+   if(url.endsWith('/api/access/people/m2'))return ok({membership_id:'m2',username:'erin',display_name:'Erin',kind:'MEMBER',status:'ACTIVE',title:'FX dealer',two_factor:false,sign_in_managed_here:true,
+     grants:[{id:'g2',role_code:'TRADER',role_name:'Trader',summary:'Trades the accounts given.',scope_text:'ACC_1',status:'PROPOSED',proposed_by:'dave',scope_kind:'ACCOUNT',scope_ids:['a1']}],
+     limits:{max_order_value:'50000',max_daily_loss:null,live_allowed:false,markets:['FX']},sessions:{active:0},activity:[],accounts:[{id:'a1',code:'ACC_1',name:'Main',environment:'DEMO'}],account_groups:[],
+     markets:[{code:'FX',name:'Forex and CFDs'},{code:'CRYPTO',name:'Crypto'}]});
+   if(url.endsWith('/api/access/approvals'))return ok({count:1,grants:[{id:'g2',username:'erin',display_name:'Erin',role_code:'TRADER',role_name:'Trader',scope_kind:'ACCOUNT',scope_ids:['a1'],proposed_by:'dave',created_at:'2026-12-09T08:00:00Z'}],consents:[],self_approvals:[]});
+   if(url.endsWith('/api/access/activity'))return ok({items:[{at:'2026-12-09T08:00:00Z',actor:'alice',action:'ADD_MEMBER',entity:'membership',reason:''}]});
+   if(url.endsWith('/api/access/sod'))return ok({items:[{id:'s1',role_a:'TRADER',role_b:'RISK_MANAGER',mode:'WARN',note:''}]});
+   if(url.endsWith('/api/access/notices'))return ok({items:[],access_log:[],consents:[],self_approvals:[]});
+   if(url.endsWith('/api/access/platform/tenants/t-p'))return ok({organisation:{id:'t-p',code:'P-CAROL',name:'Carol',kind:'INDIVIDUAL',status:'ACTIVE',jurisdiction:'GB',base_currency:'GBP',plan:'STANDARD',isolation:'POOLED',features:{},limits:{},created_at:'2026-12-09T08:00:00Z',created_by:'alice'},
+     owners:['carol'],overview:{active:1,accounts:{DEMO:1},pending_approvals:0,without_two_factor:0},recent_entries:[],settings:{grant_approval:'DIRECT',duty_set:'INDIVIDUAL'}});
+   if(url.endsWith('/api/access/platform/tenants/t-p/people'))return ok({items:[{id:'mc',username:'carol',display_name:'Carol',status:'ACTIVE',grants:[{id:'gc',role_code:'OWNER'}]}]});
    if(url.endsWith('/api/access/endpoints'))return ok({count:2,unmapped:0,items:[{method:'POST',path:'/api/trading/orders',permission:'trading.order.place',classic:['RISK_APPROVER','TRADING_OPS'],you:true},
      {method:'POST',path:'/api/trading/risk/limits',permission:'risk.limit.edit',classic:['RISK_APPROVER'],you:false}]});   // 1.34.0 permission map
    if(url.includes('/api/access/platform/tier-moves'))return ok({items:[{id:'tm1',tenant_id:'t-p',from_tier:'POOLED',to_tier:'SCHEMA',target:'org_p_carol',state:'SWITCHED',
@@ -2241,21 +2254,43 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  {const sw=w.document.querySelector('[aria-label="Organisation"]');assert.ok(sw,'the organisation switcher');
   assert.deepEqual([...sw.querySelectorAll('optgroup')].map(g=>g.label),['My organisations','Platform: enter (logged)']);
   await go('Access');await settle(8);
-  for(const name of ['My access','Members & grants','Roles','Separation of duties','Organisation settings','Platform · Organisations','Platform · Settings','Platform · Users','Platform · Access log'])
-    assert.ok($$('.cfg-nav button').some(b=>b.textContent.trim()===name),`Access section ${name}`);
-  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Members & grants').click();await settle(8);
-  assert.ok($$('button').some(b=>b.textContent==='Approve'),'a proposed grant can be approved by a second person');
-  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Organisation settings').click();await settle(8);
-  assert.match(w.document.body.textContent,/Self-approval/);
+  const sec=name=>{const b=$$('.cfg-nav button').find(b=>b.textContent.trim()===name);assert.ok(b,`Access section ${name}`);return b;};
+  for(const name of ['My account','Team','Roles','Approvals','Settings','Permission map','Platform · Organisations','Platform · Settings','Platform · Users','Platform · Isolation tiers','Platform · Access log'])sec(name);
+  // the developer starts on Organisations: a one-step New organisation wizard and an organisation page
+  sec('Platform · Organisations').click();await settle(8);
+  assert.ok($$('button').some(b=>b.textContent==='New organisation'),'New organisation');
+  $$('button').find(b=>b.textContent==='New organisation').click();await settle(4);
+  assert.deepEqual([...w.document.querySelectorAll('.acc-steps li')].map(l=>l.textContent),['Type','Details','Owner','Plan','Review']);
+  assert.match(w.document.querySelector('[role=dialog]').textContent,/Firm.*Individual.*Family/s);
+  w.document.querySelector('[role=dialog] .acc-x').click();await settle(2);
+  [...w.document.querySelectorAll('.acc-row')].find(r=>r.textContent.includes('Carol')).click();await settle(8);
+  assert.match(w.document.body.textContent,/owner carol/);
+  $$('.acc-tabs button').find(b=>b.textContent==='Advanced').click();await settle(4);
+  assert.ok($$('button').some(b=>b.textContent==='Own schema')&&$$('button').some(b=>b.textContent==='Dedicated database'),'tier moves on the organisation page');
+  // Team: a person page with roles in words, a waiting role to approve, and trading limits
+  sec('Team').click();await settle(8);
+  assert.match(w.document.body.textContent,/Waiting approval/);
+  assert.ok($$('button').some(b=>b.textContent==='Add person'),'Add person');
+  [...w.document.querySelectorAll('.acc-row')].find(r=>r.textContent.includes('Erin')).click();await settle(8);
+  assert.match(w.document.body.textContent,/Trades the accounts given/);
+  assert.ok($$('button').some(b=>b.textContent==='Approve'),'a proposed role can be approved by a second person');
+  $$('.acc-tabs button').find(b=>b.textContent==='Trading limits').click();await settle(4);
+  assert.match(w.document.body.textContent,/Largest order value/);
+  assert.match(w.document.body.textContent,/Forex and CFDs/);
+  sec('Approvals').click();await settle(8);
+  assert.match(w.document.body.textContent,/Role requests/);
+  sec('Settings').click();await settle(8);
+  assert.match(w.document.body.textContent,/Approvals & duties/);
+  assert.match(w.document.body.textContent,/need a second administrator/);
+  sec('Roles').click();await settle(8);
+  assert.match(w.document.body.textContent,/Suggested for your organisation/);
   // 1.34.0: the permission map and the isolation tiers
-  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Permission map').click();await settle(8);
+  sec('Permission map').click();await settle(8);
   assert.match(w.document.body.textContent,/trading\.order\.place/);
   assert.match(w.document.body.textContent,/risk\.limit\.edit/);
-  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Platform · Organisations').click();await settle(8);
-  assert.ok($$('button').some(b=>b.textContent==='Own schema')&&$$('button').some(b=>b.textContent==='Dedicated database'),'tier moves offered for other organisations');
-  $$('.cfg-nav button').find(b=>b.textContent.trim()==='Platform · Isolation tiers').click();await settle(8);
+  sec('Platform · Isolation tiers').click();await settle(8);
   assert.match(w.document.body.textContent,/preflight → pause → copy → structure → verify → switch → resume/);
-  console.log('PASS: organisations and access: switcher with the platform\'s organisations, Access sections, grants awaiting approval, organisation settings, permission map, isolation tiers.');}
+  console.log('PASS: access: switcher, New organisation wizard, organisation page, Team and person page, approvals, settings cards, roles, permission map, isolation tiers.');}
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
  console.log('PASS: home shows how COREI works: eight stages with live figures and the user\'s path.');
