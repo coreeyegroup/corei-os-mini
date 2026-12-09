@@ -4,6 +4,20 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.35.3] · 2026-12-09 · Agent: Claude
+- **Library formulas "Unknown" after a restart** (owner's check of the live site, MW-81): Strategy library › Try it
+  answered "Unknown study SUPERTREND" (also TSMOM) on Nifty Bank bars that were collected, while EMA_TREND, DONCHIAN
+  and CPR worked. Cause: two background tasks loaded the library at once after a restart; the second read a
+  half-filled registry (the check was "not empty", not "finished") and `signal_library.LIBRARY` kept that half copy
+  until the next restart.
+- Fix: `strategy_lib._ensure()` loads under a lock and marks the registry loaded only after every family module has
+  registered; other threads wait. `LIBRARY` is marked full only once loading has finished. No formula, score or
+  catalogue entry changed.
+- Tests: `test_strategy_library_load.py` (fresh interpreter, family imports slowed, one thread starts loading and
+  seven read part-way through: every thread sees all 100) — failed before the fix (a thread saw 31 of 100), passes after.
+- Not verified: on the live server until deployed. The "needs …" labels in the library's Data column are fixed
+  metadata (options, second symbol…) and do not change with backfill; that is expected.
+
 ## [1.35.2] · 2026-12-09 · Agent: Claude
 - **Passwords: at least 6 characters** (owner's rule, DEC-186, restating DEC-110): one minimum in Production and
   Development (was 15 and 2), the Access screens (were 8), the server login setup script (was 15) and every
