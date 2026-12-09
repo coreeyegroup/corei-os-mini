@@ -19,6 +19,7 @@ import { Kpis, Msg, pill, useData, type Ctx, type Row } from './StageShell';
 import { MiniSpark, SourcePick, TfPick } from './SignalLibrary';
 import { openWorkflow } from './StrategyWorkflow';
 import { openStrategyVersion, openScanEvidence } from './nav';
+import { splitSource } from './source';
 
 const ROLE_HELP: Record<string, string> = {
   SIGNAL: 'gives a direction: −100 strong short … +100 strong long; can drive a strategy',
@@ -84,7 +85,7 @@ function StrategyDetail({ x, ctx, close }: { x: Row; ctx: Ctx; close: () => void
   const [act, setAct] = useState<'' | 'signal' | 'strategy'>(''), [form, setForm] = useState<Row>({}), [msg, setMsg] = useState(''), [err, setErr] = useState('');
   const [created, setCreated] = useState<{code: string; version: string; account: string; symbol: string; timeframe: string} | null>(null);
   const [saving, setSaving] = useState(false);
-  const [account, symbol] = src.split('|');
+  const [account, symbol] = splitSource(src);
   const spec = useMemo(() => JSON.stringify([{ id: 'x', kind: x.kind, params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)])),
     ...(second ? { second } : {}), ...(third ? { third } : {}) }]), [x.kind, params, second, third]);
   const path = account && symbol ? `trading/chart/data?${new URLSearchParams({ account_id: account, symbol, timeframe: tf, count: '400', studies: spec })}` : null;

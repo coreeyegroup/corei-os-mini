@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import { api, Choice, Field } from './Configuration';
 import { goto } from './nav';
+import { splitSource } from './source';
 
 type Row = Record<string, any>;
 
@@ -21,7 +22,7 @@ export function StartHere({ ctx }: { ctx: { canOps: boolean; canRisk: boolean } 
   const ready = (opts.sources ?? []).filter((s: Row) => s.ready), notReady = (opts.sources ?? []).filter((s: Row) => !s.ready);
   const preset = (opts.presets ?? []).find((p: Row) => p.id === f.preset);
   const start = async () => { setErr(''); setBusy(true);
-    try { const [account_id, broker_symbol] = (f.source || `${ready[0].account_id}|${ready[0].broker_symbol}`).split('|');
+    try { const [account_id, broker_symbol] = splitSource(f.source || `${ready[0].account_id}|${ready[0].broker_symbol}`);
       setDone(await api('trading/quickstart', 'POST', { account_id, broker_symbol, preset: f.preset, timeframe: f.timeframe, quantity: f.quantity || null })); setN(x => x + 1); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
   const hide = () => { try { sessionStorage.setItem('corei.starthere.hidden', '1'); } catch { /* private window */ } setHidden(true); };

@@ -26,6 +26,7 @@ import ResearchCampaigns from './ResearchCampaigns';
 import { BacktestCompare, StrategyDashboard } from './StrategyDesk';
 import { Allocation, Attribution, BrokerBook, Connections, CopyTrading, Drift, Optimise, Routing, Stress, Table, Unknown, VarMargin, Waiting } from './TradingExtras';
 import { utcShort } from './userSettings';
+import { splitSource } from './source';
 
 /* ---------- shared ---------- */
 
@@ -1266,7 +1267,7 @@ function Validation({ ctx }: { ctx: Ctx }) {
   const run = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      const [account_id, broker_symbol] = String(f.source).split('|');
+      const [account_id, broker_symbol] = splitSource(f.source);
       setRes(await api('trading/validations', 'POST', f.intelligence === 'SIGNAL'
         ? { intelligence: 'SIGNAL', subject: f.subject, account_id, broker_symbol, timeframe: f.timeframe, range_from: `${f.from}T00:00:00Z`, range_to: `${f.to}T23:59:59Z`, horizon_bars: Number(f.horizon) }
         : { intelligence: 'OPTIONS', subject: f.subject.trim().toUpperCase(), horizon_bars: Number(f.horizon) }));

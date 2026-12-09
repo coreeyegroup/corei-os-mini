@@ -241,7 +241,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      detail:{reason:'Passed both periods',screening:{Typical:campaignMetrics},holdout:{Typical:campaignMetrics}}}],more:false});
    if(url.endsWith('/trading/research-campaigns/rc1/review')){campaignReviewed=true;return ok({id:'review'},201);}
    if(url.endsWith('/trading/research-campaigns/rc1/paper-draft')){campaignDrafted=true;return ok({strategy_code:'RC_123'},201);}
-   if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now}]});
+   if(url.includes('/trading/sources'))return ok({items:[{account_id:'a1',account_code:'VTM_A',broker_symbol:'EURUSD',instrument:'EURUSD',first_bar:now,last_bar:now},
+     {account_id:'u1',account_code:'UPSTOX_A',broker_symbol:'NSE_INDEX|Nifty Bank',instrument:'BANKNIFTY',first_bar:now,last_bar:now}]});
    if(url.endsWith('/trading/validations')&&method==='POST')return ok({id:'v1',intelligence:'SIGNAL',subject:'EMA_TREND',data_hash:'0123456789abcdef',metrics:{suggested:'ADVISORY',events:420,labelled_events:380,purged:12,ic_mean:0.08,ic_t:2.1,ir:0.9,hit_rate:0.54,brier_skill:0.01,
      folds:[1,2,3,4,5].map(f=>({fold:f,events:80,ic:0.08})),reliability:[...Array(10)].map((_,b)=>({bin:`${b*10}–${(b+1)*10}%`,mean_p:null,observed:null,count:0})),thresholds:{advisory_min:200,gating_min:1000}}},201);
    if(url.endsWith('/trading/intelligence-stages')&&method==='PUT'){stagePuts.push(JSON.parse(options.body));return ok({});}
@@ -759,6 +760,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.equal($$('[aria-label="Strategy library"] tbody tr').length,1);
  $('[aria-label="Strategy library"] tbody tr').click();await settle(3);
  assert.match($('[aria-label="Supertrend details"]').textContent,/5\. Supertrend.*Equation.*bands = \(H\+L\)\/2.*multiplier30\.5 … 10/);
+ // 1.36.1: an Upstox symbol carries its own '|' (NSE_INDEX|Nifty Bank); Try it must ask for the whole symbol, not 'NSE_INDEX'.
+ fill($('[aria-label="SUPERTREND instrument"]'),'u1|NSE_INDEX|Nifty Bank');await settle(3);
+ {const q=new URL(calls.filter(c=>c.url.includes('/trading/chart/data?')).at(-1).url,'https://x').searchParams;
+  assert.equal(q.get('account_id'),'u1');assert.equal(q.get('symbol'),'NSE_INDEX|Nifty Bank','Try it keeps the Upstox symbol whole');}
  button('Create a draft strategy').click();await settle(2);
  fill($('[aria-label="Strategy entry"]'),'35');await settle();
  const libBefore=calls.length;await submit($('[aria-label="Supertrend details"] form'));await settle(4);

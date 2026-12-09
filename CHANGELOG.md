@@ -4,6 +4,20 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.36.1] · 2026-12-10 · Agent: Claude
+- **Indian instruments showed "There are no stored bars for NSE_INDEX"** (owner's check of the live site after 1.35.3, released as 1.36.1,
+  MW-83): Strategy library › Try it on `UPSTOX_AL3696 · NSE_INDEX|Nifty Bank` asked the server for bars of
+  `NSE_INDEX`. Screens keep an instrument as one value `<account id>|<broker symbol>` and split it with `split('|')`;
+  Upstox symbols carry their own `|`, so the symbol was cut. The workspace chart already split at the first `|`
+  (0.95.0); twelve other places did not.
+- Fix: one helper `ui/src/source.ts` (`splitSource` splits at the first `|`, an account id never has one) used by the
+  Strategy library, Signal library (7 places), Market data, Quick start, Execution workspace, Trading views and the
+  extras ticket. Option-desk lines that only shorten a symbol for display are unchanged.
+- Tests: `trading.cjs` adds an Upstox source and checks Try it asks for `NSE_INDEX|Nifty Bank` whole — fails on the
+  old code (`NSE_INDEX`), passes now; UI suite 131 PASS.
+- Not verified: on the live server until deployed. TSMOM has a 252-bar look-back, so with ~240 Nifty Bank H1 bars
+  it shows "Not enough bars yet" until more history is collected (expected).
+
 ## [1.36.0] · 2026-12-10 · Agent: Claude
 - **The owner's two design rules, written and enforced** (DEC-187, MW-82; audit "Density and explanations audit —
   COREI workstation"): rule D (no blank space, readable type, tight spacing) and rule E (explain once) are in AGENTS.md
