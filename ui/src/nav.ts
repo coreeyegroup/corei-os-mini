@@ -2,7 +2,7 @@
  * rail, the search (Ctrl+K), Home's attention list, status-bar chips or any link.
  * Screens read their section with useSection(); the requested section survives the
  * screen mounting after the request. */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { View } from './layout';
 import { launchContext, readRecordField, recordRouteEvent, usePublishRoute, useRecordField, writeRecordContext } from './workspaceLinks';
 
@@ -229,6 +229,10 @@ export function useSection<T extends string>(view: View, initial: T, valid: read
     return peek() ?? (linked && valid.includes(linked) ? linked : initial);
   });
   usePublishRoute(view, section);
+  // 1.38.1: the listener reads the sections valid NOW — a screen whose sections arrive after loading (Access) used to keep
+  // the list from its first render and ignore every other section chosen in the side list.
+  const validRef = useRef(valid);
+  validRef.current = valid;
   useEffect(() => {
     current[view] = section;
     window.dispatchEvent(new CustomEvent('corei-section', { detail: { view, section } }));
@@ -238,7 +242,7 @@ export function useSection<T extends string>(view: View, initial: T, valid: read
       const d = (e as CustomEvent).detail as { view: View; section?: string };
       if (d.view !== view || !d.section) return;
       const s = d.section as T;
-      if (valid.includes(s)) setSection(s);
+      if (validRef.current.includes(s)) setSection(s);
     };
     window.addEventListener('corei-goto', on);
     return () => window.removeEventListener('corei-goto', on);
