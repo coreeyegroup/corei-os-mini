@@ -4,6 +4,25 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.37.0] · 2026-12-10 · Agent: Claude
+- **Strategy lifecycle** (owner, 10 Dec: no way to change a strategy's code, delete a test strategy or archive one,
+  MW-85, DEC-189): Archive (reason; hides it from Studio, intelligence cases and the default registry list; frozen),
+  Restore (back to the status it had), Delete permanently (admin, re-authentication, type the code; only a strategy that
+  was never approved, deployed, signalled or run; leaves a tombstone and keeps every backtest and optimisation row so the
+  trial count stays honest), Delete draft version (never approved, unused). Code and name are editable; a code change
+  needs a reason and keeps all links (they use the id). A running strategy cannot be archived.
+- Migration `110_strategy_lifecycle.sql`: status ARCHIVED, archive columns, `cfg_strategy_tombstones` (insert-only,
+  tenant RLS), and a narrow purge exception on `si_case_events` (only for the strategy being deleted, in that transaction).
+- API: `GET /api/config/strategies/{id}/lifecycle`, `POST …/archive`, `POST …/restore`, `DELETE /api/config/strategies/{id}`,
+  `DELETE /api/config/strategy-versions/{id}`, `GET /api/config/strategy-tombstones`; `GET /api/config/strategies?archived=`.
+- **Studio › Build redesigned:** header with name, code, stage, scope badge (Universal / Only: …), ✎ Rename, ⋯ lifecycle
+  menu, "n of 7 gates passed"; Build as labelled sections (Universe, Context, Trade plan and sizing, Strategy limits,
+  Execution, Test settings) with pickers instead of JSON; signal-blend components and filters as a table; data source
+  picker; JSON only under Advanced in Pro view; sticky action bar; one column on narrow windows.
+- **Strategies & evidence:** Show active / archived / all, select-and-archive, editable code with reason, lifecycle
+  actions in the strategy window, Delete draft.
+- Tests: `test_strategy_lifecycle.py` (6) and related strategy/access suites pass; UI suite 133 PASS (two new tests).
+- Not verified: on the live server until deployed.
 ## [1.36.2] · 2026-12-10 · Agent: Claude
 - **No working database backup since 1.33.0 (critical)** (owner's check of the live site, DEC-188, MW-84): the nightly
   pg_dump refused the organisation tables (FORCE row-level security: "query would be affected by row-level security

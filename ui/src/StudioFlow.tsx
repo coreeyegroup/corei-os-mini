@@ -7,13 +7,18 @@
  * evidence), and each stage has the same kind of sub-tabs (Prove: Funnel | Robustness | Regime | Capacity | Research log |
  * Jobs; Go live: Gates | Case & compliance | Runs | Start a run | Options; Watch: Health | Why | Challenger). The Strategies
  * screens that duplicated these were removed and their addresses open the matching stage and sub-tab here.
+ * 1.37.0 (DEC-189): the header shows the strategy's name and code (✎ Rename, the code with a reason), its scope (Universal or
+ * the instruments it is limited to), "n of 7 gates passed" with each gate named, and ⋯ for Archive / Restore / Delete
+ * permanently (StrategyLifecycle.tsx). Build moved to StudioBuild.tsx and was redesigned as form rows.
  * Purpose: thin views over /api/studio/... and /api/strategy-intel/...; every action asks for a reason where the backend does.
  * Must never: decide anything itself, hide a failing check, edit an approved version, or act without the backend's checks. */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { goto, setUrlParam, urlParam } from './nav';
 import { ago, Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
-import { StrategyCase, StrategyChallengers, StrategyLive, StrategyOptions, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
+import { StrategyCase, StrategyChallengers, StrategyLive, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
+import { Build } from './StudioBuild';
+import { LifecycleActions, RenameForm, ScopeBadge } from './StrategyLifecycle';
 
 export const FLOW = [
   { id: 'flow-start', label: 'Ideas', hint: 'New strategy from answers, words or a copy; the idea and how it could fail' },
@@ -26,12 +31,10 @@ export const FLOW = [
 ] as const;
 export type FlowId = typeof FLOW[number]['id'];
 const STAGE_CLS: Record<string, string> = { IDEA: 'off', DRAFT: 'off', RESEARCH: 'demo', VALIDATED: 'demo', PAPER: 'ok', PILOT: 'warn', LIVE: 'live', PAUSED: 'warn', RETIRED: 'off' };
-const OPS = ['>', '<', '>=', '<=', 'CROSSES_ABOVE', 'CROSSES_BELOW'];
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
-const REGIMES = ['TREND_UP', 'TREND_DOWN', 'RANGE', 'TRANSITION'];
 const VERDICT: Record<string, string> = { PASS: 'ok', FAIL: 'live', WARN: 'warn', INFO: 'off' };
+const GATES: [string, string][] = [['G0', 'Idea recorded'], ['G1', 'Definition valid'], ['G2', 'Research evidence'], ['G3', 'Robustness'], ['G4', 'Paper record'], ['G5', 'Pilot and compliance'], ['G6', 'Live approval']];
 const ask = (q: string) => { const r = window.prompt(q); return r && r.trim().length >= 5 ? r.trim() : null; };
-const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
 function useSession(): Ctx | null {
   const [user, setUser] = useState<Row | null>(null);
@@ -74,7 +77,12 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
     setWantCode(''); setUrlParam('studio_strategy', null);
     if (s) void latestOf(s.strategy_id);
   }, [wantCode, ov]);
-  const refresh = () => { reload(); reloadOv(); };
+  const sid: string = d?.version?.strategy_id ?? '';
+  const [life, , reloadLife] = useData<Row>(sid ? `config/strategies/${sid}/lifecycle` : null, 60_000, [sid]);
+  const [panel, setPanel] = useState<'' | 'rename' | 'more' | 'restore'>(''), [note, setNote] = useState('');
+  useEffect(() => { setPanel(''); setNote(''); }, [sid]);
+  const canEditStrategy = !!ctx?.canOps;
+  const refresh = () => { reload(); reloadOv(); reloadLife(); };
   const shared = { d, vid, pick, refresh, ctx, pro, go, ov };
   const runs: Row[] = d?.runs ?? [];
   const done: Record<string, boolean> = d ? { 'flow-start': true, 'flow-build': (d.views ?? []).length > 0, 'flow-test': !!d.tested,
@@ -87,18 +95,36 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
         <option value="">All tools…</option><option value="templates">Workflow builder</option><option value="scan">Signal scanner</option></select>
     </nav>
     <header className="sflow-head">
-      <label>Strategy <select aria-label="Studio strategy" value={d?.version?.strategy_id ?? ''} onChange={e => void latestOf(e.target.value)}>
-        <option value="">— choose or create in Ideas —</option>
-        {strategies.map(s => <option key={s.strategy_id} value={s.strategy_id}>{s.code} · {String(s.stage).toLowerCase()}</option>)}</select></label>
-      {d && <label>Version <select aria-label="Studio version" value={vid} onChange={e => pick(e.target.value)}>
-        {(d.versions ?? []).map((v: Row) => <option key={v.id} value={v.id}>v{v.number} · {String(v.state).toLowerCase()} · {v.algorithm}</option>)}</select></label>}
-      {d?.case && pill(d.case.stage, STAGE_CLS[d.case.stage] ?? '')}
-      {d && <span className="sflow-gates" title="Latest gate results (Go live › Gates)">{['G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6'].map(g =>
-        <span key={g} className={`cfg-pill ${d.gates?.[g] === true ? 'ok' : d.gates?.[g] === false ? 'live' : 'off'}`}>{g}</span>)}</span>}
-      {d && <small title="Logic fingerprint: the same on every test, gate and run of this logic">#{String(d.hash).slice(0, 10)}</small>}
-      {d?.tested && <small className={d.tested.same_logic ? 'up' : 'down'}>{d.tested.same_logic ? 'tested logic = current' : 'changed since the last backtest'}</small>}
-      <label className="sflow-pro"><input type="checkbox" checked={pro} onChange={e => setPro(e.target.checked)} /> Pro view</label>
+      <div className="sflow-pick">
+        <label>Strategy <select aria-label="Studio strategy" value={d?.version?.strategy_id ?? ''} onChange={e => void latestOf(e.target.value)}>
+          <option value="">— choose or create in Ideas —</option>
+          {d?.version && !strategies.some(s => s.strategy_id === d.version.strategy_id) && <option value={d.version.strategy_id}>{d.version.code} · archived</option>}
+          {strategies.map(s => <option key={s.strategy_id} value={s.strategy_id}>{s.code} · {String(s.stage).toLowerCase()}</option>)}</select></label>
+        {d && <label>Version <select aria-label="Studio version" value={vid} onChange={e => pick(e.target.value)}>
+          {(d.versions ?? []).map((v: Row) => <option key={v.id} value={v.id}>v{v.number} · {String(v.state).toLowerCase()} · {v.algorithm}</option>)}</select></label>}
+        <label className="sflow-pro"><input type="checkbox" checked={pro} onChange={e => setPro(e.target.checked)} /> Pro view</label>
+      </div>
+      {d && <div className="sflow-id">
+        <div className="sflow-title"><strong aria-label="Strategy name">{life?.name ?? d.version.name}</strong> <code aria-label="Strategy code">{life?.code ?? d.version.code}</code>
+          {life?.status === 'ARCHIVED' ? pill('archived', 'off') : d.case && pill(d.case.stage, STAGE_CLS[d.case.stage] ?? '')}
+          <ScopeBadge strategy={life?.applies_to ?? d.version.applies_to} version={d.definition?.universe?.applies_to} />
+          {canEditStrategy && life?.status !== 'ARCHIVED' && <button type="button" className="link" aria-expanded={panel === 'rename'} onClick={() => setPanel(panel === 'rename' ? '' : 'rename')}>✎ Rename</button>}
+          <button type="button" className="sflow-more" aria-label="More strategy actions" aria-expanded={panel === 'more'} onClick={() => setPanel(panel === 'more' ? '' : 'more')}>⋯</button></div>
+        <div className="sflow-meta">
+          <span className="sflow-gates" title={GATES.map(([g, n]) => `${g} ${n}: ${d.gates?.[g] === true ? 'passed' : d.gates?.[g] === false ? 'failed' : 'not run'}`).join('\n')}>
+            <small>{GATES.filter(([g]) => d.gates?.[g] === true).length} of 7 gates passed</small>
+            {GATES.map(([g, n]) => <span key={g} title={`${g} · ${n}: ${d.gates?.[g] === true ? 'passed' : d.gates?.[g] === false ? 'failed' : 'not run yet'}`}
+              className={`cfg-pill ${d.gates?.[g] === true ? 'ok' : d.gates?.[g] === false ? 'live' : 'off'}`}>{g}</span>)}</span>
+          <small title="Logic fingerprint: the same on every test, gate and run of this logic">#{String(d.hash).slice(0, 10)}</small>
+          {d.tested && <small className={d.tested.same_logic ? 'up' : 'down'}>{d.tested.same_logic ? 'tested logic = current' : 'changed since the last backtest'}</small>}
+        </div>
+      </div>}
     </header>
+    {d && life?.status === 'ARCHIVED' && <p className="cfg-note sflow-archived">Archived{life.archived_by ? ` by ${life.archived_by}` : ''}{life.archived_at ? ` ${ago(life.archived_at)}` : ''}{life.archive_reason ? `: ${life.archive_reason}` : ''}. Read-only until restored. {canEditStrategy && panel !== 'restore' && <button type="button" onClick={() => setPanel('restore')}>Restore…</button>}</p>}
+    {d && life && panel === 'rename' && <RenameForm s={life} onCancel={() => setPanel('')} onDone={m => { setPanel(''); setNote(m); reloadLife(); refresh(); }} />}
+    {d && life && (panel === 'more' || panel === 'restore') && <LifecycleActions key={panel} life={life} start={panel === 'restore' ? 'restore' : ''} onDone={m => { setPanel(''); setNote(m); reloadLife(); refresh(); }}
+      onDeleted={c => { setPanel(''); setNote(`${c} deleted permanently.`); pick(''); reloadOv(); }} />}
+    {note && <p role="status" className="cfg-ok">{note}</p>}
     <Msg error={ovError || dError} />
     {d?.next_action && <p className="cfg-note"><b>Next step:</b> {d.next_action}</p>}
     {stage === 'flow-start' && <Ideas {...shared} />}
@@ -199,157 +225,7 @@ function Ideas({ pick, refresh, ctx, go, ov, pro }: Shared) {
   </div>;
 }
 
-/* ---------- Build: one definition, several views ---------- */
-
-function Rows({ title, rows, set, readOnly }: { title: string; rows: Row[]; set: (r: Row[]) => void; readOnly: boolean }) {
-  return <fieldset className="sflow-rows"><legend>{title}</legend>
-    {rows.map((r, i) => <div key={i} className="intel-bar">
-      <input aria-label={`${title} field`} value={r.field} disabled={readOnly} onChange={e => set(rows.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} style={{ width: 120 }} />
-      <select aria-label={`${title} operator`} value={r.op} disabled={readOnly} onChange={e => set(rows.map((x, j) => j === i ? { ...x, op: e.target.value } : x))}>{OPS.map(o => <option key={o}>{o}</option>)}</select>
-      <input aria-label={`${title} value`} value={r.value} disabled={readOnly} onChange={e => set(rows.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} style={{ width: 120 }} />
-      {!readOnly && <button type="button" onClick={() => set(rows.filter((_, j) => j !== i))}>Remove</button>}</div>)}
-    {!readOnly && <button type="button" onClick={() => set([...rows, { field: 'close', op: '>', value: 'ema50' }])}>Add condition</button>}
-  </fieldset>;
-}
-
-function Build({ d, vid, refresh, ctx, pro, go, ov }: Shared) {
-  const [def, setDef] = useState<Row>(() => clone(d!.definition));
-  const [view, setView] = useState<'RULES' | 'GUIDED' | 'GRAPH' | 'CODE' | 'OPTIONS'>('RULES');   // 1.32.0: the forms open first for every algorithm
-  const [code, setCode] = useState(''), [note, setNote] = useState(''), [check, setCheck] = useState<Row | null>(null);
-  const [err, msg, act] = useAct(refresh);
-  useEffect(() => { setDef(clone(d!.definition)); setCode(''); }, [vid, d?.hash]);
-  const ro = !d!.editable || !(ctx?.canOps || ctx?.canRisk);
-  const p: Row = def.logic.parameters ?? {};
-  const setP = (k: string, v: unknown) => setDef({ ...def, logic: { ...def.logic, parameters: { ...p, [k]: v } } });
-  const setL = (layer: string, k: string, v: unknown) => setDef({ ...def, [layer]: { ...def[layer], [k]: v } });
-  const current = view === 'CODE' && code ? (() => { try { return JSON.parse(code); } catch { return null; } })() : def;
-  const save = () => void act(async () => {
-    if (!current) throw new Error('The JSON does not parse.');
-    await api(`studio/versions/${vid}/definition`, 'PUT', { definition: current, view, note: note || `saved in ${view.toLowerCase()} view`, version: d!.version.version });
-    setNote('');
-  }, 'Saved as a new revision.');
-  const validate = () => void act(async () => setCheck(await api(`studio/versions/${vid}/validate`, 'POST', current)), '');
-  const next = () => { const n = ask('Make the next version (a draft copy of this one). Note:'); if (n) void act(() => api(`studio/versions/${vid}/next`, 'POST', { note: n }), 'Next version created: pick it in the header.'); };
-  const toGraph = () => { const c = window.prompt('Calculation graph code (A–Z, 0–9, _):', `${d!.version.code}_G`); if (!c) return; const r = ask('Reason:'); if (r)
-    void act(() => api(`studio/versions/${vid}/to-graph`, 'POST', { code: c.toUpperCase(), reason: r }), 'Graph draft created: approve it in Calculation graphs, then make a GRAPH version.'); };
-  const views = d!.views as string[];
-  const tabs: [typeof view, string][] = [['RULES', def.logic.algorithm === 'RULES' ? 'Rules' : 'Logic & parameters'], ['GUIDED', 'Guided summary'], ['GRAPH', 'Graph'], ['CODE', 'Code'], ['OPTIONS', 'Options']];
-  const setX = (k: string, v: unknown) => setDef({ ...def, execution: { ...(def.execution ?? {}), [k]: v } });
-  return <div className="sflow-body"><Msg error={err} notice={msg} />
-    {!d!.editable && <p className="cfg-note">This version is {String(d!.version.state).toLowerCase()}: approved versions are frozen. {(ctx?.canOps || ctx?.canRisk) && <button onClick={next}>Make the next version</button>}</p>}
-    <div className="intel-bar" role="tablist" aria-label="Definition views">{tabs.filter(([t]) => pro || t !== 'GRAPH' || views.includes('GRAPH')).map(([t, l]) =>
-      <button key={t} role="tab" aria-selected={view === t} onClick={() => setView(t)}>{l}{views.includes(t) ? '' : ' ·'}</button>)}</div>
-    {view === 'RULES' && (def.logic.algorithm === 'RULES' ? <>
-      <Rows title="Long entry (all must hold)" rows={p.long_entry ?? []} set={r => setP('long_entry', r)} readOnly={ro} />
-      <Rows title="Long exit (any)" rows={p.long_exit ?? []} set={r => setP('long_exit', r)} readOnly={ro} />
-      <Rows title="Short entry (all must hold)" rows={p.short_entry ?? []} set={r => setP('short_entry', r)} readOnly={ro} />
-      <Rows title="Short exit (any)" rows={p.short_exit ?? []} set={r => setP('short_exit', r)} readOnly={ro} />
-      <small className="cfg-note">Fields are platform features (close, ema20, ema50, ema200, rsi14, adx14, macd_hist, bb_upper, bb_lower, donchian_high20, atr14 …) or custom indicators; a value is a number or another feature.
-        Context fields (point-in-time, from the event calendar and option-chain snapshots): event_window (1 inside a high-impact event window), minutes_to_event, minutes_since_event,
-        oc_pcr, oc_atm_iv, oc_iv_rank, oc_max_pain_gap_pct, oc_age_min.</small>
-    </> : <ParamEditor algorithm={def.logic.algorithm} params={p} set={next => setDef({ ...def, logic: { ...def.logic, parameters: next } })} readOnly={ro}
-      graph={def.logic.algorithm === 'GRAPH' ? () => goto('Strategies', 'graphs') : undefined} />)}
-    {view === 'GUIDED' && <div className="cfg-note"><p>{def.notes || 'Rules strategy'}</p><p>Timeframe {def.timeframes.base}; direction {String(def.logic.direction).toLowerCase()}; stop {def.plan.stop_atr ?? '–'} ATR; target {def.plan.target_r ?? '–'} R;
-      sizing {def.sizing?.method ?? 'per run'}{def.sizing?.risk_pct ? ` ${def.sizing.risk_pct}%` : ''}.</p><p>Change the answers by creating a new strategy in Ideas, or edit the rules here in Rules.</p></div>}
-    {view === 'GRAPH' && <div className="cfg-note">{def.logic.algorithm === 'GRAPH' ? <p>Graph {p.graph_code} v{p.graph_version}. <button onClick={() => goto('Strategies', 'graphs')}>Open in Calculation graphs</button></p> :
-      def.logic.algorithm === 'RULES' ? <p>Rules convert to a calculation graph when they have entries only (a graph latch reverses on the opposite entry). {!ro && <button onClick={toGraph}>Convert to a graph draft</button>}</p> :
-      <p>{def.logic.algorithm} runs as one block.</p>}</div>}
-    {view === 'OPTIONS' && <><p className="cfg-note">Options structures: preview here; run on paper in Go live › Options on paper.</p><StrategyOptions /></>}
-    {view === 'CODE' && <label>Definition (JSON) <textarea aria-label="Definition JSON" rows={22} value={code || JSON.stringify(def, null, 2)} disabled={ro}
-      onChange={e => setCode(e.target.value)} style={{ width: '100%', fontFamily: 'monospace' }} /></label>}
-    {view !== 'CODE' && view !== 'OPTIONS' && <div className="sflow-cols">
-      <fieldset><legend>Universe & timeframes</legend>
-        <label>Instruments (comma; empty = any) <input value={(def.universe.applies_to ?? []).join(', ')} disabled={ro}
-          onChange={e => setL('universe', 'applies_to', e.target.value.split(',').map(s => s.trim()).filter(Boolean))} /></label>
-        <label>Timeframe <select value={def.timeframes.base} disabled={ro} onChange={e => setL('timeframes', 'base', e.target.value)}>{TFS.map(t => <option key={t}>{t}</option>)}</select></label>
-        <label>Direction <select value={def.logic.direction} disabled={ro} onChange={e => setDef({ ...def, logic: { ...def.logic, direction: e.target.value } })}>
-          <option>BOTH</option><option>LONG_ONLY</option><option>SHORT_ONLY</option></select></label>
-        {pro && <>{(def.timeframes.confirm ?? []).map((c: Row, i: number) => <div key={i} className="intel-bar"><small>Confirm</small>
-          <select value={c.timeframe} disabled={ro} onChange={e => setL('timeframes', 'confirm', def.timeframes.confirm.map((x: Row, j: number) => j === i ? { ...x, timeframe: e.target.value } : x))}>{TFS.map(t => <option key={t}>{t}</option>)}</select>
-          <input value={c.field} disabled={ro} style={{ width: 80 }} onChange={e => setL('timeframes', 'confirm', def.timeframes.confirm.map((x: Row, j: number) => j === i ? { ...x, field: e.target.value } : x))} />
-          <select value={c.op} disabled={ro} onChange={e => setL('timeframes', 'confirm', def.timeframes.confirm.map((x: Row, j: number) => j === i ? { ...x, op: e.target.value } : x))}>{OPS.slice(0, 4).map(o => <option key={o}>{o}</option>)}</select>
-          <input value={c.value} disabled={ro} style={{ width: 80 }} onChange={e => setL('timeframes', 'confirm', def.timeframes.confirm.map((x: Row, j: number) => j === i ? { ...x, value: e.target.value } : x))} />
-          <select value={c.side} disabled={ro} onChange={e => setL('timeframes', 'confirm', def.timeframes.confirm.map((x: Row, j: number) => j === i ? { ...x, side: e.target.value } : x))}><option>BOTH</option><option>LONG</option><option>SHORT</option></select>
-          {!ro && <button type="button" onClick={() => setL('timeframes', 'confirm', def.timeframes.confirm.filter((_: Row, j: number) => j !== i))}>Remove</button>}</div>)}
-          {!ro && <button type="button" onClick={() => setL('timeframes', 'confirm', [...(def.timeframes.confirm ?? []), { timeframe: 'D1', field: 'close', op: '>', value: 'ema50', side: 'LONG' }])}>Add higher-timeframe confirmation</button>}</>}
-      </fieldset>
-      <fieldset><legend>Context</legend>
-        <div>Allowed regimes: {REGIMES.map(r => <label key={r}><input type="checkbox" disabled={ro} checked={(def.context.allowed_regimes ?? []).includes(r)}
-          onChange={e => setL('context', 'allowed_regimes', e.target.checked ? [...(def.context.allowed_regimes ?? []), r] : def.context.allowed_regimes.filter((x: string) => x !== r))} /> {r.toLowerCase().replace('_', ' ')}</label>)}</div>
-        {pro && <div>Blocked volatility: {['HIGH', 'NORMAL', 'LOW'].map(r => <label key={r}><input type="checkbox" disabled={ro} checked={(def.context.blocked_volatility ?? []).includes(r)}
-          onChange={e => setL('context', 'blocked_volatility', e.target.checked ? [...(def.context.blocked_volatility ?? []), r] : def.context.blocked_volatility.filter((x: string) => x !== r))} /> {r.toLowerCase()}</label>)}</div>}
-        {pro && <label>Live regime check <select value={def.context.regime_check} disabled={ro} onChange={e => setL('context', 'regime_check', e.target.value)}>
-          <option value="INHERIT">mode setting</option><option>OFF</option><option>WARN</option><option>REFUSE</option></select></label>}
-      </fieldset>
-      <fieldset><legend>Trade plan & sizing</legend>
-        <label>Stop (ATR) <input value={def.plan.stop_atr ?? ''} disabled={ro} onChange={e => setL('plan', 'stop_atr', e.target.value || null)} /></label>
-        <label>Target (R) <input value={def.plan.target_r ?? ''} disabled={ro} onChange={e => setL('plan', 'target_r', e.target.value || null)} /></label>
-        {pro && <><label>Trailing (ATR) <input value={def.plan.trailing_atr ?? ''} disabled={ro} onChange={e => setL('plan', 'trailing_atr', e.target.value || null)} /></label>
-          <label>Time exit (bars) <input value={def.plan.time_exit_bars ?? ''} disabled={ro} onChange={e => setL('plan', 'time_exit_bars', e.target.value ? Number(e.target.value) : null)} /></label></>}
-        <label>Sizing <select value={def.sizing?.method ?? ''} disabled={ro} onChange={e => setDef({ ...def, sizing: e.target.value ? { method: e.target.value, quantity: '1' } : {} })}>
-          <option value="">set per run</option><option>FIXED_QTY</option><option>RISK_PCT</option><option>FIXED_NOTIONAL</option></select></label>
-        {def.sizing?.method === 'FIXED_QTY' && <label>Quantity <input value={def.sizing.quantity ?? ''} disabled={ro} onChange={e => setL('sizing', 'quantity', e.target.value)} /></label>}
-        {def.sizing?.method === 'RISK_PCT' && <><label>Risk % <input value={def.sizing.risk_pct ?? ''} disabled={ro} onChange={e => setL('sizing', 'risk_pct', e.target.value)} /></label>
-          <label>Stop for sizing (ATR) <input value={def.sizing.atr_multiple ?? ''} disabled={ro} onChange={e => setL('sizing', 'atr_multiple', e.target.value)} /></label></>}
-        {def.sizing?.method === 'FIXED_NOTIONAL' && <label>Notional <input value={def.sizing.notional ?? ''} disabled={ro} onChange={e => setL('sizing', 'notional', e.target.value)} /></label>}
-      </fieldset>
-      <fieldset><legend>Test settings (saved with the strategy)</legend>
-        <label>Data account id <input value={def.test_settings.account_id ?? ''} disabled={ro} onChange={e => setL('test_settings', 'account_id', e.target.value || null)} /></label>
-        <label>Broker symbol <input value={def.test_settings.broker_symbol ?? ''} disabled={ro} onChange={e => setL('test_settings', 'broker_symbol', e.target.value || null)} /></label>
-        <label>Days <input type="number" value={def.test_settings.days} disabled={ro} onChange={e => setL('test_settings', 'days', Number(e.target.value))} /></label>
-        <label>Spread (ticks) <input type="number" value={def.test_settings.spread_ticks} disabled={ro} onChange={e => setL('test_settings', 'spread_ticks', Number(e.target.value))} /></label>
-        <label>Commission / lot <input value={def.test_settings.commission_per_lot} disabled={ro} onChange={e => setL('test_settings', 'commission_per_lot', e.target.value)} /></label>
-        <label>Slippage (bps) <input value={def.test_settings.slippage_bps} disabled={ro} onChange={e => setL('test_settings', 'slippage_bps', e.target.value)} /></label>
-        {pro && <><label>Cost model <select value={def.test_settings.cost_model} disabled={ro} onChange={e => setL('test_settings', 'cost_model', e.target.value)}><option>FLAT</option><option>SCHEDULE</option></select></label>
-          <label>Fill model <select value={def.test_settings.fill_model} disabled={ro} onChange={e => setL('test_settings', 'fill_model', e.target.value)}><option>NEXT_OPEN</option><option>RECORDED_SPREAD</option></select></label>
-          <label>Other instruments (comma) <input value={(def.test_settings.other_markets ?? []).join(', ')} disabled={ro}
-            onChange={e => setL('test_settings', 'other_markets', e.target.value.split(',').map(s => s.trim()).filter(Boolean))} /></label>
-          <label>Other timeframes (comma) <input value={(def.test_settings.other_timeframes ?? []).join(', ')} disabled={ro}
-            onChange={e => setL('test_settings', 'other_timeframes', e.target.value.split(',').map(s => s.trim()).filter(Boolean))} /></label></>}
-      </fieldset>
-      <fieldset><legend>Execution (applied when a run starts)</legend>
-        <label>Handoff <select value={def.execution?.handoff ?? ''} disabled={ro} onChange={e => setX('handoff', e.target.value || undefined)}>
-          <option value="">desk default</option><option value="AUTO">automatic</option><option value="APPROVE">each order approved</option><option value="SIGNAL_ONLY">signals only (never ordered)</option></select></label>
-        <label>Order type <select value={def.execution?.order_type ?? ''} disabled={ro} onChange={e => setX('order_type', e.target.value || undefined)}>
-          <option value="">desk default</option><option>MARKET</option><option>LIMIT</option></select></label>
-        {def.execution?.order_type === 'LIMIT' && <label>Limit offset (ticks) <input value={def.execution?.limit_offset_ticks ?? ''} disabled={ro} onChange={e => setX('limit_offset_ticks', e.target.value ? Number(e.target.value) : undefined)} /></label>}
-        <label>Time in force <select value={def.execution?.time_in_force ?? ''} disabled={ro} onChange={e => setX('time_in_force', e.target.value || undefined)}>
-          <option value="">desk default</option><option>DAY</option><option>GTC</option><option>IOC</option></select></label>
-        <small className="cfg-note">Risk limits of the definition (Pro view) are created as strategy limits when a run starts; loosening an existing limit waits for a second person.</small>
-      </fieldset>
-      {pro && <fieldset><legend>Risk & execution (JSON)</legend>
-        <label>Risk <textarea rows={3} disabled={ro} defaultValue={JSON.stringify(def.risk ?? {})} onBlur={e => { try { setDef({ ...def, risk: JSON.parse(e.target.value || '{}') }); } catch { /* fixed on save */ } }} /></label>
-        <label>Execution <textarea rows={3} disabled={ro} defaultValue={JSON.stringify(def.execution ?? {})} onBlur={e => { try { setDef({ ...def, execution: JSON.parse(e.target.value || '{}') }); } catch { /* fixed on save */ } }} /></label>
-        <label>F&O contract rule (JSON, optional) <textarea rows={3} disabled={ro} defaultValue={def.universe.contract_rule ? JSON.stringify(def.universe.contract_rule) : ''}
-          onBlur={e => { try { setL('universe', 'contract_rule', e.target.value ? JSON.parse(e.target.value) : null); } catch { /* fixed on save */ } }} /></label>
-      </fieldset>}
-    </div>}
-    {check && <p className={check.valid ? 'cfg-ok' : 'cfg-error'}>{check.valid ? `Valid: runs as ${check.algorithm}; views ${check.views.join(', ').toLowerCase()}.` : check.problems.join('; ')}</p>}
-    {!ro && <div className="intel-bar"><button onClick={validate}>Check</button><input aria-label="Revision note" value={note} onChange={e => setNote(e.target.value)} placeholder="What changed (optional)" />
-      <button className="primary" onClick={save}>Save revision</button><button onClick={() => go('flow-test')}>Next: test</button></div>}
-    <small className="cfg-note">{(ov?.algorithms ?? []).length} algorithms available (rules, graphs, signal blends, ensembles of approved versions and the built-ins).</small>
-  </div>;
-}
-
-/* 1.32.0: every algorithm other than Rules is edited here too: each parameter as a field (numbers and words) or as JSON
- * (lists and objects). The backend validates the whole definition on save. */
-function ParamEditor({ algorithm, params, set, readOnly, graph }: { algorithm: string; params: Row; set: (p: Row) => void; readOnly: boolean; graph?: () => void }) {
-  const [add, setAdd] = useState('');
-  const entries = Object.entries(params ?? {});
-  const put = (k: string, raw: string, json: boolean) => { if (!json) { set({ ...params, [k]: raw === '' ? null : /^-?\d+(\.\d+)?$/.test(raw) && typeof params[k] === 'number' ? Number(raw) : raw }); return; }
-    try { set({ ...params, [k]: JSON.parse(raw) }); } catch { /* left as typed until it parses */ } };
-  return <fieldset aria-label="Algorithm parameters"><legend>{algorithm} parameters</legend>
-    {graph && <p className="cfg-note">A calculation graph runs this version. <button type="button" onClick={graph}>Open it in Calculation graphs</button></p>}
-    {entries.map(([k, v]) => { const json = typeof v === 'object' && v !== null;
-      return <label key={k}>{k}{json ? <textarea rows={3} disabled={readOnly} defaultValue={JSON.stringify(v)} onBlur={e => put(k, e.target.value, true)} style={{ fontFamily: 'monospace' }} />
-        : <input value={v == null ? '' : String(v)} disabled={readOnly} onChange={e => put(k, e.target.value, false)} />}
-        {!readOnly && <button type="button" onClick={() => { const n = { ...params }; delete n[k]; set(n); }}>Remove</button>}</label>; })}
-    {!entries.length && <p className="cfg-note">No parameters: {algorithm} runs with its defaults.</p>}
-    {!readOnly && <div className="intel-bar"><input aria-label="New parameter" value={add} onChange={e => setAdd(e.target.value)} placeholder="new parameter name" />
-      <button type="button" disabled={!/^[a-z][a-z0-9_]{0,40}$/.test(add)} onClick={() => { set({ ...params, [add]: '' }); setAdd(''); }}>Add</button></div>}
-    <small className="cfg-note">Parameter names and ranges per algorithm: Strategies › Settings › Strategy rules. Check validates before saving.</small>
-  </fieldset>;
-}
+/* ---------- Build: StudioBuild.tsx (1.37.0) ---------- */
 
 /* ---------- Test ---------- */
 

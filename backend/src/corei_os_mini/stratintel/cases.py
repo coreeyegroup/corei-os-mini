@@ -105,12 +105,14 @@ def next_action(case: dict, gates: dict, live: list[dict]) -> str:
     return 'Retired: evidence kept for reference.'
 
 
-def listing(db) -> list[dict]:
+def listing(db, include_archived: bool = False) -> list[dict]:
+    """Every case with its strategy; 1.37.0: archived strategies are left out unless asked for."""
     ensure(db)
-    rows = db.execute("""SELECT c.*, s.code, s.name, s.status AS strategy_status,
+    rows = db.execute("""SELECT c.*, s.code, s.name, s.status AS strategy_status, s.applies_to,
                                 (SELECT count(*) FROM cfg_strategy_versions v WHERE v.strategy_id=c.strategy_id) AS versions,
                                 (SELECT count(*) FROM cfg_deployments d WHERE d.strategy_id=c.strategy_id AND d.status='ACTIVE') AS active_runs
-                         FROM si_cases c JOIN cfg_strategies s ON s.id=c.strategy_id ORDER BY s.code""").fetchall()
+                         FROM si_cases c JOIN cfg_strategies s ON s.id=c.strategy_id
+                         WHERE %s OR s.status <> 'ARCHIVED' ORDER BY s.code""", (include_archived,)).fetchall()
     out = []
     for r in rows:
         live = [dict(x) for x in db.execute('SELECT m.*, d.mode FROM si_live_metrics m JOIN cfg_deployments d ON d.id=m.deployment_id '

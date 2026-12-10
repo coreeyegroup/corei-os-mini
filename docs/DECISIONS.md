@@ -2351,3 +2351,17 @@ the font size is small, gap is more"; "(i) should not look highlighted, should n
   meta. Measured per screen on the live server before the change.
 - **(i):** muted, no border, 11 px; long notes fold into their section title's (i) (one per title), so no row holds only
   an (i); short notes have no (i).
+
+## DEC-189 · Strategy lifecycle: archive by default, delete only what never mattered (1.37.0, MW-85)
+Source: the owner, 10 Dec 2026: strategies built for a test or by mistake must be deletable or archivable; the code must
+be editable; the Build screen must be clean and show whether a strategy is universal or for one instrument.
+- **Archive is the normal way out.** It keeps everything, hides the strategy from working lists and freezes it; Restore
+  returns it to its earlier status. A strategy with an open run cannot be archived.
+- **Delete is for mistakes only:** admin, re-authentication, typed code, reason; refused once the strategy was approved,
+  deployed, produced signals or structure runs. A tombstone records what was deleted, by whom and why.
+- **Trials are never deleted.** Backtest and optimisation rows stay, so the deflated-Sharpe trial count cannot be
+  lowered by deleting failed attempts.
+- **Case events stay append-only** except one narrow exception: the purge of the strategy being deleted, inside that
+  transaction (`corei.purge_strategy`).
+- **Code changes need a reason** and are audited; links use the id, so nothing breaks.
+- **Build screen:** structured fields first, JSON only under Advanced (Pro view); scope shown as a badge everywhere.

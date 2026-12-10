@@ -1,6 +1,9 @@
 /* Strategy configuration (split out of Configuration.tsx in 1.26.0, CR-30): the strategy registry (strategies,
  * versions, parameters, evidence) and strategy deployments (instrument, account, data feed and backup feed, sizing,
  * exits). Behaviour is unchanged; Configuration re-exports both, so every importer keeps working.
+ * 1.37.0 (DEC-189): Active / Archived / All filter, archive several at once, the code is editable (with a reason),
+ * Archive / Restore / Delete permanently in the strategy window (StrategyLifecycle.tsx), and a never-approved draft
+ * version can be deleted.
  * Must never: change a version after approval, send an order, or hide a readiness blocker.
  * Dependencies: Configuration (api, Field, Choice, Status, Env, Ready, BLOCKERS, blank, detailLabel), Governance,
  * SignalLibrary, nav. Consumers: TradingViews (Strategies › Strategies & evidence, Deployments), Configuration.
@@ -28,6 +31,7 @@ import { homeOf, openStrategyVersion } from './nav';
 import { useViewVisible } from './visibility';
 import { Info } from './Info';
 import { api, BLOCKERS, blank, Choice, detailLabel, Env, Field, Ready, Status, type Row } from './Configuration';
+import { LifecycleActions } from './StrategyLifecycle';
 
 function GraphRulePicker({ value, change, disabled }: { value: Row; change: (v: Row) => void; disabled?: boolean }) {
   const [lib, setLib] = useState<Row[]>([]), [ver, setVer] = useState<Row | null>(null);
@@ -85,6 +89,9 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   const [draft, setDraft] = useState<Row | null>(null), [versions, setVersions] = useState<Row[]>([]), [form, setForm] = useState<Row | null>(null);
   const [rule, setRule] = useState<StrategyRule | null>(null);
   const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
+  const [scope, setScope] = useState<'exclude' | 'only' | 'include'>('exclude'), [picked, setPicked] = useState<string[]>([]), [bulkReason, setBulkReason] = useState('');
+  const [life, setLife] = useState<Row | null>(null), [codeReason, setCodeReason] = useState('');
+  const loadLife = async (id?: string) => { if (!id) { setLife(null); return; } try { setLife(await api(`config/strategies/${id}/lifecycle`)); } catch { setLife(null); } };
   const visible = useViewVisible();
   const linkedCode = useRecordField('Strategies', 'registry', 'strategy');
   const linkedVersion = useRecordField('Strategies', 'registry', 'strategy_version');
@@ -120,11 +127,13 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const load = async (keep?: string) => {
     try {
-      const items = (await api(`config/strategies${q ? '?q=' + encodeURIComponent(q) : ''}`)).items; setRows(items);
-      if (keep) { const r = items.find((x: Row) => x.id === keep); if (r) { setDraft({ ...r }); setVersions((await api(`config/strategies/${keep}/versions`)).items); } }
+      const params = new URLSearchParams(); if (q) params.set('q', q); if (scope !== 'exclude') params.set('archived', scope);
+      const items = (await api(`config/strategies${params.toString() ? '?' + params.toString() : ''}`)).items; setRows(items);
+      setPicked(p => p.filter(id => items.some((x: Row) => x.id === id)));
+      if (keep) { const r = items.find((x: Row) => x.id === keep); if (r) { setDraft({ ...r, applies_text: (r.applies_to ?? []).join(', ') }); setVersions((await api(`config/strategies/${keep}/versions`)).items); void loadLife(keep); } }
     } catch (e) { setError((e as Error).message); }
   };
-  useEffect(() => { void load(); }, [q]);
+  useEffect(() => { void load(); }, [q, scope]);
   useEffect(() => { void (async () => { try { setAlgos((await api('config/algorithms')).items); } catch { /* shown on use */ } })(); }, []);
   async function run(task: () => Promise<any>, message: string, keep?: string) {
     setBusy(true); setError(''); setNotice('');
@@ -134,7 +143,7 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   function open(row: Row | null) {
     setError(''); setNotice(''); setForm(null);
     setDraft(row ? { ...row, applies_text: (row.applies_to ?? []).join(', ') } : { code: '', name: rule?.name ?? '', description: '', status: 'ACTIVE', applies_text: '', rule_timeframe: 'H1' });
-    setVersions([]); if (row) void (async () => setVersions((await api(`config/strategies/${row.id}/versions`)).items))();
+    setVersions([]); setCodeReason(''); void loadLife(row?.id); if (row) void (async () => setVersions((await api(`config/strategies/${row.id}/versions`)).items))();
   }
   function newVersion() {
     setForm(rule ? { algorithm: 'GRAPH', parameters: { graph_code: rule.code, graph_version: rule.version } }
@@ -150,8 +159,9 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
       parameters: { graph_code: rule.code, graph_version: rule.version, timeframe: draft.rule_timeframe },
       notes: `From approved graph ${rule.code} v${rule.version}.`,
     } : undefined;
+    const codeChanged = !!id && String(code).trim().toUpperCase() !== rows?.find(r => r.id === id)?.code;
     const saved = await run(() => id
-      ? api(`config/strategies/${id}`, 'PUT', { code, name, description, status, version, applies_to: applies_to.length ? applies_to : null })
+      ? api(`config/strategies/${id}`, 'PUT', { code, name, description, status, version, applies_to: applies_to.length ? applies_to : null, ...(codeChanged ? { reason: codeReason } : {}) })
       : api('config/strategies', 'POST', { code, name, description, applies_to: applies_to.length ? applies_to : null, first_version: first }),
     id ? 'Strategy saved.' : first ? 'Strategy and its first draft saved.' : 'Strategy created. Add a version with its rules next.');
     if (saved?.draft_version && first) {
@@ -171,6 +181,8 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
   return <div className="cfg-records">
     <div className="cfg-list">
       <div className="cfg-toolbar"><input aria-label="Search" placeholder="Search strategies…" value={q} onChange={e => setQ(e.target.value)} />
+        <select aria-label="Show strategies" value={scope} onChange={e => setScope(e.target.value as typeof scope)}>
+          <option value="exclude">Active and retired</option><option value="only">Archived</option><option value="include">All</option></select>
         {canEdit ? <button className="primary" onClick={() => open(null)}>New strategy</button> : <span className="cfg-note">Read only</span>}</div>
       {rule && <p className="cfg-note"><strong>{rule.name} · v{rule.version}</strong> is ready to use. Choose New strategy or open an existing strategy and select New version.
         {' '}<button className="link" onClick={() => setRule(null)}>Clear selection</button></p>}
@@ -179,9 +191,18 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
         return !rows.length ? <NextStep text="Create your first strategy, or add one from Strategies › Signal library." />
           : todo ? <NextStep text={`${todo.code}: ${strategyNext(todo)}.`} action="Open" onAction={() => open(todo)} />
           : <NextStep tone="done" label="All set" text="Every strategy has an approved version at work." />; })()}
-      {!rows ? <p className="cfg-note">Loading…</p> : rows.length === 0 ? <p className="cfg-empty">No strategies yet.</p> :
-        <div className="cfg-scroll"><table className="cfg-table"><thead><tr><th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th><th>Next step</th></tr></thead><tbody>
+      {canEdit && picked.length > 0 && <form className="cfg-toolbar" aria-label="Archive selected" onSubmit={e => { e.preventDefault();
+        void run(async () => { const failed: string[] = [];
+          for (const id of picked) { const r = rows?.find(x => x.id === id); if (!r || r.status === 'ARCHIVED') continue;
+            try { await api(`config/strategies/${id}/archive`, 'POST', { version: r.version, reason: bulkReason }); } catch (x) { failed.push(`${r.code}: ${(x as Error).message}`); } }
+          setPicked([]); setBulkReason(''); if (failed.length) throw new Error(`Not archived — ${failed.join('; ')}`); }, `${picked.length} archived: hidden from lists and read-only until restored.`); }}>
+        <span>{picked.length} selected</span><input aria-label="Reason to archive the selected strategies" placeholder="Reason (at least 5 characters)" minLength={5} required value={bulkReason} onChange={e => setBulkReason(e.target.value)} />
+        <button disabled={busy || bulkReason.trim().length < 5}>Archive selected</button><button type="button" onClick={() => setPicked([])}>Clear</button></form>}
+      {!rows ? <p className="cfg-note">Loading…</p> : rows.length === 0 ? <p className="cfg-empty">{scope === 'only' ? 'No archived strategies.' : 'No strategies yet.'}</p> :
+        <div className="cfg-scroll"><table className="cfg-table"><thead><tr>{canEdit && <th aria-label="Select" />}<th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th><th>Next step</th></tr></thead><tbody>
           {rows.map(r => <tr key={r.id} tabIndex={0} className={draft?.id === r.id ? 'selected' : ''} onClick={() => open(r)} onKeyDown={e => { if (e.key === 'Enter') open(r); }}>
+            {canEdit && <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.code}`} disabled={r.status === 'ARCHIVED'} checked={picked.includes(r.id)}
+              onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(x => x !== r.id))} /></td>}
             <td>{r.code}</td><td>{r.name}</td><td>{r.applies_to?.length ? r.applies_to.join(', ') : 'Any'}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td>
             <td className="next-cell">{strategyNext(r)}</td></tr>)}
         </tbody></table></div>}
@@ -191,7 +212,9 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
       <div className="cfg-detail">
       <form className="cfg-form" onSubmit={saveStrategy}>
         <fieldset className="cfg-plain" disabled={!canEdit}>
-          <Field label="Strategy code" hint={draft.id ? 'Fixed after creation' : 'Letters, digits, underscore'}><input aria-label="Strategy code" required readOnly={!!draft.id} maxLength={32} value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} /></Field>
+          <Field label="Strategy code" hint={draft.id ? 'Letters, digits, underscore. Runs, orders and history link by an internal id, so a new code keeps them.' : 'Letters, digits, underscore'}><input aria-label="Strategy code" required maxLength={32} value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} /></Field>
+          {draft.id && String(draft.code).trim().toUpperCase() !== rows?.find(r => r.id === draft.id)?.code &&
+            <Field label="Reason for the new code" hint="At least 5 characters; kept in the audit log."><input aria-label="Reason for the code change" required minLength={5} maxLength={500} value={codeReason} onChange={e => setCodeReason(e.target.value)} /></Field>}
           <Field label="Name"><input aria-label="Name" required maxLength={120} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></Field>
           <Field label="Description"><textarea aria-label="Description" maxLength={2000} rows={3} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></Field>
           <Field label="Runs only on" hint="Registered instrument symbols, comma-separated. Blank: any instrument. Enforced: scans mark others not applicable, desks leave them out, deployments elsewhere are held.">
@@ -202,11 +225,15 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
               options={['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(tf => [tf, tf])}
               onChange={tf => setDraft({ ...draft, rule_timeframe: tf })} /></Field>
           </>}
-          {draft.id && <Field label="Status"><Choice label="Status" value={draft.status} options={[['ACTIVE', 'Active'], ['RETIRED', 'Retired']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>}
+          {draft.id && draft.status !== 'ARCHIVED' && <Field label="Status"><Choice label="Status" value={draft.status} options={[['ACTIVE', 'Active'], ['RETIRED', 'Retired']]} onChange={v => setDraft({ ...draft, status: v })} /></Field>}
+          {draft.status === 'ARCHIVED' && <p className="cfg-note">Archived{life?.archived_by ? ` by ${life.archived_by}` : ''}{life?.archive_reason ? `: ${life.archive_reason}` : ''}. Read-only until restored below.</p>}
         </fieldset>
         {error && <p role="alert" className="cfg-error">{error}</p>}{notice && <p role="status" className="cfg-ok">{notice}</p>}
-        {canEdit && <div className="cfg-actions"><button className="primary" disabled={busy}>{draft.id ? 'Save strategy' : rule ? 'Create strategy and draft' : 'Create strategy'}</button></div>}
+        {canEdit && draft.status !== 'ARCHIVED' && <div className="cfg-actions"><button className="primary" disabled={busy}>{draft.id ? 'Save strategy' : rule ? 'Create strategy and draft' : 'Create strategy'}</button></div>}
       </form>
+      {draft.id && canEdit && life && <section aria-label="Archive or delete"><strong>Archive or delete</strong>
+        <LifecycleActions life={life} onDone={m => void run(async () => ({ id: draft.id }), m, draft.id)}
+          onDeleted={c => { setDraft(null); setLife(null); void run(async () => ({}), `${c} deleted permanently. A record of who deleted it and why is kept.`); }} /></section>}
       {draft.id && <section className="cfg-versions" aria-label="Versions">
         <div className="cfg-points-head"><strong>Versions</strong>{canEdit && draft.status === 'ACTIVE' && !form && <button type="button" onClick={newVersion}>New version</button>}</div>
         {form && <form className="cfg-subform" onSubmit={saveVersion} aria-label="Version form">
@@ -228,6 +255,9 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
               <button type="button" aria-expanded={evidenceFor === v.id} onClick={() => setEvidenceFor(evidenceFor === v.id ? null : v.id)}>{v.state === 'DRAFT' && canApprove ? 'Evidence & approve' : 'Evidence'}</button>
               {canEdit && v.state !== 'RETIRED' && <button type="button" disabled={busy} onClick={() => void run(async () => { const m = await copyToTimeframe(v.id, v.parameters?.timeframe ?? 'H1'); if (!m) throw new Error('No copy made.'); return { id: draft.id }; }, 'Timeframe copy made: find it in the list as a draft.', draft.id)}>Copy to timeframe…</button>}
               {v.state !== 'RETIRED' && (canEdit || canApprove) && <button type="button" disabled={busy} onClick={() => { if (window.confirm(`Retire v${v.number}? It cannot be used again.`)) void run(() => api(`config/strategy-versions/${v.id}/retire`, 'POST', { version: v.version }), `v${v.number} retired.`, draft.id); }}>Retire</button>}
+              {v.state === 'DRAFT' && !v.approved_at && canEdit && draft.status !== 'ARCHIVED' && <button type="button" className="danger" disabled={busy} onClick={() => {
+                const reason = window.prompt(`Delete draft v${v.number}? It was never approved. Reason (at least 5 characters):`);
+                if (reason && reason.trim().length >= 5) void run(() => api(`config/strategy-versions/${v.id}`, 'DELETE', { version: v.version, reason: reason.trim() }), `Draft v${v.number} deleted.`, draft.id); }}>Delete draft</button>}
             </td></tr>).flatMap((tr, i) => evidenceFor === versions[i].id ? [tr, <tr key={versions[i].id + '-ev'}><td colSpan={5}>
               <VersionEvidence versionId={versions[i].id} version={versions[i].version} canApprove={canApprove}
                 onDone={m => { setEvidenceFor(null); void run(async () => ({ id: draft.id }), m, draft.id); }} /></td></tr>] : [tr])}
