@@ -730,7 +730,7 @@ class PasswordReset(BaseModel):
 
 
 def _public(row: dict) -> dict:
-    hidden = ('password_hash', 'mfa_secret', 'mfa_pending', 'mfa_recovery', 'mfa_last_step')   # never leave the server
+    hidden = ('password_hash', 'mfa_secret', 'mfa_pending', 'mfa_recovery', 'mfa_last_step', 'password_history')   # never leave the server
     public = {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k not in hidden}
     for key in ('account_scope', 'trade_account_scope'):
         if public.get(key) is not None:
