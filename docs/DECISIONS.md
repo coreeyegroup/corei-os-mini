@@ -2383,3 +2383,19 @@ Source: the owner, 10 Dec 2026: "implement all above mentioned … fix each and 
 - **Invitations are links;** e-mail is best effort (never fails the action) and the link is always shown once to copy.
 - **Not built, and said so:** Google/Microsoft single sign-on and passkeys (they need the owner's OAuth registration and
   a WebAuthn verifier); payments.
+
+## DEC-191 · The platform is the platform's: installation-wide actions, per-organisation data, screens by audience (1.39.0, MW-87)
+Source: the owner, 11 Dec 2026, on the audit of an individual's login: "now fix this, build - merge - push".
+- **Every action is platform, organisation or self.** Installation-wide actions need a developer/platform role (or the
+  home organisation): one list in `access/gate.py`, checked for every request before the endpoint's own permission,
+  and a test that calls every listed route as a customer owner. The classic-role mirroring for owners stays (their own
+  trading endpoints rely on it); the gate is what separates the installation from the organisation.
+- **Shared tables become per-organisation where a customer writes them** (watchlists, rules and fires, option-chain
+  plans, governance evidence). Reference data, holidays, events, FX rates and policies stay shared and are written by
+  the platform team only.
+- **Two switches for orders:** the platform's master switch per environment, and each organisation's own pause; an
+  order needs both. Closing positions is never blocked by the organisation's pause.
+- **Logins can be renamed** by the developer or the owning organisation's owner, never by the person themselves (a
+  login is what others recognise in approvals and audit). History stays linked by id; the old name is recorded.
+- **Screens by audience, nothing deleted:** platform / firm / advanced / everyone, in one map; "Show advanced screens"
+  per organisation. The UI hides; the server decides.

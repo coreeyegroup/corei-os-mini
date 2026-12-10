@@ -6,6 +6,7 @@ import { api, Field } from './Configuration';
 import FloatingWindow from './FloatingWindow';
 import SourceBoard, { HEALTH } from './SourceBoard';
 import { SignIn } from './Infrastructure';
+import { useAudience } from './audience';
 import { clearPlanFocus, digitsOf, goto, openPlan, usePlanFocus, useSection } from './nav';
 import { NextStep } from './NextStep';
 import { StageBar, Workspace } from './StageShell';
@@ -60,8 +61,11 @@ function Gaps() {
 }
 
 export default function MarketData() {
-  useEffect(() => { publishSections('Market data', TABS.map(t => ({ id: t.id, label: t.label, group: groupOf(t.id) }))); }, []);
-  const [user, setUser] = useState<Row | null | undefined>(undefined), [tab, setTab] = useSection<Tab>('Market data', 'workspace', TABS.map(t => t.id));
+  const aud = useAudience();   // 1.39.0 (DEC-191): Archive is the platform team's; plans, backfill and gaps are advanced
+  const tabs = TABS.filter(t => aud.sees(`Market data:${t.id}`)), shown = tabs.map(t => t.id).join(',');
+  useEffect(() => { publishSections('Market data', tabs.map(t => ({ id: t.id, label: t.label, group: groupOf(t.id) }))); }, [shown]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [user, setUser] = useState<Row | null | undefined>(undefined), [tab0, setTab] = useSection<Tab>('Market data', 'workspace', TABS.map(t => t.id));
+  const tab: Tab = tabs.some(t => t.id === tab0) ? tab0 : 'workspace';
   useEffect(() => {
     const check = () => void api('operator/session').then(s => setUser(s?.username ? s : null)).catch(() => setUser(null));
     check();
@@ -71,19 +75,19 @@ export default function MarketData() {
   if (user === undefined) return <div className="content"><p>Checking sign-in…</p></div>;
   if (user === null) return <SignIn title="MARKET DATA" done={s => setUser(s)} />;
   const canEdit = (user.roles ?? []).includes('TRADING_OPS');
-  const current = TABS.find(t => t.id === tab)!;
+  const current = tabs.find(t => t.id === tab) ?? TABS[0];
   const panel = (t: Tab) => t === 'dashboard' ? <SourceBoard canEdit={canEdit} /> : t === 'live' ? <Live /> : t === 'plans' ? <Plans canEdit={canEdit} /> : t === 'quality' ? <Quality />
     : t === 'gaps' ? <Gaps /> : t === 'events' ? <Events /> : t === 'backfill' ? <Backfill canEdit={canEdit} /> : t === 'controls' ? <Controls canEdit={canEdit} /> : t === 'formulas' ? <Formulas stage="Market data" /> : <Archive />;
   return <div className="cfg md">
     <div className="cfg-topbar"><span className="eyebrow">MARKET DATA</span>
-      <nav className="cfg-nav" aria-label="Market data sections">{TABS.map(t =>
+      <nav className="cfg-nav" aria-label="Market data sections">{tabs.map(t =>
         <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}><span>{t.label}</span></button>)}</nav>
       <div className="cfg-user">{user.username}</div></div>
     <section className="cfg-main">
       <StageBar view="Market data" title={current.label} hint={current.hint} />
-      <SubWorkspace view="Market data" label="Market data" tab={tab} setTab={id => setTab(id as Tab)} items={TABS.map(t => ({ id: t.id, label: t.label, hint: t.hint, group: groupOf(t.id) }))}
+      <SubWorkspace view="Market data" label="Market data" tab={tab} setTab={id => setTab(id as Tab)} items={tabs.map(t => ({ id: t.id, label: t.label, hint: t.hint, group: groupOf(t.id) }))}
         render={id => <div className="cfg-pane">{id === 'workspace' ? <Workspace view="Market data" groups={['Watch', 'Collect', 'Check', 'Control']} alone={x => setTab(x as Tab)}
-          sections={TABS.filter(t => t.id !== 'workspace').map(t => ({ id: t.id, label: t.label, hint: t.hint, render: () => panel(t.id), group: groupOf(t.id) }))} />
+          sections={tabs.filter(t => t.id !== 'workspace').map(t => ({ id: t.id, label: t.label, hint: t.hint, render: () => panel(t.id), group: groupOf(t.id) }))} />
           : panel(id as Tab)}</div>} />
     </section>
   </div>;

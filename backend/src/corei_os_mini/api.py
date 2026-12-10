@@ -163,7 +163,8 @@ from .credentials import CredentialStorageUnavailable as _KeyUnavailable, FIX as
 async def _credential_key_unavailable(request: _Request, exc: _KeyUnavailable):
     """1.19.1: saved passwords, tokens and broker logins need the credential key; say why it failed and the fix
     (was a bare 500 "Internal Server Error")."""
-    return JSONResponse({'detail': f'The server cannot open its credential key ({exc}). {_KEY_FIX}'}, status_code=503,
+    return JSONResponse({'detail': 'Saved broker passwords and tokens cannot be opened on this server right now (the credential key). '
+                                   'The platform team fixes it: Infrastructure › Health shows how.'}, status_code=503,
                         headers={'Cache-Control': 'no-store'})
 
 

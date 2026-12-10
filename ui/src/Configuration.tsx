@@ -30,6 +30,7 @@ import { homeOf, openStrategyVersion } from './nav';
 import { useViewVisible } from './visibility';
 import { helpInline, Info } from './Info';
 import { useSettings } from './userSettings';
+import { useAudience } from './audience';
 
 export type Row = Record<string, any>;
 type Section = 'operate' | 'guide' | 'mode' | 'gates' | 'paper' | 'integrations' | 'fx' | 'health' | 'brokers' | 'providers' | 'connections' | 'accounts' | 'groups' | 'instruments' | 'mappings' | 'strategies' | 'deployments' | 'approvals' | 'evidence' | 'capabilities' | 'reference' | 'controls' | 'alerts' | 'users' | 'audit' | 'database' | 'bridges';
@@ -2034,6 +2035,7 @@ export default function Configuration() {
   }, []);
   // Software update moved to the main Settings (0.67.1): old links (?view=Configuration&section=update) arrive there.
   useEffect(() => { if (new URLSearchParams(window.location.search).get('section') === 'update') goto('Settings', 'software-update'); }, []);
+  const aud = useAudience();   // 1.39.0 (DEC-191): platform-only and advanced sections by who is looking
   const [section, setSection] = useSection<Section>('Configuration', 'guide', SECTIONS.map(x => x.id)), [refs, setRefs] = useState<Record<string, Row[]>>({ providers: [], connections: [], instruments: [], groups: [], accounts: [] });
   const [summary, setSummary] = useState<Row | null>(null), [openId, setOpenId] = useState<{ id?: string; n: number }>({ n: 0 });
   // The broker's redirect result, shown once: the address is cleaned so a saved link never repeats an old message.
@@ -2092,7 +2094,7 @@ export default function Configuration() {
       done={() => { setChanging(false); setUser({ ...user, must_change_password: false }); }} />
     {user.must_change_password && <button className="link" onClick={() => void signOut()}>Sign out</button>}</div>;
 
-  const sections = SECTIONS.filter(s => s.id !== 'users' || user.roles.includes('ADMIN'));
+  const sections = SECTIONS.filter(s => (s.id !== 'users' || user.roles.includes('ADMIN')) && aud.sees(`Configuration:${s.id}`));
   const canEdit = user.roles.includes('TRADING_OPS');
   const current = sections.find(s => s.id === section) ?? sections[0];
   const live = summary?.execution_controls?.find((c: Row) => c.environment === 'LIVE');
@@ -2100,8 +2102,8 @@ export default function Configuration() {
   return <div className="cfg">
     {/* One compact line: the set-up path in order (also in the side bar; this stays when the side bar is hidden). */}
     <nav className="cfg-nav" aria-label="Setup sections">
-      {SETUP_GROUPS.map(([g, items]) => <Fragment key={g}><span className="cfg-nav-group">{g}</span>
-        {items.filter(([id]) => id !== 'users' || user.roles.includes('ADMIN')).map(([id, label]) => <button key={id} aria-current={row === id ? 'page' : undefined} onClick={() => openSetupItem(id, x => navigate(x))}>
+      {SETUP_GROUPS.map(([g, all]) => [g, all.filter(([id]) => (id !== 'users' || user.roles.includes('ADMIN')) && aud.sees(id.startsWith('@') ? id.slice(1) : `Configuration:${id}`))] as const).filter(([, items]) => items.length).map(([g, items]) => <Fragment key={g}><span className="cfg-nav-group">{g}</span>
+        {items.map(([id, label]) => <button key={id} aria-current={row === id ? 'page' : undefined} onClick={() => openSetupItem(id, x => navigate(x))}>
           <span>{label}</span>
           {summary && (id === 'brokers' ? summary.counts?.accounts : summary.counts?.[id]) != null && <small className={id === 'approvals' && summary.counts.approvals > 0 ? 'cfg-live-on' : ''}>{id === 'brokers' ? summary.counts.accounts : summary.counts[id]}</small>}
           {id === 'controls' && live && <small className={live.trading_enabled ? 'cfg-live-on' : ''}>{live.trading_enabled ? 'LIVE ON' : 'off'}</small>}</button>)}</Fragment>)}
@@ -2138,7 +2140,8 @@ export default function Configuration() {
         : id === 'integrations' ? <Integrations isAdmin={user.roles.includes('ADMIN')} />
         : id === 'mode' ? <PlatformMode isAdmin={user.roles.includes('ADMIN')} />
         : id === 'bridges' ? <div className="cfg-pane"><BridgeNodes canEdit={canEdit} /></div>
-        : id === 'controls' ? <div className="cfg-pane"><GoLive roles={user.roles} changed={() => void loadRefs()} /><OrderSending changed={() => void loadRefs()} roles={user.roles} /><Policies roles={user.roles} changed={() => void loadRefs()} /></div> : id === 'audit' ? <AuditLog />
+        : id === 'controls' ? <div className="cfg-pane">{!aud.platform && <p className="cfg-note" role="note">These switches belong to the platform team and are shown read-only. To stop your organisation's own orders: <button type="button" className="linkish" onClick={() => goto('Access', 'settings')}>Access › Settings › Trading &amp; screens</button>.</p>}
+          <GoLive roles={aud.platform ? user.roles : []} changed={() => void loadRefs()} /><OrderSending changed={() => void loadRefs()} roles={aud.platform ? user.roles : []} /><Policies roles={aud.platform ? user.roles : []} changed={() => void loadRefs()} /></div> : id === 'audit' ? <AuditLog />
         : id === 'users' ? <Users me={user} />
         : id === 'database' ? (user.roles.includes('ADMIN') ? <DatabaseEditor /> : <p className="cfg-note">The database editor needs the Administrator role.</p>)
         : id === 'strategies' || id === 'deployments' ? <LegacyStrategyRoute section={id} />

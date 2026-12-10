@@ -14,6 +14,7 @@ import { Msg, useData } from './StageShell';
 import { A, Bar, CurrencySelect, DangerZone, DetailHeader, Dialog, Empty, Loading, OneTime, Stats, Tabs, TIME_ZONES, api, downloadCsv, iso, nice, status, tag,
   useAct, useBackToList, useConfirm, useSort, when, type Ask, type Row } from './accessKit';
 import { SIGN } from './AccessMe';
+import { useAudience } from './audience';
 
 export function useRoleNames(): Record<string, Row> {
   const [roles] = useData<Row>(`${A}/roles`, 0);
@@ -343,6 +344,9 @@ export function PersonPage({ id, back, me, crumbs, tenant }: { id: string; back:
         {manage && <button onClick={() => setDialog('edit')}>Edit</button>}
         {manage && (signIn ? <button onClick={() => setDialog('reset')}>Reset password</button>
           : <button disabled title={`${p.username}'s login belongs to another organisation or the platform: it is reset there, or by the platform owner (Platform › Logins).`}>Reset password</button>)}
+        {manage && !tenant && signIn && <button onClick={() => ask({ title: `Rename login ${p.username}`, confirm: 'Rename', effect: <><b>{name}</b> signs in with the new login from now on; their sessions end. Roles, accounts and history stay; the audit keeps the old name.</>,
+          extra: (set, v) => <label>New login<input required pattern="[A-Za-z0-9._@\-]{3,80}" autoComplete="off" value={v.login ?? ''} onChange={e => set('login', e.target.value.trim())} /><small>3–80 letters, digits, . _ @ -</small></label>,
+          run: (reason, x) => post('rename', { new_login: x.login, reason }) })}>Rename login</button>}
         {(manage || has('security.sessions.manage')) && <button onClick={() => act(`Sign ${name} out everywhere`, 'end-sessions', tenant ? { action: 'END_SESSIONS' } : {}, <>Every session of <b>{name}</b> ends now ({p.sessions?.active ?? 0} active).</>)}>Sign out everywhere</button>}
         {amOwner && !isOwner && p.status === 'ACTIVE' && <button onClick={() => ask({ title: `Make ${name} an owner`, confirm: 'Make owner', danger: true,
           effect: <><b>{name}</b> gets every permission in this organisation, including adding administrators.</>,
@@ -423,6 +427,7 @@ export default function Team({ me, initialPerson }: { me: Row; initialPerson?: s
   const accountText = (m: Row) => { const gs: Row[] = (m.grants ?? []).filter((g: Row) => g.status === 'ACTIVE');
     return gs.some(g => g.scope_kind === 'TENANT') ? `All (${accounts.length})` : [...new Set(gs.flatMap(g => g.scope_ids ?? []))].map(code).join(', ') || '–'; };
   const items: Row[] = d?.items ?? [];
+  const aud = useAudience();   // 1.39.0: Groups and Import are for firms (or "Show advanced screens")
   const old = (v?: string) => !v || Date.now() - new Date(v).getTime() > 30 * 86400_000;
   const filtered = items.filter((m: Row) => (show === 'ALL' || (show === 'CURRENT' ? m.status !== 'ENDED' : m.status === show))
     && (!q || `${m.username} ${m.display_name} ${m.email ?? ''} ${m.title ?? ''}`.toLowerCase().includes(q.toLowerCase()))
@@ -435,13 +440,13 @@ export default function Team({ me, initialPerson }: { me: Row; initialPerson?: s
     rows.map(m => [m.display_name, m.username, m.email, m.title, ownerFirst(m.grants ?? []).map((g: Row) => names[g.role_code]?.name ?? g.role_code).join('; '), accountText(m), limitWords(m.restrictions ?? {}),
       m.mfa ? 'on' : 'off', m.status, m.last_login_at ?? 'never']));
   return <div className="acc-page">
-    <Bar>{manage && <><button className="primary" onClick={() => setDialog('add')}>Add person</button><button onClick={() => setDialog('import')}>Import a list</button></>}
+    <Bar>{manage && <><button className="primary" onClick={() => setDialog('add')}>Add person</button>{aud.sees('Access:import') && <button onClick={() => setDialog('import')}>Import a list</button>}</>}
       <button onClick={exportCsv} disabled={!rows.length}>Export CSV</button></Bar>
     <Stats items={[['People', ov?.active], ['Waiting approval', ov?.pending_approvals, ov?.pending_approvals ? 'warn' : ''], ['Reviews due', ov?.reviews_due, ov?.reviews_due ? 'warn' : ''],
       ['Without two-factor', ov?.without_two_factor, ov?.without_two_factor ? 'warn' : ''], ['Suspended', ov?.suspended]]} />
-    <Tabs tabs={[['people', 'People'], ['invites', 'Invitations'], ['groups', 'Groups']]} value={view} set={setView} />
+    <Tabs tabs={aud.sees('Access:groups') ? [['people', 'People'], ['invites', 'Invitations'], ['groups', 'Groups']] : [['people', 'People'], ['invites', 'Invitations']]} value={view} set={setView} />
     {view === 'invites' && <InvitationsTable />}
-    {view === 'groups' && <Groups people={items} manage={manage} />}
+    {view === 'groups' && aud.sees('Access:groups') && <Groups people={items} manage={manage} />}
     {view === 'people' && <>
       <div className="acc-filters"><input type="search" aria-label="Find a person" placeholder="Find by name, login, e-mail or title" value={q} onChange={e => setQ(e.target.value)} />
         <select aria-label="Status" value={show} onChange={e => setShow(e.target.value)}><option value="CURRENT">Active and suspended</option><option value="ACTIVE">Active only</option>

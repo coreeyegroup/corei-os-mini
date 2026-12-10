@@ -51,8 +51,12 @@ def parse(model: type[BaseModel], payload: object, secret: bool = False) -> Base
 # ---------- fixed routes (declared before /{entity}) ----------
 
 @router.get('/summary')
-def summary(response: Response, _: str = Depends(require_operator)):
+def summary(response: Response, user: Principal = Depends(current_user)):
     _no_store(response)
+    from .access import gate as _gate   # 1.39.0: server paths and commands are the platform's; a customer is told it is being fixed
+    problem = storage_problem()
+    if problem and not _gate.is_platform(user):
+        problem = 'Saved broker passwords and tokens cannot be opened on this server right now; the platform team has been told. Try again later.'
     counts = {entity: len(store.list_records(entity, {})) for entity in store.SPECS}
     with store.transaction('read') as db:
         counts['strategies'] = db.execute('SELECT count(*) AS n FROM cfg_strategies').fetchone()['n']
@@ -60,7 +64,7 @@ def summary(response: Response, _: str = Depends(require_operator)):
         counts['approvals'] = db.execute("SELECT count(*) AS n FROM cfg_change_requests WHERE status='PENDING'").fetchone()['n']
         four_eyes = store.four_eyes_on(db)
     return {'counts': counts, 'four_eyes_live_changes': four_eyes, 'execution_controls': store.list_execution_controls(),
-            'credential_storage_ready': storage_ready(), 'credential_storage_problem': storage_problem(), 'available_adapters': sorted(store.AVAILABLE_ADAPTERS)}
+            'credential_storage_ready': storage_ready(), 'credential_storage_problem': problem, 'available_adapters': sorted(store.AVAILABLE_ADAPTERS)}
 
 
 @router.get('/execution-controls')

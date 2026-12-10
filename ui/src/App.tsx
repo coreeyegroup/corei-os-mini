@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Configuration from "./Configuration";
 import Infrastructure, { Health, SignIn } from "./Infrastructure";
 import AccessView, { OrgSwitcher, useMe } from "./Access";
+import { useAudience } from "./audience";
 import MarketData from "./MarketData";
 import Intelligence from "./Intelligence";
 import OptionChainView from "./OptionChain";
@@ -95,6 +96,7 @@ export default function App() {
   installNoteToggle();
   installStripScroll();
   const [me] = useMe();   // 1.35.1: platform-only destinations appear in Go to anything only for the developer team
+  const aud = useAudience();   // 1.39.0 (DEC-191): installation-wide screens and banners only for the platform team
   const [launch] = useState(() => launchContext(window.location.search));
   const [appearance,setAppearance]=useState<Appearance>(()=>{try{return restoreAppearance(localStorage.getItem(appearanceKey));}catch{return {...defaultAppearance};}});
   const [pinned,setPinned]=useState<View[]>(()=>{try{const x=JSON.parse(localStorage.getItem('corei-os-mini.pins.v1')||'[]');return Array.isArray(x)?views.filter(v=>x.includes(v)):[];}catch{return [];}});
@@ -393,7 +395,8 @@ export default function App() {
 
   function body(view: View) {
     if (view === "Configuration") return <Configuration/>;
-    if (view === "Infrastructure") return <Infrastructure/>;
+    if (view === "Infrastructure") return aud.sees(view) ? <Infrastructure/>
+      : <div className="content"><p className="cfg-note" role="note">System (server, database and history) belongs to the platform team that runs this installation. Your organisation's settings are under <button type="button" className="linkish" onClick={()=>goto('Access','settings')}>Access › Settings</button>.</p></div>;
     if (view === "Access") return <AccessView/>;
     if (view === "Market data") return <MarketData/>;
     if (view === "Settings") return <SettingsView appearance={appearance} themes={themes} setAppearance={appearancePatch} resetAppearance={()=>setAppearance({...defaultAppearance})}
@@ -417,7 +420,7 @@ export default function App() {
     return null;
   }
   const commands:Command[] = [
-    ...DESTINATIONS.filter(d=>!d.platform||me?.platform).map(d=>({section:'Go to',label:`${d.group} › ${d.label}`,keywords:d.keywords,run:()=>{goto(d.view,d.section);go(d.view);}})),
+    ...DESTINATIONS.filter(d=>(!d.platform||me?.platform)&&aud.sees(d.view)&&(!d.section||aud.sees(`${d.view}:${d.section}`))).map(d=>({section:'Go to',label:`${d.group} › ${d.label}`,keywords:d.keywords,run:()=>{goto(d.view,d.section);go(d.view);}})),
     // View: what is shown and how it looks
     {section:'View',group:'Commands',label:'Command palette',shortcut:'Ctrl+Shift+P',run:()=>setPalette(true)},
     {section:'View',group:'Commands',label:'Settings',shortcut:'Ctrl+,',run:()=>open('Settings')},
@@ -476,13 +479,13 @@ export default function App() {
         <button className="command" onClick={() => setPalette(true)} aria-label="Go to anything">
           <span>Go to anything…</span><kbd>Ctrl K</kbd>
         </button>
-        <TopBarStatus overview={overview} signedOut={signedOut} setup={setupState} live={live} open={(v,section)=>{if(section)goto(v,section);go(v);}}/>
+        <TopBarStatus overview={overview} signedOut={signedOut} setup={setupState} live={live} platform={aud.platform} open={(v,section)=>{if(section)goto(v,section);go(v);}}/>
         {!signedOut && <OrgSwitcher/>}
         <TopBarRight overview={overview} layout={layout} patch={p=>patch(p)} open={(v,section)=>{if(section)goto(v,section);go(v);}} onBell={()=>patch({bottom:true})}/>
       </header>
-      {overview?.platform_mode&&overview.platform_mode.chosen===false&&<FirstRunMode admin={(overview?.user.roles??[]).includes('ADMIN')}
+      {aud.platform&&overview?.platform_mode&&overview.platform_mode.chosen===false&&<FirstRunMode admin={(overview?.user.roles??[]).includes('ADMIN')}
         done={()=>window.dispatchEvent(new Event('corei-session'))}/>}
-      {overview?.platform_mode?.mode==='DEVELOPMENT'&&<button type="button" className="test-banner" role="status" aria-label="Test platform"
+      {aud.platform&&overview?.platform_mode?.mode==='DEVELOPMENT'&&<button type="button" className="test-banner" role="status" aria-label="Test platform"
         title="Development mode: PAPER and DEMO gates only warn; passwords need 2 characters; test data can be reset. Open Platform mode."
         onClick={()=>goto('Configuration','mode')}>
         <b>TEST</b><span>Development mode · gates warn only · {overview.platform_mode.allow_live_in_development?'LIVE allowed — real money possible':'LIVE order sending off'}</span></button>}
@@ -490,7 +493,7 @@ export default function App() {
         {appearance.activity && <nav className="activity" aria-label="Activities">
           {narrow && <button className="rail-drawer" aria-label={drawer ? 'Hide side bar' : 'Show side bar'} aria-expanded={drawer}
             onClick={() => setDrawer(d => !d)}>☰</button>}
-          {RAIL.map((v,i) => v==='-' ? <span key={'sep'+i} className="rail-sep" aria-hidden="true"/> : (
+          {RAIL.filter(v=>v==='-'||aud.sees(v)).map((v,i) => v==='-' ? <span key={'sep'+i} className="rail-sep" aria-hidden="true"/> : (
             <button key={v} title={`${stageOf(v)?`${stageOf(v)!.n} · `:''}${viewTitle[v]} — ${descriptions[v]}`} aria-label={v}
               aria-current={active === v ? "page" : undefined}
               onClick={(e) => { if (e.ctrlKey || e.metaKey) open(v); else selectDomain(v); }}>
@@ -587,11 +590,12 @@ export default function App() {
 }
 
 function Home({ overview, signedOut, runtime, error, refresh }: { overview: OverviewData | null; signedOut: boolean; runtime: Runtime | null; error: string; refresh: () => void }) {
+  const { platform } = useAudience();   // 1.39.0: version, commit and schema are the platform team's
   if (signedOut) return <SignIn title="COREI-OS-MINI" done={() => window.dispatchEvent(new Event('corei-session'))} />;
   const problems = overview?.attention ?? [];
   return <div className="dense-page">
     <div className="dense-bar"><b>Overview</b>
-      <span className="muted">{overview ? `${overview.user.username} · ${runtime ? `server ${runtime.database_connected ? 'OK' : 'DB DOWN'} · ${runtime.release}${runtime.commit ? ` · ${runtime.commit}` : ''}${runtime.schema ? ` · schema ${String(runtime.schema).slice(0, 3)}` : ''}` : 'server ?'}` : 'Loading…'}</span>
+      <span className="muted">{overview ? `${overview.user.username} · ${runtime ? (platform ? `server ${runtime.database_connected ? 'OK' : 'DB DOWN'} · ${runtime.release}${runtime.commit ? ` · ${runtime.commit}` : ''}${runtime.schema ? ` · schema ${String(runtime.schema).slice(0, 3)}` : ''}` : runtime.database_connected ? 'online' : 'service interrupted') : 'server ?'}` : 'Loading…'}</span>
       <span className="push" /><button className="primary" onClick={() => goto('My Workspaces')}>Open My workspaces</button><button onClick={refresh}>Refresh</button></div>
     {error && <div role="alert" className="dense-error">{error}</div>}
     {overview?.setup && overview.setup.next && <div className="dense-next" role="status">

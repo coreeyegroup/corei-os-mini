@@ -50,6 +50,11 @@ def validate(patch: dict) -> None:
                       ('idle_minutes', 0, 1440), ('max_sessions', 0, 100), ('session_minutes', 15, 43200)):
         if k in patch and patch[k] is not None and not (isinstance(patch[k], int) and lo <= patch[k] <= hi):
             raise HTTPException(422, f"{k.replace('_', ' ')} must be a whole number from {lo} to {hi}.")
+    if 'orders_paused' in patch and not (isinstance(patch['orders_paused'], dict) and set(patch['orders_paused']) <= {'DEMO', 'LIVE'}
+                                         and all(isinstance(v, bool) for v in patch['orders_paused'].values())):
+        raise HTTPException(422, 'Order sending is a DEMO / LIVE on-off choice.')
+    if 'advanced_screens' in patch and not isinstance(patch['advanced_screens'], bool):
+        raise HTTPException(422, 'Advanced screens is on or off.')
     for rule in patch.get('ip_allow') or []:
         try:
             ipaddress.ip_network(str(rule).strip(), strict=False)

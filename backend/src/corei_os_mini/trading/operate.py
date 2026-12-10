@@ -13,6 +13,7 @@ environment), so paper activity never counts as broker evidence.
 `overridden`); STRATEGY_ORDER is done only when an order that the strategy itself created (source RUNTIME or REALIGN,
 never a hand-made ticket or the end-to-end check's manual signal) has filled; on Paper, RECONCILED compares every
 paper position with the sum of its fills instead of passing by definition.
+1.39.0: the MODE step belongs to the platform team (owner PLATFORM): it is never a customer's next step.
 Must never: tick a step by hand; start, send or change anything (it only reads); hide a step because an earlier one
 is open (all steps are shown; next is only a pointer).
 Dependencies: config_store, platform_mode, trading.setup_gates. Consumers: trading_api (/api/trading/operate), the
@@ -41,14 +42,14 @@ def _step(key: str, title: str, done: bool, detail: str, fix: str, view: str, se
             'goto': {'view': view, 'section': section}, **extra}
 
 
-def path(db, track: str | None = None) -> dict:
+def path(db, track: str | None = None, platform: bool = True) -> dict:
     from .. import platform_mode
     track = track or setup_gates.policy(db)['target_track']
     steps: list[dict] = []
     mode = platform_mode.get(db)
     steps.append(_step('MODE', 'Choose how this installation runs', mode['chosen'],
                        f"{mode['mode'].title()} mode" + ('' if mode['chosen'] else ' (nobody chose it yet: Production rules apply)'),
-                       'Choose Development (build and test) or Production (real trading).', 'Configuration', 'mode'))
+                       'Choose Development (build and test) or Production (real trading).', 'Configuration', 'mode', owner='PLATFORM'))
     for g in setup_gates.status(db, (track,))['tracks'][track]['gates']:
         first = (g['open_items'] or [{}])[0]
         steps.append(_step(g['id'], g['name'], g['state'] in ('DONE', 'OVERRIDDEN'),
@@ -116,7 +117,8 @@ def path(db, track: str | None = None) -> dict:
                        'Run the end-to-end check on an active deployment (Setup › Operate path › End-to-end check): price, signal, risk, '
                        'order, fill, position, close, flat and reconcile in one recorded run.' + ('' if track == 'PAPER' else f' It sends real {track} orders: type {track} to confirm.'),
                        'Configuration', 'operate'))
-    nxt = next((s for s in steps if not s['done']), None)
+    # 1.39.0 (DEC-191): a step only the platform team can do is listed for everyone but is never a customer's "Next".
+    nxt = next((s for s in steps if not s['done'] and (platform or s.get('owner') != 'PLATFORM')), None)
     done = sum(s['done'] for s in steps)
     return {'track': track, 'steps': steps, 'done': done, 'total': len(steps), 'complete': nxt is None,
             'overridden': sum(s['state'] == 'OVERRIDDEN' for s in steps),

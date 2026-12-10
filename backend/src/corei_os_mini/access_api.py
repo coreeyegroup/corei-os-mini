@@ -144,11 +144,20 @@ def endpoints(c: Ctx = Depends(ctx)):
     you may call it now — so an administrator sees exactly what a role grants."""
     from .access import routes as access_routes
     fine, classic = c.r.get('fine', frozenset()), c.r.get('classic_roles', frozenset())
+    from .access import gate
+    import re as _re
+    plat = bool(c.r.get('platform_roles')) or str(c.tenant_id) == str(HOME)
+    # 1.39.0: the platform gate counts too (it said "yes" to every action for a customer owner)
+    walled = _re.compile(r'^/api/(infra|admin/db)(/|$)|^/api/access/platform/|^/api/admin/(users|user-account-options)')
+    walled_writes = _re.compile(r'^/api/(md|bridge)/')
     rows = []
     for row in access_routes.routes_table():
         p = row['permission'] or ''
         mine = p == access_routes.AUTH or any(x in fine for x in p.split('|')) or bool(classic & set(row['classic']))
-        rows.append(row | {'you': mine})
+        if mine and not plat and (gate.platform_only(row['method'], row['path']) or walled.search(row['path'])
+                                  or (row['method'] != 'GET' and walled_writes.search(row['path']))):
+            mine = False
+        rows.append(row | {'you': mine, 'platform_only': bool(gate.platform_only(row['method'], row['path']) or walled.search(row['path']))})
     return _j({'items': rows, 'count': len(rows), 'unmapped': sum(1 for r in rows if not r['permission'])})
 
 
@@ -380,6 +389,7 @@ class InviteIn(BaseModel):
     access: Literal['VIEW', 'TRADE'] | None = None          # 1.38.0: a family / delegate invitation shares these accounts
     account_ids: list[UUID] = Field(default_factory=list, max_length=100)
     ends_at: datetime | None = None
+    login: str | None = Field(None, pattern=r'^[A-Za-z0-9._@-]{3,80}$')   # 1.39.0: the login the person must use (optional)
 
 
 def base_url(request: Request) -> str:
@@ -391,7 +401,10 @@ def base_url(request: Request) -> str:
 def invite(payload: InviteIn, request: Request, c: Ctx = Depends(ctx)):
     from .access import manage
     scope = {'access': payload.access, 'accounts': [str(a) for a in payload.account_ids],
-             'ends_at': payload.ends_at.isoformat() if payload.ends_at else None} if payload.access else None
+             'ends_at': payload.ends_at.isoformat() if payload.ends_at else None} if payload.access else {}
+    if payload.login:
+        scope['login'] = payload.login.lower()
+    scope = scope or None
     if payload.purpose == 'JOIN':
         c.need('org.delegations.manage' if payload.access else 'org.members.manage')
         if payload.access and not payload.account_ids:

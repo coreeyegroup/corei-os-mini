@@ -308,6 +308,9 @@ def broker_reads(account_id: UUID, response: Response, _: str = Depends(require_
 
 # ---------- workstation overview (top bar, status bar, Home) ----------
 
+PLATFORM_AREAS = frozenset({'Backups', 'Data integrity', 'LIVE readiness', 'Order sending', 'Market data'})
+
+
 @router.get('/overview')
 def overview(response: Response, user: Principal = Depends(current_user)):
     """Everything the shell shows at a glance, in one call: market-data feeds, order
@@ -402,7 +405,11 @@ def overview(response: Response, user: Principal = Depends(current_user)):
                           'title': f'Order sending is ON for {on}, but no order adapter is built',
                           'detail': 'Nothing can be sent yet. Turn it off until the order adapter, risk limits and reconciliation exist (pre-LIVE gate).',
                           'goto': {'view': 'Configuration', 'section': 'controls'}})
-    return {'user': {'username': user.username, 'roles': sorted(user.roles)},
+    from .access import gate as _gate   # 1.39.0 (DEC-191): installation-wide problems are the platform's to see and fix
+    platform = _gate.is_platform(user)
+    if not platform:
+        attention = [a for a in attention if a['area'] not in PLATFORM_AREAS]
+    return {'user': {'username': user.username, 'roles': sorted(user.roles)}, 'platform': platform,
             'feeds': {'active_plans': active_plans, 'collectors': len(collectors), 'live': live,
                       'problems': sum(1 for c in collectors if c.get('problem')) + sum(n for k, n in plan_states.items() if k in PROBLEMS),
                       'paused': paused_all, 'plans': plan_states},

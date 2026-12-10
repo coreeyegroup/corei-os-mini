@@ -12,6 +12,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { goto, setUrlParam, urlParam } from './nav';
 import StageShell, { useData, type Section } from './StageShell';
 import './access.css';
+import { useAudience } from './audience';
 import { A, Loading, PasswordFields, api, useMe, type Row } from './accessKit';
 import MyAccount, { switchOrganisation } from './AccessMe';
 import Team from './AccessTeam';
@@ -49,6 +50,7 @@ export function OrgSwitcher() {
 
 export default function AccessView() {
   const [me] = useMe();
+  const aud = useAudience();   // 1.39.0: Roles is for firms, or with "Show advanced screens"
   const [ap] = useData<Row>(me && (me.permissions ?? []).includes('org.view') ? `${A}/approvals` : null, 60_000);
   // 1.38.1: the shell mounts only once the sections are known, so it opens at the chosen or linked section.
   if (!me) return <div className="content"><Loading what="Access" /></div>;
@@ -63,7 +65,7 @@ export default function AccessView() {
   const sections = [
     s('me', 'My account', 'Overview', 'Your profile, password, two-factor sign-in, devices, sign-in history, organisations and roles.', () => <MyAccount />),
     s('members', 'Team', 'Work', 'People in this organisation: roles, accounts, limits, invitations and groups. Open someone for their page.', () => <PersonRoute me={me} />, has('org.view') && !(familyLike && !has('org.members.manage'))),
-    s('roles', 'Roles', 'Work', 'What each role can and cannot do; adjust built-in roles; custom roles; compare roles.', () => <Roles me={me} openPerson={openPerson} />, has('org.view')),
+    s('roles', 'Roles', 'Work', 'What each role can and cannot do; adjust built-in roles; custom roles; compare roles.', () => <Roles me={me} openPerson={openPerson} />, has('org.view') && aud.sees('Access:roles')),
     s('approvals', waiting ? `Approvals (${waiting})` : 'Approvals', 'Work', 'Everything waiting for a decision, and the decisions taken.', () => <Approvals me={me} openPerson={openPerson} />, has('org.view')),
     s('delegations', 'Family & delegates', 'Work', 'Share named accounts with family, a delegate or an advisor: view, or view and trade.', () => <Family me={me} />, has('org.delegations.manage') && familyLike),
     s('reviews', 'Access reviews', 'Work', 'Roles due for confirmation, upcoming reviews, history and campaigns.', () => <Reviews me={me} />, has('org.reviews.decide') || has('org.members.manage')),
@@ -104,7 +106,7 @@ export function SignUp({ done }: { done: () => void }) {
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { const c = String(f.invite_code ?? '').trim(); if (c.length < 8) { setInv(null); setInvErr(''); return; }
     const t = window.setTimeout(() => void api(`${A}/signup/invite?code=${encodeURIComponent(c)}`).then(r => { setInv(r); setInvErr('');
-      setF((x: Row) => ({ ...x, email: x.email || r.email || '', display_name: x.display_name || r.name || '',
+      setF((x: Row) => ({ ...x, username: r.login || x.username, email: x.email || r.email || '', display_name: x.display_name || r.name || '',
         kind: r.purpose === 'NEW_FIRM' ? 'FIRM' : r.purpose === 'NEW_INDIVIDUAL' ? 'INDIVIDUAL' : x.kind })); }).catch(e => { setInv(null); setInvErr((e as Error).message); }), 300);
     return () => window.clearTimeout(t); }, [f.invite_code]);
   if (!opts || !(opts.public || opts.invite || code0)) return null;
@@ -126,8 +128,8 @@ export function SignUp({ done }: { done: () => void }) {
       {inv ? <div className="acc-effect ok">{inv.invited_by} invited you to <b>{inv.organisation}</b>{inv.role ? <> as <b>{inv.role}</b></> : inv.access ? <> to {inv.access === 'TRADE' ? 'see and trade' : 'see'} shared accounts</> : null}.
         Valid until {String(inv.expires_at).slice(0, 16).replace('T', ' ')}.</div>
         : <label>Invitation code {opts.public ? '(optional)' : ''}<input value={f.invite_code} onChange={e => setF({ ...f, invite_code: e.target.value.trim() })} />{invErr && <small className="cfg-error">{invErr}</small>}</label>}
-      <label>Login<input required pattern="[A-Za-z0-9._@\-]{3,80}" title={opts.login_rule} autoComplete="username" value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoFocus={!!inv} />
-        <small>{opts.login_rule}. You sign in with it.</small></label>
+      <label>Login<input required pattern="[A-Za-z0-9._@\-]{3,80}" title={opts.login_rule} autoComplete="username" value={f.username} readOnly={!!inv?.login} onChange={e => setF({ ...f, username: e.target.value })} autoFocus={!!inv && !inv.login} />
+        <small>{inv?.login ? 'Chosen for you by whoever invited you. You sign in with it.' : `${opts.login_rule}. You sign in with it.`}</small></label>
       <label>Full name<input value={f.display_name} onChange={e => setF({ ...f, display_name: e.target.value })} /></label>
       <label>E-mail (for password resets)<input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} /></label>
       <PasswordFields value={f.password} set={v => setF({ ...f, password: v })} again={again} setAgain={setAgain} min={min} />

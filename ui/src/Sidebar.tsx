@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CATS, catId } from './SettingsView';
 import { api } from './Configuration';
 import type { View } from './layout';
+import { useAudience } from './audience';
 import { current, digitsOf, DESTINATIONS, goto, gotoTable, INTEL_GROUPS, layoutsShown, openRef, openSetupItem, requestNew, SETUP_GROUPS, setupRowOf, stageSections, type Overview } from './nav';
 import { FlowList } from './Pipeline';
 import { stageOf } from './flow';
@@ -96,10 +97,11 @@ export function Problems({ overview }: { overview: Overview | null }) {
 function SetupTree() {
   const summary = usePoll<Row>('config/summary', 15000);
   const section = setupRowOf(useCurrent('Configuration') ?? 'guide');
+  const aud = useAudience();
   const counts = summary?.counts ?? {};
   const countOf = (id: string) => id === 'brokers' ? counts.accounts : counts[id];
   return <>
-    {SETUP_GROUPS.map(([g, items]) => <div key={g}><div className="sb-group">{g}</div>
+    {SETUP_GROUPS.map(([g, all]) => [g, all.filter(([id]) => aud.sees(id.startsWith('@') ? id.slice(1) : `Configuration:${id}`))] as const).filter(([, items]) => items.length).map(([g, items]) => <div key={g}><div className="sb-group">{g}</div>
       {items.map(([id, label]) => <button key={id} className={`sb-row sb-indent ${section === id ? 'selected' : ''}`} onClick={() => openSetupItem(id, x => goto('Configuration', x))}>
         <span className="sb-grow">{label}</span>{countOf(id) != null && <span className={`sb-meta ${id === 'approvals' && countOf(id) ? 'warn' : ''}`}>{countOf(id)}</span>}
         {id === 'controls' && summary && <span className="sb-meta">{(summary.execution_controls ?? []).map((c: Row) => `${c.environment} ${c.trading_enabled ? 'ON' : 'off'}`).join(' · ')}</span>}

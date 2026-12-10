@@ -21,8 +21,21 @@ export function useAct(reload?: () => void): [string, string, (f: () => Promise<
 }
 
 export function useMe(): [Row | null, () => void] {
-  const [me, , reload] = useData<Row>(`${A}/me`, 60_000);
+  const [me, , reload] = useMeData();
   return [me, reload];
+}
+/* 1.39.0: the same, with whether the server failed to answer (audience.ts treats an older server as "show everything"). */
+export function useMeOrError(): [Row | null, string] {
+  const [me, err] = useMeData();
+  return [me, err];
+}
+/* Read again after signing in or out, switching organisation, or saving the organisation's settings ("corei-me"). */
+function useMeData() {
+  const r = useData<Row>(`${A}/me`, 60_000);
+  const reload = r[2];
+  useEffect(() => { const on = () => reload(); for (const e of ['corei-session', 'corei-me']) window.addEventListener(e, on);
+    return () => { for (const e of ['corei-session', 'corei-me']) window.removeEventListener(e, on); }; }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  return r;
 }
 
 /* A modal in the workstation's one window standard (windows.css). */

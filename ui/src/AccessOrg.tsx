@@ -294,14 +294,15 @@ export function OrgSettings({ me, platform }: { me: Row; platform: boolean }) {
   const setPr = (k: string, v: unknown) => setP({ ...prof, [k]: v });
   const dirty = !!s;
   const saveAll = () => ask({ title: 'Save settings', confirm: 'Save', effect: <>The changed settings of <b>{o.name}</b> apply now.{eff.mfa_mode !== d.effective.mfa_mode && eff.mfa_mode !== 'OFF' ? ' Two-factor at sign-in applies to you too: if yours is off, you set it up next.' : ''}</>,
-    run: reason => api(`${A}/settings`, 'PUT', { settings: Object.fromEntries(Object.entries(eff).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(d.effective[k]))), reason }) });
+    run: reason => api(`${A}/settings`, 'PUT', { settings: Object.fromEntries(Object.entries(eff).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(d.effective[k]))), reason })
+      .then(x => { window.dispatchEvent(new Event('corei-me')); return x; }) });
   const ipOk = !(eff.ip_allow ?? []).length || !addr?.ip || (eff.ip_allow ?? []).some((r: string) => r.trim() === addr.ip || (r.includes('/') && addr.ip.startsWith(r.split('/')[0].split('.').slice(0, Math.max(1, Number(r.split('/')[1]) / 8)).join('.'))));
   const regs: string[] = d.jurisdiction?.rules?.registrations ?? [];
   const SELF: Record<string, string> = { SECOND_PERSON: 'A second person approves', COOLING_OFF: 'Wait a cooling-off period, then go ahead', PAPER_ONLY: 'Only on paper and demo accounts', DAILY_REVIEW: 'Go ahead; someone reviews daily' };
   const ceil: string[] = d.ceilings?.self_approval_modes ?? [];
   const num = (k: string, label: string, min: number, max: number, hint?: string) => <label>{label}<input type="number" min={min} max={max} disabled={!can} value={eff[k] ?? 0} onChange={e => set(k, Math.round(Number(e.target.value)))} />{hint && <small>{hint}</small>}</label>;
   return <div className="acc-page">
-    <Tabs tabs={[['details', 'Organisation'], ['security', 'Security'], ['approvals', 'Approvals & duties'], ['invites', 'Invitations'], ['platform', 'Developer team access'], ['history', 'History']]} value={tab} set={setTab} />
+    <Tabs tabs={[['details', 'Organisation'], ['security', 'Security'], ['trading', 'Trading & screens'], ['approvals', 'Approvals & duties'], ['invites', 'Invitations'], ['platform', 'Developer team access'], ['history', 'History']]} value={tab} set={setTab} />
     {tab === 'details' && <form className="acc-form" onSubmit={e => { e.preventDefault(); ask({ title: 'Save organisation details', confirm: 'Save', effect: <>{prof.name} · {kindWord(prof.kind)} · {prof.jurisdiction} · {prof.base_currency}</>,
       run: reason => api(`${A}/organisation/profile`, 'PUT', { name: prof.name, kind: prof.kind, base_currency: prof.base_currency, registration: { type: prof.reg_type, number: prof.reg_number },
         profile: Object.fromEntries(['legal_name', 'address', 'contact_email', 'contact_phone', 'time_zone', 'language', 'logo_url', 'website', 'tax_id'].map(k => [k, prof[k] ?? ''])), reason })
@@ -345,6 +346,14 @@ export function OrgSettings({ me, platform }: { me: Row; platform: boolean }) {
         <textarea rows={3} disabled={!can} value={(eff.ip_allow ?? []).join('\n')} onChange={e => set('ip_allow', e.target.value.split(/[\n,]/).map(x => x.trim()).filter(Boolean))} />
         {!ipOk && <p className="cfg-error" role="alert">Your current address is not in this list: you would be locked out at your next sign-in. Add it before saving.</p>}</Section>
     </div>}
+    {tab === 'trading' && <div className="acc-form">
+      <Section title="Order sending for this organisation">
+        <div className="acc-inline">{['DEMO', 'LIVE'].map(env => <label key={env} className="acc-check"><input type="checkbox" disabled={!can}
+          checked={!(eff.orders_paused ?? {})[env]} onChange={e => set('orders_paused', { ...(eff.orders_paused ?? {}), [env]: !e.target.checked })} /> {env} orders may be sent</label>)}</div>
+        <small className="cfg-note">Stops new orders of this organisation only; closing positions (flatten) still works. The installation's own switch, set by the platform team, applies on top: Setup › Order sending shows it.</small></Section>
+      <Section title="Screens">
+        <label className="acc-check"><input type="checkbox" disabled={!can} checked={!!eff.advanced_screens} onChange={e => set('advanced_screens', e.target.checked)} /> Show advanced screens</label>
+        <small className="cfg-note">Adds the catalogue (instruments, symbol mappings, reference data, provider capabilities, FX rates), collection plans, backfill and gaps, and Roles, Groups and Import, for everyone in {o.name}. Nothing is removed when it is off; the screens come back when it is on.</small></Section></div>}
     {tab === 'approvals' && <div className="acc-form">
       <Section title="Who approves role changes"><div className="acc-inline">
         <label className="acc-check"><input type="radio" disabled={!can} checked={eff.grant_approval === 'SECOND_PERSON'} onChange={() => set('grant_approval', 'SECOND_PERSON')} /> A second administrator (recommended for firms)</label>
@@ -367,7 +376,7 @@ export function OrgSettings({ me, platform }: { me: Row; platform: boolean }) {
       <table className="cfg-table acc-table"><thead><tr><th>When</th><th>Who</th><th>What changed</th><th>From → to</th><th>Reason</th></tr></thead>
         <tbody>{hist.items.map((h: Row, i: number) => <tr key={i}><td>{when(h.at)}</td><td>{h.actor}</td><td>{(h.changed ?? []).map(nice).join(', ') || nice(h.action)}</td>
           <td><small>{(h.changed ?? []).slice(0, 4).map((k: string) => `${nice(k)}: ${JSON.stringify(h.before?.[k] ?? '–')} → ${JSON.stringify(h.after?.[k] ?? '–')}`).join('; ')}</small></td><td><small>{h.reason}</small></td></tr>)}</tbody></table>)}
-    {can && ['security', 'approvals', 'platform'].includes(tab) && <div className="acc-savebar">{dirty ? <><span>Unsaved changes</span><button onClick={() => setS(null)}>Discard</button>
+    {can && ['security', 'trading', 'approvals', 'platform'].includes(tab) && <div className="acc-savebar">{dirty ? <><span>Unsaved changes</span><button onClick={() => setS(null)}>Discard</button>
       <button className="primary" disabled={!ipOk} onClick={saveAll}>Save all</button></> : <small className="cfg-note">No unsaved changes</small>}</div>}
     {confirm}
   </div>;

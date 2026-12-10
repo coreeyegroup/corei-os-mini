@@ -288,7 +288,7 @@ def invite_details(code: str) -> dict:
         access = (r['scope'] or {}).get('access')
     return {'purpose': r['purpose'], 'organisation': r['tenant_name'], 'kind': r['tenant_kind'], 'role': role, 'invited_by': r['created_by'],
             'name': r['invited_name'], 'email': r['email'], 'expires_at': str(r['expires_at']), 'access': access,
-            'asks_for_organisation': r['purpose'] != 'JOIN'}
+            'asks_for_organisation': r['purpose'] != 'JOIN', 'login': (r['scope'] or {}).get('login')}
 
 
 # ---------- groups (desks, teams) ----------
@@ -575,7 +575,9 @@ def platform_users(db) -> list[dict]:
                                 (SELECT count(*) FROM cfg_sessions s WHERE s.user_id=u.id AND s.expires_at > now()) AS sessions,
                                 COALESCE((SELECT json_agg(json_build_object('tenant_id', t.id, 'tenant', t.code, 'name', t.name, 'kind', m.kind, 'status', m.status,
                                           'membership_id', m.id) ORDER BY t.code) FROM org_memberships m
-                                          JOIN org_tenants t ON t.id=m.tenant_id WHERE m.user_id=u.id), '[]') AS memberships
+                                          JOIN org_tenants t ON t.id=m.tenant_id WHERE m.user_id=u.id), '[]') AS memberships,
+                                COALESCE((SELECT json_agg(json_build_object('old_name', x.old_name, 'renamed_by', x.renamed_by, 'renamed_at', x.renamed_at)
+                                          ORDER BY x.renamed_at DESC) FROM cfg_user_renames x WHERE x.user_id=u.id), '[]') AS former_names
                            FROM cfg_users u LEFT JOIN org_tenants h ON h.id=COALESCE(u.home_tenant_id, %s) ORDER BY u.username""", (str(HOME),)).fetchall()
     out = []
     for r in rows:
@@ -583,7 +585,8 @@ def platform_users(db) -> list[dict]:
         active = [m for m in r['memberships'] if m['status'] == 'ACTIVE']
         r['flags'] = [f for f, on in (('no organisation', not active and not r['roles'] and not r['platform_roles'] and r['status'] != 'DELETED'),
                                       ('never signed in', not r['last_login_at'] and r['status'] != 'DELETED'),
-                                      ('locked out', bool(r['locked_out'])), ('no two-factor', not r['mfa'] and r['status'] == 'ACTIVE')) if on]
+                                      ('locked out', bool(r['locked_out'])), ('no two-factor', not r['mfa'] and r['status'] == 'ACTIVE'),
+                                      ('owner without e-mail', not r['email'] and r['status'] == 'ACTIVE' and any(m['kind'] == 'OWNER' for m in active))) if on]
         out.append(store.clean(r))
     return out
 
@@ -770,3 +773,54 @@ def find_login(db, q: str) -> list[dict]:
     rows = db.execute("""SELECT username, display_name FROM cfg_users WHERE status='ACTIVE' AND (username=%s OR lower(email)=%s) LIMIT 5""",
                       (q, q)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------- renaming a login (1.39.0, DEC-191) ----------
+
+LOGIN_RULE = r'^[a-z0-9][a-z0-9._@-]{2,79}$'
+
+
+def rename_login(actor: str, user_id, new_name: str, reason: str) -> dict:
+    """The login (sign-in name) changes; the person, roles, accounts and history stay (they hang on the login's id).
+    The old → new name is kept, sessions end (sign in with the new name), and a rename is refused while the old name is
+    still the author of something waiting for a decision (a second person must never approve their own step under a new
+    name)."""
+    import re
+    new_name = (new_name or '').strip().lower()
+    if not re.fullmatch(LOGIN_RULE, new_name):
+        raise HTTPException(422, 'A login is 3 to 80 characters: lower-case letters, digits and . _ @ - (starting with a letter or digit).')
+    with store.transaction('update') as db:
+        u = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (str(user_id),)).fetchone()
+        if not u or u['status'] == 'DELETED':
+            raise HTTPException(404, 'Login not found.')
+        old = u['username']
+        if new_name == old:
+            raise HTTPException(422, 'That is already the login.')
+        if db.execute('SELECT 1 FROM cfg_users WHERE username=%s', (new_name,)).fetchone():
+            raise HTTPException(409, f'The login {new_name} is taken.')
+        waiting = db.execute("""SELECT (SELECT count(*) FROM org_grants WHERE status='PROPOSED' AND proposed_by=%s)
+                                     + (SELECT count(*) FROM cfg_change_requests WHERE status='PENDING' AND requested_by=%s) AS n""",
+                             (old, old)).fetchone()['n']
+        if waiting:
+            raise HTTPException(409, f'{old} has {waiting} request(s) waiting for a decision: decide or withdraw them first, then rename.')
+        db.execute('UPDATE cfg_users SET username=%s, version=version+1, updated_at=now() WHERE id=%s', (new_name, str(user_id)))
+        db.execute('INSERT INTO cfg_user_renames(id, user_id, old_name, new_name, renamed_by, reason) VALUES (%s,%s,%s,%s,%s,%s)',
+                   (uuid4(), str(user_id), old, new_name, actor, reason))
+        db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (str(user_id),))
+        store.audit(db, actor, 'RENAME_LOGIN', 'user', user_id, {'username': old}, {'username': new_name}, reason)
+    return {'old': old, 'new': new_name, 'signed_out': True}
+
+
+def rename_member(actor: str, tenant_id, membership_id, new_name: str, reason: str, platform: bool = False) -> dict:
+    with store.transaction('read') as db:
+        m = db.execute("""SELECT m.*, u.username, u.home_tenant_id, u.platform_roles, u.id AS uid FROM org_memberships m JOIN cfg_users u ON u.id=m.user_id
+                          WHERE m.id=%s AND m.tenant_id=%s""", (str(membership_id), str(tenant_id))).fetchone()
+    if not m:
+        raise HTTPException(404, 'This person is not in this organisation.')
+    _sign_in_owner(dict(m), tenant_id, platform)
+    return rename_login(actor, m['uid'], new_name, reason)
+
+
+def former_names(db, user_id) -> list[dict]:
+    return [store.clean(dict(r)) for r in db.execute('SELECT old_name, new_name, renamed_by, reason, renamed_at FROM cfg_user_renames WHERE user_id=%s '
+                                                     'ORDER BY renamed_at DESC', (str(user_id),)).fetchall()]

@@ -4,6 +4,44 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.39.0] · 2026-12-11 · Agent: Claude
+- **Platform lock-down: a customer owner no longer reaches installation-wide actions** (owner, 11 Dec, after the audit
+  of the individual login "Somashekar NS": "user have many access which they should not be"). Root cause: an owner of a
+  personal organisation is given the classic roles (Administrator, Risk approver, Trading operations) so their own
+  trading works, and many installation-wide endpoints only asked for those roles. The server now has one list of
+  installation-wide actions (`access/gate.py` `PLATFORM_ONLY`) checked at sign-in level for every request: platform mode,
+  software update, the order-sending master switch, the bridge tunnel, market-intelligence settings, indicators, events
+  and refresh, trading settings, FX rates, reference data (holidays, fees, corporate actions), setup policy, governance
+  rules, risk and SPAN settings, strategy-intelligence settings, the market-event calendar and archive/backup jobs.
+  Reading settings stays open. The Permission map now says "no" for these, and marks them platform-only.
+- **Customer data is per organisation**: watchlists, intelligence rules and their fires, option-chain plans (journal)
+  and governance evidence gain an organisation column with row security (migration 112); names are unique per
+  organisation. Platform problems (backups, data integrity, LIVE readiness, order sending, market data) are no longer
+  listed on a customer's Home; the credential-key message no longer shows server commands to customers.
+- **Each organisation stops its own orders**: Access › Settings › Trading & screens › "DEMO/LIVE orders may be sent"
+  (closing positions still works). The installation's master switch stays with the platform team and is shown
+  read-only to customers in Setup › Order sending.
+- **Rename a login**: Platform › Logins › Rename login (the developer, any login) and Team › person › Rename login (an
+  owner, for logins that belong to their organisation). Reason required; sessions end; the audit and
+  `cfg_user_renames` keep old → new; refused while the old name has pending role proposals or change requests. The
+  login page lists former logins.
+- **Screens by who is looking** (`ui/src/audience.ts`): Infrastructure (System), Setup › Platform mode, Database, Users
+  & roles (old screen), Gates & overrides and Market data › Archive are for the platform team; the catalogue
+  (Instruments, Symbol mappings, Reference data, Provider capabilities, FX rates), Collection plans, Backfill and Gaps
+  are "advanced"; Roles, Groups and Import are for firms. New setting Access › Settings › "Show advanced screens" (on
+  for firms, off for individuals and families) brings them all back: nothing is deleted. Customers no longer see the
+  PROD · TEAM chip, the installation banners, the "Choose how this installation runs" next step, or the version,
+  commit and schema on Home.
+- **Repairs**: an invited owner is stored as owner (membership kind; existing ones repaired by migration 112); an
+  owner invitation fixes the login chosen by the developer, so a different (mistyped) login is refused and the
+  sign-up form shows it locked — the root cause of `somashwkarns`; a login flag and warning "owner without e-mail".
+- Tests: `backend/tests/test_platform_lockdown.py` signs in as an individual owner and calls every route in the list
+  (all refused), checks per-organisation watchlists, the organisation's order switch, the fixed invitation login and
+  owner kind, and renaming. DEC-191, MW-87.
+- Not done in this release (proposals from 11 Dec, waiting for the owner): "New client" naming, sign-up with developer
+  approval, three ways to create a login with a copyable Login details card; the live backup failure under row
+  security. After deploying: rename `somashwkarns` → `somashekarns` in Platform › Logins.
+
 ## [1.38.1] · 2026-12-11 · Agent: Claude
 - **Fix: Access opened only My account** (owner, 11 Dec: "apart from my account nothing is opening"). The side list
   (explorer) sends a go-to-section message; the Access screen first showed while still loading with only My account,
