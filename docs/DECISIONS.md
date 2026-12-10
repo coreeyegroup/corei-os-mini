@@ -2339,3 +2339,15 @@ buttons or cover windows when they appear or go; field hints into placeholders a
 - **Never folded:** errors, warnings, blocking reasons, LIVE/money, stale data, units, confirmation effects.
 - **Not yet:** a per-screen pass on wording (each note keeps its text, now behind (i)); visual sign-off on the live
   server after deploy.
+
+## DEC-188 · Backups under row-level security; 12 px content; a quiet (i) (1.36.2, MW-84)
+Source: the owner's check of the live site, 10 Dec 2026 ("something seriously went wrong"; "for many important things
+the font size is small, gap is more"; "(i) should not look highlighted, should not grab attention, minimal font size").
+- **Backups:** organisation tables carry FORCE row-level security (1.33.0, DEC-182), so pg_dump as the application role
+  refused them and every nightly backup since failed. The dump reads through the policy with `corei.tenant_all=on`
+  (the policy's own "all organisations" switch) and `--enable-row-security`; it is complete. Alternatives: a separate
+  role with BYPASSRLS (needs a superuser step on every server) or dropping FORCE (weakens isolation) — rejected.
+- **Type:** content (tables, lists, labels, paragraphs) is 12 px; 11 px only for column headers, badges, captions and
+  meta. Measured per screen on the live server before the change.
+- **(i):** muted, no border, 11 px; long notes fold into their section title's (i) (one per title), so no row holds only
+  an (i); short notes have no (i).

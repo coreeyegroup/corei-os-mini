@@ -292,8 +292,11 @@ def backup(root: Path | None = None) -> dict:
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         final = dest / 'db' / f'corei-{stamp}.dump'
         tmp = final.with_suffix('.dump.tmp')
-        env = {**os.environ, **({'PGPASSWORD': password} if password else {})}
-        result = subprocess.run([_pg_dump(), '--format=custom', '--no-owner', f'--file={tmp}', make_conninfo(**info)],
+        # 1.36.2: organisation tables use FORCE row-level security (1.33.0). pg_dump refuses such tables unless told to read
+        # through the policy; with corei.tenant_all=on the policy shows every organisation's rows, so the dump is complete.
+        env = {**os.environ, **({'PGPASSWORD': password} if password else {}),
+               'PGOPTIONS': f"{os.environ.get('PGOPTIONS', '')} -c corei.tenant_all=on".strip()}
+        result = subprocess.run([_pg_dump(), '--format=custom', '--no-owner', '--enable-row-security', f'--file={tmp}', make_conninfo(**info)],
                                 capture_output=True, text=True, env=env, timeout=3600, check=False)
         if result.returncode:
             raise RuntimeError((result.stderr or 'pg_dump failed').strip()[:400])

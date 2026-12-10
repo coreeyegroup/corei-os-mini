@@ -32,17 +32,27 @@
   padding: var(--sp-2) var(--sp-3) !important; min-height: 0 !important; text-align: left !important; font-size: var(--fs-2); }
 .acc-empty { flex-direction: row !important; justify-content: flex-start; border: 0 !important; gap: var(--sp-4) !important; }
 
-/* Explanations folded into ⓘ (Info.tsx): a long note is one small ⓘ — it neither takes a line of text nor moves anything
- * when read; the popover draws over the page. */
-.help-icon :is(p, div).cfg-note.note-tip { display: inline-flex !important; width: 16px; height: 16px; min-width: 16px; margin: 0 var(--sp-2) 0 0; padding: 0 !important;
-  overflow: hidden; vertical-align: middle; color: transparent !important; font-size: 0 !important; line-height: 0; border: 1px solid var(--muted); border-radius: 50%;
-  cursor: help; -webkit-line-clamp: unset; position: relative; flex: none; }
-.help-icon :is(p, div).cfg-note.note-tip::before { content: 'i' !important; position: absolute; inset: 0; display: grid; place-items: center; border: 0 !important;
-  width: auto !important; height: auto !important; left: 0 !important; top: 0 !important; color: var(--muted); font: italic 600 11px/1 Georgia, serif; font-size: 11px !important; }
-.help-icon :is(p, div).cfg-note.note-tip:hover, .help-icon :is(p, div).cfg-note.note-tip:focus-visible { border-color: var(--accent); outline: none; }
-.help-icon :is(p, div).cfg-note.note-tip:hover::before { color: var(--text); }
+/* The ⓘ is quiet (1.36.2, owner: "should not look highlighted, should not grab attention, minimal size"): a small muted
+ * italic i, no circle, no fill; it brightens only on hover or when open. */
+.app .info-btn { width: auto !important; height: auto !important; min-width: 0; min-height: 0 !important; padding: 0 2px !important; margin: 0 0 0 3px;
+  border: 0 !important; border-radius: 2px; background: none !important; box-shadow: none; color: var(--muted); opacity: .6;
+  font: italic 600 11px/1 Georgia, serif; vertical-align: baseline; display: inline-block; cursor: help; }
+.app .info-btn:hover, .app .info-btn:focus-visible, .app .info-btn[aria-expanded="true"] { opacity: 1; color: var(--accent); outline: none; background: none !important; }
+.app .fw .fw-footer .info-btn { width: auto; height: auto; font-size: 11px; line-height: 1; }
+.info-pop-line { display: block; }
+.info-pop-line + .info-pop-line { margin-top: 6px; }
+
+/* Long notes fold into their section title's ⓘ (Info.tsx): the note takes no line at all. */
+.app:not(.help-inline) [data-folded] { display: none !important; }
+/* A note with no title nearby stays as a small inline ⓘ in its own place. */
+.app.help-icon :is(p, div).cfg-note.note-tip { display: inline-block !important; width: auto; height: auto; margin: 0 4px 0 0; padding: 0 2px !important; overflow: hidden;
+  max-width: 14px; white-space: nowrap; color: transparent !important; font-size: 0 !important; line-height: 1; border: 0; cursor: help; -webkit-line-clamp: unset;
+  position: relative; vertical-align: baseline; }
+.app.help-icon :is(p, div).cfg-note.note-tip::before { content: 'i' !important; position: static !important; display: inline !important; border: 0 !important; width: auto !important;
+  height: auto !important; color: var(--muted); opacity: .6; font: italic 600 11px/1 Georgia, serif; font-size: 11px !important; }
+.app.help-icon :is(p, div).cfg-note.note-tip:hover::before { opacity: 1; color: var(--accent); }
 /* Short notes stay one line, never expand in place (no layout shift). */
-.help-icon :is(p, div).cfg-note:not(.note-tip) { -webkit-line-clamp: 1; }
+.app.help-icon :is(p, div).cfg-note:not(.note-tip) { -webkit-line-clamp: 1; }
 
 /* Field labels carry their ⓘ beside the text; no caption under the field. */
 .cfg-field > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
@@ -50,3 +60,18 @@
 /* Section rows and headers: no decorative padding. */
 .ws-head { min-height: var(--row); }
 .page-head, .cfg-head { min-height: 0; }
+
+/* Content is 12 px (1.36.2, owner: "for many important things the font size is small"): table cells, list items, labels,
+ * paragraphs, definitions and section headers. 11 px stays only for column headers, badges, captions (small), crumbs and
+ * meta lines. Measured screen by screen on the live server: tables were 11 px on Home, Market data, Option chain,
+ * Strategies, Strategy Studio, Portfolio, Post-trade and Execution; Access lists and cards were 11 px. */
+.app .content :is(td, li, dd, dt, label, p, legend, summary, .dense-box > header),
+.fw-body :is(td, li, dd, dt, label, p, legend, summary) { font-size: var(--fs-2) !important; }
+.app .content td :is(span, b, strong, a, em, code, div):not(.cfg-pill):not(.sb-meta):not(.info-btn):not(small),
+.app .content :is(li, dt, dd, p) :is(b, strong, a, em, span):not(.cfg-pill):not(.info-btn):not(small) { font-size: inherit !important; }
+.app .content :is(th, small, .cfg-pill, .sb-meta, .st-crumb, kbd) { font-size: var(--fs-1); }
+.app .content .dense-box > header { font-size: var(--fs-2) !important; }
+.app .content .sig-split h4 { margin: 0 0 4px !important; padding: 0 !important; }
+.app .content .intel h4 { margin: 4px 0 2px !important; }
+.app .content .cfg-section h4 { font-size: var(--fs-2) !important; }
+.app .note-i::before { content: 'i'; }

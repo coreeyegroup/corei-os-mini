@@ -489,25 +489,28 @@ function Roles({ me }: { me: Row }) {
   const can = (me.permissions ?? []).includes('org.roles.manage');
   const offered: string[] = d?.offered ?? [];
   const items: Row[] = (d?.items ?? []).filter((r: Row) => showClassic || r.kind !== 'LEGACY');
-  const card = (r: Row) => <section key={(r.template ? 't' : 'c') + r.code} className="acc-card acc-rolecard">
-    <header><b>{r.name}</b>{pill(r.template ? (r.kind === 'LEGACY' ? 'Classic' : r.kind === 'INDIVIDUAL' ? 'Individual' : r.kind === 'BOTH' ? 'Any' : 'Firm') : 'Custom', r.template ? '' : 'ok')}</header>
-    <p>{r.summary || r.description}</p>
-    {(r.can ?? []).length > 0 && <ul className="acc-can">{r.can.map((x: string) => <li key={x}>{x}</li>)}</ul>}
-    {(r.cannot ?? []).length > 0 && <ul className="acc-cannot">{r.cannot.map((x: string) => <li key={x}>{x}</li>)}</ul>}
-    {!r.template && !(r.can ?? []).length && <p className="cfg-note">{r.permissions.length} permission(s)</p>}
-    <footer><small>{r.holders ? `${r.holders} ${r.holders === 1 ? 'person' : 'people'}` : 'Nobody yet'}</small>
-      {can && <span>{r.template ? <button onClick={() => setEdit({ code: '', name: `${r.name} (custom)`, description: r.summary ?? r.description, permissions: [...r.permissions] })}>Copy</button>
-        : <><button onClick={() => setEdit({ ...r })}>Edit</button><button onClick={() => ask({ title: `Delete ${r.name}`, confirm: 'Delete', danger: true, reason: false,
-          effect: <>The custom role is deleted. People holding it must be given another role first.</>, run: () => api(`${A}/roles/${r.code}`, 'DELETE') })}>Delete</button></>}</span>}</footer></section>;
+  /* Roles as one compact table (rule D): a row per role with what it does, can, cannot and who holds it. */
+  const kindWord2 = (r: Row) => r.template ? (r.kind === 'LEGACY' ? 'Classic' : r.kind === 'INDIVIDUAL' ? 'Individual' : r.kind === 'BOTH' ? 'Any' : 'Firm') : 'Custom';
+  const row = (r: Row) => <tr key={(r.template ? 't' : 'c') + r.code}>
+    <td><b>{r.name}</b> {pill(kindWord2(r), r.template ? '' : 'ok')}<br /><span className="acc-sub">{r.summary || r.description}</span></td>
+    <td>{(r.can ?? []).length ? (r.can as string[]).join(' · ') : `${r.permissions.length} permission(s)`}</td>
+    <td className="acc-no">{(r.cannot ?? []).join(' · ')}</td>
+    <td className="num">{r.holders || '–'}</td>
+    <td className="acc-actions">{can && (r.template ? <button onClick={() => setEdit({ code: '', name: `${r.name} (custom)`, description: r.summary ?? r.description, permissions: [...r.permissions] })}>Copy</button>
+      : <><button onClick={() => setEdit({ ...r })}>Edit</button><button onClick={() => ask({ title: `Delete ${r.name}`, confirm: 'Delete', danger: true, reason: false,
+        effect: <>The custom role is deleted. People holding it must be given another role first.</>, run: () => api(`${A}/roles/${r.code}`, 'DELETE') })}>Delete</button></>)}</td></tr>;
+  const table = (rows: Row[]) => <table className="cfg-table acc-table acc-roles"><thead><tr><th>Role</th><th>Can</th><th>Cannot</th><th className="num">People</th><th></th></tr></thead>
+    <tbody>{rows.map(row)}</tbody></table>;
+  const suggested = items.filter(r => r.template && (!offered.length || offered.includes(r.code)));
+  const custom = items.filter(r => !r.template);
+  const others = items.filter(r => r.template && offered.length && !offered.includes(r.code));
   return <div className="acc-page">
     <Bar purpose="Roles say what a person can and cannot do. Give one or several to a person on their Team page.">
-      {can && <button className="primary" onClick={() => setEdit({ code: '', name: '', description: '', permissions: [] })}>Create custom role</button>}</Bar>
+      {can && <button className="primary" onClick={() => setEdit({ code: '', name: '', description: '', permissions: [] })}>Create custom role</button>}
+      <label className="acc-check"><input type="checkbox" checked={showClassic} onChange={e => setShowClassic(e.target.checked)} /> Classic roles</label></Bar>
     <Msg error={error} />
-    <h4 className="acc-h">Suggested for your organisation</h4>
-    <div className="acc-grid cards">{items.filter(r => r.template && (!offered.length || offered.includes(r.code))).map(card)}</div>
-    {items.some(r => !r.template) && <><h4 className="acc-h">Your custom roles</h4><div className="acc-grid cards">{items.filter(r => !r.template).map(card)}</div></>}
-    <details><summary>All other roles</summary><div className="acc-grid cards">{items.filter(r => r.template && offered.length && !offered.includes(r.code)).map(card)}</div>
-      <label className="acc-check"><input type="checkbox" checked={showClassic} onChange={e => setShowClassic(e.target.checked)} /> Show the four classic roles (from before organisations)</label></details>
+    {table([...suggested, ...custom])}
+    {others.length > 0 && <details><summary>Other roles ({others.length})</summary>{table(others)}</details>}
     {edit && <RoleEditor start={edit} onClose={() => setEdit(null)} done={reload} />}
     {confirm}
   </div>;
