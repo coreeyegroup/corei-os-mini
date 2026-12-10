@@ -67,7 +67,8 @@ const KEY = 'settings.v1';
 const LOCAL = 'corei-os-mini.settings.v1';
 let values: Record<string, string | boolean> = (() => { try { return JSON.parse(localStorage.getItem(LOCAL) || '{}'); } catch { return {}; } })();
 let loaded = false;
-const EVENT = 'corei-settings';
+export const SETTINGS_EVENT = 'corei-settings';
+const EVENT = SETTINGS_EVENT;
 
 export function setting<T extends string | boolean>(id: string): T {
   const def = SETTINGS.find(s => s.id === id);

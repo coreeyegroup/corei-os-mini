@@ -2299,8 +2299,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   $$('.acc-tabs button').find(b=>b.textContent==='Trading limits').click();await settle(4);
   assert.match(w.document.body.textContent,/Largest order value/);
   // rule E: a long note is folded into an ⓘ and read in a popover; reading it moves nothing
-  const tip=[...w.document.querySelectorAll('.note-tip')].find(n=>/strategy limits still apply/.test(n.textContent));
-  assert.ok(tip,'the long limits note is an ⓘ');
+  // 1.36.2: the note takes no line: it folds into the ⓘ of its section's title, drawn quietly by CSS
+  const note=[...w.document.querySelectorAll('.cfg-note')].find(n=>/strategy limits still apply/.test(n.textContent));
+  assert.ok(note&&(note.hasAttribute('data-folded')||note.classList.contains('note-tip')),'the long limits note is folded');
+  let box=note;while(box&&!box.querySelector('.note-i'))box=box.parentElement;
+  const tip=note.hasAttribute('data-folded')?[...box.querySelectorAll('.note-i')].filter(i=>i.compareDocumentPosition(note)&4).pop():note;
+  assert.ok(tip,'its ⓘ is on the section title');
   tip.click();await settle(2);
   assert.ok(pops().some(p=>/strategy limits still apply/.test(p.textContent)),'clicking the ⓘ shows the note');
   w.document.body.click();await settle(2);
@@ -2311,7 +2315,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.match(w.document.body.textContent,/Approvals & duties/);
   assert.match(w.document.body.textContent,/need a second administrator/);
   sec('Roles').click();await settle(8);
-  assert.match(w.document.body.textContent,/Suggested for your organisation/);
+  assert.ok(w.document.querySelector('.acc-roles tbody tr'),'roles as one table, a row per role');   // 1.36.2: no cards
   // 1.34.0: the permission map and the isolation tiers
   sec('Permission map').click();await settle(8);
   assert.match(w.document.body.textContent,/trading\.order\.place/);

@@ -549,11 +549,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #3b8
   box-shadow: 0 6px 18px rgba(0,0,0,.35); text-transform: none; letter-spacing: 0; }
 .info-inline { color: var(--muted); font-size: calc(var(--ui-size, 13px) - 1px); white-space: normal; }
 
-/* long explanatory notes: one line with ⓘ; click to read (Settings › Help text › Always shown keeps them open) */
-.help-icon p.cfg-note:not(.note-open), .help-icon div.cfg-note:not(.note-open) { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; cursor: help; }
-.help-icon p.cfg-note, .help-icon div.cfg-note { position: relative; padding-left: 18px; }
-.help-icon p.cfg-note::before, .help-icon div.cfg-note::before { content: 'i'; position: absolute; left: 0; top: 2px; width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 50%;
-  font: italic 600 9px/12px Georgia, serif; text-align: center; opacity: .7; }
+/* Notes (1.36.2): a long explanatory note folds into its section title's ⓘ (density.css, Info.tsx); a short note is plain
+ * text on one line, with no ⓘ in front (the old one-line clamp put an ⓘ before every note, even status lines). */
+.help-icon p.cfg-note:not(.note-tip), .help-icon div.cfg-note:not(.note-tip) { overflow: hidden; text-overflow: ellipsis; }
 
 /* workspace "All panels" index bar: one slim line */
 .ws-index.ws-index-slim { min-height: 26px; padding: 2px 8px; border-radius: 3px; }
