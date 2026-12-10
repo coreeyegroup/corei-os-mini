@@ -1824,7 +1824,6 @@ export function ChangePassword({ session, done, cancel }: { session: Session; do
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
   return <form className="cfg-form cfg-password" onSubmit={submit} aria-label="Change password">
-    {session.must_change_password && <p className="cfg-note">Your password was set by an administrator. Choose your own password to continue.</p>}
     <Field label="Current password"><input required type="password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} /></Field>
     <Field label="New password" hint={`At least ${session.password_min ?? 6} characters`}><input required minLength={session.password_min ?? 6} type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} /></Field>
     <Field label="Repeat new password"><input required minLength={session.password_min ?? 6} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} /></Field>
@@ -1866,6 +1865,7 @@ export function TwoFactor({ session, done, cancel }: { session: Session; done: (
 function Users({ me }: { me: Session }) {
   const [rows, setRows] = useState<Row[] | null>(null), [draft, setDraft] = useState<Row | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const [reset, setReset] = useState(''), [mfaReason, setMfaReason] = useState('');
+  const [classic, setClassic] = useState(false);
   const [accountOptions, setAccountOptions] = useState<Row[] | null>(null);
   const [accountError, setAccountError] = useState('');
   const load = async (keep?: string) => {
@@ -1905,6 +1905,14 @@ function Users({ me }: { me: Session }) {
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
   const toggleRole = (role: string) => setDraft(d => d && ({ ...d, roles: d.roles.includes(role) ? d.roles.filter((r: string) => r !== role) : [...d.roles, role] }));
+  /* 1.38.0 (Access gap N9): people are managed in one place — Access › Team (and Platform › Logins). This screen stays
+   * for what only it does: the four classic roles and an observer's assigned accounts. */
+  if (!classic) return <div className="cfg-records acc-moved"><div className="acc-effect">
+    <b>People are managed under Access.</b> Add, edit, lock, reset passwords and two-factor, give roles and limits, invite and import: Access › Team.
+    Every login on the platform: Access › Platform › Logins.
+    <span className="cfg-actions"><button className="primary" onClick={() => goto('Access', 'members')}>Open Access › Team</button>
+      <button onClick={() => goto('Access', 'platform-users')}>Platform › Logins</button>
+      <button onClick={() => setClassic(true)}>Classic roles and observer accounts (older screen)</button></span></div></div>;
   return <div className="cfg-records">
     <div className="cfg-list">
       <div className="cfg-toolbar"><button className="primary" onClick={() => { setError(''); setNotice(''); setDraft({ username: '', display_name: '', roles: ['OBSERVER'], status: 'ACTIVE', temporary_password: '', account_scope: null, trade_account_scope: null }); }}>New user</button></div>
@@ -2079,7 +2087,7 @@ export default function Configuration() {
     <TwoFactor session={user} cancel={user.mfa_setup_required ? undefined : () => setTwoFactor(false)}
       done={() => { setTwoFactor(false); window.dispatchEvent(new Event('corei-session')); }} /></div>;
 
-  if (user.must_change_password || changing) return <div className="content cfg-signin"><div className="eyebrow">CONFIGURATION</div><h1>Change password</h1>
+  if (user.must_change_password || changing) return <div className="content cfg-signin"><div className="eyebrow">{user.must_change_password ? 'WELCOME' : 'MY ACCOUNT'}</div><h1>{user.must_change_password ? 'Choose your password' : 'Change password'}</h1>
     <ChangePassword session={user} cancel={user.must_change_password ? undefined : () => setChanging(false)}
       done={() => { setChanging(false); setUser({ ...user, must_change_password: false }); }} />
     {user.must_change_password && <button className="link" onClick={() => void signOut()}>Sign out</button>}</div>;

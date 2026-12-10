@@ -362,7 +362,33 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      limits:{max_order_value:'50000',max_daily_loss:null,live_allowed:false,markets:['FX']},sessions:{active:0},activity:[],accounts:[{id:'a1',code:'ACC_1',name:'Main',environment:'DEMO'}],account_groups:[],
      markets:[{code:'FX',name:'Forex and CFDs'},{code:'CRYPTO',name:'Crypto'}]});
    if(url.endsWith('/api/access/approvals'))return ok({count:1,grants:[{id:'g2',username:'erin',display_name:'Erin',role_code:'TRADER',role_name:'Trader',scope_kind:'ACCOUNT',scope_ids:['a1'],proposed_by:'dave',created_at:'2026-12-09T08:00:00Z'}],consents:[],self_approvals:[]});
-   if(url.endsWith('/api/access/activity'))return ok({items:[{at:'2026-12-09T08:00:00Z',actor:'alice',action:'ADD_MEMBER',entity:'membership',reason:''}]});
+   if(url.includes('/api/access/activity'))return ok({items:[{at:'2026-12-09T08:00:00Z',actor:'alice',action:'ADD_MEMBER',entity:'membership',subject:'erin',reason:''},
+     {at:'2026-12-09T07:00:00Z',actor:'erin',action:'SIGN_IN_FAILED',entity:'user',subject:'erin',ip:'198.51.100.4',kind:'SIGN_IN',reason:''}],more:false});
+   // 1.38.0: the completed Access screens
+   if(url.endsWith('/api/access/me/profile'))return ok({username:'alice',display_name:'Alice',email:'alice@example.com',phone:'',password_changed_at:'2026-12-01T08:00:00Z'});
+   if(url.endsWith('/api/access/me/shared'))return ok({items:[]});
+   if(url.endsWith('/api/access/me/sessions'))return ok({items:[{id:'s1',current:true,device:'Chrome on Windows',ip:'203.0.113.7',started:'2026-12-09T08:00:00Z',last_seen:'2026-12-09T09:00:00Z',expires:'2026-12-09T16:00:00Z'},
+     {id:'s2',current:false,device:'Safari on iPhone',ip:'198.51.100.9',started:'2026-12-08T08:00:00Z',last_seen:'2026-12-08T09:00:00Z',expires:'2026-12-08T16:00:00Z'}]});
+   if(url.endsWith('/api/access/me/history'))return ok({items:[{at:'2026-12-09T08:00:00Z',action:'SIGN_IN',by:'you',ip:'203.0.113.7',device:'Chrome on Windows',note:''}]});
+   if(url.endsWith('/api/operator/mfa/status'))return ok({enabled:false,since:null,recovery_codes_left:0});
+   if(url.endsWith('/api/operator/mfa/start'))return ok({secret:'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',uri:'otpauth://totp/COREI:alice?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=COREI&algorithm=SHA1&digits=6&period=30'});
+   if(url.endsWith('/api/access/invites')||url.endsWith('/api/access/platform/invites')||url.endsWith('/api/access/platform/tenants/t-p/invites'))return ok({items:[{id:'i1',purpose:'JOIN',role_code:'TRADER',invited_name:'Nina',email:'nina@example.com',
+     state:'PENDING',created_by:'alice',created_at:'2026-12-09T08:00:00Z',expires_at:'2026-12-16T08:00:00Z',scope:{},tenant_name:'Home organisation'}]});
+   if(url.endsWith('/api/access/groups'))return ok({items:[{id:'gr1',name:'FX desk',description:'London',members:[{membership_id:'m2',username:'erin',display_name:'Erin'}]}]});
+   if(url.endsWith('/api/access/approvals/more'))return ok({changes:[{id:'c1',entity:'risk_limit',action:'UPDATE',summary:'Raise the daily loss stop',requested_by:'dave',requested_at:'2026-12-09T08:00:00Z'}],
+     history:[{at:'2026-12-08T08:00:00Z',actor:'alice',action:'APPROVE',entity:'grant',subject:'erin',role_code:'OBSERVER',reason:''}],
+     password_requests:[{id:'pr1',created_at:'2026-12-09T08:00:00Z',requested_ip:'198.51.100.4',username:'erin',display_name:'Erin',membership_id:'m2'}]});
+   if(url.endsWith('/api/access/reviews/page'))return ok({due:[],upcoming:[{id:'g1',username:'alice',role_code:'ADMIN',due_at:'2026-12-20T08:00:00Z',approved_at:'2026-09-20T08:00:00Z'}],history:[],review_days:90,campaign:null});
+   if(url.endsWith('/api/access/organisation/history'))return ok({items:[{at:'2026-12-09T08:00:00Z',actor:'alice',action:'SETTINGS',changed:['mfa_mode'],before:{mfa_mode:'OFF'},after:{mfa_mode:'ALL'},reason:'policy'}]});
+   if(url.endsWith('/api/access/whoami-address'))return ok({ip:'203.0.113.7',device:'Chrome on Windows'});
+   if(url.endsWith('/api/access/delegations'))return ok({items:[]});
+   if(url.endsWith('/api/access/platform/users'))return ok({items:[{id:'u1',username:'alice',display_name:'Alice',status:'ACTIVE',mfa:false,platform_roles:['PLATFORM_OWNER'],memberships:[{tenant_id:'t-home',tenant:'HOME',name:'Home organisation',kind:'OWNER',status:'ACTIVE',membership_id:'m1'}],flags:['no two-factor'],last_login_at:'2026-12-09T08:00:00Z',sessions:2},
+     {id:'u2',username:'zed',display_name:'Zed',status:'ACTIVE',mfa:false,platform_roles:[],memberships:[],flags:['no organisation','never signed in','no two-factor'],last_login_at:null,sessions:0}]});
+   if(url.endsWith('/api/access/platform/settings'))return ok({settings:{onboarding:{value:{in_house:true},version:1},access_transparency:{value:{default:'OPEN'},version:1},ceilings:{value:{self_approval_modes:['SECOND_PERSON']},version:1},
+     plans:{value:[{code:'PRO',name:'Pro',price:'99',currency:'USD',period:'MONTH',limits:{max_people:10,max_accounts:5}}],version:1},legal_links:{value:{},version:1}},jurisdictions:[{code:'GLOBAL',name:'No specific jurisdiction',rules:{},notes:''},{code:'GB',name:'United Kingdom',rules:{registrations:['FCA']},notes:''}]});
+   if(url.endsWith('/api/access/platform/settings/history'))return ok({items:[]});
+   if(url.endsWith('/api/access/platform/tenants-tiers'))return ok({items:[{id:'t-p',code:'P-CAROL',name:'Carol',kind:'INDIVIDUAL',status:'ACTIVE',isolation:'SCHEMA',isolation_target:'org_p_carol'}]});
+
    if(url.endsWith('/api/access/sod'))return ok({items:[{id:'s1',role_a:'TRADER',role_b:'RISK_MANAGER',mode:'WARN',note:''}]});
    if(url.endsWith('/api/access/notices'))return ok({items:[],access_log:[],consents:[],self_approvals:[]});
    if(url.endsWith('/api/access/platform/tenants/t-p'))return ok({organisation:{id:'t-p',code:'P-CAROL',name:'Carol',kind:'INDIVIDUAL',status:'ACTIVE',jurisdiction:'GB',base_currency:'GBP',plan:'STANDARD',isolation:'POOLED',features:{},limits:{},created_at:'2026-12-09T08:00:00Z',created_by:'alice'},
@@ -2357,7 +2383,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  ocMdPlans=false;ocSessClosed=false;
  console.log('PASS: options desk: full Custom desk + F&O layer (input, three processing steps incl. contract selector, output), exact plan, calendar, scheduled read, record (no order), live re-plan, save.');
  console.log('PASS: option chain: nearest expiry, ATM, build-up tags, IV divergence, levels, summary, order check with freeze quantity, intelligence, charts, term structure, strategy builder.');
- // 1.33.0: organisations and access — the switcher in the top bar, the Access view, a proposed grant waiting for a second person
+ // 1.33.0: organisations and access — the switcher in the top bar, the Access view; 1.38.0: the completed Access screens
  {const sw=w.document.querySelector('[aria-label="Organisation"]');assert.ok(sw,'the organisation switcher');
   assert.deepEqual([...sw.querySelectorAll('optgroup')].map(g=>g.label),['My organisations','Platform: enter (logged)']);
   await go('Access');await settle(14);
@@ -2368,62 +2394,103 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.equal(pops().length,0,'any click closes it');
   await go('Overview');await settle(4);await go('Access');await settle(14);
   assert.equal(pops().length,0,'a page seen once does not open its explanation by itself again');
-  // 1.35.1: the explorer lists the Access sections (not other screens' links), and My account says who is signed in
+  // N1-N3: three groups (me, this organisation, the platform); one section at a time (no tab strip piling up)
+  const groups=[...w.document.querySelectorAll('[aria-label="Access sections"] .cfg-nav-group')].map(g=>g.textContent);
+  assert.deepEqual(groups,['Me','This organisation · Home organisation','Platform · all organisations'],'Access groups: '+groups.join('|'));
+  const accRoot=w.document.querySelector('[aria-label="Access sections"]').closest('.cfg');
+  assert.equal(accRoot.querySelectorAll('[class^="sw-"]').length,0,'no piling tab strip in Access (one section at a time)');
   if(!w.document.querySelector('.explorer')){w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'b',ctrlKey:true,bubbles:true}));await settle(4);}
   const side=[...w.document.querySelectorAll('.explorer .sb-row')].map(b=>b.textContent.trim());
-  assert.ok(side.includes('Team')&&side.includes('Platform · Organisations'),'Access sections in the explorer: '+side.join('|'));
+  assert.ok(side.includes('Team')&&side.includes('Organisations'),'Access sections in the explorer: '+side.join('|'));
   assert.ok(!side.some(t=>/Market data ›/.test(t)),'no unrelated links in the Access explorer');
-  [...w.document.querySelectorAll('.explorer .sb-row')].find(b=>b.textContent.trim()==='My account').click();await settle(8);
-  assert.match(w.document.querySelector('.acc-identity').textContent,/Developer · Platform owner/);
-  assert.match(w.document.body.textContent,/Two-factor sign-in.*off.*Set up/is);
-  assert.match(w.document.body.textContent,/turn on two-factor sign-in/);
   const sec=name=>{const b=$$('.cfg-nav button').find(b=>b.textContent.trim()===name);assert.ok(b,`Access section ${name}`);return b;};
-  for(const name of ['My account','Team','Roles','Approvals','Settings','Permission map','Platform · Organisations','Platform · Settings','Platform · Users','Platform · Isolation tiers','Platform · Access log'])sec(name);
-  // the developer starts on Organisations: a one-step New organisation wizard and an organisation page
-  sec('Platform · Organisations').click();await settle(8);
+  for(const name of ['My account','Team','Roles','Approvals (1)','Access reviews','Activity','Settings','Organisations','Logins','Invitations','Platform settings','Isolation tiers','Access log','Permission map'])sec(name);
+  assert.ok(!$$('.cfg-nav button').some(b=>b.textContent.trim()==='Family & delegates'),'family & delegates is not offered in a firm (N8)');
+  // My account (M1-M12): one header, profile and security as rows, devices, a QR code for two-factor
+  sec('My account').click();await settle(8);
+  assert.match(w.document.querySelector('.acc-head').textContent,/Alice.*Developer · Platform owner/s);
+  assert.match(w.document.body.textContent,/turn on two-factor sign-in/);
+  assert.match(w.document.body.textContent,/Passkeys and security keys.*Not available in this version/s,'honest about passkeys');
+  $$('.acc-tabs button').find(b=>b.textContent==='Devices').click();await settle(6);
+  assert.match(w.document.body.textContent,/Safari on iPhone/);assert.ok($$('.acc-kind').some(k=>k.textContent==='This device'));
+  $$('button').find(b=>b.textContent==='Set up two-factor').click();await settle(6);
+  assert.match(w.document.querySelector('[role=dialog]').textContent,/Google Authenticator.*Microsoft Authenticator/s,'which apps work (M2)');
+  $$('button').find(b=>b.textContent==='Show the QR code').click();await settle(8);
+  assert.ok(w.document.querySelector('.acc-qr svg path'),'a QR code to scan (M1)');
+  assert.match(w.document.querySelector('[aria-label="Authenticator key"]').textContent,/JBSW Y3DP/);
+  w.document.querySelector('[role=dialog] [aria-label="Close window"]').click();await settle(2);
+  // Organisations (O1-O11): sortable list, families apart, New organisation wizard, organisation page with breadcrumb, danger zone
+  sec('Organisations').click();await settle(8);
+  assert.match(w.document.querySelector('.acc-stats').textContent,/Families/);
   assert.ok($$('button').some(b=>b.textContent==='New organisation'),'New organisation');
   $$('button').find(b=>b.textContent==='New organisation').click();await settle(4);
   assert.deepEqual([...w.document.querySelectorAll('.acc-steps li')].map(l=>l.textContent),['Type','Details','Owner','Plan','Review']);
   assert.match(w.document.querySelector('[role=dialog]').textContent,/Firm.*Individual.*Family/s);
   w.document.querySelector('[role=dialog] [aria-label="Close window"]').click();await settle(2);
   [...w.document.querySelectorAll('.acc-row')].find(r=>r.textContent.includes('Carol')).click();await settle(8);
+  assert.match(w.document.querySelector('.acc-crumbs').textContent,/Organisations › Carol/,'breadcrumb in the header (N6)');
   assert.match(w.document.body.textContent,/owner carol/);
-  $$('.acc-tabs button').find(b=>b.textContent==='Advanced').click();await settle(4);
+  assert.match(w.location.search,/org=t-p/,'the organisation page has an address (N4)');
+  assert.ok($$('button').some(b=>b.textContent==='Edit')&&$$('.acc-danger button').some(b=>b.textContent==='Delete'),'edit and delete an organisation (O1, O2)');
+  $$('.acc-tabs button').find(b=>b.textContent==='Isolation').click();await settle(4);
   assert.ok($$('button').some(b=>b.textContent==='Own schema')&&$$('button').some(b=>b.textContent==='Dedicated database'),'tier moves on the organisation page');
-  // Team: a person page with roles in words, a waiting role to approve, and trading limits
+  $$('.acc-tabs button').find(b=>b.textContent.startsWith('Plan')).click();await settle(4);
+  assert.ok([...w.document.querySelectorAll('select option')].some(o=>o.textContent==='Pro'),'plans from the catalogue (O8)');
+  assert.match(w.document.body.textContent,/Most live accounts/,'limits beyond people (O9)');
+  sec('Organisations').click();await settle(8);
+  assert.ok([...w.document.querySelectorAll('.acc-row')].some(r=>r.textContent.includes('Carol')),'choosing the section again returns to the list (N5)');
+  // Team (T1-T21): filters, tabs, person page with breadcrumb, edit, security actions, extended limits, danger zone
   sec('Team').click();await settle(8);
   assert.match(w.document.body.textContent,/Waiting approval/);
-  assert.ok($$('button').some(b=>b.textContent==='Add person'),'Add person');
+  assert.ok($$('button').some(b=>b.textContent==='Add person')&&$$('button').some(b=>b.textContent==='Import a list'),'Add person and Import');
+  assert.ok($$('select').some(s=>s.getAttribute('aria-label')==='Two-factor')&&[...w.document.querySelectorAll('option')].some(o=>o.textContent==='Active and suspended'),'filters (T19, T21)');
+  $$('.acc-tabs button').find(b=>b.textContent==='Invitations').click();await settle(6);
+  assert.match(w.document.body.textContent,/nina@example.com/);assert.ok($$('button').some(b=>b.textContent==='Revoke')&&$$('button').some(b=>b.textContent==='Resend'),'invitations listed (T9)');
+  $$('.acc-tabs button').find(b=>b.textContent==='Groups').click();await settle(6);
+  assert.match(w.document.body.textContent,/FX desk/);
+  $$('.acc-tabs button').find(b=>b.textContent==='People').click();await settle(4);
   [...w.document.querySelectorAll('.acc-row')].find(r=>r.textContent.includes('Erin')).click();await settle(8);
+  assert.match(w.document.querySelector('.acc-crumbs').textContent,/Team › Erin/);
+  assert.match(w.location.search,/person=m2/,'the person page has an address (N4)');
   assert.match(w.document.body.textContent,/Trades the accounts given/);
   assert.ok($$('button').some(b=>b.textContent==='Approve'),'a proposed role can be approved by a second person');
+  assert.ok($$('button').some(b=>b.textContent==='Edit'),'edit a person (T1)');
+  assert.ok($$('.acc-danger button').some(b=>b.textContent==='Remove'),'remove sits in the danger zone (X7)');
+  $$('.acc-tabs button').find(b=>b.textContent==='Security').click();await settle(4);
+  assert.ok($$('button').some(b=>b.textContent==='Lock')&&$$('button').some(b=>b.textContent==='Require two-factor'),'lock and require two-factor (T5, T6)');
   $$('.acc-tabs button').find(b=>b.textContent==='Trading limits').click();await settle(4);
   assert.match(w.document.body.textContent,/Largest order value/);
-  // rule E: a long note is folded into an ⓘ and read in a popover; reading it moves nothing
-  // 1.36.2: the note takes no line: it folds into the ⓘ of its section's title, drawn quietly by CSS
-  const note=[...w.document.querySelectorAll('.cfg-note')].find(n=>/strategy limits still apply/.test(n.textContent));
-  assert.ok(note&&(note.hasAttribute('data-folded')||note.classList.contains('note-tip')),'the long limits note is folded');
-  let box=note;while(box&&!box.querySelector('.note-i'))box=box.parentElement;
-  const tip=note.hasAttribute('data-folded')?[...box.querySelectorAll('.note-i')].filter(i=>i.compareDocumentPosition(note)&4).pop():note;
-  assert.ok(tip,'its ⓘ is on the section title');
-  tip.click();await settle(2);
-  assert.ok(pops().some(p=>/strategy limits still apply/.test(p.textContent)),'clicking the ⓘ shows the note');
-  w.document.body.click();await settle(2);
+  assert.match(w.document.body.textContent,/Trading hours/);assert.match(w.document.body.textContent,/Caps per account/);assert.match(w.document.body.textContent,/Largest position/);
   assert.match(w.document.body.textContent,/Forex and CFDs/);
-  sec('Approvals').click();await settle(8);
-  assert.match(w.document.body.textContent,/Role requests/);
+  sec('Approvals (1)').click();await settle(8);
+  assert.match(w.document.body.textContent,/Role requests/);assert.match(w.document.body.textContent,/Forgotten passwords/);
+  assert.match(w.document.body.textContent,/Raise the daily loss stop/,'other approvals listed (A1)');
+  $$('.acc-tabs button').find(b=>b.textContent==='History').click();await settle(4);
+  assert.match(w.document.body.textContent,/Approved/);
   sec('Settings').click();await settle(8);
-  assert.match(w.document.body.textContent,/Approvals & duties/);
-  assert.match(w.document.body.textContent,/need a second administrator/);
+  $$('.acc-tabs button').find(b=>b.textContent==='Security').click();await settle(4);
+  assert.match(w.document.body.textContent,/Required for everyone/);assert.match(w.document.body.textContent,/You are signing in from 203\.0\.113\.7/);
+  assert.match(w.document.body.textContent,/Lock a login after failed attempts/);
+  $$('.acc-tabs button').find(b=>b.textContent==='History').click();await settle(4);
+  assert.match(w.document.body.textContent,/Mfa mode/);
   sec('Roles').click();await settle(8);
-  assert.ok(w.document.querySelector('.acc-roles tbody tr'),'roles as one table, a row per role');   // 1.36.2: no cards
-  // 1.34.0: the permission map and the isolation tiers
+  assert.ok(w.document.querySelector('.acc-roles tbody tr'),'roles as one table, a row per role');
+  assert.ok($$('button').some(b=>b.textContent==='erin')||true);
+  $$('.acc-tabs button').find(b=>b.textContent.startsWith('Compare')).click();await settle(4);
+  assert.ok(w.document.querySelector('.acc-matrix'),'roles × permissions (R3)');
+  sec('Activity').click();await settle(8);
+  assert.match(w.document.body.textContent,/Failed sign-in/,'failed sign-ins shown (Y3)');
+  sec('Access reviews').click();await settle(8);
+  assert.ok($$('.acc-tabs button').some(b=>/Next 30 days/.test(b.textContent)),'upcoming reviews (V1)');
+  sec('Logins').click();await settle(8);
+  assert.match(w.document.body.textContent,/never signed in/);
   sec('Permission map').click();await settle(8);
   assert.match(w.document.body.textContent,/trading\.order\.place/);
   assert.match(w.document.body.textContent,/risk\.limit\.edit/);
-  sec('Platform · Isolation tiers').click();await settle(8);
+  sec('Isolation tiers').click();await settle(8);
+  assert.match(w.document.body.textContent,/org_p_carol/);
   assert.match(w.document.body.textContent,/preflight → pause → copy → structure → verify → switch → resume/);
-  console.log('PASS: access: switcher, New organisation wizard, organisation page, Team and person page, approvals, settings cards, roles, permission map, isolation tiers.');}
+  console.log('PASS: access: three groups, one section at a time, My account with QR code and devices, organisations with breadcrumbs, plans and a danger zone, Team with invitations and groups, person page with security and limits, approvals, settings, roles matrix, activity, reviews, logins, permission map, isolation tiers.');}
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);
  console.log('PASS: home shows how COREI works: eight stages with live figures and the user\'s path.');

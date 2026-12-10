@@ -80,11 +80,17 @@ td.acc-actions { justify-content: flex-start; }
 .acc-steps li.on { border-color: var(--accent, #1e66d0); color: var(--text); font-weight: 600; }
 .acc-steps li.done { opacity: .7; }
 button.danger { border-color: var(--live, #c62828); color: var(--live, #c62828); }
-@media (max-width: 768px) {
+/* 1.38.0 (gap X1): tables stay tables in a half-screen window (756 px). Only a phone-width pane (below 520 px) stacks the
+ * cells, and then each value keeps its column name. Wide tables scroll sideways instead of overlapping. */
+.acc-table { table-layout: auto; border-collapse: collapse; }
+.acc-table td, .acc-table th { overflow-wrap: anywhere; }
+.acc-table td small { display: inline; }
+.cfg-pane:has(> .acc-page) { overflow-x: auto; }
+@media (max-width: 520px) {
   .acc-table thead { display: none; }
-  .acc-table tr { display: block; border: 1px solid var(--line); border-radius: 3px; margin-bottom: 8px; padding: 6px 8px; }
-  .acc-table td { display: block; border: 0; padding: 2px 0; }
-  .acc-person-head { flex-direction: column; }
+  .acc-table tr { display: block; border-bottom: 1px solid var(--line); padding: 4px 0; }
+  .acc-table td { display: block; border: 0; padding: 1px 0; }
+  .acc-head-main { flex-direction: column; align-items: flex-start; }
 }
 /* 1.35.1: who is signed in, first on My account */
 .acc-identity { border-left: 4px solid var(--ok, #2e7d32); }
@@ -99,3 +105,62 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent, #
 .acc-roles .acc-sub { color: var(--muted); }
 .acc-roles .acc-no { color: color-mix(in srgb, var(--live, #c62828) 70%, var(--text)); }
 .acc-roles td.acc-actions { white-space: nowrap; }
+
+/* ---------- 1.38.0 (DEC-190): shared pieces of the completed Access screens ---------- */
+/* X10: a status has a coloured dot; a kind is outlined — the two never look alike. */
+.acc-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
+.acc-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--muted, #888); }
+.acc-status.ok::before { background: var(--ok, #2e7d32); }
+.acc-status.warn::before { background: var(--warn, #c98a00); }
+.acc-status.off::before { background: var(--line, #999); }
+.acc-status.live::before { background: var(--live, #c62828); }
+.acc-kind { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 2px; font-size: 11px; white-space: nowrap; margin-right: 4px; }
+.acc-kind.ok { border-color: var(--ok, #2e7d32); color: var(--ok, #2e7d32); }
+.acc-kind.warn { border-color: var(--warn, #c98a00); color: color-mix(in srgb, var(--warn, #c98a00) 80%, var(--text)); }
+.acc-chip.ok { border-color: var(--ok, #2e7d32); font-weight: 600; }
+/* X5: one header for a person, an organisation and My account; the breadcrumb sits in it (N6, N7). */
+.acc-head { display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.acc-crumbs { font-size: 11px; color: var(--muted, var(--text)); }
+.acc-crumbs .linkish { font-size: 11px; }
+.acc-head-main { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acc-head-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.acc-head-title h2 { margin: 0; font-size: 15px; }
+.acc-head-pills { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.acc-head-sub { margin: 0; color: var(--muted, var(--text)); }
+/* X7: destructive actions apart, at the end. */
+.acc-danger { border-top: 2px solid color-mix(in srgb, var(--live, #c62828) 60%, transparent); margin-top: 8px; padding-top: 4px; }
+.acc-danger h4 { margin: 0 0 2px; color: var(--live, #c62828); font-size: 12px; }
+.acc-danger td.acc-actions { width: 1%; white-space: nowrap; }
+.acc-sort button { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
+.acc-kv th { width: 210px; font-weight: 600; text-align: left; }
+.acc-kv td:last-child { white-space: nowrap; }
+tr.acc-bad td { color: color-mix(in srgb, var(--live, #c62828) 75%, var(--text)); }
+.acc-pick-list { display: flex; flex-direction: column; }
+.acc-pick-row { display: grid !important; grid-template-columns: 18px 180px 1fr; gap: 6px; align-items: baseline; padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.acc-pick-row.on { background: color-mix(in srgb, var(--accent, #1e66d0) 10%, transparent); }
+.acc-pick-row small { color: var(--muted, var(--text)); }
+.acc-pick-list details .acc-pick-row { margin-left: 0; }
+.acc-qr-row { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.acc-qr { background: #fff; padding: 4px; line-height: 0; border: 1px solid var(--line); }
+.acc-codes { columns: 2; font-family: ui-monospace, Menlo, Consolas, monospace; margin: 0; }
+.acc-ol { margin: 4px 0 0; padding-left: 18px; }
+.acc-pw { display: flex; gap: 6px; align-items: center; }
+.acc-pw input { flex: 1; }
+.acc-strength { font-size: 11px; color: var(--muted, var(--text)); }
+.acc-strength.s0, .acc-strength.s1 { color: var(--live, #c62828); }
+.acc-strength.s2 { color: var(--warn, #c98a00); }
+.acc-strength.s3, .acc-strength.s4 { color: var(--ok, #2e7d32); }
+.acc-section { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 4px; min-width: 0; }
+.acc-section h4 { margin: 0; font-size: 12px; }
+.acc-savebar { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 4px 0; background: var(--surface, var(--bg)); border-top: 1px solid var(--line); }
+.acc-scroll { overflow-x: auto; max-width: 100%; }
+.acc-matrix th { white-space: nowrap; }
+.acc-matrix td.num { text-align: center; color: var(--ok, #2e7d32); }
+.acc-holder { margin-right: 6px; }
+.acc-legal { font-size: 11px; color: var(--muted, var(--text)); margin: 6px 0 0; }
+.acc-welcome { max-width: 640px; }
+.acc-moved { padding: 4px 0; }
+.acc-activity td:first-child { white-space: nowrap; }
+.acc-inline input[type=number] { width: 72px; }
+.acc-inline label.acc-check { gap: 4px; }
+.cfg-signup .acc-form h2 { margin: 4px 0; font-size: 15px; }

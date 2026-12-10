@@ -28,6 +28,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config_store as store
 from . import catalogue as cat
+from . import security as _security
 from .context import HOME
 
 ACTIVE_GRANT = "g.status='ACTIVE' AND g.starts_at <= now() AND (g.ends_at IS NULL OR g.ends_at > now())"
@@ -40,8 +41,9 @@ def _now():
 # ---------- resolution ----------
 
 def role_perms(db, tenant_id, code: str) -> frozenset[str]:
-    if code in cat.TEMPLATES:
-        return frozenset(cat.TEMPLATES[code]['permissions'])
+    if code in cat.TEMPLATES:   # 1.38.0: an organisation may adjust a built-in role (its own row with the same code)
+        o = db.execute('SELECT permissions FROM org_roles WHERE code=%s AND tenant_id=%s', (code, str(tenant_id))).fetchone() if code != 'OWNER' else None
+        return frozenset(p for p in o['permissions'] if p in cat.TENANT_PERMS) if o else frozenset(cat.TEMPLATES[code]['permissions'])
     r = db.execute('SELECT permissions FROM org_roles WHERE code=%s AND (tenant_id=%s OR tenant_id IS NULL) ORDER BY tenant_id NULLS LAST LIMIT 1',
                    (code, str(tenant_id))).fetchone()
     return frozenset(p for p in (r['permissions'] if r else []) if p in cat.TENANT_PERMS)
@@ -150,7 +152,9 @@ def tenant_settings(t: dict) -> dict:
     return {'self_approval': {'mode': 'SECOND_PERSON', 'cooling_off_minutes': 15} | (s.get('self_approval') or {}),
             'grant_approval': s.get('grant_approval', 'SECOND_PERSON'), 'duty_set': s.get('duty_set', 'FULL' if t['kind'] == 'FIRM' else 'INDIVIDUAL'),
             'mfa_required': s.get('mfa_required', t['kind'] == 'FIRM'), 'session_minutes': s.get('session_minutes', 720),
-            'ip_allow': s.get('ip_allow', []), 'transparency': s.get('transparency'), 'review_days': s.get('review_days')}
+            'ip_allow': s.get('ip_allow', []), 'transparency': s.get('transparency'), 'review_days': s.get('review_days'),
+            'family': bool(s.get('family')), 'review_campaign': s.get('review_campaign'),
+            **{k: v for k, v in _security.policy(t).items() if k != 'ip_allow'}}
 
 
 def create_tenant(db, actor: str, *, code: str, name: str, kind: str, jurisdiction: str = 'GLOBAL', base_currency: str = 'USD',
@@ -176,13 +180,23 @@ def create_tenant(db, actor: str, *, code: str, name: str, kind: str, jurisdicti
 
 
 def update_tenant(actor: str, tenant_id: UUID, changes: dict, reason: str) -> dict:
-    allowed = {'name', 'status', 'plan', 'limits', 'features', 'isolation', 'jurisdiction', 'registration', 'base_currency'}
+    allowed = {'name', 'status', 'plan', 'limits', 'features', 'isolation', 'jurisdiction', 'registration', 'base_currency', 'code', 'kind', 'billing',
+               'profile'}
     with store.transaction('update') as db:
         before = db.execute('SELECT * FROM org_tenants WHERE id=%s FOR UPDATE', (str(tenant_id),)).fetchone()
         if not before:
             raise HTTPException(404, 'Organisation not found.')
         if str(tenant_id) == str(HOME) and changes.get('status') not in (None, 'ACTIVE'):
             raise HTTPException(409, 'The home organisation cannot be suspended or archived.')
+        if changes.get('code') and changes['code'] != before['code'] and db.execute('SELECT 1 FROM org_tenants WHERE code=%s', (changes['code'],)).fetchone():
+            raise HTTPException(409, f"The code {changes['code']} is taken.")
+        if changes.get('kind') == 'FAMILY':   # a family is an individual organisation with the family flag
+            changes = changes | {'kind': 'INDIVIDUAL'}
+            db.execute("UPDATE org_tenants SET settings = settings || '{\"family\": true}' WHERE id=%s", (str(tenant_id),))
+        elif changes.get('kind') in ('FIRM', 'INDIVIDUAL'):
+            db.execute("UPDATE org_tenants SET settings = settings - 'family' WHERE id=%s", (str(tenant_id),))
+        if changes.get('status') == 'DELETED':
+            raise HTTPException(409, 'Delete an organisation with Delete (it ends memberships and logins), not by status.')
         if changes.get('isolation') not in (None, before['isolation']):   # 1.34.0: only the move procedure changes the tier
             raise HTTPException(409, 'Move the organisation with Platform › Organisations › Isolation tier (pause, copy, verify, switch); '
                                      'the tier is not edited directly.')
@@ -201,6 +215,12 @@ def update_tenant(actor: str, tenant_id: UUID, changes: dict, reason: str) -> di
 
 def list_tenants(db) -> list[dict]:
     return [store.clean(dict(r)) for r in db.execute("""SELECT t.*, (SELECT count(*) FROM org_memberships m WHERE m.tenant_id=t.id AND m.status='ACTIVE') AS members,
+                                                               (SELECT count(*) FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id
+                                                                  WHERE a.tenant_id=t.id AND c.environment='LIVE' AND a.status='ACTIVE') AS live_accounts,
+                                                               (SELECT count(*) FROM cfg_accounts a WHERE a.tenant_id=t.id AND a.status<>'ARCHIVED') AS accounts,
+                                                               (SELECT max(u.last_login_at) FROM org_memberships m JOIN cfg_users u ON u.id=m.user_id
+                                                                  WHERE m.tenant_id=t.id) AS last_activity,
+                                                               COALESCE((t.settings->>'family')::boolean, false) AS family,
                                                                (SELECT string_agg(DISTINCT u.username, ', ') FROM org_grants g JOIN org_memberships m ON m.id=g.membership_id
                                                                   JOIN cfg_users u ON u.id=m.user_id WHERE m.tenant_id=t.id AND g.role_code='OWNER'
                                                                    AND g.status='ACTIVE') AS owners
@@ -217,6 +237,9 @@ def add_membership(db, actor: str, tenant_id, user_id, kind: str = 'MEMBER') -> 
     limit = (_setting(db, 'ceilings', {}) or {}).get('max_members', {})
     t = db.execute('SELECT kind FROM org_tenants WHERE id=%s', (str(tenant_id),)).fetchone()
     n = db.execute("SELECT count(*) AS n FROM org_memberships WHERE tenant_id=%s AND status='ACTIVE'", (str(tenant_id),)).fetchone()['n']
+    own = (db.execute('SELECT limits FROM org_tenants WHERE id=%s', (str(tenant_id),)).fetchone() or {}).get('limits') or {}
+    if own.get('max_people') and n > int(own['max_people']) and str(tenant_id) != str(HOME):   # 1.38.0: the organisation's own plan limit
+        raise HTTPException(409, f"This organisation's plan allows {own['max_people']} people (Platform › Organisations › Plan & limits).")
     if t and limit.get(t['kind']) and n > int(limit[t['kind']]) and str(tenant_id) != str(HOME):
         raise HTTPException(409, f"This organisation already has the most members its kind allows ({limit[t['kind']]}; Platform › Settings › ceilings).")
     return dict(r)
@@ -275,17 +298,32 @@ def set_member_status(actor: str, tenant_id, membership_id: UUID, status: str, r
 # ---------- roles ----------
 
 def list_roles(db, tenant_id) -> list[dict]:
-    custom = [store.clean(dict(r)) for r in db.execute('SELECT * FROM org_roles WHERE tenant_id=%s OR tenant_id IS NULL ORDER BY code', (str(tenant_id),)).fetchall()]
-    held = {r['role_code']: r['n'] for r in db.execute("""SELECT role_code, count(DISTINCT membership_id) AS n FROM org_grants
-                                                          WHERE tenant_id=%s AND status='ACTIVE' GROUP BY 1""", (str(tenant_id),)).fetchall()}
-    return [{'code': c, 'name': t['name'], 'kind': t['kind'], 'description': t['description'], 'permissions': sorted(t['permissions']),
-             'template': True, 'holders': held.get(c, 0), **cat.ROLE_TEXT.get(c, {})} for c, t in cat.TEMPLATES.items()] + \
-        [r | {'template': False, 'holders': held.get(r['code'], 0), 'summary': r.get('description') or ''} for r in custom]
+    rows = [store.clean(dict(r)) for r in db.execute('SELECT * FROM org_roles WHERE tenant_id=%s OR tenant_id IS NULL ORDER BY code', (str(tenant_id),)).fetchall()]
+    over = {r['code']: r for r in rows if r['code'] in cat.TEMPLATES and r.get('tenant_id')}
+    custom = [r for r in rows if r['code'] not in cat.TEMPLATES]
+    held, names = {}, {}
+    for r in db.execute("""SELECT g.role_code, u.username, m.id AS membership_id FROM org_grants g JOIN org_memberships m ON m.id=g.membership_id
+                            JOIN cfg_users u ON u.id=m.user_id WHERE g.tenant_id=%s AND g.status='ACTIVE' ORDER BY u.username""", (str(tenant_id),)).fetchall():
+        people = names.setdefault(r['role_code'], {})
+        people[str(r['membership_id'])] = r['username']
+    for code, people in names.items():
+        held[code] = len(people)
+    holders = {c: [{'membership_id': k, 'username': v} for k, v in p.items()] for c, p in names.items()}
+    out = []
+    for c, t in cat.TEMPLATES.items():
+        o = over.get(c)
+        out.append({'code': c, 'name': (o or {}).get('name') or t['name'], 'kind': t['kind'], 'description': (o or {}).get('description') or t['description'],
+                    'permissions': sorted(o['permissions'] if o else t['permissions']), 'template': True, 'overridden': bool(o),
+                    'version': (o or {}).get('version'), 'default_name': t['name'], 'default_permissions': sorted(t['permissions']),
+                    'holders': held.get(c, 0), 'holder_names': holders.get(c, []), **cat.ROLE_TEXT.get(c, {}),
+                    **({'summary': o['description']} if o and o.get('description') else {})})
+    return out + [r | {'template': False, 'overridden': False, 'holders': held.get(r['code'], 0), 'holder_names': holders.get(r['code'], []),
+                       'summary': r.get('description') or ''} for r in custom]
 
 
 def save_role(actor: str, tenant_id, code: str, name: str, description: str, permissions: list[str], version: int | None) -> dict:
-    if code in cat.TEMPLATES:
-        raise HTTPException(409, f'{code} is a platform template: copy it under a new code to change it.')
+    if code == 'OWNER':
+        raise HTTPException(409, 'The Owner role always holds every permission: it cannot be changed.')
     bad = [p for p in permissions if p not in cat.TENANT_PERMS]
     if bad:
         raise HTTPException(422, 'Not an organisation permission: ' + ', '.join(bad))
@@ -305,9 +343,10 @@ def save_role(actor: str, tenant_id, code: str, name: str, description: str, per
 
 def delete_role(actor: str, tenant_id, code: str) -> None:
     with store.transaction('delete') as db:
-        if db.execute("SELECT 1 FROM org_grants WHERE tenant_id=%s AND role_code=%s AND status IN ('PROPOSED','ACTIVE','SUSPENDED')", (str(tenant_id), code)).fetchone():
+        if code not in cat.TEMPLATES and db.execute("SELECT 1 FROM org_grants WHERE tenant_id=%s AND role_code=%s AND status IN ('PROPOSED','ACTIVE','SUSPENDED')",
+                                                    (str(tenant_id), code)).fetchone():
             raise HTTPException(409, 'People hold this role: end their grants first.')
-        r = db.execute('DELETE FROM org_roles WHERE tenant_id=%s AND code=%s RETURNING *', (str(tenant_id), code)).fetchone()
+        r = db.execute('DELETE FROM org_roles WHERE tenant_id=%s AND code=%s RETURNING *', (str(tenant_id), code)).fetchone()   # built-in: back to default
         if not r:
             raise HTTPException(404, 'Custom role not found.')
         store.audit(db, actor, 'DELETE', 'role', r['id'], store.clean(dict(r)), None, '')
@@ -511,8 +550,9 @@ def put_tenant_settings(actor: str, tenant_id, patch: dict, reason: str) -> dict
             raise HTTPException(422, 'Transparency is OPEN, NOTIFY or CONSENT.')
         if 'duty_set' in patch and patch['duty_set'] not in cat.DUTY_SET_CHOICES:
             raise HTTPException(422, 'Duty set: ' + ', '.join(cat.DUTY_SET_CHOICES))
+        _security.validate(patch)
         new = cur | {k: v for k, v in patch.items() if k in {'self_approval', 'grant_approval', 'duty_set', 'mfa_required', 'session_minutes', 'ip_allow',
-                                                             'transparency', 'review_days'}}
+                                                             'transparency', 'review_days', *_security.DEFAULTS}}
         after = db.execute('UPDATE org_tenants SET settings=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *', (Jsonb(new), str(tenant_id))).fetchone()
         store.audit(db, actor, 'SETTINGS', 'organisation', tenant_id, {'settings': cur}, {'settings': new}, reason)
         return store.clean(dict(after)) | {'effective': tenant_settings(dict(after))}
@@ -528,7 +568,11 @@ def put_platform_setting(actor: str, key: str, value, version: int, reason: str)
               'access_transparency': lambda v: isinstance(v, dict) and all(x in cat.TRANSPARENCY for x in v.values()),
               'ceilings': lambda v: isinstance(v, dict), 'catalogue_writes': lambda v: isinstance(v, dict) and v.get('mode') in ('PLATFORM_ONLY', 'ORG_ADMINS'),
               'home_admins_are_platform': lambda v: isinstance(v, bool), 'duty_sets': lambda v: isinstance(v, dict),
-              'access_review_days': lambda v: isinstance(v, int) and 7 <= v <= 730}
+              'access_review_days': lambda v: isinstance(v, int) and 7 <= v <= 730,
+              # 1.38.0 (O8): the plan catalogue — [{code, name, price, currency, period, trial_days, limits{}, features{}}]
+              'plans': lambda v: isinstance(v, list) and all(isinstance(p, dict) and isinstance(p.get('code'), str) and p['code'] for p in v),
+              # 1.38.0 (L11): the platform's terms and privacy notice, linked from sign-in and sign-up
+              'legal_links': lambda v: isinstance(v, dict) and all(isinstance(v.get(k, ''), str) for k in ('terms_url', 'privacy_url'))}
     if key not in checks or not checks[key](value):
         raise HTTPException(422, f'Not a valid value for platform setting {key}.')
     with store.transaction('update') as db:
@@ -687,8 +731,10 @@ def signup_options(db, jurisdiction: str = 'GLOBAL') -> dict:
     over = (ob.get('by_jurisdiction') or {}).get(jurisdiction) or {}
     eff = {k: bool(over.get(k, ob.get(k, False))) for k in cat.ONBOARDING_MODES}
     juris = [dict(r) for r in db.execute('SELECT code, name FROM org_jurisdictions ORDER BY code').fetchall()]
+    from .. import operator_auth as oa   # 1.38.0 (L6): the rules the sign-up form shows
     return {'modes': eff, 'jurisdictions': juris, 'public': eff['public_individuals'] or eff['public_firms'],
-            'invite': eff['in_house'] or eff['invited_firms'] or eff['owner_family']}
+            'invite': eff['in_house'] or eff['invited_firms'] or eff['owner_family'], 'password_min': oa.password_min(),
+            'login_rule': '3 to 80 characters: letters, digits and . _ @ -', 'legal': _setting(db, 'legal_links', {}) or {}}
 
 
 def signup(*, kind: str, username: str, display_name: str, password: str, email: str | None, organisation: str | None, jurisdiction: str,
@@ -701,7 +747,7 @@ def signup(*, kind: str, username: str, display_name: str, password: str, email:
         invite = None
         if invite_code:
             invite = db.execute('SELECT * FROM org_invites WHERE code_hash=%s FOR UPDATE', (_hash(invite_code),)).fetchone()
-            if not invite or invite['used_at'] or invite['expires_at'] < _now():
+            if not invite or invite['used_at'] or invite.get('revoked_at') or invite['expires_at'] < _now():
                 raise HTTPException(403, 'This invitation code is not valid (used or expired).')
         mode = ('in_house' if invite and invite['purpose'] == 'JOIN' else 'invited_firms' if invite and invite['purpose'] == 'NEW_FIRM'
                 else 'owner_family' if invite else 'public_firms' if kind == 'FIRM' else 'public_individuals')
@@ -719,7 +765,14 @@ def signup(*, kind: str, username: str, display_name: str, password: str, email:
         store.audit(db, username, 'SIGN_UP', 'user', uid, None, {'username': username, 'mode': mode}, '')
         if invite and invite['purpose'] == 'JOIN':
             m = add_membership(db, username, invite['tenant_id'], uid, 'MEMBER')
-            if invite['role_code']:
+            share = invite.get('scope') or {}
+            if share.get('access') in ('VIEW', 'TRADE') and share.get('accounts'):   # 1.38.0: a family / delegate invitation
+                role = {'VIEW': 'FAMILY_VIEWER', 'TRADE': 'DELEGATE_TRADER'}[share['access']]
+                db.execute("UPDATE org_memberships SET kind='DELEGATE' WHERE id=%s", (m['id'],))
+                g = _propose(db, invite['created_by'], invite['tenant_id'], m['id'], role, 'ACCOUNT', share['accounts'], share.get('ends_at'),
+                             'access shared by invitation', origin='DELEGATION')
+                _activate(db, invite['created_by'], g, direct=True)
+            elif invite['role_code']:
                 g = _propose(db, invite['created_by'], invite['tenant_id'], m['id'], invite['role_code'], 'TENANT', [], None, 'role from invitation')
                 _activate(db, invite['created_by'], g, direct=True)   # the inviter chose the role when inviting
             tenant_id = invite['tenant_id']

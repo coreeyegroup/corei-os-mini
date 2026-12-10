@@ -75,7 +75,10 @@ export function StageBar({ view, title, hint }: { view: View; title: string; hin
   </header>;
 }
 
-export default function StageShell({ view, sections, title, allPanels = true, defaultSection, initialTabs, groupLabels }: { view: View; sections: Section[]; title?: string; allPanels?: boolean; defaultSection?: string; initialTabs?: string[]; groupLabels?: Partial<Record<Section['group'], string>> }) {
+/* 1.38.0 (Access gap N3): `single` shows one section at a time — the side list is the only way to move, nothing piles up
+ * as tabs. Re-selecting the current section sends corei-section-reselect, so a page that drilled into a detail (a person,
+ * an organisation) returns to its list (N5). Groups with no section are not drawn. */
+export default function StageShell({ view, sections, title, allPanels = true, defaultSection, initialTabs, groupLabels, single }: { view: View; sections: Section[]; title?: string; allPanels?: boolean; defaultSection?: string; initialTabs?: string[]; groupLabels?: Partial<Record<Section['group'], string>>; single?: boolean }) {
   const isStage = Boolean(stageOf(view));
   const all = [...(allPanels ? [{ id: 'workspace', label: 'All panels', group: (groupLabels ? 'Configure' : 'Overview') as Section['group'], hint: 'Every item of this stage on one page — dashboards, work, monitors and settings — each opens and closes.', render: () => null }] : []),
     ...sections, ...(isStage ? [{ id: 'stage', label: 'Stage map', group: 'Configure' as const, hint: 'What this stage does, its components and how far each is built.', render: () => null }] : [])];
@@ -91,8 +94,10 @@ export default function StageShell({ view, sections, title, allPanels = true, de
   const stage = stageOf(view) ?? { title: title ?? String(view) };
   const current = all.find(s => s.id === tab) ?? all[0];
   const nav = <nav className="cfg-nav" aria-label={`${stage.title} sections`}>
-    {GROUPS.map(g => <Fragment key={g}><span className="cfg-nav-group">{groupLabels?.[g] ?? g}</span>
-      {all.filter(s => s.group === g).map(s => <button key={s.id} aria-current={tab === s.id ? 'page' : undefined} onClick={() => setTab(s.id)}><span>{s.label}</span></button>)}</Fragment>)}
+    {GROUPS.filter(g => all.some(s => s.group === g)).map(g => <Fragment key={g}><span className="cfg-nav-group">{groupLabels?.[g] ?? g}</span>
+      {all.filter(s => s.group === g).map(s => <button key={s.id} aria-current={tab === s.id ? 'page' : undefined} onClick={() => {
+        if (s.id === tab) window.dispatchEvent(new CustomEvent('corei-section-reselect', { detail: { view, section: s.id } }));
+        setTab(s.id); }}><span>{s.label}</span></button>)}</Fragment>)}
   </nav>;
   if (tab === 'stage' && !user) return <div className="cfg md">{nav}<Stage view={view} open={v => goto(v)} /></div>;
   if (user === undefined) return <div className="cfg md">{nav}<div className="content"><p>Checking sign-in…</p></div></div>;
@@ -104,10 +109,11 @@ export default function StageShell({ view, sections, title, allPanels = true, de
     <section className="cfg-main">
       <StageBar view={view} title={current.label} hint={current.hint} />
       {isStage && tab === 'workspace' && <StartHere ctx={ctx} />}
+      {single ? <div className="cfg-pane">{current.render(ctx)}</div> :
       <SubWorkspace view={view} label={stage.title} tab={tab} setTab={setTab} initial={initialTabs ?? all.map(x => x.id)}
         items={all.map(x => ({ id: x.id, label: x.label, group: groupLabels?.[x.group] ?? x.group, hint: x.hint }))}
         render={id => <div className="cfg-pane">{id === 'workspace' ? <Workspace view={view} sections={sections.map(x => ({ ...x, render: () => x.render(ctx) }))} alone={setTab} />
-          : id === 'stage' ? <Stage view={view} open={v => goto(v)} /> : (all.find(x => x.id === id) ?? all[0]).render(ctx)}</div>} />
+          : id === 'stage' ? <Stage view={view} open={v => goto(v)} /> : (all.find(x => x.id === id) ?? all[0]).render(ctx)}</div>} />}
     </section>
   </div>;
 }

@@ -115,6 +115,8 @@ def transaction(operation: str = 'write') -> Iterator[psycopg.Connection]:
             raise HTTPException(409, 'This record is used by other records. Remove or deactivate those first.') from None
         raise HTTPException(422, 'A referenced record does not exist.') from None
     except psycopg.errors.CheckViolation as exc:
+        if (exc.diag.message_primary or '').startswith('ORG_LIMIT: '):   # 1.38.0: the organisation's plan limit (O9)
+            raise HTTPException(409, exc.diag.message_primary[11:] + ' — the platform raises it under Platform › Organisations › Plan & limits.') from None
         _log.warning('Check violation during %s: %s', operation, exc.diag.message_primary)
         raise HTTPException(422, f'A value is outside its allowed range ({exc.diag.message_primary}).') from None
     except credentials.CredentialStorageUnavailable as exc:

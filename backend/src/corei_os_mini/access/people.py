@@ -47,7 +47,7 @@ def _code(name: str, kind: str) -> str:
 
 def create_organisation(actor: str, *, kind: str, name: str, code: str | None, jurisdiction: str, base_currency: str, team_size: str | None,
                         owner_username: str, owner_name: str, owner_email: str | None, password: str | None, invite: bool,
-                        plan: str, live_trading: bool, family: bool, max_people: int | None) -> dict:
+                        plan: str, live_trading: bool, family: bool, max_people: int | None, base_url: str = '') -> dict:
     from .. import operator_auth as oa
     if kind not in ('FIRM', 'INDIVIDUAL'):
         raise HTTPException(422, 'An organisation is a firm or an individual.')
@@ -85,9 +85,11 @@ def create_organisation(actor: str, *, kind: str, name: str, code: str | None, j
     out = {'organisation': {'id': str(t['id']), 'code': code, 'name': name, 'kind': kind}, 'owner': username, 'invitation_code': None,
            'summary': f"{name} ({'firm' if kind == 'FIRM' else 'individual'}, {jurisdiction}, {base_currency}); owner {username}; "
                       f"live trading {'allowed' if live_trading else 'off'}."}
-    if invite:
-        inv = svc.create_invite(actor, t['id'], 'JOIN', 'OWNER', 14, f'owner of {name}')
-        out['invitation_code'] = inv.get('code')
+    if invite:   # 1.38.0 (L1, L9): a link as well as the code, e-mailed to the owner when e-mail is set up
+        from . import manage
+        inv = manage.invite(actor, t['id'], purpose='JOIN', role_code='OWNER', days=14, note=f'owner of {name}', email=owner_email,
+                            name=owner_name or owner_username, scope=None, base_url=base_url)
+        out |= {'invitation_code': inv.get('code'), 'invitation_link': inv.get('link'), 'emailed': inv.get('emailed'), 'email': owner_email}
     return out
 
 
@@ -134,10 +136,15 @@ def _membership(db, tenant_id, membership_id) -> dict:
     return dict(m)
 
 
+PERSON_LIMITS = {'max_order_value': 'MAX_ORDER_NOTIONAL', 'max_daily_loss': 'MAX_DAILY_LOSS', 'max_order_qty': 'MAX_ORDER_QTY',
+                 'max_position_qty': 'MAX_POSITION_QTY', 'max_trades_per_day': 'MAX_TRADES_PER_DAY', 'max_open_positions': 'MAX_OPEN_POSITIONS',
+                 'max_gross_exposure': 'MAX_GROSS_EXPOSURE'}
+
+
 def _limit_rows(db, user_id) -> dict:
     return {r['kind']: dict(r) for r in db.execute("""SELECT * FROM risk_limits WHERE scope='USER' AND target_id=%s
-                                                      AND kind IN ('MAX_ORDER_NOTIONAL','MAX_DAILY_LOSS') AND expires_at IS NULL""",
-                                                   (str(user_id),)).fetchall()}
+                                                      AND kind = ANY(%s) AND expires_at IS NULL""",
+                                                   (str(user_id), list(PERSON_LIMITS.values()))).fetchall()}
 
 
 def _plain(value) -> str:
@@ -146,6 +153,7 @@ def _plain(value) -> str:
 
 def person(db, tenant_id, membership_id) -> dict:
     m = _membership(db, tenant_id, membership_id)
+    base_currency = (db.execute('SELECT base_currency FROM org_tenants WHERE id=%s', (str(tenant_id),)).fetchone() or {}).get('base_currency') or 'USD'
     names = {r['code']: r['name'] for r in svc.list_roles(db, tenant_id)}
     accounts = {str(r['id']): r for r in db.execute("""SELECT a.id, a.code, a.name, c.environment FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id
                                                        WHERE a.tenant_id=%s ORDER BY a.code""", (str(tenant_id),)).fetchall()}
@@ -168,33 +176,69 @@ def person(db, tenant_id, membership_id) -> dict:
             'kind': m['kind'], 'status': m['status'], 'title': m.get('title', ''), 'two_factor': bool(m['mfa_enabled_at']),
             'last_sign_in': m['last_login_at'], 'must_change_password': m['must_change_password'],
             'sign_in_managed_here': managed_here, 'grants': grants,
-            'limits': {'max_order_value': _plain(lim['MAX_ORDER_NOTIONAL']['value']) if 'MAX_ORDER_NOTIONAL' in lim else None,
-                       'max_daily_loss': _plain(lim['MAX_DAILY_LOSS']['value']) if 'MAX_DAILY_LOSS' in lim else None,
+            'limits': {**{k: (_plain(lim[v]['value']) if v in lim else None) for k, v in PERSON_LIMITS.items()},
                        'live_allowed': (m.get('restrictions') or {}).get('live_allowed', True),
-                       'markets': (m.get('restrictions') or {}).get('markets') or []},
+                       'markets': (m.get('restrictions') or {}).get('markets') or [],
+                       'instruments': (m.get('restrictions') or {}).get('instruments') or [],
+                       'hours': (m.get('restrictions') or {}).get('hours'),
+                       'account_limits': (m.get('restrictions') or {}).get('account_limits') or {},
+                       'limit_currency': (m.get('restrictions') or {}).get('limit_currency') or base_currency,
+                       'require_two_factor': bool((m.get('restrictions') or {}).get('require_mfa'))},
             'sessions': {'active': sessions['n'], 'last_seen': sessions['last']}, 'activity': activity,
             'accounts': [{'id': k, 'code': v['code'], 'name': v['name'], 'environment': v['environment']} for k, v in accounts.items()],
             'account_groups': [{'id': k, 'name': v} for k, v in groups.items()],
             'markets': [{'code': k, 'name': MARKET_NAMES[k]} for k in MARKETS]}
 
 
-def set_limits(actor: str, tenant_id, membership_id, *, max_order_value: Decimal | None, max_daily_loss: Decimal | None,
-               live_allowed: bool, markets: list[str], title: str | None, reason: str) -> dict:
+def set_limits(actor: str, tenant_id, membership_id, *, limits: dict, live_allowed: bool, markets: list[str], title: str | None, reason: str,
+               instruments: list[str] | None = None, hours: dict | None = None, account_limits: dict | None = None,
+               limit_currency: str | None = None) -> dict:
+    """1.38.0 (T13/T14): the person's own risk limits (USER scope — the risk engine enforces them on every order they
+    place), plus restrictions checked at placement: live accounts, markets, instruments, trading hours and per-account
+    (or live-only / paper-only) order caps in a chosen currency."""
     from ..trading import risk
     bad = [x for x in markets if x not in MARKETS]
     if bad:
         raise HTTPException(422, f"Unknown market(s): {', '.join(bad)}.")
+    unknown = [k for k in limits if k not in PERSON_LIMITS]
+    if unknown:
+        raise HTTPException(422, f"Unknown limit(s): {', '.join(unknown)}.")
+    if hours:
+        for k in ('start', 'end'):
+            if not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', str(hours.get(k, ''))):
+                raise HTTPException(422, 'Trading hours are HH:MM from and to (24-hour clock).')
+        if any(d not in range(7) for d in hours.get('days') or []):
+            raise HTTPException(422, 'Trading days are 0 (Monday) to 6 (Sunday).')
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(hours.get('tz') or 'UTC')
+        except Exception:  # noqa: BLE001 - any bad zone name
+            raise HTTPException(422, f"Unknown time zone {hours.get('tz')}.") from None
+    clean_accounts = {}
+    for key, caps in (account_limits or {}).items():
+        caps = {k: str(Decimal(str(v))) for k, v in (caps or {}).items() if k in ('max_order_qty', 'max_order_value') and v not in (None, '')}
+        if any(Decimal(v) <= 0 for v in caps.values()):
+            raise HTTPException(422, 'Per-account caps must be above zero.')
+        if caps:
+            clean_accounts[str(key)] = caps
     with store.transaction('write') as db:
         m = _membership(db, tenant_id, membership_id)
+        for key in clean_accounts:
+            if key not in ('LIVE', 'PAPER') and not db.execute('SELECT 1 FROM cfg_accounts WHERE id::text=%s AND tenant_id=%s', (key, str(tenant_id))).fetchone():
+                raise HTTPException(422, 'A per-account cap names an account outside this organisation.')
         before = dict(m.get('restrictions') or {})
-        after = {'live_allowed': bool(live_allowed), 'markets': sorted(set(markets))}
+        after = before | {'live_allowed': bool(live_allowed), 'markets': sorted(set(markets)),
+                          'instruments': sorted({i.strip().upper() for i in instruments or [] if i.strip()}),
+                          'hours': hours or None, 'account_limits': clean_accounts, 'limit_currency': (limit_currency or '').upper() or None}
         db.execute('UPDATE org_memberships SET restrictions=%s' + (', title=%s' if title is not None else '') + ' WHERE id=%s',
                    (Jsonb(after), *([title] if title is not None else []), str(m['id'])))
         store.audit(db, actor, 'SET_RESTRICTIONS', 'membership', m['id'], before, after, reason)
         existing = _limit_rows(db, m['uid'])
     pending = []
-    for kind, value in (('MAX_ORDER_NOTIONAL', max_order_value), ('MAX_DAILY_LOSS', max_daily_loss)):
-        row = existing.get(kind)
+    for key, kind in PERSON_LIMITS.items():
+        if key not in limits:
+            continue
+        value, row = limits[key], existing.get(kind)
         if value is None:
             if row:
                 req = risk.delete_limit(actor, row['id'], f'person page: {reason}')
@@ -231,24 +275,61 @@ def end_sessions(actor: str, tenant_id, membership_id, reason: str) -> dict:
     return {'ended': n}
 
 
-def person_may_place(db, actor: str, account_id, instrument_id) -> None:
-    """The person page's restrictions, at order placement: live accounts and markets. Raises 403 with the reason."""
+def person_may_place(db, actor: str, account_id, instrument_id, *, quantity: Decimal | None = None, price: Decimal | None = None,
+                     at=None) -> None:
+    """The person page's restrictions, at order placement: live accounts, markets, instruments, trading hours (in the
+    governed order time `at`) and per-account caps. Raises 403 with the reason; a cap that cannot be compared (no price,
+    no exchange rate) blocks rather than passes."""
     row = db.execute("""SELECT m.restrictions FROM org_memberships m JOIN cfg_users u ON u.id=m.user_id JOIN cfg_accounts a ON a.tenant_id=m.tenant_id
                          WHERE u.username=%s AND a.id=%s AND m.status='ACTIVE'""", (actor, str(account_id))).fetchone()
     r = (row or {}).get('restrictions') or {}
     if not r:
         return
-    if r.get('live_allowed') is False:
-        env = db.execute('SELECT c.environment FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
-                         (str(account_id),)).fetchone()
-        if env and env['environment'] == 'LIVE':
-            raise HTTPException(403, f'{actor} may not trade live accounts (Access › Team › {actor} › Trading limits).')
+    page = f'Access › Team › {actor} › Trading limits'
+    acc = db.execute('SELECT c.environment, a.base_currency FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
+                     (str(account_id),)).fetchone() or {}
+    if r.get('live_allowed') is False and acc.get('environment') == 'LIVE':
+        raise HTTPException(403, f'{actor} may not trade live accounts ({page}).')
+    ins = db.execute('SELECT market, symbol, quote_currency, contract_size FROM cfg_instruments WHERE id=%s', (str(instrument_id),)).fetchone() or {}
     if r.get('markets'):
-        ins = db.execute('SELECT market, symbol FROM cfg_instruments WHERE id=%s', (str(instrument_id),)).fetchone()
-        market = (ins or {}).get('market') or 'OTHER'
+        market = ins.get('market') or 'OTHER'
         if market not in r['markets']:
-            raise HTTPException(403, f"{actor} may not trade {MARKET_NAMES.get(market, market)} ({ins['symbol'] if ins else ''}): "
+            raise HTTPException(403, f"{actor} may not trade {MARKET_NAMES.get(market, market)} ({ins.get('symbol', '')}): "
                                      'allowed markets are set on their person page.')
+    if r.get('instruments') and (ins.get('symbol') or '').upper() not in r['instruments']:
+        raise HTTPException(403, f"{actor} may trade only {', '.join(r['instruments'][:8])}{'…' if len(r['instruments']) > 8 else ''} ({page}).")
+    hours = r.get('hours')
+    if hours and at is not None:
+        from zoneinfo import ZoneInfo
+        local = at.astimezone(ZoneInfo(hours.get('tz') or 'UTC'))
+        hhmm = local.strftime('%H:%M')
+        days = hours.get('days')
+        inside = (hours['start'] <= hhmm < hours['end']) if hours['start'] <= hours['end'] else (hhmm >= hours['start'] or hhmm < hours['end'])
+        if (days and local.weekday() not in days) or not inside:
+            raise HTTPException(403, f"{actor} may trade only {hours['start']}–{hours['end']} {hours.get('tz') or 'UTC'}"
+                                     f"{' on the chosen days' if days else ''} ({page}).")
+    caps = r.get('account_limits') or {}
+    for key in (str(account_id), acc.get('environment')):
+        cap = caps.get(key or '')
+        if not cap:
+            continue
+        where = 'this account' if key == str(account_id) else f"{(key or '').lower()} accounts"
+        if cap.get('max_order_qty') and quantity is not None and Decimal(quantity) > Decimal(cap['max_order_qty']):
+            raise HTTPException(403, f"{actor}'s order size on {where} is at most {cap['max_order_qty']} ({page}).")
+        if cap.get('max_order_value') and quantity is not None:
+            if price is None:
+                raise HTTPException(403, f"{actor}'s orders on {where} are capped by value: give a limit price so the value is known ({page}).")
+            value = Decimal(quantity) * Decimal(price) * Decimal(str(ins.get('contract_size') or 1))
+            ccy, want = (ins.get('quote_currency') or acc.get('base_currency') or ''), (r.get('limit_currency') or ins.get('quote_currency') or '')
+            if ccy and want and ccy != want:
+                from ..trading.common import fx_rate
+                rate = fx_rate(db, ccy, want)
+                if rate is None:
+                    raise HTTPException(403, f'No {ccy}→{want} rate to compare this order with {actor}\'s cap on {where} ({page}).')
+                value = value * rate
+            if value > Decimal(cap['max_order_value']):
+                raise HTTPException(403, f"{actor}'s order value on {where} is at most {cap['max_order_value']} {want} "
+                                         f"(this order ≈ {value.quantize(Decimal('1'))} {want}; {page}).")
 
 
 # ---------- inbox and activity ----------
@@ -266,13 +347,52 @@ def approvals(db, tenant_id, actor: str) -> dict:
     return {'grants': grants, 'consents': consents, 'self_approvals': selfs, 'count': len(grants) + len(consents) + len(selfs), 'you': actor}
 
 
-ACCESS_ENTITIES = ('organisation', 'membership', 'grant', 'user', 'role', 'sod_rule', 'invite', 'delegation', 'consent', 'settings')
+ACCESS_ENTITIES = ('organisation', 'membership', 'grant', 'user', 'role', 'sod_rule', 'invite', 'delegation', 'consent', 'settings', 'group')
+ACTIVITY_KINDS = {'SIGN_IN': "a.entity='user' AND a.action = ANY(%(signin)s)",
+                  'ROLES': "a.entity IN ('grant','role','sod_rule','consent')",
+                  'PEOPLE': "(a.entity IN ('membership','invite','group','delegation') OR (a.entity='user' AND NOT a.action = ANY(%(signin)s)))",
+                  'SETTINGS': "a.entity IN ('organisation','settings')"}
 
 
-def activity(db, tenant_id, limit: int = 200) -> list[dict]:
-    rows = db.execute("""SELECT occurred_at AS at, actor, action, entity, entity_id, reason FROM cfg_audit_log
-                          WHERE tenant_id=%s AND entity = ANY(%s) ORDER BY id DESC LIMIT %s""", (str(tenant_id), list(ACCESS_ENTITIES), limit)).fetchall()
-    entries = db.execute("""SELECT at, actor, 'PLATFORM_' || action AS action, 'organisation' AS entity, tenant_id::text AS entity_id, reason
-                             FROM org_access_log WHERE tenant_id=%s ORDER BY at DESC LIMIT %s""", (str(tenant_id), limit)).fetchall()
-    out = sorted([dict(r) for r in rows] + [dict(r) for r in entries], key=lambda r: r['at'], reverse=True)[:limit]
+def activity(db, tenant_id, limit: int = 200, *, since=None, until=None, person: str | None = None, kind: str | None = None,
+             offset: int = 0) -> list[dict]:
+    """1.38.0 (Y1-Y4): access changes in this organisation and the sign-ins (good and failed) of its people, with filters
+    by date, person and kind, and paging. Platform entries are included in the full list."""
+    from .manage import SIGN_IN_ACTIONS
+    args = {'t': str(tenant_id), 'ents': list(ACCESS_ENTITIES), 'signin': list(SIGN_IN_ACTIONS), 'since': since, 'until': until,
+            'person': (person or '').strip().lower() or None, 'limit': limit, 'offset': offset}
+    where = ["""(a.tenant_id=%(t)s AND a.entity = ANY(%(ents)s) OR (a.entity='user' AND a.action = ANY(%(signin)s) AND a.entity_id IN
+                 (SELECT u.id::text FROM org_memberships m JOIN cfg_users u ON u.id=m.user_id WHERE m.tenant_id=%(t)s)))"""]
+    if since:
+        where.append('a.occurred_at >= %(since)s')
+    if until:
+        where.append('a.occurred_at < %(until)s')
+    if args['person']:
+        where.append("""(lower(a.actor)=%(person)s OR a.entity_id IN (SELECT u.id::text FROM cfg_users u WHERE u.username=%(person)s)
+                        OR a.entity_id IN (SELECT m.id::text FROM org_memberships m JOIN cfg_users u ON u.id=m.user_id WHERE u.username=%(person)s))""")
+    if kind in ACTIVITY_KINDS:
+        where.append(ACTIVITY_KINDS[kind])
+    rows = db.execute(f"""SELECT a.occurred_at AS at, a.actor, a.action, a.entity, a.entity_id, a.reason, a.after_state,
+                                 (SELECT u.username FROM cfg_users u WHERE a.entity='user' AND u.id::text=a.entity_id) AS subject_user,
+                                 (SELECT u.username FROM org_memberships m JOIN cfg_users u ON u.id=m.user_id WHERE a.entity='membership'
+                                    AND m.id::text=a.entity_id) AS subject_member
+                            FROM cfg_audit_log a WHERE {' AND '.join(where)} ORDER BY a.id DESC LIMIT %(limit)s OFFSET %(offset)s""", args).fetchall()
+    out = []
+    for r in rows:
+        r = dict(r)
+        a = r.pop('after_state') or {}
+        if isinstance(a, str):
+            import json
+            a = json.loads(a)
+        r['subject'] = r.pop('subject_user') or r.pop('subject_member', None) or ''
+        r.pop('subject_member', None)
+        r['ip'] = a.get('ip', '') if isinstance(a, dict) else ''
+        r['kind'] = ('SIGN_IN' if r['entity'] == 'user' and r['action'] in SIGN_IN_ACTIONS else 'ROLES' if r['entity'] in ('grant', 'role', 'sod_rule', 'consent')
+                     else 'SETTINGS' if r['entity'] in ('organisation', 'settings') else 'PEOPLE')
+        out.append(r)
+    if not kind and not person and not offset:
+        entries = db.execute("""SELECT at, actor, 'PLATFORM_' || action AS action, 'organisation' AS entity, tenant_id::text AS entity_id, reason
+                                 FROM org_access_log WHERE tenant_id=%s AND (%s::timestamptz IS NULL OR at >= %s) AND (%s::timestamptz IS NULL OR at < %s)
+                                 ORDER BY at DESC LIMIT %s""", (str(tenant_id), since, since, until, until, limit)).fetchall()
+        out = sorted(out + [dict(e) | {'subject': '', 'ip': '', 'kind': 'PLATFORM'} for e in entries], key=lambda r: r['at'], reverse=True)[:limit]
     return [store.clean(r) for r in out]

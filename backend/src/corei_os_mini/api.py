@@ -141,6 +141,8 @@ from .studio_api import router as studio_router  # noqa: E402  (1.31.0 Strategy 
 app.include_router(studio_router)
 from .access_api import router as access_router  # noqa: E402  (1.33.0 organisations and access)
 app.include_router(access_router)
+from .access_manage_api import router as access_manage_router  # noqa: E402  (1.38.0 Access management actions)
+app.include_router(access_manage_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)
