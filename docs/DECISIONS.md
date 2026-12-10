@@ -2365,3 +2365,21 @@ be editable; the Build screen must be clean and show whether a strategy is unive
   transaction (`corei.purge_strategy`).
 - **Code changes need a reason** and are audited; links use the id, so nothing breaks.
 - **Build screen:** structured fields first, JSON only under Advanced (Pro view); scope shown as a badge everywhere.
+
+## DEC-190 · Access & Organisations completed: one place per action, guard rails in the server (1.38.0, MW-86)
+Source: the owner, 10 Dec 2026: "implement all above mentioned … fix each and every point" — the 118-item gap list.
+- **One place per action.** People are managed in Access › Team; logins in Platform › Logins; Setup › People points
+  there (its older screen stays for the classic roles and observer accounts only it handles).
+- **Delete means hidden and signed out, never erased.** A deleted login or organisation can no longer sign in or be
+  entered; memberships end; name and e-mail are cleared; trading records and audit stay for retention.
+- **Nobody locks out an organisation.** The server refuses removing, suspending, locking or deleting yourself, and the
+  last owner; the address rule never applies to a platform login, and the screen shows your address before saving.
+- **Two-factor at sign-in is an organisation choice** (off / administrators and approvers / everyone, plus one person);
+  the older "sensitive actions" switch keeps its meaning. Default off for existing organisations, so an upgrade never
+  locks anyone out on a server without the credential key.
+- **Plan limits are enforced by the database** (a trigger named to run after the organisation is filled in), so no
+  screen or API path can exceed them.
+- **A QR code without a package:** a small encoder in the UI (byte mode, level M, versions 1–15), checked by decoding.
+- **Invitations are links;** e-mail is best effort (never fails the action) and the link is always shown once to copy.
+- **Not built, and said so:** Google/Microsoft single sign-on and passkeys (they need the owner's OAuth registration and
+  a WebAuthn verifier); payments.

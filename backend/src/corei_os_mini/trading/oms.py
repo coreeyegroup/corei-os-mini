@@ -154,7 +154,7 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
     require_trading_account(db, actor, account_id)
     from ..access import people as _people   # 1.35.0: what this person's page allows (live accounts, markets)
     if not flatten:   # closing a position always passes (risk reduction)
-        _people.person_may_place(db, actor, account_id, instrument_id)
+        _people.person_may_place(db, actor, account_id, instrument_id, quantity=quantity, price=limit_price or stop_price, at=at)
     cid = client_order_id(seed)
     existing = db.execute('SELECT * FROM oms_orders WHERE client_order_id=%s', (cid,)).fetchone()
     if existing:

@@ -1,6 +1,7 @@
 /** Operator-facing read-only account view. The API independently checks every account grant. */
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, ChangePassword, TwoFactor, type Session } from './Configuration';
+import { api, ChangePassword, type Session } from './Configuration';
+import { TwoFactorPanel } from './AccessMe';
 
 type Account = { id: string; code: string; base_currency: string };
 type BookRow = { id: string; symbol: string; mode: string; quantity: string; side?: string; avg_price?: string;
@@ -84,15 +85,48 @@ export function WorkstationAccess({ children }: { children: ReactNode }) {
     const check = () => {
       const epoch = ++request;
       void api('operator/session').then((value: Session) => {
-        if (epoch === request) setSession(value.account_scoped || value.mfa_setup_required ? value : null);
+        let welcome = false;
+        try { welcome = window.sessionStorage.getItem('corei.welcome') === '1'; } catch { /* private mode */ }
+        if (epoch === request) setSession(value.account_scoped || value.mfa_setup_required || value.must_change_password || welcome ? value : null);
       }).catch(() => { if (epoch === request) setSession(null); });
     };
     check();
     window.addEventListener('corei-session', check);
     return () => { request++; window.removeEventListener('corei-session', check); };
   }, [revision]);
-  // 1.13.0: a privileged user who must set up two-factor sign-in sees only that until it is done.
-  if (session?.mfa_setup_required) return <main className="content cfg-signin"><h1>Two-factor sign-in</h1>
-    <TwoFactor session={session} done={() => window.dispatchEvent(new Event('corei-session'))} /></main>;
+  // 1.38.0 (L4, L5, L7): one welcome flow for every first sign-in — new password (when it was set by someone else),
+  // two-factor (when required, or offered), then where to start. An account-scoped observer keeps their own screen.
+  let welcome = false;
+  try { welcome = window.sessionStorage.getItem('corei.welcome') === '1'; } catch { /* private mode */ }
+  if (session && !session.account_scoped && (session.must_change_password || session.mfa_setup_required || welcome))
+    return <Welcome session={session} reload={() => window.dispatchEvent(new Event('corei-session'))} />;
   return session ? <AssignedAccounts key={session.username} session={session} reload={() => setRevision(value => value + 1)} /> : children;
+}
+
+/* The welcome steps after a first sign-in (1.38.0, L4–L7): who set the temporary password and why, the organisation,
+ * the roles given, a new password, two-factor (required or offered, with a QR code), and where to start. */
+function Welcome({ session, reload }: { session: Session; reload: () => void }) {
+  const w = (session as Session & { welcome?: Record<string, any> }).welcome ?? {};
+  const steps = [session.must_change_password && 'password', 'two-factor', 'ready'].filter(Boolean) as string[];
+  const [skipped, setSkipped] = useState(false);
+  useEffect(() => { try { window.sessionStorage.setItem('corei.welcome', '1'); } catch { /* private mode */ } }, []);   // the steps continue after each reload
+  const step = session.must_change_password ? 'password' : session.mfa_setup_required || (!session.mfa_enabled && !skipped) ? 'two-factor' : 'ready';
+  const finish = (where?: [string, string]) => { try { window.sessionStorage.removeItem('corei.welcome'); } catch { /* private mode */ }
+    reload(); if (where) window.setTimeout(() => window.dispatchEvent(new CustomEvent('corei-goto', { detail: { view: where[0], section: where[1] } })), 50); };
+  return <main className="content cfg-signin acc-welcome"><div className="eyebrow">WELCOME</div>
+    <h1>Welcome{session.display_name ? `, ${session.display_name}` : ''}</h1>
+    <ol className="acc-steps">{steps.map(x => <li key={x} className={x === step ? 'on' : steps.indexOf(x) < steps.indexOf(step) ? 'done' : ''}>{x === 'password' ? 'Your password' : x === 'two-factor' ? 'Two-factor sign-in' : 'Ready'}</li>)}</ol>
+    {w.organisation && <p className="cfg-note">You are joining <b>{w.organisation}</b>{(w.roles ?? []).length ? <> as <b>{w.roles.join(', ')}</b></> : null}.</p>}
+    {step === 'password' && <><p className="cfg-note">{w.password_set_by ? <>Your password was {w.reset ? 'reset' : 'set'} by <b>{w.password_set_by}</b>{w.password_reason ? ` (${w.password_reason})` : ''}. </> : 'Your password is temporary. '}
+      Choose your own to continue; nobody else will know it.</p>
+      <ChangePassword session={session} done={reload} />
+      <button className="link" onClick={() => void api('operator/logout', 'POST').then(() => window.location.reload())}>Sign out</button></>}
+    {step === 'two-factor' && <>{session.mfa_setup_required ? <p className="cfg-note">Your organisation requires two-factor sign-in for your role. Set it up to continue.</p>
+      : <p className="cfg-note">Recommended: a code from your phone at each sign-in keeps your account safe even if your password leaks.</p>}
+      <TwoFactorPanel required={session.mfa_setup_required} done={reload} />
+      {!session.mfa_setup_required && <div className="cfg-actions"><button type="button" onClick={() => setSkipped(true)}>Later</button></div>}</>}
+    {step === 'ready' && <><p>You are set up.{w.organisation ? ` ${w.organisation} is open.` : ''} Where would you like to start?</p>
+      <div className="cfg-actions"><button className="primary" onClick={() => finish()}>Continue</button><button onClick={() => finish(['Overview', ''])}>Home</button><button onClick={() => finish(['Access', 'me'])}>My account</button>
+        <button onClick={() => finish(['Access', 'members'])}>Team</button><button onClick={() => finish(['Configuration', 'guide'])}>Setup guide</button></div></>}
+  </main>;
 }

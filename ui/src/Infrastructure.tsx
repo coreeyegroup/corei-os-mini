@@ -10,7 +10,8 @@ import { Info } from './Info';
 import { DatabaseConsole } from './DatabaseEditor';
 import './configuration.css';
 import './infrastructure.css';
-import { SignUp } from './Access';
+import { ForgotPassword, LegalLinks, ResetWithLink, SignUp } from './Access';
+import { urlParam } from './nav';
 
 type Row = Record<string, any>;
 type Session = { username: string; roles: string[] };
@@ -61,6 +62,10 @@ export default function Infrastructure() {
 export function SignIn({ done, title = "INFRASTRUCTURE" }: { done: (s: Session) => void; title?: string }) {
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState('');
   const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false);
+  // 1.38.0 (L3): forgotten password and the e-mailed reset link; (L1) an invitation link opens sign-up by itself.
+  const [mode, setMode] = useState<'in' | 'forgot' | 'reset'>(() => urlParam('reset') ? 'reset' : 'in');
+  if (mode === 'forgot') return <div className="content cfg-signin"><div className="eyebrow">{title}</div><ForgotPassword back={() => setMode('in')} /><LegalLinks /></div>;
+  if (mode === 'reset') return <div className="content cfg-signin"><div className="eyebrow">{title}</div><ResetWithLink token={urlParam('reset')} done={() => setMode('in')} /></div>;
   async function submit(e: FormEvent) {
     e.preventDefault(); setError('');
     try { done(await api('operator/login', 'POST', { username, password, ...(askCode ? { code } : {}) })); }
@@ -70,8 +75,9 @@ export function SignIn({ done, title = "INFRASTRUCTURE" }: { done: (s: Session) 
     <form className="cfg-form" onSubmit={submit}><Field label="Username"><input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
       <Field label="Password"><input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
       {askCode && <Field label="Authenticator code" hint="6 digits from the app, or a recovery code"><input aria-label="Authenticator code" required autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
-      {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button></div></form>
-    <SignUp done={() => setError('')} /></div>;
+      {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button>
+        <button type="button" className="linkish" onClick={() => setMode('forgot')}>Forgot password?</button></div></form>
+    <SignUp done={() => setError('')} /><LegalLinks /></div>;
 }
 
 /* ---------- health ---------- */

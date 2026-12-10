@@ -143,7 +143,8 @@ def _resolve(db, row: dict) -> dict:
 
 
 # Paths a user may still use before a password change or two-factor set-up.
-_SETUP_PATHS = ('/api/operator/password', '/api/operator/logout', '/api/operator/session', '/api/operator/mfa/start', '/api/operator/mfa/confirm')
+_SETUP_PATHS = ('/api/operator/password', '/api/operator/logout', '/api/operator/session', '/api/operator/mfa/start', '/api/operator/mfa/confirm',
+                '/api/operator/mfa/status')
 
 
 def session_user(request: Request) -> Principal:
@@ -153,14 +154,21 @@ def session_user(request: Request) -> Principal:
         raise HTTPException(401, 'Sign in to access operational records')
     with store.transaction('read') as db:
         row = db.execute(
-            "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u "
+            "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u, (SELECT last_seen_at AS prev FROM cfg_sessions WHERE token_hash=%s) p "
             "WHERE s.token_hash=%s AND s.expires_at > now() AND u.id=s.user_id AND u.status='ACTIVE' "
             "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at, "
-            "u.platform_roles, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id",
-            (_token_hash(token),)).fetchone()
+            "u.platform_roles, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id, p.prev",
+            (_token_hash(token), _token_hash(token))).fetchone()
         from . import mfa
+        from .access import security
         resolved = _resolve(db, dict(row)) if row else None
-        setup = bool(row) and not row['mfa_enabled_at'] and mfa.required(db, sorted(resolved['legacy']))
+        idle = int(security.policy(resolved['tenant'])['idle_minutes'] or 0) if row else 0
+        if row and idle and row['prev'] and row['prev'].timestamp() < time.time() - idle * 60 and not row['platform_roles']:
+            db.execute('DELETE FROM cfg_sessions WHERE token_hash=%s', (_token_hash(token),))   # 1.38.0: idle time-out (S7)
+            row = None
+        setup = bool(row) and not row['mfa_enabled_at'] and (
+            mfa.required(db, sorted(resolved['legacy'])) or security.mfa_needed(resolved['tenant'], resolved['permissions'], resolved['legacy'],
+                                                                                (resolved.get('membership') or {}).get('restrictions')))
     if not row:
         raise HTTPException(401, 'Sign in to access operational records')
     if request.method not in ('GET', 'HEAD'):
@@ -301,21 +309,33 @@ def _bootstrap(db, username: str, password: str) -> dict | None:
 
 @router.post('/login')
 def login(payload: Login, request: Request, response: Response):
+    """1.38.0 (DEC-190): the home organisation's sign-in policy decides lock-out, allowed addresses, password expiry, the
+    session cap and the new-sign-in alert; each session records the address and browser (My account › Devices)."""
     mutation_guard(request)
     _rate_limit()
     username = payload.username.strip().lower()
     failure = None
+    from .access import security
+    from .access.context import HOME
+    ip, agent = security.client(request)
     with store.transaction('update') as db:
         row = _bootstrap(db, payload.username.strip(), payload.password)
+        home = None
         if row is None:
             row = db.execute('SELECT * FROM cfg_users WHERE username=%s FOR UPDATE', (username,)).fetchone()
+            home = db.execute('SELECT * FROM org_tenants WHERE id=%s', (str(row['home_tenant_id'] or HOME),)).fetchone() if row else None
+            pol = security.policy(dict(home) if home else None)
+            max_failures, lock_seconds = int(pol['lockout_attempts']), int(pol['lockout_minutes']) * 60
             locked = bool(row and row['locked_until'] and row['locked_until'].timestamp() > time.time())
             password_ok = bool(row) and row['status'] == 'ACTIVE' and not locked and verify_password(payload.password, row['password_hash'])
             code_ok = True
             if password_ok and row['mfa_enabled_at']:
                 from . import mfa
                 code_ok = bool(payload.code) and mfa.verify(db, row, payload.code, username) is not None
-            if not password_ok or not code_ok:
+            if password_ok and code_ok and not row['platform_roles'] and not security.ip_allowed(ip, pol['ip_allow']):
+                store.audit(db, username, 'SIGN_IN_BLOCKED', 'user', row['id'], None, {'ip': ip}, 'address not in the allowed list')
+                failure = f"Sign-in from this address ({ip or 'unknown'}) is not allowed by your organisation. Ask an administrator."
+            elif not password_ok or not code_ok:
                 failure = ('Account is locked after repeated failures. Try again later or ask an administrator.'
                            if locked else {'code': 'MFA_REQUIRED', 'message': 'Enter the 6-digit code from your authenticator app (or a recovery code).'}
                            if password_ok and not payload.code else
@@ -324,24 +344,34 @@ def login(payload: Login, request: Request, response: Response):
                     failures = row['failed_attempts'] + 1
                     db.execute("UPDATE cfg_users SET failed_attempts=%s, locked_until=CASE WHEN %s >= %s "
                                "THEN now() + %s * interval '1 second' END WHERE id=%s",
-                               (0 if failures >= MAX_FAILURES else failures, failures, MAX_FAILURES, LOCK_SECONDS, row['id']))
-                    store.audit(db, username, 'SIGN_IN_FAILED', 'user', row['id'], None, None,
-                                'Account locked for 15 minutes' if failures >= MAX_FAILURES else '')
+                               (0 if failures >= max_failures else failures, failures, max_failures, lock_seconds, row['id']))
+                    store.audit(db, username, 'SIGN_IN_FAILED', 'user', row['id'], None, {'ip': ip, 'device': security.device_name(agent)},
+                                f'Account locked for {lock_seconds // 60} minutes' if failures >= max_failures else '')
         if failure is None:
-            db.execute('UPDATE cfg_users SET failed_attempts=0, locked_until=NULL, last_login_at=now() WHERE id=%s', (row['id'],))
+            must_change = bool(row['must_change_password']) or security.expired(dict(row), dict(home) if home else None)
+            db.execute('UPDATE cfg_users SET failed_attempts=0, locked_until=NULL, last_login_at=now(), must_change_password=%s WHERE id=%s',
+                       (must_change, row['id']))
             db.execute('DELETE FROM cfg_sessions WHERE expires_at <= now()')
+            security.alert_new_sign_in(db, dict(row), ip, agent, dict(home) if home else None)
+            cap = int(security.policy(dict(home) if home else None)['max_sessions'] or 0)
+            if cap:   # the oldest sessions end so this one is within the cap
+                db.execute('DELETE FROM cfg_sessions WHERE token_hash IN (SELECT token_hash FROM cfg_sessions WHERE user_id=%s '
+                           'ORDER BY last_seen_at DESC NULLS LAST, created_at DESC OFFSET %s)', (row['id'], cap - 1))
             token = secrets.token_urlsafe(32)
-            db.execute("INSERT INTO cfg_sessions(token_hash, user_id, expires_at, tenant_id) VALUES (%s,%s, now() + %s * interval '1 second', %s)",
-                       (_token_hash(token), row['id'], TTL, row.get('home_tenant_id')))
-            store.audit(db, row['username'], 'SIGN_IN', 'user', row['id'], None, None)
+            ttl = int(((home or {}).get('settings') or {}).get('session_minutes') or TTL // 60) * 60   # 1.38.0: the organisation's session length
+            db.execute("INSERT INTO cfg_sessions(token_hash, user_id, expires_at, tenant_id, ip, user_agent) "
+                       "VALUES (%s,%s, now() + %s * interval '1 second', %s, %s, %s)",
+                       (_token_hash(token), row['id'], ttl, row.get('home_tenant_id'), ip, agent))
+            store.audit(db, row['username'], 'SIGN_IN', 'user', row['id'], None, {'ip': ip, 'device': security.device_name(agent)})
             from . import mfa
-            row = dict(row) | {'tenant_id': row.get('home_tenant_id')}
+            row = dict(row) | {'tenant_id': row.get('home_tenant_id'), 'must_change_password': must_change}
             resolved = _resolve(db, row)
-            setup = not row['mfa_enabled_at'] and mfa.required(db, sorted(resolved['legacy']))
+            setup = not row['mfa_enabled_at'] and (mfa.required(db, sorted(resolved['legacy'])) or security.mfa_needed(
+                resolved['tenant'], resolved['permissions'], resolved['legacy'], (resolved.get('membership') or {}).get('restrictions')))
     # Raised after commit so the failure count and its audit record are kept.
     if failure:
         raise HTTPException(401, failure)
-    response.set_cookie(COOKIE, token, max_age=TTL, httponly=True, secure=True, samesite='strict', path='/api')
+    response.set_cookie(COOKIE, token, max_age=ttl, httponly=True, secure=True, samesite='strict', path='/api')
     response.headers['Cache-Control'] = 'no-store'
     return _session_body(_principal(row, setup, resolved))
 
@@ -361,7 +391,26 @@ def _session_body(user: Principal) -> dict:
 @router.get('/session')
 def session(response: Response, user: Principal = Depends(session_user)):
     response.headers['Cache-Control'] = 'no-store'
-    return _session_body(user)
+    return _session_body(user) | _welcome(user)
+
+
+def _welcome(user: Principal) -> dict:
+    """1.38.0 (L4, L7): for the first-sign-in flow — which organisation, who set the temporary password and why, and the
+    roles given — so the welcome screen can say so. Nothing secret."""
+    if not (user.must_change_password or user.mfa_setup_required):
+        return {}
+    with store.transaction('read') as db:
+        t = db.execute('SELECT name, kind FROM org_tenants WHERE id=%s', (str(user.tenant_id),)).fetchone() if user.tenant_id else None
+        a = db.execute("""SELECT actor, reason, action FROM cfg_audit_log WHERE entity='user' AND entity_id=%s AND action IN ('CREATE','RESET_PASSWORD')
+                         ORDER BY id DESC LIMIT 1""", (str(user.user_id),)).fetchone()
+        roles = [r['role_code'] for r in db.execute("""SELECT DISTINCT g.role_code FROM org_grants g JOIN org_memberships m ON m.id=g.membership_id
+                                                       WHERE m.user_id=%s AND m.tenant_id=%s AND g.status='ACTIVE'""",
+                                                    (str(user.user_id), str(user.tenant_id))).fetchall()] if user.tenant_id else []
+    from .access import catalogue as cat
+    return {'welcome': {'organisation': t['name'] if t else None, 'kind': t['kind'] if t else None,
+                        'password_set_by': a['actor'] if a and a['actor'] != user.username else None,
+                        'password_reason': (a['reason'] if a else '') or '', 'reset': bool(a and a['action'] == 'RESET_PASSWORD'),
+                        'roles': [(cat.TEMPLATES.get(r) or {}).get('name') or r for r in roles]}}
 
 
 @router.post('/logout')
@@ -458,9 +507,14 @@ def change_password(payload: PasswordChange, request: Request, response: Respons
         raise HTTPException(422, 'Choose a password different from the current one.')
     token = request.cookies.get(COOKIE, '')
     with store.transaction('update') as db:
-        row = db.execute('SELECT password_hash FROM cfg_users WHERE id=%s FOR UPDATE', (user.user_id,)).fetchone()
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (user.user_id,)).fetchone()
         if not row or not verify_password(payload.current_password, row['password_hash']):
             raise HTTPException(422, 'Current password is not correct.')
+        from .access import security   # 1.38.0: the organisation's reuse rule
+        from .access.context import HOME
+        home = db.execute('SELECT * FROM org_tenants WHERE id=%s', (str(row['home_tenant_id'] or HOME),)).fetchone()
+        security.check_reuse(dict(row), payload.new_password, int(security.policy(dict(home) if home else None)['password_reuse']))
+        security.remember(db, user.user_id, row['password_hash'])
         db.execute('UPDATE cfg_users SET password_hash=%s, must_change_password=false, updated_at=now(), version=version+1 WHERE id=%s',
                    (hash_password(payload.new_password), user.user_id))
         # Other sessions of this user end; this one continues.
@@ -542,6 +596,107 @@ def mfa_disable(payload: MfaDisable, response: Response, user: Principal = Depen
     return {'enabled': False}
 
 
+class MfaProof(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
+
+
+@router.post('/mfa/recovery-codes')
+def mfa_new_recovery_codes(payload: MfaProof, response: Response, user: Principal = Depends(current_user)):
+    """1.38.0 (M3): 10 new recovery codes; the old ones stop working. Needs the password and a current code."""
+    from . import mfa
+    response.headers['Cache-Control'] = 'no-store'
+    with store.transaction('update') as db:
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (user.user_id,)).fetchone()
+        if not row['mfa_enabled_at']:
+            raise HTTPException(409, 'Two-factor sign-in is off: turn it on first.')
+        if not verify_password(payload.password, row['password_hash']) or mfa.verify(db, row, payload.code, user.username) is None:
+            failure = 'Password or code is not correct.'
+        else:
+            failure = None
+            codes, hashes = mfa.recovery_codes()
+            db.execute('UPDATE cfg_users SET mfa_recovery=%s, version=version+1, updated_at=now() WHERE id=%s', (hashes, user.user_id))
+            store.audit(db, user.username, 'MFA_RECOVERY_CODES', 'user', user.user_id, None, None, '10 new recovery codes; the old ones no longer work')
+    if failure:
+        raise HTTPException(401, failure)
+    return {'recovery_codes': codes}
+
+
+@router.get('/mfa/status')
+def mfa_status(response: Response, user: Principal = Depends(session_user)):
+    with store.transaction('read') as db:
+        row = db.execute('SELECT mfa_enabled_at, cardinality(mfa_recovery) AS left FROM cfg_users WHERE id=%s', (user.user_id,)).fetchone()
+    response.headers['Cache-Control'] = 'no-store'
+    return {'enabled': bool(row['mfa_enabled_at']), 'since': row['mfa_enabled_at'], 'recovery_codes_left': row['left'] or 0}
+
+
+# ---------- forgotten password (1.38.0, L3) ----------
+
+class Forgot(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    login: str = Field(min_length=2, max_length=200, description='Login name or e-mail address')
+
+
+@router.post('/password/forgot')
+def password_forgot(payload: Forgot, request: Request):
+    """Always the same answer (it never says whether the login exists). With an e-mail address on file and e-mail
+    configured, a one-hour link is sent; otherwise the request waits in the organisation's Approvals for an administrator."""
+    mutation_guard(request)
+    _rate_limit()
+    from .access import security
+    ip, _ = security.client(request)
+    key = payload.login.strip().lower()
+    token = None
+    with store.transaction('write') as db:
+        row = db.execute("SELECT * FROM cfg_users WHERE (username=%s OR lower(email)=%s) AND status='ACTIVE' ORDER BY username=%s DESC LIMIT 1",
+                         (key, key, key)).fetchone()
+        if row and not db.execute("SELECT 1 FROM org_password_resets WHERE user_id=%s AND used_at IS NULL AND created_at > now() - interval '2 minutes'",
+                                  (row['id'],)).fetchone():
+            if row['email'] and security.email_configured():
+                token = secrets.token_urlsafe(32)
+            db.execute("INSERT INTO org_password_resets(id, user_id, token_hash, requested_ip, expires_at) VALUES (%s,%s,%s,%s, now() + interval '1 hour')",
+                       (uuid4(), row['id'], _token_hash(token) if token else None, ip))
+            store.audit(db, row['username'], 'PASSWORD_FORGOTTEN', 'user', row['id'], None, {'ip': ip, 'by': 'e-mail link' if token else 'administrator'})
+    if token:
+        base = os.getenv('COREI_PUBLIC_URL', '').rstrip('/') or str(request.base_url).rstrip('/')
+        security.send_email(row['email'], 'Reset your COREI password',
+                            f"A password reset was asked for the login {row['username']}.\nOpen this link within one hour to choose a new password:\n"
+                            f"{base}/?reset={token}\nIf you did not ask for it, ignore this e-mail; your password stays the same.")
+    return {'message': 'If the login exists, a reset link was sent to its e-mail address; '
+                       'otherwise your administrator was asked to reset it (Access › Approvals).'}
+
+
+class ResetWithToken(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    token: str = Field(min_length=20, max_length=128)
+    new_password: Password
+
+
+@router.post('/password/reset')
+def password_reset_with_token(payload: ResetWithToken, request: Request):
+    mutation_guard(request)
+    _rate_limit()
+    from .access import security
+    from .access.context import HOME
+    with store.transaction('update') as db:
+        r = db.execute('SELECT * FROM org_password_resets WHERE token_hash=%s AND used_at IS NULL AND expires_at > now() FOR UPDATE',
+                       (_token_hash(payload.token),)).fetchone()
+        if not r:
+            raise HTTPException(403, 'This reset link is not valid (used or expired). Ask for a new one.')
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s FOR UPDATE', (r['user_id'],)).fetchone()
+        password_rules(payload.new_password, row['username'])
+        home = db.execute('SELECT * FROM org_tenants WHERE id=%s', (str(row['home_tenant_id'] or HOME),)).fetchone()
+        security.check_reuse(dict(row), payload.new_password, int(security.policy(dict(home) if home else None)['password_reuse']))
+        security.remember(db, row['id'], row['password_hash'])
+        db.execute('UPDATE cfg_users SET password_hash=%s, must_change_password=false, failed_attempts=0, locked_until=NULL, '
+                   'version=version+1, updated_at=now() WHERE id=%s', (hash_password(payload.new_password), row['id']))
+        db.execute('UPDATE org_password_resets SET used_at=now(), handled_by=%s WHERE id=%s', ('e-mail link', r['id']))
+        db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (row['id'],))
+        store.audit(db, row['username'], 'RESET_PASSWORD', 'user', row['id'], None, None, 'reset with the e-mailed link')
+    return {'reset': True, 'username': row['username']}
+
+
 # ---------- user administration (ADMIN) ----------
 
 UserName = Annotated[str, BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v),
@@ -575,7 +730,7 @@ class PasswordReset(BaseModel):
 
 
 def _public(row: dict) -> dict:
-    hidden = ('password_hash', 'mfa_secret', 'mfa_pending', 'mfa_recovery', 'mfa_last_step')   # never leave the server
+    hidden = ('password_hash', 'mfa_secret', 'mfa_pending', 'mfa_recovery', 'mfa_last_step', 'password_history')   # never leave the server
     public = {k: (str(v) if isinstance(v, UUID) else v) for k, v in row.items() if k not in hidden}
     for key in ('account_scope', 'trade_account_scope'):
         if public.get(key) is not None:

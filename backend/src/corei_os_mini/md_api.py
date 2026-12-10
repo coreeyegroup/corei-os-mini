@@ -236,6 +236,30 @@ def backups(response: Response, _: str = Depends(require_operator)):
     return {'items': store.backups()}
 
 
+_backup_running = {'on': False}
+
+
+@router.post('/backups/run', status_code=202)
+def run_backup(response: Response, user: Principal = Depends(_ops)):
+    """1.38.0 (X2): a database and files backup now, in the background (the nightly job does the same at 02:30 IST).
+    The result appears in the backups list and clears "No working database backup" in Problems when it succeeds."""
+    _no_store(response)
+    if _backup_running['on']:
+        return {'started': False, 'message': 'A backup is already running: watch the list below.'}
+    import threading
+
+    from .md import jobs as _jobs
+
+    def work():
+        _backup_running['on'] = True
+        try:
+            _jobs.backup()
+        finally:
+            _backup_running['on'] = False
+    threading.Thread(target=work, name='backup-now', daemon=True).start()
+    return {'started': True, 'by': user.username, 'message': 'Backup started: it appears in the list when it finishes.'}
+
+
 # ----- MT5 terminal push (the COREI EA) -----
 from pathlib import Path as _Path
 import secrets as _secrets

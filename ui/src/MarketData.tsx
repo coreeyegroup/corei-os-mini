@@ -537,11 +537,14 @@ function Controls({ canEdit }: { canEdit: boolean }) {
 
 function Archive() {
   const [files, error] = useLoad<Row>('md/files');
-  const [backups] = useLoad<Row>('md/backups');
+  const [backups, , reloadBackups] = useLoad<Row>('md/backups', 15000);
+  const [backupMsg, setBackupMsg] = useState('');
+  const runBackup = async () => { try { setBackupMsg((await api('md/backups/run', 'POST', {})).message); void reloadBackups(); } catch (e) { setBackupMsg((e as Error).message); } };
   const size = (b: number) => b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`;
   return <>
     {error && <p role="alert" className="cfg-error">{error}</p>}
-    <section className="cfg-panel"><header><strong>Backups</strong></header>
+    <section className="cfg-panel"><header><strong>Backups</strong> <button type="button" onClick={() => void runBackup()}>Run backup now</button>
+      {backupMsg && <small className="cfg-note"> {backupMsg}</small>}</header>
       <table className="cfg-table compact"><thead><tr><th>Started</th><th>Kind</th><th>Result</th><th>Where</th><th className="num">Size / files</th></tr></thead>
         <tbody>{(backups?.items ?? []).map((b: Row) => <tr key={b.id}><td>{when(b.started_at)}</td><td>{b.kind.toLowerCase()}</td>
           <td><span className={`cfg-pill ${b.ok ? 'ok' : 'off'}`}>{b.ok ? 'ok' : 'failed'}</span>{b.error ? ` ${b.error}` : ''}</td><td className="infra-query" title={b.path}>{b.path ?? '—'}</td>

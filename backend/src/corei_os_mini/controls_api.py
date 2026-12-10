@@ -372,7 +372,8 @@ def overview(response: Response, user: Principal = Depends(current_user)):
                           'detail': '; '.join((archive['detail'].get('errors') or [])[:2]), 'goto': {'view': 'Market data', 'section': 'events'}})
     if backup is None or not backup['ok']:
         attention.append({'severity': 'WARNING', 'area': 'Backups', 'title': 'No working database backup',
-                          'detail': (backup or {}).get('error') or 'Set COREI_BACKUP_DIR on the server; the nightly job makes them.',
+                          'detail': ((backup or {}).get('error') or 'No backup has run yet.') +
+                                    ' Run one now: Market data › Archive › Run backup now (the nightly job runs at 02:30 IST; COREI_BACKUP_DIR must be set).',
                           'goto': {'view': 'Market data', 'section': 'archive'}})
     # The set-up path: where the firm is and what comes next (same checklist as Setup › Overview).
     checklist = controls.health()['checklist']

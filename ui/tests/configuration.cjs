@@ -312,13 +312,19 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  fill($('.cfg-signin [aria-label="Authenticator code"]'),'123456');await tick();await submit($('.cfg-signin form'));
  assert.deepEqual(mfa.logins.map(b=>b.code??null),[null,'123456']);
  console.log('PASS: sign-in asks for the authenticator code only when the server needs it.');
- // A temporary password must be changed before anything else.
- assert.match($('.content h1').textContent,/Change password/);
+ // A temporary password must be changed before anything else — 1.38.0: inside one welcome flow (password, two-factor, ready).
+ assert.match($('.content h1').textContent,/Welcome/);
+ assert.match(w.document.querySelector('.acc-welcome .acc-steps').textContent,/Your password.*Two-factor sign-in.*Ready/s);
  const pw=$('[aria-label="Change password"]');const pwInputs=pw.querySelectorAll('input');
  fill(pwInputs[0],'Temp-pass-4821');fill(pwInputs[1],'My-own-pass-993');fill(pwInputs[2],'My-own-pass-99X');await tick();
  await submit(pw);assert.match($('[aria-label="Change password"]').textContent,/do not match/);
  fill(pwInputs[2],'My-own-pass-993');await tick();await submit(pw);
  assert.equal(JSON.parse(requests.find(r=>r.url.endsWith('/operator/password')).body).new_password,'My-own-pass-993');
+ for(let i=0;i<6;i++)await tick();
+ assert.match(w.document.querySelector('.acc-welcome').textContent,/Recommended: a code from your phone/,'two-factor is offered next (L4)');
+ [...w.document.querySelectorAll('.acc-welcome button')].find(b=>b.textContent==='Later').click();await tick();await tick();
+ assert.match(w.document.querySelector('.acc-welcome').textContent,/You are set up/,'a welcome step ends the flow (L7)');
+ [...w.document.querySelectorAll('.acc-welcome button')].find(b=>b.textContent==='Continue').click();for(let i=0;i<6;i++)await tick();
  assert.match($('.cfg-user').textContent,/risk-ops/);
  assert.match($('.cfg-nav').textContent,/Order sending/);
  assert.match($('.cfg-user').textContent,/Administrator, Observer, Risk approver, Trading operations/);
@@ -1001,6 +1007,9 @@ const setupStatus=()=>({checked_at:'2026-11-26T00:00:00Z',pending:null,overrides
  // Users (administrator): create a user with roles.
  nav('Users & roles').click();await tick();await tick();
  assert.match($('.cfg-head h1').textContent,/Users/);
+ // 1.38.0 (Access gap N9): people are managed under Access; this older screen opens for classic roles and observer accounts
+ assert.match(w.document.querySelector('.acc-moved').textContent,/People are managed under Access/);
+ button('Classic roles and observer accounts (older screen)').click();await tick();await tick();
  assert.match($('.cfg-table').textContent,/risk-ops \(you\)/);
  button('New user').click();await tick();
  fill(byLabel('Username'),'Olga');fill(byLabel('Display name'),'Olga Observer');fill(byLabel('Temporary password'),'Temp-pass-4821');

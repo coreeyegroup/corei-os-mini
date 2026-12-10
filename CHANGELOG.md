@@ -4,6 +4,71 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.38.0] · 2026-12-10 · Agent: Claude
+- **Access & Organisations completed** (owner, 10 Dec: the 118-item gap list "Access & Organisations — full gap list",
+  fix every point; MW-86, DEC-190). Every item was built or, where it needs something outside COREI, is stated below.
+  - **Navigation (N1–N13):** three groups — Me; This organisation (named); Platform · all organisations (Organisations,
+    Logins, Invitations, Platform settings, Isolation tiers, Access log, Permission map). One section at a time
+    (StageShell `single`: no tab strip piling up); choosing the current section again returns a detail page to its
+    list; a person and an organisation keep their address (`?person=`, `?org=`); one header with a breadcrumb for My
+    account, a person and an organisation; Family & delegates only for individuals and families; "Loading…" everywhere;
+    the permission map moved to the platform group; Setup › People points to Access (the older screen stays behind a
+    button for classic roles and observer accounts).
+  - **My account (M1–M12):** two-factor set-up with a **QR code** (`ui/src/qr.ts`, a small encoder — no new package;
+    verified by decoding with OpenCV), the apps that work and the steps; recovery codes left, new recovery codes, move to
+    a new phone, turn off; profile edit (name, e-mail, phone); **devices** (browser, address, times, sign out one);
+    **sign-in history** (good, failed, blocked, with address); sign-in alerts; drop classic roles (owner); a searchable
+    permission list; access shared with me (open, decline).
+  - **Team and the person page (T1–T21):** edit a person; remove with **delete login**; **lock/unlock**; **reset and
+    require two-factor**; reset password (or why not); **make owner / transfer ownership**; nobody removes, suspends or
+    locks themselves or the last owner (server-enforced); **CSV import** (all-or-nothing; invitations or temporary
+    passwords); **invitations listed, resent, revoked**; **groups** with a role for everyone; roles as rows, owner
+    first; account names; filters (role, account, two-factor, sign-in), sort, export; "Active and suspended".
+    Person limits now: order value and size, position, open positions, trades a day, total exposure, daily loss
+    (USER risk limits), plus **instruments, trading hours (time zone, days) and caps per account / all live / all demo
+    in a chosen currency**, checked at placement in the order's governed time (`person_may_place`, FX via `fx_rate`;
+    no price or rate → refused, never passed).
+  - **Roles, approvals, family, reviews, activity (R, A, F, V, Y, P):** built-in roles adjusted in the organisation's own
+    words and reset to default (Owner fixed); holders by name; editor with search and select-all per group; permission
+    matrix; Approvals with forgotten-password requests, change requests, history, Approve all and a count in the side
+    list; Family by login/e-mail or invitation link, change access, the person can decline; reviews due / next 30 days /
+    history and campaigns; Activity filtered by date, person and kind, failed sign-ins shown, paging, CSV of the range.
+  - **Organisation settings (S1–S12):** details (legal name, address, contacts, time zone, language, logo, website, tax
+    number, type, registration from the jurisdiction's list, currency list); **two-factor at sign-in: off /
+    administrators and approvers / everyone** (enforced at sign-in — the old switch only guarded sensitive actions);
+    **password policy** (lock-out after N attempts for M minutes, expiry, no reuse of the last N); session length,
+    **idle time-out, sessions per person**, new-device alerts; allowed addresses with **your current address and a
+    lock-out warning**; invitations listed; **history of changes**; Save all; **close the organisation** (owner).
+  - **Platform (O, U, G, I, access log):** organisation edit (name, code, type, jurisdiction, currency), **delete**
+    (typed code; memberships end, logins that belong only to it are deleted, records kept; refused with live accounts),
+    owner invitations listed, people opened and managed from the platform, **plan catalogue** with trial/end dates and
+    billing, **limits on accounts, live accounts, connections and strategies enforced by the database** (trigger
+    `corei_zz_org_limit`), feature switches editable, no Enter on archived/deleted, sort and columns, families counted
+    apart; **Logins**: lock, unlock, reset password, reset two-factor, sign out, delete, edit, create, filters and flags
+    (no organisation, never signed in, locked out); platform settings saved per card with one reason and a **history of
+    versions**, jurisdictions with delete, plans, legal links; isolation tiers list every organisation; access log with
+    dates and CSV.
+  - **Sign-in (L1–L11):** **invitation links** (`/?invite=CODE`) e-mailed when the server has e-mail (otherwise shown to
+    copy); sign-up opened by the link asks only for login, name, e-mail and password; **forgotten password** (an e-mailed
+    one-hour link, or a request in Approvals — the same answer either way); **one welcome flow** (who set the password
+    and why, organisation and roles, new password, two-factor offered or required, where to start); password
+    show/confirm/strength/rules; wizard currency list, the short code explained, what team size changes, copy buttons
+    and the e-mailed owner invitation; terms and privacy links.
+  - **Consistency (X1–X10):** tables stay tables at 756 px (stacking only below 520 px); "Run backup now" (Market data ›
+    Archive) and a Problems line that says how; one action row; one word per status; status dots vs outlined kind
+    pills; a separate danger zone; dates with their time zone; "No personal limits".
+- **Not built (needs something outside COREI — said on the screens):** single sign-on with Google or Microsoft (S12,
+  L10) needs an OAuth client registered by the owner; passkeys / security keys (M8, L10) need a WebAuthn verifier;
+  payments for plans (O8 records billing; invoices are issued outside). Two-factor at sign-in is **off by default** for
+  existing organisations (turning it on forces set-up at the next sign-in, which needs the credential key on the
+  server): the owner switches it on under Access › Settings › Security.
+- Migration 111 (idempotent, applied twice): login phone, password history and change time, deleted state; session
+  address and browser; organisation profile, billing, deleted state; invitation e-mail, name, scope, revoke; forgotten
+  password requests; groups (row-level security); the plan-limit trigger.
+- Tests: `backend/tests/test_access_complete.py` (7 scenarios end to end); UI `tests/trading.cjs` and
+  `tests/configuration.cjs` updated for the new screens and the welcome flow. Not verified: real e-mail delivery (no
+  SMTP in CI); the live server at 756 px by eye (the CSS rule and the UI test cover it).
+
 ## [1.37.0] · 2026-12-10 · Agent: Claude
 - **Strategy lifecycle** (owner, 10 Dec: no way to change a strategy's code, delete a test strategy or archive one,
   MW-85, DEC-189): Archive (reason; hides it from Studio, intelligence cases and the default registry list; frozen),

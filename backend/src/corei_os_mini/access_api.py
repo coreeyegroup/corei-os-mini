@@ -27,7 +27,7 @@ from .access import catalogue as cat
 from .access import decide as dec
 from .access import service as svc
 from .access.context import HOME
-from .operator_auth import COOKIE, Principal, _token_hash, current_user, mutation_guard
+from .operator_auth import COOKIE, Principal, _token_hash, current_user, mutation_guard  # noqa: F401 - re-exported to access_manage_api
 
 router = APIRouter(prefix='/api/access', tags=['access'])
 
@@ -322,8 +322,9 @@ def settings(c: Ctx = Depends(_need('org.view'))):
     t = c.r['tenant'] or {}
     with store.transaction('read') as db:
         j = db.execute('SELECT * FROM org_jurisdictions WHERE code=%s', (t.get('jurisdiction'),)).fetchone()
+        from .operator_auth import password_min
         return _j({'organisation': t, 'effective': svc.tenant_settings(t), 'jurisdiction': dict(j) if j else None,
-                   'transparency': svc.transparency(db, t), 'ceilings': svc._setting(db, 'ceilings', {})})
+                   'transparency': svc.transparency(db, t), 'ceilings': svc._setting(db, 'ceilings', {}), 'password_min': password_min()})
 
 
 class SettingsIn(BaseModel):
@@ -374,16 +375,33 @@ class InviteIn(BaseModel):
     role_code: str | None = None
     days: int = Field(7, ge=1, le=90)
     note: str = Field('', max_length=300)
+    email: str | None = Field(None, max_length=200)          # 1.38.0: e-mailed with a link when e-mail is set up
+    name: str = Field('', max_length=120)
+    access: Literal['VIEW', 'TRADE'] | None = None          # 1.38.0: a family / delegate invitation shares these accounts
+    account_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    ends_at: datetime | None = None
+
+
+def base_url(request: Request) -> str:
+    import os
+    return os.getenv('COREI_PUBLIC_URL', '').rstrip('/') or str(request.base_url).rstrip('/')
 
 
 @router.post('/invites', status_code=201)
-def invite(payload: InviteIn, c: Ctx = Depends(ctx)):
+def invite(payload: InviteIn, request: Request, c: Ctx = Depends(ctx)):
+    from .access import manage
+    scope = {'access': payload.access, 'accounts': [str(a) for a in payload.account_ids],
+             'ends_at': payload.ends_at.isoformat() if payload.ends_at else None} if payload.access else None
     if payload.purpose == 'JOIN':
-        c.need('org.members.manage')
-        return _j(svc.create_invite(c.actor, c.tenant_id, 'JOIN', payload.role_code, payload.days, payload.note))
+        c.need('org.delegations.manage' if payload.access else 'org.members.manage')
+        if payload.access and not payload.account_ids:
+            raise HTTPException(422, 'Choose the accounts to share.')
+        return _j(manage.invite(c.actor, c.tenant_id, purpose='JOIN', role_code=None if payload.access else payload.role_code, days=payload.days,
+                                note=payload.note, email=payload.email, name=payload.name, scope=scope, base_url=base_url(request)))
     if not _is_platform(c, 'platform.tenants.manage'):
         raise HTTPException(403, 'Invitations to create an organisation come from the platform.')
-    return _j(svc.create_invite(c.actor, None, payload.purpose, None, payload.days, payload.note))
+    return _j(manage.invite(c.actor, None, purpose=payload.purpose, role_code=None, days=payload.days, note=payload.note, email=payload.email,
+                            name=payload.name, scope=None, base_url=base_url(request)))
 
 
 # ---------- 1.35.0 (DEC-184): task-first screens ----------
@@ -402,12 +420,33 @@ def person_page(membership_id: UUID, c: Ctx = Depends(_need('org.view'))):
         return _j(people.person(db, c.tenant_id, membership_id))
 
 
-class LimitsIn(BaseModel):
+Amount = Field(None, gt=0, max_digits=24, decimal_places=4)
+
+
+class HoursIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    max_order_value: Decimal | None = Field(None, gt=0, max_digits=24, decimal_places=4)
-    max_daily_loss: Decimal | None = Field(None, gt=0, max_digits=24, decimal_places=4)
+    start: str = Field(pattern=r'^\d\d:\d\d$')
+    end: str = Field(pattern=r'^\d\d:\d\d$')
+    tz: str = Field('UTC', max_length=60)
+    days: list[int] = Field(default_factory=list, max_length=7)
+
+
+class LimitsIn(BaseModel):
+    """1.38.0 (T13/T14): every person limit; a field left out keeps its value, null removes it."""
+    model_config = ConfigDict(extra='forbid')
+    max_order_value: Decimal | None = Amount
+    max_daily_loss: Decimal | None = Amount
+    max_order_qty: Decimal | None = Amount
+    max_position_qty: Decimal | None = Amount
+    max_trades_per_day: Decimal | None = Amount
+    max_open_positions: Decimal | None = Amount
+    max_gross_exposure: Decimal | None = Amount
     live_allowed: bool = True
     markets: list[str] = Field(default_factory=list, max_length=20)
+    instruments: list[str] = Field(default_factory=list, max_length=500)
+    hours: HoursIn | None = None
+    account_limits: dict[str, dict[str, Decimal | None]] = Field(default_factory=dict, max_length=200)
+    limit_currency: str | None = Field(None, pattern=r'^[A-Z]{3,5}$')
     title: str | None = Field(None, max_length=80)
     reason: str = Field(min_length=3, max_length=500)
 
@@ -415,8 +454,12 @@ class LimitsIn(BaseModel):
 @router.put('/people/{membership_id}/limits')
 def person_limits(membership_id: UUID, payload: LimitsIn, c: Ctx = Depends(_need('org.members.manage', 'risk.limit.edit'))):
     from .access import people
-    return _j(people.set_limits(c.actor, c.tenant_id, membership_id, max_order_value=payload.max_order_value, max_daily_loss=payload.max_daily_loss,
-                                live_allowed=payload.live_allowed, markets=payload.markets, title=payload.title, reason=payload.reason))
+    data = payload.model_dump(exclude_unset=True)
+    limits = {k: data[k] for k in people.PERSON_LIMITS if k in data}
+    return _j(people.set_limits(c.actor, c.tenant_id, membership_id, limits=limits, live_allowed=payload.live_allowed, markets=payload.markets,
+                                title=payload.title, reason=payload.reason, instruments=payload.instruments,
+                                hours=payload.hours.model_dump() if payload.hours else None, account_limits=payload.account_limits,
+                                limit_currency=payload.limit_currency))
 
 
 class PasswordResetIn(BaseModel):
@@ -449,10 +492,24 @@ def approvals_inbox(c: Ctx = Depends(_need('org.view'))):
 
 
 @router.get('/activity')
-def org_activity(c: Ctx = Depends(_need('audit.view', 'org.members.manage', 'org.admin'))):
+def org_activity(since: datetime | None = None, until: datetime | None = None, person: str | None = None,
+                 kind: Literal['SIGN_IN', 'ROLES', 'PEOPLE', 'SETTINGS'] | None = None, offset: int = 0, limit: int = 200,
+                 format: Literal['json', 'csv'] = 'json', c: Ctx = Depends(_need('audit.view', 'org.members.manage', 'org.admin'))):
+    """1.38.0 (Y2-Y4): filters by date, person and kind; paging; CSV of the whole filtered range (up to 20 000 rows)."""
     from .access import people
     with store.transaction('read') as db:
-        return _j({'items': people.activity(db, c.tenant_id)})
+        rows = people.activity(db, c.tenant_id, min(max(limit, 1), 20000 if format == 'csv' else 500), since=since, until=until, person=person,
+                               kind=kind, offset=max(offset, 0))
+    if format == 'csv':
+        import csv
+        import io
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(['when', 'who', 'action', 'about', 'kind', 'address', 'reason'])
+        for r in rows:
+            w.writerow([r['at'], r['actor'], r['action'], r.get('subject') or r['entity'], r['kind'], r.get('ip', ''), r.get('reason') or ''])
+        return Response(buf.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="access-activity.csv"'})
+    return _j({'items': rows, 'offset': offset, 'more': len(rows) == limit})
 
 
 # ---------- platform (developer) console ----------
@@ -477,13 +534,14 @@ class OrganisationIn(BaseModel):
 
 
 @router.post('/platform/organisations', status_code=201)
-def p_new_organisation(payload: OrganisationIn, c: Ctx = Depends(_platform('platform.tenants.manage'))):
+def p_new_organisation(payload: OrganisationIn, request: Request, c: Ctx = Depends(_platform('platform.tenants.manage'))):
     from .access import people
     return _j(people.create_organisation(c.actor, kind='INDIVIDUAL' if payload.kind == 'FAMILY' else payload.kind, name=payload.name, code=payload.code,
                                          jurisdiction=payload.jurisdiction, base_currency=payload.base_currency, team_size=payload.team_size,
                                          owner_username=payload.owner_username, owner_name=payload.owner_name, owner_email=payload.owner_email,
                                          password=payload.temporary_password, invite=payload.invite, plan=payload.plan,
-                                         live_trading=payload.live_trading, family=payload.kind == 'FAMILY', max_people=payload.max_people))
+                                         live_trading=payload.live_trading, family=payload.kind == 'FAMILY', max_people=payload.max_people,
+                                         base_url=base_url(request)))
 
 
 @router.get('/platform/tenants/{tenant_id}')
@@ -535,6 +593,10 @@ def p_create(payload: TenantIn, c: Ctx = Depends(_platform('platform.tenants.man
 class TenantPatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str | None = None
+    code: str | None = Field(None, pattern=r'^[A-Za-z0-9_-]{2,40}$')
+    kind: Literal['FIRM', 'INDIVIDUAL', 'FAMILY'] | None = None
+    billing: dict | None = None
+    profile: dict | None = None
     status: Literal['ACTIVE', 'SUSPENDED', 'ARCHIVED'] | None = None
     plan: str | None = Field(None, max_length=40)
     limits: dict | None = None
@@ -619,13 +681,9 @@ def p_jurisdiction(code: str, payload: JurisdictionIn, c: Ctx = Depends(_platfor
 
 @router.get('/platform/users')
 def p_users(c: Ctx = Depends(_platform('platform.users.manage', 'platform.tenants.manage'))):
+    from .access import manage
     with store.transaction('read') as db:
-        rows = db.execute("""SELECT u.id, u.username, u.display_name, u.email, u.status, u.roles, u.platform_roles, u.home_tenant_id, u.last_login_at,
-                                    u.mfa_enabled_at IS NOT NULL AS mfa,
-                                    COALESCE((SELECT json_agg(json_build_object('tenant', t.code, 'kind', m.kind, 'status', m.status)) FROM org_memberships m
-                                              JOIN org_tenants t ON t.id=m.tenant_id WHERE m.user_id=u.id), '[]') AS memberships
-                               FROM cfg_users u ORDER BY u.username""").fetchall()
-        return _j({'items': [dict(r) for r in rows]})
+        return _j({'items': manage.platform_users(db)})
 
 
 class PRolesIn(BaseModel):
@@ -643,10 +701,13 @@ def p_roles(user_id: UUID, payload: PRolesIn, c: Ctx = Depends(_platform('platfo
 
 
 @router.get('/platform/access-log')
-def p_log(tenant_id: UUID | None = None, c: Ctx = Depends(_platform('platform.access.log', 'platform.tenants.manage'))):
+def p_log(tenant_id: UUID | None = None, since: datetime | None = None, until: datetime | None = None,
+          c: Ctx = Depends(_platform('platform.access.log', 'platform.tenants.manage'))):
     with store.transaction('read') as db:
-        q = 'SELECT l.*, t.code AS tenant_code FROM org_access_log l LEFT JOIN org_tenants t ON t.id=l.tenant_id'
-        rows = db.execute(q + (' WHERE l.tenant_id=%s' if tenant_id else '') + ' ORDER BY l.at DESC LIMIT 500', (str(tenant_id),) if tenant_id else ()).fetchall()
+        rows = db.execute("""SELECT l.*, t.code AS tenant_code FROM org_access_log l LEFT JOIN org_tenants t ON t.id=l.tenant_id
+                              WHERE (%(t)s::uuid IS NULL OR l.tenant_id=%(t)s) AND (%(s)s::timestamptz IS NULL OR l.at >= %(s)s)
+                                AND (%(u)s::timestamptz IS NULL OR l.at < %(u)s) ORDER BY l.at DESC LIMIT 2000""",
+                          {'t': str(tenant_id) if tenant_id else None, 's': since, 'u': until}).fetchall()
         return _j({'items': [dict(r) for r in rows]})
 
 
