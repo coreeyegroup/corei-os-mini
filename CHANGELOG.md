@@ -46,7 +46,7 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
     filters, saved and shared views.
   - Migration `112_signal_truth_cockpit.sql`: truth_settings, truth_runs, truth_cells, truth_status_log (insert-only),
     cockpit_watches, cockpit_decisions, truth_live, ops_saved_views (organisation tables with tenant fill and RLS); order
-    source COCKPIT. Runtime cycle runs the cockpit loop (throttled: watches each minute, live truth every 5 minutes,
+    source COCKPIT. `deploy/workstation.Caddyfile` forwards /api/cockpit and /api/command. Runtime cycle runs the cockpit loop (throttled: watches each minute, live truth every 5 minutes,
     the nightly run after the configured hour).
 - Tests: `test_signal_truth.py` (23, pure), `test_cockpit.py` (factory, cockpit, statuses and permissions, settings,
   watches, AUTO rules, approval to two COCKPIT orders, reject, the five lenses, attention, drawer, saved views, audit);
