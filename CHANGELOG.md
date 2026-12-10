@@ -4,6 +4,14 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.38.1] · 2026-12-11 · Agent: Claude
+- **Fix: Access opened only My account** (owner, 11 Dec: "apart from my account nothing is opening"). The side list
+  (explorer) sends a go-to-section message; the Access screen first showed while still loading with only My account,
+  and `useSection` kept that first list of sections, so it ignored Team, Roles, Approvals and every other section. The
+  listener now reads the current sections (`nav.ts`), and Access mounts its shell only after loading (so a linked or
+  default section opens too). The UI test now clicks the explorer rows, as a person does (it had clicked the shell's
+  own hidden buttons, which is why 1.38.0 passed). MW-86.
+
 ## [1.38.0] · 2026-12-10 · Agent: Claude
 - **Access & Organisations completed** (owner, 10 Dec: the 118-item gap list "Access & Organisations — full gap list",
   fix every point; MW-86, DEC-190). Every item was built or, where it needs something outside COREI, is stated below.

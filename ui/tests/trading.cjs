@@ -2404,6 +2404,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok(side.includes('Team')&&side.includes('Organisations'),'Access sections in the explorer: '+side.join('|'));
   assert.ok(!side.some(t=>/Market data ›/.test(t)),'no unrelated links in the Access explorer');
   const sec=name=>{const b=$$('.cfg-nav button').find(b=>b.textContent.trim()===name);assert.ok(b,`Access section ${name}`);return b;};
+  // 1.38.1: the explorer (the side list people actually click) opens every section — it used to open only My account
+  for(const [row,check] of [['Roles','.acc-roles'],['Team','.acc-filters [aria-label="Find a person"]'],['Organisations','.acc-stats']]){
+    [...w.document.querySelectorAll('.explorer .sb-row')].find(b=>b.textContent.trim()===row).click();await settle(8);
+    assert.ok(w.document.querySelector(check),`the explorer opens Access › ${row}`);}
   for(const name of ['My account','Team','Roles','Approvals (1)','Access reviews','Activity','Settings','Organisations','Logins','Invitations','Platform settings','Isolation tiers','Access log','Permission map'])sec(name);
   assert.ok(!$$('.cfg-nav button').some(b=>b.textContent.trim()==='Family & delegates'),'family & delegates is not offered in a firm (N8)');
   // My account (M1-M12): one header, profile and security as rows, devices, a QR code for two-factor

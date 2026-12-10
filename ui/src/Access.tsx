@@ -50,7 +50,8 @@ export function OrgSwitcher() {
 export default function AccessView() {
   const [me] = useMe();
   const [ap] = useData<Row>(me && (me.permissions ?? []).includes('org.view') ? `${A}/approvals` : null, 60_000);
-  if (!me) return <StageShell view="Access" single sections={[{ id: 'me', label: 'My account', group: 'Overview', hint: 'Your sign-in and organisations.', render: () => <Loading /> }]} allPanels={false} />;
+  // 1.38.1: the shell mounts only once the sections are known, so it opens at the chosen or linked section.
+  if (!me) return <div className="content"><Loading what="Access" /></div>;
   const has = (p: string) => (me.permissions ?? []).includes(p);
   const platform = !!me.platform;
   const t = me.tenant ?? {};
