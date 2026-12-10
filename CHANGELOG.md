@@ -6,7 +6,7 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
 
 ## [1.37.0] · 2026-12-10 · Agent: Claude
 - **Strategy lifecycle** (owner, 10 Dec: no way to change a strategy's code, delete a test strategy or archive one,
-  MW-84, DEC-188): Archive (reason; hides it from Studio, intelligence cases and the default registry list; frozen),
+  MW-85, DEC-189): Archive (reason; hides it from Studio, intelligence cases and the default registry list; frozen),
   Restore (back to the status it had), Delete permanently (admin, re-authentication, type the code; only a strategy that
   was never approved, deployed, signalled or run; leaves a tombstone and keeps every backtest and optimisation row so the
   trial count stays honest), Delete draft version (never approved, unused). Code and name are editable; a code change
@@ -23,6 +23,24 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   actions in the strategy window, Delete draft.
 - Tests: `test_strategy_lifecycle.py` (6) and related strategy/access suites pass; UI suite 133 PASS (two new tests).
 - Not verified: on the live server until deployed.
+## [1.36.2] · 2026-12-10 · Agent: Claude
+- **No working database backup since 1.33.0 (critical)** (owner's check of the live site, DEC-188, MW-84): the nightly
+  pg_dump refused the organisation tables (FORCE row-level security: "query would be affected by row-level security
+  policy"). The backup now reads through the policy with every organisation visible (`--enable-row-security`,
+  `corei.tenant_all=on`). Reproduced on a 1.36 database as the server role; the fixed dump restores with every row count
+  equal. Test: a database whose owner is under FORCE RLS, with an organisation context left set, dumps every row.
+- **Content is 12 px** (owner: important text was small): measured screen by screen on the live server — table cells,
+  list items, labels and paragraphs were 11 px on Home, Market data, Option chain, Strategies, Strategy Studio,
+  Portfolio, Post-trade, Execution and Access. They are 12 px now; 11 px stays for column headers, badges, captions and
+  meta lines only. Section headings 12 px with 4 px margins (Signals had 10 px gaps above every table).
+- **The (i) is quiet and takes no line:** a small muted italic i (no circle, no fill), brighter only on hover. A long
+  note folds into the (i) at the end of its section's title (one (i) per title, showing all its notes); it no longer
+  keeps a row of its own. Short notes are plain text without an (i) in front. The (i) is drawn by CSS, so titles keep
+  their own text.
+- **Access › Roles is one compact table** (role, what it does, can, cannot, people) instead of 190 px cards.
+- Tests: backup under FORCE RLS; UI: folded note behind its title's (i), roles table; all UI suites, density check.
+- Not done: rewording each note (the text is unchanged, now behind the (i)); screens checked on the live server by
+  injecting the new styles in a browser only — the full look after deploy still needs the owner's eye.
 
 ## [1.36.1] · 2026-12-10 · Agent: Claude
 - **Indian instruments showed "There are no stored bars for NSE_INDEX"** (owner's check of the live site after 1.35.3, released as 1.36.1,

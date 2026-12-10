@@ -94,3 +94,8 @@ button.danger { border-color: var(--live, #c62828); color: var(--live, #c62828);
 .acc-kicker { font-size: max(11px, .78em); text-transform: uppercase; letter-spacing: .06em; color: var(--muted, var(--text)); }
 .acc-dl dd .linkish { margin-left: 8px; }
 button.linkish { border: 0; background: none; padding: 0; color: var(--accent, #1e66d0); cursor: pointer; text-decoration: underline; font: inherit; }
+/* 1.36.2: Roles as one table (no cards). */
+.acc-roles td { vertical-align: top; }
+.acc-roles .acc-sub { color: var(--muted); }
+.acc-roles .acc-no { color: color-mix(in srgb, var(--live, #c62828) 70%, var(--text)); }
+.acc-roles td.acc-actions { white-space: nowrap; }

@@ -7,7 +7,7 @@
  * evidence), and each stage has the same kind of sub-tabs (Prove: Funnel | Robustness | Regime | Capacity | Research log |
  * Jobs; Go live: Gates | Case & compliance | Runs | Start a run | Options; Watch: Health | Why | Challenger). The Strategies
  * screens that duplicated these were removed and their addresses open the matching stage and sub-tab here.
- * 1.37.0 (DEC-188): the header shows the strategy's name and code (✎ Rename, the code with a reason), its scope (Universal or
+ * 1.37.0 (DEC-189): the header shows the strategy's name and code (✎ Rename, the code with a reason), its scope (Universal or
  * the instruments it is limited to), "n of 7 gates passed" with each gate named, and ⋯ for Archive / Restore / Delete
  * permanently (StrategyLifecycle.tsx). Build moved to StudioBuild.tsx and was redesigned as form rows.
  * Purpose: thin views over /api/studio/... and /api/strategy-intel/...; every action asks for a reason where the backend does.

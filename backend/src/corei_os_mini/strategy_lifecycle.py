@@ -1,4 +1,4 @@
-"""Strategy lifecycle: archive, restore and permanent delete (1.37.0, DEC-188).
+"""Strategy lifecycle: archive, restore and permanent delete (1.37.0, DEC-189).
 
 Why it exists: strategies made for a test or by mistake stayed in every list for ever; a strategy could only be ACTIVE or
 RETIRED, and nothing could be removed.

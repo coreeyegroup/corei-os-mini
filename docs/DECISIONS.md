@@ -2340,7 +2340,19 @@ buttons or cover windows when they appear or go; field hints into placeholders a
 - **Not yet:** a per-screen pass on wording (each note keeps its text, now behind (i)); visual sign-off on the live
   server after deploy.
 
-## DEC-188 · Strategy lifecycle: archive by default, delete only what never mattered (1.37.0, MW-84)
+## DEC-188 · Backups under row-level security; 12 px content; a quiet (i) (1.36.2, MW-84)
+Source: the owner's check of the live site, 10 Dec 2026 ("something seriously went wrong"; "for many important things
+the font size is small, gap is more"; "(i) should not look highlighted, should not grab attention, minimal font size").
+- **Backups:** organisation tables carry FORCE row-level security (1.33.0, DEC-182), so pg_dump as the application role
+  refused them and every nightly backup since failed. The dump reads through the policy with `corei.tenant_all=on`
+  (the policy's own "all organisations" switch) and `--enable-row-security`; it is complete. Alternatives: a separate
+  role with BYPASSRLS (needs a superuser step on every server) or dropping FORCE (weakens isolation) — rejected.
+- **Type:** content (tables, lists, labels, paragraphs) is 12 px; 11 px only for column headers, badges, captions and
+  meta. Measured per screen on the live server before the change.
+- **(i):** muted, no border, 11 px; long notes fold into their section title's (i) (one per title), so no row holds only
+  an (i); short notes have no (i).
+
+## DEC-189 · Strategy lifecycle: archive by default, delete only what never mattered (1.37.0, MW-85)
 Source: the owner, 10 Dec 2026: strategies built for a test or by mistake must be deletable or archivable; the code must
 be editable; the Build screen must be clean and show whether a strategy is universal or for one instrument.
 - **Archive is the normal way out.** It keeps everything, hides the strategy from working lists and freezes it; Restore

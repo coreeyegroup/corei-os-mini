@@ -1,7 +1,7 @@
 /* Strategy configuration (split out of Configuration.tsx in 1.26.0, CR-30): the strategy registry (strategies,
  * versions, parameters, evidence) and strategy deployments (instrument, account, data feed and backup feed, sizing,
  * exits). Behaviour is unchanged; Configuration re-exports both, so every importer keeps working.
- * 1.37.0 (DEC-188): Active / Archived / All filter, archive several at once, the code is editable (with a reason),
+ * 1.37.0 (DEC-189): Active / Archived / All filter, archive several at once, the code is editable (with a reason),
  * Archive / Restore / Delete permanently in the strategy window (StrategyLifecycle.tsx), and a never-approved draft
  * version can be deleted.
  * Must never: change a version after approval, send an order, or hide a readiness blocker.

@@ -1,4 +1,4 @@
-/* Strategy lifecycle actions: rename, archive, restore, delete permanently (1.37.0, DEC-188).
+/* Strategy lifecycle actions: rename, archive, restore, delete permanently (1.37.0, DEC-189).
  * Why it exists: a strategy made for a test or by mistake could not be removed, and its code could not be changed on screen
  * although the server allowed it. One panel, used by the Studio header and by Strategies & evidence, so both behave alike.
  * Purpose: RenameForm (name; code with a reason), LifecycleActions (archive / restore / delete with the server's own

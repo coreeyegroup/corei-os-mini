@@ -1,4 +1,4 @@
-"""Strategy lifecycle against PostgreSQL: archive, restore, permanent delete, draft-version delete (1.37.0, DEC-188).
+"""Strategy lifecycle against PostgreSQL: archive, restore, permanent delete, draft-version delete (1.37.0, DEC-189).
 
 Why it exists: strategies made for a test or by mistake must be removable, while anything that traded stays on record and
 no deletion may hide how many research trials were made.

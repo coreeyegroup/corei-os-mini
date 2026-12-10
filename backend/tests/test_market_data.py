@@ -7,6 +7,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import subprocess
 from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 import sys
@@ -367,6 +368,37 @@ class MarketData(unittest.TestCase):
             self.assertEqual(done['files']['copied'], done['files']['files'] - 1)
             self.assertEqual(len(done['files']['changed_not_copied']), 1)   # the tampered file is not backed up over a good copy
             self.assertTrue(done['files']['same_disk'])
+            # 1.36.2: the live server's role is subject to the organisations' FORCE row-level security (1.33.0) and
+            # pg_dump refused those tables, so there was no backup. Dump a database whose owner is under FORCE RLS
+            # with a policy like corei_tenant_visible: the dump must succeed and carry every row.
+            from psycopg.conninfo import conninfo_to_dict, make_conninfo
+            base = conninfo_to_dict(self.url)
+            admin = psycopg.connect(make_conninfo(**{**base, 'dbname': 'postgres'}), autocommit=True)
+            admin.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='corei_rls_dumper') THEN CREATE ROLE corei_rls_dumper LOGIN; END IF; END $$")
+            role_pw = __import__('secrets').token_hex(12)   # a throwaway test password (CI signs in with passwords)
+            admin.execute(sql.SQL('ALTER ROLE corei_rls_dumper PASSWORD {}').format(sql.Literal(role_pw)))
+            admin.execute('DROP DATABASE IF EXISTS corei_rls_backup_test')
+            admin.execute('CREATE DATABASE corei_rls_backup_test OWNER corei_rls_dumper')
+            rls_url = make_conninfo(**{**base, 'dbname': 'corei_rls_backup_test', 'user': 'corei_rls_dumper', 'password': role_pw})
+            with psycopg.connect(rls_url, autocommit=True) as own:
+                own.execute('CREATE TABLE org_rows (tenant_id text, v text)')
+                own.execute("INSERT INTO org_rows VALUES ('firm-a', 'kept-a'), ('firm-b', 'kept-b')")
+                own.execute('ALTER TABLE org_rows ENABLE ROW LEVEL SECURITY')
+                own.execute('ALTER TABLE org_rows FORCE ROW LEVEL SECURITY')
+                own.execute("""CREATE POLICY corei_tenant ON org_rows USING (COALESCE(current_setting('corei.tenant_id', true), '') = ''
+                               OR current_setting('corei.tenant_all', true) = 'on' OR tenant_id = current_setting('corei.tenant_id', true))""")
+            admin.execute("ALTER DATABASE corei_rls_backup_test SET corei.tenant_id = 'firm-a'")   # an organisation context left set
+            try:
+                with patch.dict(os.environ, {'COREI_BACKUP_DIR': str(backup_dir / 'rls'), 'COREI_PG_DUMP': dump, 'COREI_DATABASE_URL': rls_url}):
+                    rls = jobs.backup(self.root)
+                self.assertNotIn('error', rls['database'] or {}, rls)
+                rows = subprocess.run([str(Path(dump).with_name('pg_restore')), '--data-only', '--file=-', rls['database']['path']],
+                                      capture_output=True, text=True, check=True).stdout
+                self.assertIn('kept-a', rows)
+                self.assertIn('kept-b', rows, 'every organisation\'s rows are in the backup')
+            finally:
+                admin.execute('DROP DATABASE IF EXISTS corei_rls_backup_test WITH (FORCE)')
+                admin.close()
         # Health shows all of it.
         report = self.ok(self.alice.get('/api/infra/health'))
         names = {c['name']: c for c in report['checks']}

@@ -1,4 +1,4 @@
--- 1.37.0 (DEC-188): strategy lifecycle — archive, restore and permanent delete of strategies made for a test or by mistake.
+-- 1.37.0 (DEC-189): strategy lifecycle — archive, restore and permanent delete of strategies made for a test or by mistake.
 -- Why: a strategy could only be ACTIVE or RETIRED; tests and mistakes stayed in every list for ever.
 -- What:
 --   * ARCHIVED status: hidden from lists by default, read-only, restorable (archived_from remembers ACTIVE or RETIRED).

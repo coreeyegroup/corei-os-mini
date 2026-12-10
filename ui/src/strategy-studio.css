@@ -398,7 +398,7 @@
 .sflow-tabs { border-bottom: 1px solid var(--line, #ddd); margin-bottom: 8px; }
 .sflow-tabs button[aria-selected="true"] { font-weight: 600; border-bottom: 2px solid currentColor; }
 
-/* 1.37.0 (DEC-188): Studio header and Build as form rows — label left, control right, unit and help underneath; one
+/* 1.37.0 (DEC-189): Studio header and Build as form rows — label left, control right, unit and help underneath; one
    column when the panel is narrow. Labels can no longer wrap next to the wrong box. */
 .sflow-head { flex-direction: column; align-items: stretch; gap: 6px; }
 .sflow-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

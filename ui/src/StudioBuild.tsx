@@ -1,4 +1,4 @@
-/* Strategy Studio › Build, redesigned (1.37.0, DEC-188).
+/* Strategy Studio › Build, redesigned (1.37.0, DEC-189).
  * Why it exists: the Build stage put each label on the same line as its box, so labels wrapped next to the wrong field;
  * parameters, components, risk and execution were raw JSON boxes; the test account was an id typed by hand; and a required
  * parameter could be removed by mistake.
