@@ -174,6 +174,18 @@ def _state(db, dep, tf, src, bar_time, target, error):
                (str(dep['id']), tf, src and src[0], src and src[1], bar_time, target, error))
 
 
+def _cockpit(now: datetime, out: dict, errors: list[str], auto: bool) -> None:
+    """1.39.0: the cockpit's watches, live truth and the nightly research run (throttled inside cockpit.tick)."""
+    try:
+        from . import cockpit
+        c = cockpit.tick(now, auto=auto)
+        out['cockpit'] = c['decisions']
+        errors.extend(f'cockpit {e}' for e in c['errors'])
+    except Exception as exc:  # noqa: BLE001 - the cockpit never stops the trading cycle
+        log.exception('Cockpit tick failed')
+        errors.append(f'cockpit: {type(exc).__name__}: {exc}'[:300])
+
+
 def cycle(now: datetime | None = None, force: bool = False) -> dict:
     """One trading cycle; returns what it did. Each deployment runs in its own transaction (one failure stays local)."""
     started = _time.monotonic()
@@ -184,6 +196,7 @@ def cycle(now: datetime | None = None, force: bool = False) -> dict:
         cfg = settings(db)
         deps = deployments(db, 'ACTIVE')
     if not cfg.get('runtime_enabled') and not force:
+        _cockpit(now, out, errors, auto=False)   # 1.39.0: research and SHOW/ASK go on; AUTO waits while the runtime is paused
         STATUS.update({'last_run_at': now.isoformat(), 'paused': True})
         return {**out, 'paused': True}
     closes: dict = {}
@@ -233,6 +246,7 @@ def cycle(now: datetime | None = None, force: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001
         log.exception('Drift check failed')
         errors.append(f'drift: {type(exc).__name__}: {exc}'[:300])
+    _cockpit(now, out, errors, auto=True)
     STATUS.update({'last_run_at': now.isoformat(), 'duration_ms': round((_time.monotonic() - started) * 1000), 'errors': errors[:20],
                    'paused': False, **{k: out[k] for k in ('deployments', 'signals', 'orders')}})
     return {**out, 'errors': errors}

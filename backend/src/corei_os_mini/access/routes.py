@@ -85,6 +85,15 @@ RULES: list[tuple[frozenset[str], str, str]] = [
     (W, r'^/api/trading/(studio|strategies|strategy-versions|signal-library|formulas|algorithms)', 'strategy.edit'),
     (W, r'^/api/trading/runtime/', 'trading.desk.run'),
     (W, r'^/api/trading/deployments/\{deployment_id\}/pilot', 'strategy.run.activate'),
+    # 1.39.0: Instrument cockpit and Command view
+    (W, r'^/api/cockpit/settings$', 'org.settings.edit'),
+    (W, r'^/api/cockpit/truth/cells/\{cell_id\}/status$', 'strategy.backtest'),   # Production also needs strategy.version.approve (handler)
+    (W, r'^/api/cockpit/truth', 'strategy.backtest'),
+    (W, r'^/api/cockpit/decisions/\{decision_id\}/(approve|reject)$', 'trading.order.place'),
+    (W, r'^/api/cockpit/(watches|tick)', 'strategy.run.activate'),
+    (R, r'^/api/cockpit', 'strategy.view'),
+    (W, r'^/api/command/views', AUTH),
+    (R, r'^/api/command', 'trading.view'),
     # desks (My workspaces)
     (W, r'^/api/trading/(desks|workspaces)/\{[a-z_]+\}/(start|resume|apply|pause|stop|emergency|runs)', 'trading.desk.run'),
     (W, r'^/api/trading/(desks|workspaces)', 'strategy.edit'),

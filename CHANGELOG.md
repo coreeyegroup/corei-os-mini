@@ -4,6 +4,58 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.39.0] · 2026-12-11 · Agent: Claude
+- **Signal Truth Engine, Combination Brain, Instrument cockpit and Command view** (owner, 11 Dec: "build all above … every
+  feature, option, control, setting" — the designs `claude/signal-truth-engine-and-combination-brain-2026-12-11.md` and
+  `claude/signal-cockpit-and-command-view-2026-12-11.md`; MW-87, DEC-191).
+  - **Truth Engine (Step 2, seven layers)** `trading/truth_events.py`, `truth_context.py`, `truth_stats.py`, `truth.py`:
+    events, not bars (entry / flip / strength step, hysteresis) with uniqueness weights; every event replayed as a real
+    trade from the next open (SL, TP1 part with break-even, TP2, time-out; stop first on a bar touching both; spread,
+    slippage, commission) and on the opposite side for the random-direction baseline; a context fingerprint of 14
+    features (market state with/against, volatility, session by market, day, expiry day and news window from the event
+    calendar, higher timeframe, key level, round number, related market, spread, since last signal, score speed);
+    empirical-Bayes shrinkage along a path (all instruments → asset class → cell → strength → state → volatility →
+    session) stored as a count tree; purged and embargoed walk-forward with reliability bins, ECE and Brier; edge over
+    random with a weighted t; Benjamini–Hochberg q across the run; stability by year and state; SL/TP1/TP2 learned from
+    MAE/MFE; when it works / fails. **Research factory**: nightly (and on request) for every signal formula × collected
+    instrument × timeframe, statuses NEEDS_DATA / CANDIDATE / VALIDATED / PRODUCTION (a Risk approver only) / WATCH /
+    RETIRED with written rules and an insert-only log. **Live truth**: each live prediction stored and resolved from later
+    bars; a sequential z-test puts a drifting formula on Watch and drops every AUTO watch using it to ASK.
+  - **Combination Brain (Step 3, eight mechanisms)** `trading/brain.py`: groups learned from the formulas' score
+    correlation (independent views counted), market-state specialists (a view is muted where it is not proven or not
+    above its baseline), meta-labelling (L2 logistic in time order, used only when it beats the base rate on the last
+    30 %), ABSTAIN on confident disagreement, weights from recent edge shrunk to long-run and capped at 40 %, the selection
+    rule tested for k = 1/2/3/5 with deflated Sharpe and PBO, portfolio currency/asset budget, contributions in
+    percentage points and what would change the decision; size multiplier = fractional Kelly × confidence × portfolio.
+  - **Instrument cockpit** (`trading/cockpit.py`, new view Signal cockpit): every signal formula with evidence grade
+    (A/B/C, sources, overridable), strength, status and its probabilities in conditions like now with cases and borrowed
+    share; the Brain; the plan — entry (market or limit at the formula line), SL (structure, never tighter than the
+    learned stop nor wider than the cap), TP1 (learned or the nearest level), TP2, the odds of each level at exactly these
+    distances, size from risk % × multiplier cut by the account limits, two legs; the chart with past outcomes and the
+    plan levels; a formula's truth card (outcomes with bands, calibration, lifts, years, events, status history,
+    promote / watch / retire / reset); filters now. **Watches**: SHOW / ASK / AUTO per instrument × timeframe (AUTO only
+    with every voting view in Production; broker AUTO only after live decisions without drift; AUTO waits while the
+    runtime is paused); **Decisions**: held plans approved (two COCKPIT orders through oms.place, risk and kill switches
+    always apply) or rejected; expiry. **Research factory** and **Research settings** (every parameter, versioned,
+    audited, admin) and **Evidence grades** screens.
+  - **Command view** (`command_view.py`, new view): Needs attention first (Home's list plus broker logins, loss-limit use,
+    kill switches, unknown and held orders, breaks, cockpit plans, truth cells on Watch, drifting strategies); five lenses
+    over every account in the person's scope — by person (holder groups, logins), broker (connections, logins, rejects,
+    feeds), strategy (runs with drift, watches), risk (accounts × limits heat map), execution (one blotter, unknown first,
+    slippage, held plans) — an account drawer (risk & limits, portfolio, execution, strategies, activity), columns,
+    filters, saved and shared views.
+  - Migration `112_signal_truth_cockpit.sql`: truth_settings, truth_runs, truth_cells, truth_status_log (insert-only),
+    cockpit_watches, cockpit_decisions, truth_live, ops_saved_views (organisation tables with tenant fill and RLS); order
+    source COCKPIT. Runtime cycle runs the cockpit loop (throttled: watches each minute, live truth every 5 minutes,
+    the nightly run after the configured hour).
+- Tests: `test_signal_truth.py` (23, pure), `test_cockpit.py` (factory, cockpit, statuses and permissions, settings,
+  watches, AUTO rules, approval to two COCKPIT orders, reject, the five lenses, attention, drawer, saved views, audit);
+  UI `tests/intelligence.cjs` (4) — UI suite 137 PASS; classic roles gain or lose nothing (checked against main).
+- Not done / not verified: the second leg's stop is not moved to entry automatically after TP1 (the order engine has no
+  amend for a filled order's protective stop) — an alert asks the operator; DXY, yields and India VIX feed the context
+  only when collected and named in `context_symbols`; the event calendar is the existing F&O events table; numbers need a
+  research run first (nothing is measured on deploy); the live server is not verified until deployed.
+
 ## [1.38.1] · 2026-12-11 · Agent: Claude
 - **Fix: Access opened only My account** (owner, 11 Dec: "apart from my account nothing is opening"). The side list
   (explorer) sends a go-to-section message; the Access screen first showed while still loading with only My account,

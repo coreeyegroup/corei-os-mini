@@ -17,6 +17,8 @@ export const views = [
   "Settings",
   "Flow",
   "Access",
+  "Cockpit",
+  "Command",
 ] as const;
 export type View = (typeof views)[number];
 export type Layout = {
