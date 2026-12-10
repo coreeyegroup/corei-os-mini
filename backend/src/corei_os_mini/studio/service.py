@@ -112,7 +112,7 @@ def _revision(db, version_id, d: defn.Definition, h: str, view: str, note: str, 
 
 def detail(db, version_id: UUID) -> dict:
     from . import research
-    v = db.execute('SELECT v.*, s.code, s.name, s.applies_to FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id WHERE v.id=%s',
+    v = db.execute('SELECT v.*, s.code, s.name, s.applies_to, s.status AS strategy_status FROM cfg_strategy_versions v JOIN cfg_strategies s ON s.id=v.strategy_id WHERE v.id=%s',
                    (str(version_id),)).fetchone()
     if not v:
         raise HTTPException(404, 'Strategy version not found.')
@@ -138,7 +138,7 @@ def detail(db, version_id: UUID) -> dict:
                                                   LEFT JOIN si_live_metrics m ON m.deployment_id=d.id WHERE d.strategy_id=%s AND d.status <> 'ENDED'
                                                   ORDER BY d.created_at""", (str(v['strategy_id']),)).fetchall()]
     from ..stratintel import cases
-    return {'version': store.clean(v), 'definition': d.model_dump(mode='json'), 'hash': h, 'views': defn.views(d), 'editable': v['state'] == 'DRAFT',
+    return {'version': store.clean(v), 'definition': d.model_dump(mode='json'), 'hash': h, 'views': defn.views(d), 'editable': v['state'] == 'DRAFT' and v['strategy_status'] != 'ARCHIVED', 'strategy_status': v['strategy_status'],   # 1.37.0: archived = read-only
             'tested': tested, 'revisions': revs, 'versions': versions, 'trials': research.trials(db, v['strategy_id']),
             'case': store.clean(case) if case else None, 'gates': gates, 'runs': runs,
             'next_action': cases.next_action(dict(case), gates, [{'decay': r.get('decay'), 'health': r.get('health') if r.get('health') is not None else 100}

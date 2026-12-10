@@ -68,6 +68,7 @@ RULES: list[tuple[frozenset[str], str, str]] = [
     (W, r'^/api/config/approvals', 'risk.approve'),
     (W, r'^/api/config/live-readiness', 'risk.live.approve'),
     # strategies, versions, runs
+    (frozenset({'DELETE'}), r'^/api/config/strategies/\{strategy_id\}$', 'org.admin'),   # 1.37.0: permanent delete (never-traded only)
     (W, r'^/api/config/strategy-versions/\{[a-z_]+\}/(approve|reject|retire|transition)', 'strategy.version.approve'),
     (W, r'^/api/config/(strategies|strategy-versions)', 'strategy.edit'),
     (W, r'^/api/config/deployments/\{deployment_id\}/(transition|activate)', 'strategy.run.activate'),

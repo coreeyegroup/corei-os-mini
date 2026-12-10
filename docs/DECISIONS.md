@@ -2339,3 +2339,17 @@ buttons or cover windows when they appear or go; field hints into placeholders a
 - **Never folded:** errors, warnings, blocking reasons, LIVE/money, stale data, units, confirmation effects.
 - **Not yet:** a per-screen pass on wording (each note keeps its text, now behind (i)); visual sign-off on the live
   server after deploy.
+
+## DEC-188 · Strategy lifecycle: archive by default, delete only what never mattered (1.37.0, MW-84)
+Source: the owner, 10 Dec 2026: strategies built for a test or by mistake must be deletable or archivable; the code must
+be editable; the Build screen must be clean and show whether a strategy is universal or for one instrument.
+- **Archive is the normal way out.** It keeps everything, hides the strategy from working lists and freezes it; Restore
+  returns it to its earlier status. A strategy with an open run cannot be archived.
+- **Delete is for mistakes only:** admin, re-authentication, typed code, reason; refused once the strategy was approved,
+  deployed, produced signals or structure runs. A tombstone records what was deleted, by whom and why.
+- **Trials are never deleted.** Backtest and optimisation rows stay, so the deflated-Sharpe trial count cannot be
+  lowered by deleting failed attempts.
+- **Case events stay append-only** except one narrow exception: the purge of the strategy being deleted, inside that
+  transaction (`corei.purge_strategy`).
+- **Code changes need a reason** and are audited; links use the id, so nothing breaks.
+- **Build screen:** structured fields first, JSON only under Advanced (Pro view); scope shown as a badge everywhere.

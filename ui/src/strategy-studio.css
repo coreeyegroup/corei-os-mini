@@ -397,3 +397,59 @@
 .sflow-steps .sflow-tools { margin-left: auto; }
 .sflow-tabs { border-bottom: 1px solid var(--line, #ddd); margin-bottom: 8px; }
 .sflow-tabs button[aria-selected="true"] { font-weight: 600; border-bottom: 2px solid currentColor; }
+
+/* 1.37.0 (DEC-188): Studio header and Build as form rows — label left, control right, unit and help underneath; one
+   column when the panel is narrow. Labels can no longer wrap next to the wrong box. */
+.sflow-head { flex-direction: column; align-items: stretch; gap: 6px; }
+.sflow-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sflow-id { display: flex; flex-direction: column; gap: 3px; }
+.sflow-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sflow-title strong { font-size: 1.15em; }
+.sflow-title code { opacity: .8; }
+.sflow-title .sflow-more { margin-left: auto; min-width: 2.2em; }
+.sflow-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sflow-meta .sflow-gates small { margin-right: 6px; }
+.sflow-scope { display: inline-flex; gap: 3px; }
+.sflow-archived { border-left: 3px solid var(--amber, #b26a00); padding-left: 8px; }
+.slife, .slife-form { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 8px 10px; margin: 6px 0; max-width: 720px; }
+
+.sf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 10px; align-items: start; }
+.sf-sec { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 6px 10px 8px; margin: 0; min-width: 0; }
+.sf-sec > legend { font-weight: 600; padding: 0 4px; }
+.sf-sec-wide { grid-column: 1 / -1; }
+.sf-note { margin: 0 0 6px; opacity: .8; font-size: max(11px, .9em); }
+.sf { display: grid; grid-template-columns: minmax(110px, 170px) minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: center; padding: 3px 0; }
+.sf-l { grid-column: 1; font-weight: 500; overflow-wrap: anywhere; }
+.sf-c { grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.sf-c > input:not([type=checkbox]), .sf-c > select { flex: 0 1 340px; min-width: 0; max-width: 100%; }
+.sf-c > textarea { flex: 1 1 100%; min-width: 0; }
+.sf-u { font-style: normal; opacity: .75; white-space: nowrap; font-size: max(11px, .9em); }
+.sf-h { grid-column: 2; opacity: .75; font-size: max(11px, .85em); line-height: 1.3; }
+.sf-wide { grid-template-columns: minmax(110px, 170px) minmax(0, 1fr); }
+.sf-wide .sf-c > select { flex: 0 1 520px; }
+.sf-ro { opacity: .85; }
+.sf-checks { gap: 4px 10px; }
+.sf-check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: normal; }
+.sf-chips { gap: 4px; }
+.sf-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 0 2px 0 8px; white-space: nowrap; }
+.sf-chip button { border: 0; background: none; padding: 0 4px; cursor: pointer; }
+.sf-empty { opacity: .7; font-style: italic; }
+.sf-rule { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 2px 0; }
+.sf-rule input { width: 9em; }
+.sf-table { width: 100%; }
+.sf-table td { vertical-align: top; }
+.sf-table td input { width: 6em; min-width: 0; }
+.sf-table td select { width: auto; max-width: 100%; }
+.sf-params { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.sf-mini { display: inline-flex; align-items: center; gap: 3px; font-weight: normal; white-space: nowrap; }
+.sf-table .sf-mini input { width: 5em; }
+.sf-warn { grid-column: 1 / -1; color: var(--amber, #b26a00); margin: 2px 0; }
+.sf-adv { margin: 8px 0; }
+.sf-adv summary { cursor: pointer; font-weight: 600; }
+.sf-actions { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 0;
+  margin-top: 8px; background: var(--surface, var(--canvas, #fff)); border-top: 1px solid var(--line, #ddd); }
+.sf-actions input { flex: 1 1 200px; min-width: 0; }
+/* The panel's width decides, not the window's: Studio can sit in a narrow split. */
+.sflow-body.sflow-build { container-type: inline-size; }
+@container (max-width: 780px) { .sf-grid { grid-template-columns: 1fr; } }
+@container (max-width: 520px) { .sf, .sf-wide { grid-template-columns: 1fr; } .sf-c, .sf-h { grid-column: 1; } }

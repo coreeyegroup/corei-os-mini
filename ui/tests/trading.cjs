@@ -63,6 +63,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    state:'FILLED',filled_qty:'0.1',avg_fill_price:'1.08011',reasons:[],time_in_force:'GTC'};
  const kills=[];let chartPlans=false;
  const studioVersions=[];
+ const lifeState={code:'FLOW_ONE',name:'Flow one',status:'ACTIVE',version:5};
  let strategyScanAttempts=0;
  const studioTemplate={schema_version:'1.0',name:'EMA research template',nodes:[
    {id:'bars',type:'input.bars'},{id:'fast',type:'indicator.ema',params:{period:20}},
@@ -107,6 +108,21 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      ? [{id:studioVersions[0].draft_id,name:studioVersions.at(-1).workflow.name,version:studioVersions.length}] : []});
    if(url.endsWith('/api/studio/overview'))return ok({strategies:[{strategy_id:'s-flow',code:'FLOW_ONE',name:'Flow one',stage:'DRAFT',next_action:'Build a version'}],
      ideas:[{code:'TREND_FOLLOW',description:'Trend following'}],algorithms:[{code:'RULES',label:'Rules'},{code:'ENSEMBLE',label:'Ensemble'}],pipeline:{},research_kinds:['BACKTEST','FUNNEL']});
+   // 1.37.0: one Studio version (signal blend on Nifty Bank) and the strategy lifecycle.
+   if(/\/api\/studio\/versions\/v-flow$/.test(url))return ok({version:{id:'v-flow',strategy_id:'s-flow',code:'FLOW_ONE',name:'Flow one',number:1,state:'DRAFT',version:3,algorithm:'SIGNAL_BLEND',applies_to:null},
+     definition:{schema_version:2,universe:{applies_to:[],contract_rule:null,note:''},timeframes:{base:'H1',confirm:[]},context:{allowed_regimes:[],blocked_volatility:[],regime_check:'INHERIT'},
+       logic:{kind:'ALGORITHM',algorithm:'SIGNAL_BLEND',parameters:{components:[{kind:'EMA_TREND',parameters:{},weight:1}],gates:[],entry:40,exit:10},direction:'BOTH'},
+       plan:{stop_atr:null,target_r:null,trailing_atr:null,time_exit_bars:null,re_entry_wait_bars:0},sizing:{},risk:{MAX_DAILY_LOSS:'300',CUSTOM_LIMIT:'5'},execution:{},
+       test_settings:{account_id:'u1',broker_symbol:'NSE_INDEX|Nifty Bank',days:365,spread_ticks:0,commission_per_lot:'0',slippage_bps:'0',fill_model:'NEXT_OPEN',cost_model:'FLAT',other_markets:[],other_timeframes:[],quantity:'1',starting_capital:'100000',latency_bars:0},notes:''},
+     hash:'3cdc4275f1aa',views:['RULES','GUIDED','CODE'],editable:lifeState.status!=='ARCHIVED',strategy_status:lifeState.status,tested:null,revisions:[],versions:[{id:'v-flow',number:1,state:'DRAFT',algorithm:'SIGNAL_BLEND'}],
+     trials:{jobs:0},case:{stage:'DRAFT'},gates:{G0:true,G1:true,G2:false},runs:[],next_action:'Backtest it'});
+   if(url.endsWith('/api/studio/versions/v-flow/definition')&&method==='PUT')return ok({saved:true});
+   if(url.endsWith('/config/strategies/s-flow/lifecycle'))return ok({strategy_id:'s-flow',code:lifeState.code,name:lifeState.name,status:lifeState.status,version:lifeState.version,description:'',applies_to:null,
+     facts:{versions:1,deployments:0,backtests:2,research_trials:1,open_runs:0},can_edit:lifeState.status!=='ARCHIVED',can_archive:lifeState.status!=='ARCHIVED',archive_blocked:null,
+     can_restore:lifeState.status==='ARCHIVED',can_delete:true,delete_blocked:null,archived_by:lifeState.status==='ARCHIVED'?'risk-ops':null,archive_reason:lifeState.reason??''});
+   if(url.endsWith('/config/strategies/s-flow')&&method==='PUT'){Object.assign(lifeState,{code:body.code,name:body.name,version:lifeState.version+1});return ok({id:'s-flow',code:body.code});}
+   if(url.endsWith('/config/strategies/s-flow/archive')&&method==='POST'){Object.assign(lifeState,{status:'ARCHIVED',reason:body.reason,version:lifeState.version+1});return ok({status:'ARCHIVED'});}
+   if(url.endsWith('/config/strategies/s-flow/restore')&&method==='POST'){Object.assign(lifeState,{status:'ACTIVE',reason:'',version:lifeState.version+1});return ok({status:'ACTIVE'});}
    if(url.includes('/api/studio/strategies')&&method==='POST')return ok({strategy:{id:'s-new',code:body.code},version_id:'v-new',hash:'abc'});
    if(url.includes('/studio/drafts/')&&method==='PUT'){
      const version={draft_id:url.split('/').at(-1),version:studioVersions.length+1,created_at:now,created_by:'risk-ops',workflow:body.workflow};
@@ -603,7 +619,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      ...(largeScanCatalog?Array.from({length:99},(_,i)=>({id:'batch-'+i,symbol:'BATCH'+i})):[])
    ]});
    if(url.endsWith('/config/algorithms'))return ok({items:[{id:'GRAPH',label:'Calculation graph',
-     schema:{properties:{timeframe:{enum:['H1']},direction:{enum:['BOTH']},graph_code:{type:'string'}}}}]});
+     schema:{properties:{timeframe:{enum:['H1']},direction:{enum:['BOTH']},graph_code:{type:'string'}}}},
+     {id:'SIGNAL_BLEND',label:'Signal blend',description:'Combine library signals',schema:{required:['timeframe','components'],properties:{timeframe:{enum:['H1']},
+       components:{type:'array',title:'Components'},gates:{type:'array',title:'Gates'},entry:{type:'number',title:'Entry',exclusiveMinimum:0,maximum:100,default:40,description:'Enter when |combined| ≥ this'},
+       exit:{type:'number',title:'Exit',minimum:0,exclusiveMaximum:100,default:10,description:'Exit below this'}}}}]});
    if(url.endsWith('/config/strategies')&&method==='POST'){
      const {first_version,...fields}=body;
      const strategy={...fields,id:'new-strategy',status:'ACTIVE'};
@@ -614,6 +633,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.endsWith('/config/strategies/existing-strategy/versions'))return ok({items:[{id:'scan-version',number:2,state:'APPROVED',algorithm:'EMA_CROSSOVER'},{id:'draft-version',number:3,version:4,state:draftApproved?'APPROVED':'DRAFT',algorithm:'EMA_CROSSOVER',parameters:{timeframe:'M5'}}]});
    if(url.endsWith('/config/strategy-versions/draft-version/approve')){draftApproved=true;return ok({id:'draft-version',state:'APPROVED'});}
    if(url.endsWith('/config/strategies/new-strategy/versions'))return ok({items:[{id:'new-draft',number:1,state:'DRAFT',algorithm:'GRAPH',parameters:{timeframe:'H1'}}]});
+   if(url.endsWith('/config/strategies/existing-strategy/lifecycle'))return ok({strategy_id:'existing-strategy',code:'EMA_EXISTING',name:'Existing EMA strategy',status:'ACTIVE',version:2,
+     facts:{versions:2,deployments:1,backtests:3,research_trials:0,open_runs:1},can_archive:false,archive_blocked:'1 run(s) are active, paused or proposed — end them first',
+     can_restore:false,can_delete:false,delete_blocked:'it has 1 run(s) or deployment(s) — paper, demo or live records are kept; 1 version(s) were approved — archive it instead'});
+   if(url.includes('/config/strategies/')&&url.endsWith('/archive')&&method==='POST')return ok({status:'ARCHIVED'});
+   if(url.includes('/config/strategies?')&&url.includes('archived=only'))return ok({items:[]});
    if(url.includes('/config/strategies/')&&url.endsWith('/versions'))return ok({items:[]});
    if(url.includes('/config/strategies'))return ok({items:[...registeredStrategies,
      ...(largeScanCatalog?Array.from({length:100},(_,i)=>({id:'batch-strategy-'+i,code:'BATCH_STRAT_'+i,status:'ACTIVE'})):[])
@@ -1646,6 +1670,63 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(sel&&sel.isConnected)fill(sel,label==='Workflow builder'?'templates':'scan');
    else [...w.document.querySelectorAll('.sflow-bar button')].find(b=>b.textContent.trim()===label).click();
    await settle(3);};
+ // 1.37.0: the header names the strategy (name, code, scope, gates) and offers rename / archive / restore; Build is form rows.
+ { const sflow=()=>w.document.querySelector('.sflow'), q=s=>sflow().querySelector(s), qa=s=>[...sflow().querySelectorAll(s)];
+   const btn=t=>qa('button').find(b=>b.textContent.trim()===t);
+   w.dispatchEvent(new w.CustomEvent('corei-studio-open',{detail:{version:'v-flow'}}));await settle(8);
+   qa('.sflow-steps button').find(b=>b.textContent.trim().endsWith('Build')).click();await settle(8);
+   const proBox=q('.sflow-pro input');if(proBox.checked){proBox.click();await settle(3);}
+   assert.equal(q('[aria-label="Strategy name"]').textContent,'Flow one');
+   assert.equal(q('[aria-label="Strategy code"]').textContent,'FLOW_ONE');
+   assert.equal(q('.sflow-scope').dataset.scope,'UNIVERSAL');assert.match(q('.sflow-scope').textContent,/Universal/);
+   assert.match(q('.sflow-gates').textContent,/2 of 7 gates passed/);
+   assert.match(q('.sflow-gates [title^="G2"]').title,/Research evidence: failed/);
+   // Form rows: every Build row has its label in the first column and its box (and unit) in the second.
+   const rows=qa('.sflow-build .sf');assert.ok(rows.length>15,'Build is laid out as form rows');
+   assert.ok(rows.every(r=>r.querySelector(':scope > .sf-l')&&r.querySelector(':scope > .sf-c')),'label left, control right on every row');
+   const row=l=>rows.find(r=>r.querySelector('.sf-l').textContent.trim()===l);
+   assert.equal(row('Stop').querySelector('.sf-u').textContent,'× ATR');
+   assert.equal(qa('.sflow-build textarea').length,0,'no JSON boxes outside Pro › Advanced');
+   assert.equal(q('[aria-label="Test data source"]').value,'u1|NSE_INDEX|Nifty Bank','the Upstox symbol stays whole in the picker');
+   assert.match(q('[aria-label="Test data source"]').selectedOptions[0].textContent,/UPSTOX_A · NSE_INDEX\|Nifty Bank/);
+   assert.ok(q('.sf-warn'),'no costs set: the screen says results will look better than real trading');
+   assert.equal(q('[aria-label="SIGNAL_BLEND entry"]').value,'40');
+   assert.equal(q('[aria-label="Signals (weighted) 1 formula"]').value,'EMA_TREND');
+   assert.equal(q('[aria-label="Remove Signals (weighted) 1"]'),null,'the only signal cannot be removed');
+   assert.ok(q('[aria-label="Runs only on"] .sf-empty'),'universal: no instruments listed');
+   fill(q('[aria-label="Stop (ATR)"]'),'2');await settle(2);
+   btn('Save revision').click();await settle(6);
+   { const put=calls.findLast(c=>c.url.endsWith('/studio/versions/v-flow/definition')).body.definition;
+     assert.equal(put.plan.stop_atr,'2');assert.equal(put.test_settings.broker_symbol,'NSE_INDEX|Nifty Bank');
+     assert.equal(put.risk.CUSTOM_LIMIT,'5','a limit the form does not show is kept');}
+   // Rename: a new code needs a reason.
+   btn('✎ Rename').click();await settle(3);
+   fill(q('[aria-label="New strategy code"]'),'flow_two');await settle(2);
+   const save=()=>qa('form[aria-label="Rename strategy"] button').find(b=>b.textContent.trim()==='Save');
+   assert.ok(save().disabled,'a code change waits for its reason');
+   fill(q('[aria-label="Reason for the code change"]'),'clearer name');await settle(2);
+   save().click();await settle(8);
+   { const put=calls.findLast(c=>c.url.endsWith('/config/strategies/s-flow')&&c.method==='PUT').body;
+     assert.deepEqual([put.code,put.reason,put.status],['FLOW_TWO','clearer name','ACTIVE']);}
+   assert.equal(q('[aria-label="Strategy code"]').textContent,'FLOW_TWO');
+   // Archive → read-only → restore.
+   q('[aria-label="More strategy actions"]').click();await settle(3);
+   assert.match(q('.slife').textContent,/1 version\(s\) · 0 run\(s\) · 2 backtest\(s\) · 1 research trial\(s\)/);
+   btn('Archive…').click();await settle(2);
+   fill(q('[aria-label="Reason to archive"]'),'made for a test');await settle(2);
+   btn('Archive').click();await settle(10);
+   assert.equal(calls.findLast(c=>c.url.endsWith('/config/strategies/s-flow/archive')).body.reason,'made for a test');
+   assert.match(q('.sflow-archived').textContent,/Archived by risk-ops: made for a test/);
+   assert.equal(btn('Save revision'),undefined,'archived: no save');
+   assert.ok(q('[aria-label="Stop (ATR)"]').disabled,'archived: read-only');
+   q('.sflow-archived button').click();await settle(3);   // the banner's Restore… opens the restore form directly
+   fill(q('[aria-label="Reason to restore"]'),'needed again');await settle(2);
+   btn('Restore').click();await settle(10);
+   assert.equal(q('.sflow-archived'),null);assert.ok(btn('Save revision'));
+   q('[aria-label="More strategy actions"]').click();await settle(3);
+   assert.ok(btn('Delete permanently…')&&!btn('Delete permanently…').disabled,'delete is offered when the server allows it');
+ }
+ console.log('PASS: Studio header names the strategy (name, code, scope, gates) with rename, archive and restore; Build is form rows with pickers and no JSON outside Advanced.');
  await toTools('Workflow builder');
  console.log('PASS: Strategy Studio opens on the strategy flow (Ideas → Review) with the workflow builder and scanner under All tools.');
  // Strategy Studio keeps research, testing and version history in the same workspace.
@@ -1736,7 +1817,27 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  button('New version').click();await settle(4);
  assert.equal($('[aria-label="Strategy graph"]').value,'EMA_STUDIO');
  assert.equal($('[aria-label="Strategy graph version"]').value,'1');
+ // 1.37.0: the code is editable (a new code needs a reason); archive and delete say why they are not possible here.
+ assert.ok(!$('[aria-label="Strategy code"]').readOnly,'the code can be changed after creation');
+ assert.equal($('[aria-label="Reason for the code change"]'),null);
+ fill($('[aria-label="Strategy code"]'),'EMA_RENAMED');await settle(2);
+ assert.ok($('[aria-label="Reason for the code change"]'),'a new code asks for its reason');
+ fill($('[aria-label="Reason for the code change"]'),'naming convention');await settle(2);
+ await submit($('.cfg-detail > .cfg-form'));await settle(6);
+ { const put=calls.findLast(c=>c.url.endsWith('/config/strategies/existing-strategy')&&c.method==='PUT').body;
+   assert.deepEqual([put.code,put.reason],['EMA_RENAMED','naming convention']);}
+ assert.ok($$('[aria-label="Strategy lifecycle"] button').find(b=>b.textContent==='Archive…').disabled,'a running strategy cannot be archived');
+ assert.match($('[aria-label="Strategy lifecycle"]').textContent,/Delete permanently: not possible — it has 1 run\(s\).*archive it instead/);
  $('[aria-label="Close window"]').click();await settle(3);
+ fill($('[aria-label="Show strategies"]'),'only');await settle(6);
+ assert.ok(calls.some(c=>c.url.includes('/config/strategies?archived=only')),'the archived list is asked for');
+ assert.match($('.cfg-records').textContent,/No archived strategies/);
+ fill($('[aria-label="Show strategies"]'),'exclude');await settle(6);
+ $('[aria-label="Select EMA_EXISTING"]').click();await settle(2);
+ fill($('[aria-label="Reason to archive the selected strategies"]'),'clean up old tests');await settle(2);
+ await submit($('form[aria-label="Archive selected"]'));await settle(8);
+ assert.equal(calls.findLast(c=>c.url.endsWith('/config/strategies/existing-strategy/archive')).body.reason,'clean up old tests');
+ console.log('PASS: Strategies & evidence: editable code with a reason, Active/Archived filter, archive several at once, and the reasons when archive or delete is not possible.');
  button('New strategy').click();await settle(3);
  assert.equal($('[aria-label="Name"]').value,'EMA studio rule');
  fill($('[aria-label="Strategy code"]'),'EMA_NEW');

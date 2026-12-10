@@ -186,12 +186,22 @@ def algorithms(response: Response, _: Principal = Depends(current_user)):
 
 
 @router.get('/strategies')
-def list_strategies(response: Response, q: str = Query('', max_length=120), _: Principal = Depends(current_user)):
+def list_strategies(response: Response, q: str = Query('', max_length=120),
+                    archived: Literal['exclude', 'include', 'only'] = Query('exclude'), _: Principal = Depends(current_user)):
+    """1.37.0: archived strategies are left out unless asked for (archived=include|only)."""
     _no_store(response)
+    where = {'exclude': " AND s.status <> 'ARCHIVED'", 'include': '', 'only': " AND s.status = 'ARCHIVED'"}[archived]
     with store.transaction('read') as db:
         pattern = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
-        rows = db.execute(STRATEGY_SELECT + ' WHERE s.code ILIKE %s OR s.name ILIKE %s ORDER BY s.code', (pattern, pattern)).fetchall()
+        rows = db.execute(STRATEGY_SELECT + ' WHERE (s.code ILIKE %s OR s.name ILIKE %s)' + where + ' ORDER BY s.code', (pattern, pattern)).fetchall()
     return {'items': [store.clean(r) for r in rows]}
+
+
+def refuse_archived(db, strategy_id) -> None:
+    """1.37.0: an archived strategy is read-only until it is restored."""
+    row = db.execute('SELECT status FROM cfg_strategies WHERE id=%s', (str(strategy_id),)).fetchone()
+    if row and row['status'] == 'ARCHIVED':
+        raise HTTPException(422, 'This strategy is archived and read-only. Restore it first.')
 
 
 def _applies(db, symbols: list[str] | None) -> list[str] | None:
@@ -250,6 +260,8 @@ def update_strategy(strategy_id: UUID, payload: dict, response: Response, user: 
     data = _parse(StrategyIn, payload)
     with store.transaction('update') as db:
         before = _locked(db, 'cfg_strategies', strategy_id, version, 'strategy')
+        if before['status'] == 'ARCHIVED':
+            raise HTTPException(422, 'This strategy is archived and read-only. Restore it first.')
         if data.code != before['code'] and len(reason.strip()) < 5:   # renamable (0.68.0): everything links by id
             raise HTTPException(422, 'Changing the code needs a reason (at least 5 characters); it is kept in the audit log.')
         if data.status == 'RETIRED' and db.execute("SELECT 1 FROM cfg_deployments WHERE strategy_id=%s AND status='ACTIVE'", (strategy_id,)).fetchone():
@@ -282,7 +294,8 @@ def create_version(strategy_id: UUID, payload: dict, response: Response, user: P
         if not strategy:
             raise HTTPException(404, 'Strategy not found.')
         if strategy['status'] != 'ACTIVE':
-            raise HTTPException(422, 'This strategy is retired. Reactivate it before adding versions.')
+            raise HTTPException(422, 'This strategy is archived. Restore it before adding versions.' if strategy['status'] == 'ARCHIVED'
+                                else 'This strategy is retired. Reactivate it before adding versions.')
         number = db.execute('SELECT coalesce(max(number), 0) + 1 AS n FROM cfg_strategy_versions WHERE strategy_id=%s',
                             (strategy_id,)).fetchone()['n']
         return store.clean(_insert_version(db, strategy_id, number, data, parameters, user.username))
@@ -296,6 +309,7 @@ def update_version(version_id: UUID, payload: dict, response: Response, user: Pr
     parameters = validate_parameters(data.algorithm, data.parameters)
     with store.transaction('update') as db:
         before = _locked(db, 'cfg_strategy_versions', version_id, version, 'strategy version')
+        refuse_archived(db, before['strategy_id'])
         if before['state'] != 'DRAFT':
             raise HTTPException(422, 'Only draft versions can be edited. Create a new version to change rules or parameters.')
         after = db.execute('UPDATE cfg_strategy_versions SET algorithm=%s, parameters=%s, notes=%s, version=version+1, updated_at=now() '
@@ -320,6 +334,7 @@ def approve(actor: str, version_id: UUID, version: int, exception: str | None) -
     from .trading import governance
     with store.transaction('update') as db:
         before = _locked(db, 'cfg_strategy_versions', version_id, version, 'strategy version')
+        refuse_archived(db, before['strategy_id'])
         if before['state'] != 'DRAFT':
             raise HTTPException(422, 'Only draft versions can be approved.')
         validate_parameters(before['algorithm'], before['parameters'])
