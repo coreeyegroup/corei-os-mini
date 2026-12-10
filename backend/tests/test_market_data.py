@@ -375,9 +375,11 @@ class MarketData(unittest.TestCase):
             base = conninfo_to_dict(self.url)
             admin = psycopg.connect(make_conninfo(**{**base, 'dbname': 'postgres'}), autocommit=True)
             admin.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='corei_rls_dumper') THEN CREATE ROLE corei_rls_dumper LOGIN; END IF; END $$")
+            role_pw = __import__('secrets').token_hex(12)   # a throwaway test password (CI signs in with passwords)
+            admin.execute(sql.SQL('ALTER ROLE corei_rls_dumper PASSWORD {}').format(sql.Literal(role_pw)))
             admin.execute('DROP DATABASE IF EXISTS corei_rls_backup_test')
             admin.execute('CREATE DATABASE corei_rls_backup_test OWNER corei_rls_dumper')
-            rls_url = make_conninfo(**{**base, 'dbname': 'corei_rls_backup_test', 'user': 'corei_rls_dumper'})
+            rls_url = make_conninfo(**{**base, 'dbname': 'corei_rls_backup_test', 'user': 'corei_rls_dumper', 'password': role_pw})
             with psycopg.connect(rls_url, autocommit=True) as own:
                 own.execute('CREATE TABLE org_rows (tenant_id text, v text)')
                 own.execute("INSERT INTO org_rows VALUES ('firm-a', 'kept-a'), ('firm-b', 'kept-b')")
