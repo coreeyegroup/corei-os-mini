@@ -154,6 +154,8 @@ def tenant_settings(t: dict) -> dict:
             'mfa_required': s.get('mfa_required', t['kind'] == 'FIRM'), 'session_minutes': s.get('session_minutes', 720),
             'ip_allow': s.get('ip_allow', []), 'transparency': s.get('transparency'), 'review_days': s.get('review_days'),
             'family': bool(s.get('family')), 'review_campaign': s.get('review_campaign'),
+            'orders_paused': {'DEMO': bool((s.get('orders_paused') or {}).get('DEMO')), 'LIVE': bool((s.get('orders_paused') or {}).get('LIVE'))},
+            'advanced_screens': bool(s.get('advanced_screens', (t or {}).get('kind') == 'FIRM')),
             **{k: v for k, v in _security.policy(t).items() if k != 'ip_allow'}}
 
 
@@ -552,7 +554,7 @@ def put_tenant_settings(actor: str, tenant_id, patch: dict, reason: str) -> dict
             raise HTTPException(422, 'Duty set: ' + ', '.join(cat.DUTY_SET_CHOICES))
         _security.validate(patch)
         new = cur | {k: v for k, v in patch.items() if k in {'self_approval', 'grant_approval', 'duty_set', 'mfa_required', 'session_minutes', 'ip_allow',
-                                                             'transparency', 'review_days', *_security.DEFAULTS}}
+                                                             'transparency', 'review_days', 'orders_paused', 'advanced_screens', *_security.DEFAULTS}}
         after = db.execute('UPDATE org_tenants SET settings=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *', (Jsonb(new), str(tenant_id))).fetchone()
         store.audit(db, actor, 'SETTINGS', 'organisation', tenant_id, {'settings': cur}, {'settings': new}, reason)
         return store.clean(dict(after)) | {'effective': tenant_settings(dict(after))}
@@ -754,7 +756,13 @@ def signup(*, kind: str, username: str, display_name: str, password: str, email:
         if invite and invite['purpose'] == 'JOIN':
             target = db.execute('SELECT kind FROM org_tenants WHERE id=%s', (invite['tenant_id'],)).fetchone()
             mode = 'owner_family' if target and target['kind'] == 'INDIVIDUAL' else 'in_house'
-        if not opts['modes'].get(mode):
+        owner_invite = bool(invite and invite['purpose'] == 'JOIN' and invite['role_code'] == 'OWNER')
+        if owner_invite:   # 1.40.0: the platform made this organisation and invites its owner — not a public sign-up mode
+            mode = 'owner_invitation'
+        fixed = ((invite or {}).get('scope') or {}).get('login') if invite else None
+        if fixed and username != str(fixed).lower():   # 1.40.0: the login the inviter chose (fixes a mistyped login)
+            raise HTTPException(422, f'This invitation is for the login {fixed}: use it (you choose only your password).')
+        if not owner_invite and not opts['modes'].get(mode):
             raise HTTPException(403, f"Sign-up for {mode.replace('_', ' ')} is switched off on this platform"
                                      f"{' for ' + jurisdiction if jurisdiction != 'GLOBAL' else ''}. Ask the platform owner for an invitation.")
         if db.execute('SELECT 1 FROM cfg_users WHERE username=%s', (username,)).fetchone():
@@ -764,7 +772,7 @@ def signup(*, kind: str, username: str, display_name: str, password: str, email:
                       VALUES (%s,%s,%s,%s,'{}',false,%s)""", (uid, username, display_name or username, oa.hash_password(password), email))
         store.audit(db, username, 'SIGN_UP', 'user', uid, None, {'username': username, 'mode': mode}, '')
         if invite and invite['purpose'] == 'JOIN':
-            m = add_membership(db, username, invite['tenant_id'], uid, 'MEMBER')
+            m = add_membership(db, username, invite['tenant_id'], uid, 'OWNER' if owner_invite else 'MEMBER')
             share = invite.get('scope') or {}
             if share.get('access') in ('VIEW', 'TRADE') and share.get('accounts'):   # 1.38.0: a family / delegate invitation
                 role = {'VIEW': 'FAMILY_VIEWER', 'TRADE': 'DELEGATE_TRADER'}[share['access']]

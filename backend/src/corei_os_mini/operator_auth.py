@@ -187,6 +187,13 @@ def session_user(request: Request) -> Principal:
         raise HTTPException(403, 'Change your password before continuing.')
     if principal.mfa_setup_required and request.url.path not in _SETUP_PATHS:
         raise HTTPException(403, 'Set up two-factor sign-in (an authenticator app) before continuing: your account menu › Two-factor sign-in.')
+    request.state.corei_platform = None   # set below; read by error handlers that word their message for the audience
+    route = request.scope.get('route')
+    from .access import gate   # 1.40.0 (DEC-192): installation-wide actions are the platform's, whatever the organisation role
+    request.state.corei_platform = gate.is_platform(principal)
+    if route is not None and gate.platform_only(request.method, getattr(route, 'path', '')) and not request.state.corei_platform:
+        raise HTTPException(403, 'This is an installation-wide setting: it belongs to the platform team. Your organisation\'s own '
+                                 'settings are under Access › Settings.')
     return _endpoint_permission(request, principal)
 
 

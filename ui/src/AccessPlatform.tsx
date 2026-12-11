@@ -273,7 +273,12 @@ function LoginPage({ u, onClose, done, cat, tenants }: { u: Row; onClose: () => 
         : <button onClick={() => action('LOCK', `Lock ${u.username}`, <>{u.username} cannot sign in anywhere; sessions end now.</>, true)}>Lock</button>}
         <button onClick={() => action('RESET_PASSWORD', `Reset password of ${u.username}`, <>Sessions end; they choose a new password at the next sign-in.</>, false, undefined, true)}>Reset password</button>
         {u.mfa && <button onClick={() => action('RESET_MFA', `Reset two-factor of ${u.username}`, <>Two-factor is cleared (a lost phone); they set it up again when required.</>, true)}>Reset two-factor</button>}
-        <button onClick={() => action('END_SESSIONS', `Sign ${u.username} out everywhere`, <>{u.sessions} session(s) end now.</>)}>Sign out everywhere</button></div>
+        <button onClick={() => action('END_SESSIONS', `Sign ${u.username} out everywhere`, <>{u.sessions} session(s) end now.</>)}>Sign out everywhere</button>
+        <button onClick={() => ask({ title: `Rename login ${u.username}`, confirm: 'Rename', effect: <>They sign in with the new login from now on; their sessions end. History, roles and accounts stay with the person; the audit keeps the old name.</>,
+          extra: (set, v) => <label>New login<input required pattern="[A-Za-z0-9._@\-]{3,80}" autoComplete="off" value={v.login ?? ''} onChange={e => set('login', e.target.value.trim())} /><small>3–80 letters, digits, . _ @ -</small></label>,
+          run: (reason, x) => api(`${A}/platform/users/${u.id}/rename`, 'POST', { new_login: x.login, reason }) })}>Rename login</button></div>
+      {(u.former_names ?? []).length > 0 && <small className="cfg-note">Former logins: {u.former_names.map((r: Row) => `${r.old_name} (until ${when(r.renamed_at)}, by ${r.renamed_by})`).join(' · ')}</small>}
+      {!u.email && (u.memberships ?? []).some((m: Row) => m.kind === 'OWNER') && <p className="cfg-error" role="alert">This owner has no e-mail: a forgotten password can only be reset by the platform team. Add one above.</p>}
       <DangerZone items={[[<><b>Delete login</b> — it can no longer sign in anywhere; name and e-mail are cleared; memberships end; records and audit stay.</>,
         <button className="danger" onClick={() => action('DELETE', `Delete login ${u.username}`, <>The login {u.username} is deleted.</>, true, u.username)}>Delete login</button>]]} /></>}
     <Msg error={err} notice={msg} />

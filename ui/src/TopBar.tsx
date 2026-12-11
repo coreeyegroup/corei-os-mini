@@ -47,7 +47,7 @@ function Clock({ server }: { server?: string }) {
     {fmtTime(now, false)}<span className={`mkt ${s.fx ? 'open' : ''}`}>FX</span><span className={`mkt ${s.nse ? 'open' : ''}`}>NSE</span></span>;
 }
 
-export function TopBarStatus({ overview, signedOut, setup, live, open }: { overview: Overview | null; signedOut: boolean; setup: Setup; live: string[]; open: Open }) {
+export function TopBarStatus({ overview, signedOut, setup, live, open, platform = true }: { overview: Overview | null; signedOut: boolean; setup: Setup; live: string[]; open: Open; platform?: boolean }) {
   useSettings();
   const [top] = useData<TopData>(overview ? 'trading/topbar' : null, 15_000);
   if (signedOut) return <div className="status-chips" aria-label="Live status"><button className="chip" onClick={() => open('Overview')}>Sign in</button></div>;
@@ -55,7 +55,7 @@ export function TopBarStatus({ overview, signedOut, setup, live, open }: { overv
   const kills = Object.entries(top?.kill_switches ?? {}).filter(([, n]) => n > 0);
   const running = top?.desks?.RUNNING ?? 0, paused = top?.desks?.PAUSED ?? 0;
   return <div className="status-chips" aria-label="Live status">
-    {on('mode') && <ModeMenu openPage={() => open('Settings', 'platform-mode')} />}
+    {on('mode') && platform && <ModeMenu openPage={() => open('Settings', 'platform-mode')} />}
     {kills.length > 0 && <button className="chip bad" title="Engaged kill switches by scope" onClick={() => open('Risk', 'kill')}>
       ⛔ Kill {kills.map(([s, n]) => `${s.toLowerCase()} ${n}`).join(' · ')}</button>}
     {(top?.unknown_orders ?? 0) > 0 && <button className="chip bad" title="Orders whose outcome at the broker is unknown. They are never resent; resolve them on the Orders page." onClick={() => open('Execution')}>

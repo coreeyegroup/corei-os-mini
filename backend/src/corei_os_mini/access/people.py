@@ -88,7 +88,8 @@ def create_organisation(actor: str, *, kind: str, name: str, code: str | None, j
     if invite:   # 1.38.0 (L1, L9): a link as well as the code, e-mailed to the owner when e-mail is set up
         from . import manage
         inv = manage.invite(actor, t['id'], purpose='JOIN', role_code='OWNER', days=14, note=f'owner of {name}', email=owner_email,
-                            name=owner_name or owner_username, scope=None, base_url=base_url)
+                            name=owner_name or owner_username, scope={'login': owner_username.strip().lower()} if owner_username else None,
+                            base_url=base_url)
         out |= {'invitation_code': inv.get('code'), 'invitation_link': inv.get('link'), 'emailed': inv.get('emailed'), 'email': owner_email}
     return out
 
@@ -273,6 +274,15 @@ def end_sessions(actor: str, tenant_id, membership_id, reason: str) -> dict:
         n = db.execute('DELETE FROM cfg_sessions WHERE user_id=%s', (str(m['uid']),)).rowcount
         store.audit(db, actor, 'END_SESSIONS', 'user', m['uid'], None, {'ended': n}, reason)
     return {'ended': n}
+
+
+def org_may_place(db, account_id) -> None:
+    """1.40.0 (DEC-192): an organisation's own order switch (Access › Settings › Order sending). The platform's master switch
+    still applies on top; this one lets a customer stop only their own orders, at once."""
+    row = db.execute("""SELECT t.name, t.settings->'orders_paused' AS paused, c.environment FROM cfg_accounts a JOIN org_tenants t ON t.id=a.tenant_id
+                         JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s""", (str(account_id),)).fetchone()
+    if row and (row['paused'] or {}).get(row['environment']):
+        raise HTTPException(403, f"{row['name']} has stopped its own {row['environment']} orders (Access › Settings › Order sending).")
 
 
 def person_may_place(db, actor: str, account_id, instrument_id, *, quantity: Decimal | None = None, price: Decimal | None = None,

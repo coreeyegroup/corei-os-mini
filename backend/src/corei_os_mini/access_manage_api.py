@@ -566,3 +566,19 @@ def p_tiers_overview(c: Ctx = Depends(_platform('platform.tenants.manage', 'plat
         rows = db.execute("""SELECT id, code, name, kind, status, isolation, isolation_target, isolation_url, isolation_since FROM org_tenants
                              WHERE status<>'DELETED' ORDER BY isolation DESC, code""").fetchall()
         return {'items': [_j(dict(r)) for r in rows]}
+
+
+class RenameIn(Reason):
+    new_login: str = Field(min_length=3, max_length=80)
+
+
+@router.post('/people/{membership_id}/rename')
+def rename_person(membership_id: UUID, payload: RenameIn, c: Ctx = Depends(_need('org.members.manage'))):
+    """1.40.0: an owner (or member manager) renames a login that belongs to this organisation."""
+    return manage.rename_member(c.actor, c.tenant_id, membership_id, payload.new_login, payload.reason, platform=_platform_here(c))
+
+
+@router.post('/platform/users/{user_id}/rename')
+def p_rename_login(user_id: UUID, payload: RenameIn, c: Ctx = Depends(_platform('platform.users.manage'))):
+    """1.40.0: the platform renames any login (a typo at sign-up, a name change)."""
+    return manage.rename_login(c.actor, user_id, payload.new_login, payload.reason)
