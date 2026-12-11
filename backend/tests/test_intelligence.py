@@ -189,6 +189,20 @@ class PublicShell(unittest.TestCase):
         self.assertLess(caddy.index('handle @oc_upload'), caddy.index('handle @operational'), 'the larger upload limit must match first')
 
 
+    def test_hashed_assets_are_cached_and_the_page_and_api_are_not(self):
+        """1.40.1 (DEC-193): /assets/* (content-hashed names) may be kept a year; index.html and /api stay no-store;
+        compression only in the static block, so API streams are untouched."""
+        import re
+        from pathlib import Path
+        caddy = (Path(__file__).resolve().parents[2] / 'deploy' / 'workstation.Caddyfile').read_text()
+        self.assertIn('    header Cache-Control "no-store"\n', caddy)          # site-wide default (page and API)
+        static = caddy[caddy.rindex('    handle {'):]
+        self.assertIn('root * /var/www/corei-os-mini-workstation/current', static)
+        self.assertIn('@hashed path /assets/*', static)
+        self.assertIn('header @hashed Cache-Control "public, max-age=31536000, immutable"', static)
+        self.assertIn('encode zstd gzip', static)
+        self.assertEqual(len(re.findall(r'^\s*encode ', caddy, re.M)), 1, 'compression only for static files')
+
     def test_studio_workflows_use_the_larger_proxy_body_limit(self):
         import re
         from pathlib import Path

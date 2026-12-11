@@ -86,8 +86,14 @@ corei-os-mini.coreeye.in {
     handle /corei-os-mini* {
         redir / 302
     }
+    # 1.40.1: the page itself is compressed; the app's files under /assets/ carry their content hash in the name, so the
+    # browser and Cloudflare may keep them for a year (a release brings new names). index.html stays no-store, so a
+    # release is seen on the next load. API answers above keep no-store and are not compressed here (streams stay live).
     handle {
         root * /var/www/corei-os-mini-workstation/current
+        encode zstd gzip
+        @hashed path /assets/*
+        header @hashed Cache-Control "public, max-age=31536000, immutable"
         try_files {path} /index.html
         file_server
     }

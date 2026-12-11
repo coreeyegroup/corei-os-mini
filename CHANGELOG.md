@@ -4,6 +4,22 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.1] · 2026-12-11 · Agent: Claude
+- **The workstation loads fast again on repeat visits** (owner, 11 Dec: "webpage loading taking too long"). Measured:
+  backend 0.08 s, Caddy 0.03 s, server→Cloudflare→server 0.19 s for the whole app, but the owner's browser received the
+  files at about 5–25 KB/s, and every file was sent with `Cache-Control: no-store`, so the 2.9 MB app (≈780 KB
+  compressed) was downloaded again on every load (about 2 minutes before the screen appeared). The Caddy site now
+  compresses the page and its files (`encode zstd gzip`, static files only) and lets the browser and Cloudflare keep
+  `/assets/*` for a year (`public, max-age=31536000, immutable`): these names carry the content hash, so a release brings
+  new names. `index.html` and every API answer stay `no-store`, so a release is seen on the next load (MW-89, DEC-193).
+- **Sign-in after an expired session no longer floods the server**: every open workspace shows its own sign-in form and
+  each asked for the sign-up options and the legal links (≈25 requests in one second in the server log); they now share
+  one request per path for a minute (`Access.tsx` `usePublic`).
+- Not verified: the Caddy config was not run here (no Caddy binary in the build workspace); the deploy script validates
+  it with `caddy validate` and restores the previous file if that fails. The first load after each release still
+  downloads the whole app once: splitting the app so a workspace loads when opened is proposed (MW-89 open part; the
+  UI tests load one script and need a test build first).
+
 ## [1.40.0] · 2026-12-11 · Agent: Claude
 - **Platform lock-down: a customer owner no longer reaches installation-wide actions** (owner, 11 Dec, after the audit
   of the individual login "Somashekar NS": "user have many access which they should not be"). Root cause: an owner of a
