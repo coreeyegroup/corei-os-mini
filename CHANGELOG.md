@@ -4,6 +4,17 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.2] · 2026-12-12 · Agent: Claude
+- **Requests no longer pile up when the network is slow** (owner, 12 Dec: "only Command view is ok, all other pages
+  loading taking time"). Measured in the owner's browser on Cockpit: Cloudflare's edge (Singapore) answers in 46 ms, but
+  every request that reaches the server waits ≈1.4 s at idle; the screens kept polling the same data faster than that
+  (market watch `md/latest` every 1.5 s, boards, each panel's `access/me` and session check), so in 90 s the page sent
+  141 requests with a median of 24 s and every screen waited behind the queue. `api()` now joins a GET that is already on
+  its way to the same path (each caller gets its own copy); writes are never joined (MW-90, DEC-194).
+- Test: a window with four workspaces and 300 ms answers never has the same GET on its way twice (before: `access/me`
+  ×5, `operator/session` ×3, `md/latest` ×2).
+- Not fixed here: the ≈1.4 s per request between Cloudflare Singapore and the server (network route; owner to check).
+
 ## [1.40.1] · 2026-12-11 · Agent: Claude
 - **The workstation loads fast again on repeat visits** (owner, 11 Dec: "webpage loading taking too long"). Measured:
   backend 0.08 s, Caddy 0.03 s, server→Cloudflare→server 0.19 s for the whole app, but the owner's browser received the

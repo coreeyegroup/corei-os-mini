@@ -139,7 +139,22 @@ export function addReauthHandler(handler: () => Promise<boolean>): () => void {
   return () => { const i = reauthHandlers.lastIndexOf(handler); if (i >= 0) reauthHandlers.splice(i, 1); };
 }
 
-export async function api(path: string, method = 'GET', body?: unknown, raw?: BodyInit, retried = false): Promise<any> {
+/* 1.40.2: one request per GET path at a time. Several screens poll the same data (market watch md/latest every 1.5 s,
+ * boards, every panel's session check); when answers are slow the timers fired again before the last answer came, so
+ * requests queued up (141 calls, median 24 s, in the owner's browser). A GET that is already on its way is now joined:
+ * every caller gets its own copy of the same answer. Writes (POST/PUT/DELETE) are never joined. */
+const inFlight = new Map<string, Promise<any>>();
+const copy = (d: any) => d && typeof d === 'object' ? JSON.parse(JSON.stringify(d)) : d;
+export function api(path: string, method = 'GET', body?: unknown, raw?: BodyInit, retried = false): Promise<any> {
+  if (method !== 'GET' || body !== undefined || raw !== undefined || retried) return request(path, method, body, raw, retried);
+  const pending = inFlight.get(path);
+  if (pending) return pending.then(copy);
+  const p = request(path, method, body, raw, retried).finally(() => inFlight.delete(path));
+  inFlight.set(path, p);
+  return p;
+}
+
+async function request(path: string, method: string, body?: unknown, raw?: BodyInit, retried = false): Promise<any> {
   const response = await fetch('/api/' + path, {
     method, cache: 'no-store', credentials: 'same-origin',
     headers: { 'x-corei-request': 'workstation', ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -148,7 +163,7 @@ export async function api(path: string, method = 'GET', body?: unknown, raw?: Bo
   });
   if (response.status === 204) return null;
   if (response.status === 428 && reauthHandlers.length && !retried) {
-    if (await reauthenticate()) return api(path, method, body, raw, true);
+    if (await reauthenticate()) return request(path, method, body, raw, true);
   }
   const type = response.headers?.get?.('content-type') ?? 'application/json';
   let data: any = {};

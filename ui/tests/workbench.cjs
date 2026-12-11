@@ -91,6 +91,16 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  assert.ok(sow.document.querySelectorAll('.cfg-signin').length>=1,'a sign-in form is shown');
  for(const k of ['signup/options','signup/legal'])assert.ok((pub[k]||0)<=1,`${k} requested ${pub[k]} times`);
  console.log(`PASS: signed out, ${sow.document.querySelectorAll('.cfg-signin').length} sign-in form(s) share one sign-up options and one legal request.`);sow.close();
+ // 1.40.2: one GET per path on its way at a time; slow answers no longer pile up (panels share the pending request).
+ const live={},peak={},asked={};const slow=async(url,o={})=>{const k=url.split('?')[0];asked[k]=(asked[k]||0)+1;live[k]=(live[k]||0)+1;peak[k]=Math.max(peak[k]||0,live[k]);
+   await new Promise(r=>setTimeout(r,300));live[k]--;return dw.fetch(url,o);};
+ const sl=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/',runScripts:'outside-only',pretendToBeVisual:true});const slw=sl.window;slw.HTMLElement.prototype.scrollIntoView=function(){};
+ slw.localStorage.setItem('corei-os-mini.workstation.layout.v1',JSON.stringify({version:1,workspace:'Research',activity:'Intelligence',groups:[['Overview'],['Intelligence'],['Market data'],['Infrastructure']],active:['Overview','Intelligence','Market data','Infrastructure'],focus:0,left:true,right:false,bottom:false,axis:'row',leftWidth:220,rightWidth:270,bottomHeight:180,maximized:false}));
+ slw.fetch=slow;slw.eval(js);for(let i=0;i<40;i++)await tick();
+ const crowded=Object.entries(peak).filter(([,n])=>n>1);
+ assert.deepEqual(crowded,[],`same GET on its way more than once: ${JSON.stringify(crowded)}`);
+ assert.ok((asked['/api/operator/session']||0)>=1);
+ console.log(`PASS: slow answers: ${Object.keys(peak).length} paths, never two of the same GET on their way at once.`);slw.close();
  ow.fetch=dw.fetch;ow.eval(js);await tick();await tick();assert.ok(ow.document.querySelector('nav.activity [aria-label="Overview"][aria-current="page"]'));
  // A panel link opens that panel alone in a detached window.
  const dp=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/?view=Risk&section=limits&detached=1',runScripts:'outside-only',pretendToBeVisual:true});
