@@ -1,0 +1,280 @@
+"""Signal Truth Engine and Combination Brain, pure parts (1.39.0, DEC-191, MW-87).
+
+Why it exists: every number the cockpit shows comes from these functions; they must be right on hand-made cases and
+honest on random data.
+Purpose: events (entry, flip, step, hysteresis), the trade replay (stop first on a bar that touches both, TP1 part with
+break-even, TP2, time-out, costs, no outcome past the data), uniqueness, shrinkage and the stored count tree (same as the
+path model), purged walk-forward (no training event ends inside the test fold or its embargo), calibration, false
+discovery, live z, learned stops and targets, the status rules, determinism, an edge found on trending data and none on
+a random walk; Brain: groups learned from data, weight caps, the logistic model, portfolio legs and cuts, conflict →
+ABSTAIN, no proven view → SKIP, a proven view in a matching state → TAKE with plan inputs and contributions.
+Must never: need a database.
+Dependencies: corei_os_mini.trading (truth_events, truth_stats, truth, brain). Consumers: pytest.
+"""
+import random
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from corei_os_mini.trading import brain, truth, truth_events as te, truth_stats as ts
+
+UTC = timezone.utc
+
+
+def bars_from(closes, spread=0.0, wick=0.0005, start=datetime(2024, 1, 1, tzinfo=UTC)):
+    out = []
+    prev = closes[0]
+    for i, c in enumerate(closes):
+        o = prev
+        out.append({'bar_time': start + timedelta(hours=i), 'open': o, 'high': max(o, c) + wick, 'low': min(o, c) - wick, 'close': c,
+                    'spread_avg': spread})
+        prev = c
+    return out
+
+
+def walk(n, drift_every=None, seed=1, vol=0.001, drift=0.0):
+    rnd = random.Random(seed)
+    p, out, d = 1.1, [], 0.0
+    for i in range(n):
+        if drift_every and i % drift_every == 0:
+            d = rnd.choice([-1, 1]) * drift
+        p += d + rnd.gauss(0, vol)
+        out.append(p)
+    return out
+
+
+class Events(unittest.TestCase):
+    def test_entry_flip_step_and_hysteresis(self):
+        s = [None, 10, 45, 55, 75, 30, 15, -50, -95, -10]
+        ev = te.events(s, 40)
+        self.assertEqual([(e['i'], e['side'], e['kind']) for e in ev],
+                         [(2, 'BUY', 'ENTRY'), (3, 'BUY', 'STEP'), (4, 'BUY', 'STEP'), (7, 'SELL', 'ENTRY'), (8, 'SELL', 'STEP')])
+        self.assertEqual(ev[0]['bucket'], 0)
+        self.assertEqual(ev[2]['bucket'], 2)
+
+    def test_events_use_scores_up_to_the_bar(self):
+        s = [0, 0, 50, 0, 0]
+        a = te.events(s, 40)
+        b = te.events(s[:3], 40)
+        self.assertEqual(a[0], b[0])
+
+
+class Replay(unittest.TestCase):
+    def setUp(self):
+        self.atr = 0.01
+
+    def mk(self, path):
+        """path: list of (open, high, low, close)."""
+        return [{'bar_time': datetime(2024, 1, 1, tzinfo=UTC) + timedelta(hours=i), 'open': o, 'high': h, 'low': lo, 'close': c} for i, (o, h, lo, c) in enumerate(path)]
+
+    def test_stop_first_when_both_are_touched(self):
+        b = self.mk([(1, 1, 1, 1), (1.0, 1.02, 0.98, 1.0)])
+        r = te.simulate(b, 0, 'BUY', self.atr, horizon=5, slippage_bps=0)
+        self.assertEqual(r['first'], 'SL')
+        self.assertAlmostEqual(r['r'], -1.0)
+
+    def test_tp1_then_breakeven(self):
+        b = self.mk([(1, 1, 1, 1), (1.0, 1.011, 0.999, 1.01), (1.01, 1.012, 0.999, 1.0)])
+        r = te.simulate(b, 0, 'BUY', self.atr, tp1_atr=1, tp2_atr=2, horizon=5, slippage_bps=0)
+        self.assertEqual(r['first'], 'TP1')
+        self.assertTrue(r['tp1_before_sl'])
+        self.assertAlmostEqual(r['r'], 0.5, places=6, msg='half booked at 1R, the rest out at entry')
+
+    def test_tp2_and_costs(self):
+        b = self.mk([(1, 1, 1, 1), (1.0, 1.011, 0.999, 1.01), (1.01, 1.025, 1.005, 1.02)])
+        r = te.simulate(b, 0, 'BUY', self.atr, horizon=5, slippage_bps=0)
+        self.assertEqual(r['first'], 'TP2')
+        self.assertAlmostEqual(r['r'], 0.5 * 1 + 0.5 * 2)
+        b[1]['spread_avg'] = 0.001
+        r2 = te.simulate(b, 0, 'BUY', self.atr, horizon=5, slippage_bps=0)
+        self.assertAlmostEqual(r2['r'], 1.5 - 0.1, places=6, msg='spread 0.001 on a 0.01 stop = 0.1 R')
+
+    def test_sell_side_and_timeout(self):
+        b = self.mk([(1, 1, 1, 1)] + [(1.0, 1.002, 0.998, 0.999)] * 3)
+        r = te.simulate(b, 0, 'SELL', self.atr, horizon=3, slippage_bps=0)
+        self.assertEqual(r['first'], 'TIMEOUT')
+        self.assertAlmostEqual(r['r'], 0.1, places=6)
+        self.assertAlmostEqual(r['mae'], 0.2, places=6)
+
+    def test_no_outcome_past_the_data(self):
+        b = self.mk([(1, 1, 1, 1), (1.0, 1.001, 0.999, 1.0)])
+        r = te.simulate(b, 0, 'BUY', self.atr, horizon=5)
+        self.assertFalse(r['complete'])
+        self.assertIsNone(te.simulate(b, 1, 'BUY', self.atr))
+
+    def test_uniqueness(self):
+        w = te.uniqueness([(0, 3), (0, 3), (10, 12)], 20)
+        self.assertAlmostEqual(w[0], 0.5)
+        self.assertAlmostEqual(w[2], 1.0)
+
+
+class Stats(unittest.TestCase):
+    def evs(self, n, p=0.6, seed=3):
+        rnd = random.Random(seed)
+        out = []
+        for i in range(n):
+            hit = rnd.random() < p
+            out.append({'i': i * 3, 'exit': i * 3 + 2, 'w': 1.0, 'tp1_before_sl': hit, 'tp2': hit and rnd.random() < 0.5, 'sl': not hit, 'timeout': False,
+                        'ctx': {'bucket': str(rnd.randint(1, 3)), 'regime': rnd.choice(['TREND_WITH', 'RANGE']), 'vol': 'LOW', 'session': 'LONDON'},
+                        'r': 1.0 if hit else -1.0, 'r_base': 0.0, 'mae': rnd.random(), 'mfe': rnd.random() * 2, 'bars_tp1': 3 if hit else None,
+                        'year': 2020 + i % 4})
+        return out
+
+    def test_shrink_and_trie_match_the_path_model(self):
+        evs = self.evs(200)
+        path = ('bucket', 'regime', 'vol', 'session')
+        m = ts.PathModel(evs, 'tp1_before_sl', path, 0.5, 20)
+        tr = ts.trie(evs, path)
+        for ctx in ({'bucket': '2', 'regime': 'RANGE', 'vol': 'LOW', 'session': 'LONDON'}, {'bucket': '9', 'regime': 'RANGE'},
+                    {'bucket': '1', 'regime': 'NA', 'vol': 'LOW'}):
+            a, b = m.predict(ctx), ts.trie_predict(tr, path, ctx, 'tp1_before_sl', 0.5, 20)
+            self.assertAlmostEqual(a['p'], b['p'], places=9)
+            self.assertEqual(len(a['steps']), len(b['steps']))
+        self.assertAlmostEqual(ts.shrink(5, 5, 0.5, 20), 0.6, msg='5 of 5 with a prior of 20 is 60 %, never 100 %')
+
+    def test_walk_forward_is_purged(self):
+        evs = self.evs(100)
+        oos = ts.walk_forward(evs, 'tp1_before_sl', ('bucket',), 0.5, 20, folds=5, embargo=4)
+        self.assertTrue(oos)
+        first = min(e['i'] for e in evs)
+        self.assertNotIn(first, [e['i'] for e, _ in oos], 'the first fold is never predicted (nothing before it)')
+
+    def test_calibration_bh_live(self):
+        c = ts.calibration([0.2, 0.2, 0.8, 0.8], [False, False, True, True])
+        self.assertEqual(c['ece'], 0.2)
+        self.assertLess(c['brier'], c['brier_base'])
+        q = ts.bh([0.01, 0.04, 0.03, None, 0.5])
+        self.assertEqual(q[3], None)
+        self.assertAlmostEqual(q[0], 0.04)
+        self.assertLessEqual(q[1], 0.0534)
+        z = ts.live_z([0.6] * 30, [False] * 30)
+        self.assertLess(z['z'], -6)
+
+    def test_suggest(self):
+        evs = self.evs(100)
+        s = ts.suggest(evs)
+        self.assertTrue(0.5 <= s['sl_atr'] <= 3.0)
+        self.assertGreater(s['tp2_atr'], s['tp1_atr'])
+
+
+class Factory(unittest.TestCase):
+    cfg = truth._merge(None)
+
+    def cell(self, closes, kind='SUPERTREND'):
+        from corei_os_mini.trading import strategy_lib
+        b = bars_from(closes, spread=0.00005)
+        sc = strategy_lib.compute(kind, None, b)
+        atrs = te.atr(b, 14)
+        evs = truth.enrich(truth.replay(b, sc, atrs, self.cfg, 'H1'), b, None, sc, atrs, self.cfg, 'FX', None, None, None)
+        return truth.analyse(evs, self.cfg), evs
+
+    def test_deterministic_and_honest_on_random_data(self):
+        a1, _ = self.cell(walk(3000, seed=11))
+        a2, _ = self.cell(walk(3000, seed=11))
+        self.assertEqual(a1['p_tp1'], a2['p_tp1'])
+        self.assertEqual(a1['t_stat'], a2['t_stat'])
+        self.assertTrue(truth.validate({**a1, 'q_value': 0.5}, self.cfg), 'a random walk is never validated')
+
+    def test_trend_shows_edge_over_random(self):
+        a, evs = self.cell(walk(3000, drift_every=100, seed=5, vol=0.0006, drift=0.0006), kind='EMA_TREND')
+        self.assertGreater(a['n_events'], 10)
+        self.assertGreater(a['edge_r'], 0, 'a trend formula on strongly trending data beats random direction')
+        self.assertIn('trie', a['stats'])
+        p = truth.predict({'stats': a['stats']}, evs[-1]['ctx'])
+        self.assertIn('tp1', p)
+
+    def test_status_rules(self):
+        cfg = self.cfg
+        self.assertEqual(truth.next_status(None, 0, [], cfg, False)[0], 'VALIDATED')
+        self.assertEqual(truth.next_status(None, 0, ['x'], cfg, False)[0], 'CANDIDATE')
+        self.assertEqual(truth.next_status('PRODUCTION', 0, ['x'], cfg, False)[0], 'WATCH')
+        self.assertEqual(truth.next_status('WATCH', 0, ['x'], cfg, False), ('WATCH', 1, 'still failing: x'))
+        self.assertEqual(truth.next_status('WATCH', 1, ['x'], cfg, False)[0], 'RETIRED')
+        self.assertEqual(truth.next_status('WATCH', 1, [], cfg, False)[0], 'VALIDATED')
+        self.assertEqual(truth.next_status('RETIRED', 0, [], cfg, False)[0], 'RETIRED', 'a person resets a retired cell')
+        self.assertEqual(truth.next_status(None, 0, [], cfg, True)[0], 'NEEDS_DATA')
+        why = truth.validate({'n_eff': 10, 'edge_r': 0.1, 't_stat': 3.5, 'q_value': 0.01, 'ece': 0.02, 'stability': 0.8}, cfg)
+        self.assertEqual(len(why), 1)
+        self.assertIn('independent cases', why[0])
+
+
+class Brain(unittest.TestCase):
+    def test_groups_are_learned_from_data(self):
+        a = [float(i % 17) for i in range(200)]
+        b = [x * 2 + 1 for x in a]
+        c = [float((i * 7) % 13) for i in range(200)]
+        groups, _ = brain.clusters({'A': a, 'B': b, 'C': c}, 0.7)
+        self.assertIn(sorted(['A', 'B']), [sorted(g) for g in groups])
+        self.assertEqual(len(groups), 2)
+
+    def test_weight_cap(self):
+        views = [{'kind': k, 'events': [{'r': r, 'r_base': 0.0}] * 10} for k, r in (('A', 5.0), ('B', 0.1), ('C', 0.1), ('D', 0.1))]
+        w = brain.weights(views, 50, 0.5, 0.4)
+        self.assertAlmostEqual(w['A'], 0.4, places=3)
+        self.assertAlmostEqual(sum(w.values()), 1.0, places=3)
+        self.assertEqual(brain.weights([{'kind': 'A', 'events': [{'r': -1, 'r_base': 0}]}], 50, 0.5, 0.4), {'A': 1.0})
+
+    def test_logistic_is_deterministic_and_learns(self):
+        X = [[1.0], [1.0], [0.0], [0.0]] * 20
+        y = [1, 1, 0, 0] * 20
+        w1 = brain.fit_logistic(X, y, 0.1)
+        self.assertEqual(w1, brain.fit_logistic(X, y, 0.1))
+        self.assertGreater(brain.logistic_p(w1, [1.0]), 0.8)
+
+    def test_portfolio_legs(self):
+        eur = {'symbol': 'EURUSD', 'base_currency': 'EUR', 'quote_currency': 'USD', 'asset_class': 'FX'}
+        open_ = [{'symbol': 'GBPUSD', 'base_currency': 'GBP', 'quote_currency': 'USD', 'asset_class': 'FX', 'side': 'BUY'},
+                 {'symbol': 'AUDUSD', 'base_currency': 'AUD', 'quote_currency': 'USD', 'asset_class': 'FX', 'side': 'BUY'},
+                 {'symbol': 'XAUUSD', 'base_currency': 'XAU', 'quote_currency': 'USD', 'asset_class': 'METAL', 'side': 'BUY'}]
+        p = brain.portfolio(open_, eur, 'BUY', 3.0)
+        self.assertEqual(p['exposure']['USD'], -3)
+        self.assertEqual(p['multiplier'], 0.0, 'a fourth short-USD bet is refused at a budget of 3')
+        self.assertEqual(brain.portfolio(open_, eur, 'SELL', 3.0)['multiplier'], 1.0)
+
+    def _view(self, kind, side, status='VALIDATED', p_hit=0.7, n=80, regime='TREND_WITH', score=80.0):
+        evs = []
+        for i in range(n):
+            hit = i % 10 < p_hit * 10
+            evs.append({'i': i * 5, 'exit': i * 5 + 3, 'w': 1.0, 'tp1_before_sl': hit, 'tp2': False, 'sl': not hit, 'timeout': False,
+                        'ctx': {'bucket': '2', 'regime': regime, 'vol': 'LOW', 'session': 'LONDON'}, 'r': 1.0 if hit else -1.0, 'r_base': 0.0,
+                        'mae': 0.5, 'mfe': 1.5, 'bars_tp1': 3, 't': f'2024-01-{1 + i % 28:02d}T{i % 24:02d}:00:00+00:00', 'side': side,
+                        'year': 2024})
+        stats = {'trie': ts.trie(evs, ('bucket', 'regime', 'vol', 'session')), 'path': ['bucket', 'regime', 'vol', 'session'],
+                 'priors': {}, 'labels': {'tp1': {'p': p_hit}}, 'config': {'prior_strength': 20}, 'suggest': {'sl_atr': 1.0}}
+        cell = {'id': kind, 'status': status, 'edge_r': 0.3, 'n_eff': n, 'baseline_p': 0.45, 'stats': stats, 'events': evs}
+        return {'kind': kind, 'label': kind, 'family': 'Trend', 'score': score if side == 'BUY' else -score, 'side': side, 'cell': cell}
+
+    def _decide(self, views, **kw):
+        cfg = truth._merge(None)
+        series = {v['kind']: [((i * (3 + j)) % 50) - 25.0 for i in range(300)] for j, v in enumerate(views)}
+        ctx = {s: {'bucket': 'NA', 'regime': 'TREND_WITH', 'vol': 'LOW', 'session': 'LONDON'} for s in ('BUY', 'SELL')}
+        return brain.decide(views_all=views, series=series, bar_index={}, ctx_now=ctx, cfg=cfg,
+                            instrument={'symbol': 'EURUSD', 'base_currency': 'EUR', 'quote_currency': 'USD', 'asset_class': 'FX'}, open_positions=[], **kw)
+
+    def test_no_proven_view_skips(self):
+        d = self._decide([self._view('A', 'BUY', status='CANDIDATE')])
+        self.assertEqual(d['decision'], 'SKIP')
+        self.assertIn('no formula is', d['why'][0])
+        d2 = self._decide([self._view('A', 'BUY', status='CANDIDATE')], include_candidates=True)
+        self.assertTrue(d2['research_only'])
+
+    def test_take_with_contributions(self):
+        d = self._decide([self._view('A', 'BUY')])
+        self.assertEqual(d['decision'], 'TAKE', d)
+        self.assertEqual(d['side'], 'BUY')
+        self.assertGreater(d['p'], 0.55)
+        self.assertGreater(d['size_multiplier'], 0)
+        self.assertTrue(d['contributions'])
+        self.assertTrue(d['counterfactual'])
+
+    def test_conflict_abstains(self):
+        d = self._decide([self._view('A', 'BUY'), self._view('B', 'SELL')])
+        self.assertEqual(d['decision'], 'ABSTAIN', d)
+
+    def test_muted_outside_its_market_state(self):
+        d = self._decide([self._view('A', 'BUY', regime='RANGE')])
+        self.assertEqual(d['decision'], 'SKIP')
+        self.assertTrue(any('not proven in this market state' in w for w in d['why']), d['why'])
+
+
+if __name__ == '__main__':
+    unittest.main()

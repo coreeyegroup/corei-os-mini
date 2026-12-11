@@ -2383,3 +2383,23 @@ Source: the owner, 10 Dec 2026: "implement all above mentioned … fix each and 
 - **Invitations are links;** e-mail is best effort (never fails the action) and the link is always shown once to copy.
 - **Not built, and said so:** Google/Microsoft single sign-on and passkeys (they need the owner's OAuth registration and
   a WebAuthn verifier); payments.
+
+## DEC-191 · Measured truth before signals reach execution (1.39.0, MW-87)
+Source: the owner, 11 Dec 2026: the platform must have intelligence no other software has; every formula must give a
+probability with its strength, the best combination goes to execution with entry, TP1, TP2 and SL on the chart; and one
+operations view for all accounts by person, broker, strategy, risk and execution.
+- **Probability means measured, not asserted.** A formula's probability is how often its past signals, replayed as the
+  real trade (next open, stop, TP1, TP2, costs), reached TP1 before the stop on this instrument and timeframe — shrunk
+  toward the wider evidence, shown with its count and borrowed share, conditioned on today's context, validated out of
+  sample (purged walk-forward) and compared with a random-direction baseline.
+- **Promotion bars are written and automatic; Production is a person's decision.** Validated needs enough independent
+  cases, edge over random after costs, t ≥ 3, false-discovery q across the whole run, calibration and stability.
+  Only Validated and Production formulas vote; candidates appear only in a research view that is never executed.
+- **Combination by independent evidence**, not votes: learned groups, state specialists, meta-labelling, abstain on
+  conflict, capped weights, and the selection rule itself tested for overfitting.
+- **Control stays with people.** SHOW / ASK / AUTO per watch; AUTO needs Production views (and live evidence on broker
+  accounts), waits while the runtime is paused, and drops to ASK by itself on live drift. Orders go only through the
+  order engine (risk checks, kill switches, four-eyes for LIVE).
+- **One operations model, five lenses**, scoped to what the person may see; saved views are personal unless shared.
+- The break-even move of the second leg is an alert until the order engine can amend a filled order's protective stop.
+
