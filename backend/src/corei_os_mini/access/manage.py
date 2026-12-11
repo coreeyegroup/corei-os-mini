@@ -775,7 +775,7 @@ def find_login(db, q: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-# ---------- renaming a login (1.39.0, DEC-191) ----------
+# ---------- renaming a login (1.40.0, DEC-192) ----------
 
 LOGIN_RULE = r'^[a-z0-9][a-z0-9._@-]{2,79}$'
 

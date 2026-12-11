@@ -277,7 +277,7 @@ def end_sessions(actor: str, tenant_id, membership_id, reason: str) -> dict:
 
 
 def org_may_place(db, account_id) -> None:
-    """1.39.0 (DEC-191): an organisation's own order switch (Access › Settings › Order sending). The platform's master switch
+    """1.40.0 (DEC-192): an organisation's own order switch (Access › Settings › Order sending). The platform's master switch
     still applies on top; this one lets a customer stop only their own orders, at once."""
     row = db.execute("""SELECT t.name, t.settings->'orders_paused' AS paused, c.environment FROM cfg_accounts a JOIN org_tenants t ON t.id=a.tenant_id
                          JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s""", (str(account_id),)).fetchone()

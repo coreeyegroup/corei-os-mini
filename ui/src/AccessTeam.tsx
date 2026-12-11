@@ -427,7 +427,7 @@ export default function Team({ me, initialPerson }: { me: Row; initialPerson?: s
   const accountText = (m: Row) => { const gs: Row[] = (m.grants ?? []).filter((g: Row) => g.status === 'ACTIVE');
     return gs.some(g => g.scope_kind === 'TENANT') ? `All (${accounts.length})` : [...new Set(gs.flatMap(g => g.scope_ids ?? []))].map(code).join(', ') || '–'; };
   const items: Row[] = d?.items ?? [];
-  const aud = useAudience();   // 1.39.0: Groups and Import are for firms (or "Show advanced screens")
+  const aud = useAudience();   // 1.40.0: Groups and Import are for firms (or "Show advanced screens")
   const old = (v?: string) => !v || Date.now() - new Date(v).getTime() > 30 * 86400_000;
   const filtered = items.filter((m: Row) => (show === 'ALL' || (show === 'CURRENT' ? m.status !== 'ENDED' : m.status === show))
     && (!q || `${m.username} ${m.display_name} ${m.email ?? ''} ${m.title ?? ''}`.toLowerCase().includes(q.toLowerCase()))

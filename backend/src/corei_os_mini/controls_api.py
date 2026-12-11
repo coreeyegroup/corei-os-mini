@@ -405,7 +405,7 @@ def overview(response: Response, user: Principal = Depends(current_user)):
                           'title': f'Order sending is ON for {on}, but no order adapter is built',
                           'detail': 'Nothing can be sent yet. Turn it off until the order adapter, risk limits and reconciliation exist (pre-LIVE gate).',
                           'goto': {'view': 'Configuration', 'section': 'controls'}})
-    from .access import gate as _gate   # 1.39.0 (DEC-191): installation-wide problems are the platform's to see and fix
+    from .access import gate as _gate   # 1.40.0 (DEC-192): installation-wide problems are the platform's to see and fix
     platform = _gate.is_platform(user)
     if not platform:
         attention = [a for a in attention if a['area'] not in PLATFORM_AREAS]

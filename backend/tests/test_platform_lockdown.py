@@ -1,4 +1,4 @@
-"""Platform lock-down (1.39.0, DEC-191): a customer owner cannot reach installation-wide actions.
+"""Platform lock-down (1.40.0, DEC-192): a customer owner cannot reach installation-wide actions.
 
 The audit of an individual's login (11 Dec 2026) found that an owner of a personal organisation could switch the whole
 installation between Production and Development, reach the order-sending master switch, read the bridge tunnel and

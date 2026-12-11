@@ -6,7 +6,7 @@ administrators of other organisations do not reach them through their own admin 
 Purpose: platform_gate(all_methods) — a router dependency; reads the request's organisation (middleware) and, for a
 signed-in person outside the home organisation, requires a platform role. Calls without a session cookie (terminal
 pushes, bridge enrolment, automation keys) are left to their own authentication.
-1.39.0 (DEC-191): PLATFORM_ONLY lists the installation-wide actions (platform mode, server update, the order-sending master
+1.40.0 (DEC-192): PLATFORM_ONLY lists the installation-wide actions (platform mode, server update, the order-sending master
 switch, the bridge tunnel, shared market-intelligence and trading reference settings, shared policies, backups and jobs).
 session_user refuses them for anyone outside the home organisation without a platform role, whatever their roles in
 their own organisation (an owner's role implies the classic Administrator role inside it, which those screens used to
@@ -63,6 +63,7 @@ PLATFORM_ONLY: list[tuple[frozenset[str], str]] = [
     (W, r'^/api/strategy-intel/settings$'),
     (R, r'^/api/md/(backups|jobs)'),
     (W, r'^/api/oc/events'),   # the market-event calendar every organisation reads
+    (W, r'^/api/cockpit/(settings|truth/cells/|tick)'),   # 1.39.0's shared Signal Truth settings, cell status and the loop for everyone
 ]
 _COMPILED = [(m, _re.compile(p)) for m, p in PLATFORM_ONLY]
 

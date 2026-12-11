@@ -50,7 +50,7 @@ export function OrgSwitcher() {
 
 export default function AccessView() {
   const [me] = useMe();
-  const aud = useAudience();   // 1.39.0: Roles is for firms, or with "Show advanced screens"
+  const aud = useAudience();   // 1.40.0: Roles is for firms, or with "Show advanced screens"
   const [ap] = useData<Row>(me && (me.permissions ?? []).includes('org.view') ? `${A}/approvals` : null, 60_000);
   // 1.38.1: the shell mounts only once the sections are known, so it opens at the chosen or linked section.
   if (!me) return <div className="content"><Loading what="Access" /></div>;

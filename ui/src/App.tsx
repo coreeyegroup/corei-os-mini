@@ -8,6 +8,8 @@ import MarketData from "./MarketData";
 import Intelligence from "./Intelligence";
 import OptionChainView from "./OptionChain";
 import { OrdersView, PortfolioView, RiskView, SignalsView, StrategiesView } from "./TradingViews";
+import Cockpit from "./Cockpit";
+import CommandView from "./CommandView";
 import { PostTradeView } from "./TradingExtras";
 import FlowView from "./FlowView";
 import StrategyStudio from "./StrategyStudio";
@@ -78,12 +80,14 @@ const descriptions: Record<View, string> = {
   Access: "Organisations, members, roles and grants, separation of duties, delegations, organisation settings, and the developer (platform) console",
   Settings: "Workspace layout and navigation preferences",
   Flow: "Calculation flow: every calculation, formula and equation as nodes and wires (n8n-style), with live values",
+  Cockpit: "Signal cockpit: every formula's measured truth on one instrument, the Combination Brain, the trade plan and the chart, watches and decisions",
+  Command: "Command view: every account by person, broker, strategy, risk and execution, with what needs attention first",
 };
-const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow',Access:'Access'};
+const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow',Access:'Access',Cockpit:'Cockpit',Command:'Command'};
 /* The rail: home, then the trading flow in order (1 market data → 8 post-trade), watching, setting up. */
-const RAIL:(View|'-')[]=['Overview','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Access','Infrastructure'];
-const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow',Access:'Access & organisations'};
-const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22,Access:26};
+const RAIL:(View|'-')[]=['Overview','Command','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Cockpit','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Access','Infrastructure'];
+const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow',Access:'Access & organisations',Cockpit:'Signal cockpit',Command:'Command view'};
+const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22,Access:26,Cockpit:27,Command:28};
 function stored() {
   try {
     return initialLayout(localStorage.getItem(key));
@@ -96,7 +100,7 @@ export default function App() {
   installNoteToggle();
   installStripScroll();
   const [me] = useMe();   // 1.35.1: platform-only destinations appear in Go to anything only for the developer team
-  const aud = useAudience();   // 1.39.0 (DEC-191): installation-wide screens and banners only for the platform team
+  const aud = useAudience();   // 1.40.0 (DEC-192): installation-wide screens and banners only for the platform team
   const [launch] = useState(() => launchContext(window.location.search));
   const [appearance,setAppearance]=useState<Appearance>(()=>{try{return restoreAppearance(localStorage.getItem(appearanceKey));}catch{return {...defaultAppearance};}});
   const [pinned,setPinned]=useState<View[]>(()=>{try{const x=JSON.parse(localStorage.getItem('corei-os-mini.pins.v1')||'[]');return Array.isArray(x)?views.filter(v=>x.includes(v)):[];}catch{return [];}});
@@ -409,6 +413,8 @@ export default function App() {
     if (view === "Intelligence") return <Intelligence open={v=>goto(v)}/>;
     if (view === "Option chain") return <OptionChainView/>;
     if (view === "Signals") return <SignalsView/>;
+    if (view === "Cockpit") return <Cockpit/>;
+    if (view === "Command") return <CommandView/>;
     if (view === "Strategies") return <StrategiesView/>;
     if (view === "Strategy Studio") return <StrategyStudio/>;
     if (view === "Risk") return <RiskView/>;
@@ -590,7 +596,7 @@ export default function App() {
 }
 
 function Home({ overview, signedOut, runtime, error, refresh }: { overview: OverviewData | null; signedOut: boolean; runtime: Runtime | null; error: string; refresh: () => void }) {
-  const { platform } = useAudience();   // 1.39.0: version, commit and schema are the platform team's
+  const { platform } = useAudience();   // 1.40.0: version, commit and schema are the platform team's
   if (signedOut) return <SignIn title="COREI-OS-MINI" done={() => window.dispatchEvent(new Event('corei-session'))} />;
   const problems = overview?.attention ?? [];
   return <div className="dense-page">

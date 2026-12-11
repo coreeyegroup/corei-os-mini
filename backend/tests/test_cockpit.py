@@ -1,0 +1,200 @@
+"""Instrument cockpit, research factory and Command view against PostgreSQL (1.39.0, DEC-191, MW-87).
+
+Why it exists: the cockpit decides, holds plans for approval and places orders; the factory moves formulas through
+statuses that gate execution; the Command view shows other people's accounts. Each rule is checked through the API.
+Purpose: a factory run writes cells (a formula without its data is NEEDS_DATA), the cockpit view, the formula card and the
+cell list; promotion to Production only from Validated and only with the approval permission; research settings are
+versioned, checked and admin-only; watches (one per instrument × timeframe; AUTO refused until its conditions hold);
+evaluate on the last closed bar; an approved plan becomes two COCKPIT orders through the order engine and cannot be
+approved twice; reject; the five Command lenses, the attention queue, the account drawer and saved views (owner only,
+shared ones visible to others); an observer reads but cannot change.
+Must never: rely on another test's data (own schema per test).
+Dependencies: COREI_TEST_DATABASE_URL, tests.test_trading (accounts, plans, quotes). Consumers: pytest.
+"""
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import random
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+tt = importlib.import_module('test_trading') if importlib.util.find_spec('test_trading') else importlib.import_module('tests.test_trading')
+tmd = tt.tmd
+from psycopg.types.json import Jsonb  # noqa: E402
+
+from corei_os_mini.operator_auth import hash_password  # noqa: E402
+from corei_os_mini.trading import truth  # noqa: E402
+
+UTC = timezone.utc
+KINDS = ['EMA_TREND', 'SUPERTREND', 'TRIPLE_MA', 'PAIRS_DISTANCE']
+
+
+class Cockpit(tt.Trading):
+    test_strategy_and_first_draft_are_created_together = None
+    test_workspace_scan_is_scoped_and_read_only = None
+    test_paper_trade_end_to_end = None
+    test_tickets_limits_and_unknown = None
+    test_broker_mode_refused_and_loss_limit_stops = None
+    test_backtest_no_look_ahead = None
+    test_bars_from_ticks = None
+    test_quality_measures_and_flags_once = None
+    test_spike_that_reverses = None
+    test_consensus_and_schedules = None
+    test_journal_appends_and_reads_back = None
+    test_broker_errors_in_plain_words = None
+    test_newest_installed_pg_dump_is_used = None
+
+    def person(self, name, roles):
+        with self.connect() as db:
+            db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password) VALUES (%s,%s,%s,%s,%s,false)",
+                       (uuid4(), name, name.title(), hash_password(tmd.PASSWORD), roles))
+        return self.sign_in(name)
+
+    def seed(self):
+        connection, (a, b, _c), ins = self.setup_accounts()
+        self.plan(a, ins, 'EU_CK')
+        rnd = random.Random(5)
+        p, rows, d = 1.10, [], 0.0
+        start = datetime(2026, 7, 1, tzinfo=UTC)
+        for i in range(1500):
+            if i % 100 == 0:
+                d = rnd.choice([-1, 1]) * 0.0006
+            o = p
+            p += d + rnd.gauss(0, 0.0006)
+            rows.append((a['id'], start + timedelta(hours=i), o, max(o, p) + 0.0004, min(o, p) - 0.0004, p))
+        with self.connect() as db:
+            with db.cursor() as cur:
+                cur.executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                                "VALUES (%s,'EURUSD','H1',%s,%s,%s,%s,%s,10,'BROKER') ON CONFLICT DO NOTHING", rows)
+        return a, b, ins
+
+    def test_factory_cockpit_watches_and_command_view(self):
+        a, b, ins = self.seed()
+        tom = self.person('tom', ['TRADING_OPS'])
+        olga = self.person('olga', ['OBSERVER'])
+        # --- the research factory
+        out = truth.run('TEST', 'alice', {'timeframes': ['H1'], 'kinds': KINDS})
+        self.assertEqual(out['cells'], 4, out)
+        cells = self.ok(self.alice.get('/api/cockpit/truth/cells', params={'symbol': 'EURUSD'}))
+        by = {c['kind']: c for c in cells['items']}
+        self.assertEqual(by['PAIRS_DISTANCE']['status'], 'NEEDS_DATA', 'a pairs formula needs a second symbol the platform does not pass')
+        ema = by['EMA_TREND']
+        self.assertGreater(ema['n_events'], 10)
+        self.assertIsNotNone(ema['p_tp1'])
+        self.assertIn(ema['status'], ('CANDIDATE', 'VALIDATED'))
+        runs = self.ok(self.alice.get('/api/cockpit/truth/runs'))['items']
+        self.assertEqual(runs[0]['status'], 'DONE')
+        # --- the cockpit
+        v = self.ok(self.alice.get('/api/cockpit/view', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))
+        rows = {r['kind']: r for r in v['formulas']}
+        self.assertGreater(len(rows), 60, 'every signal formula is listed')
+        self.assertEqual(rows['EMA_TREND']['grade'], 'B')
+        self.assertEqual(rows['TSMOM']['grade'], 'A')
+        self.assertIn(rows['TSMOM']['status'], ('NOT_MEASURED',))
+        self.assertIn(v['brain']['decision'], ('TAKE', 'SKIP', 'ABSTAIN'))
+        self.assertGreater(v['brain']['independent_views'], 1)
+        self.assertEqual(len(v['chart']['bars']), 300)
+        self.assertIn('BUY', v['context'])
+        card = self.ok(self.alice.get('/api/cockpit/formula', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1', 'kind': 'EMA_TREND'}))
+        self.assertIn('calibration', card['stats']['oos'])
+        self.assertTrue(card['events'])
+        self.assertEqual(card['log'][0]['actor'], 'factory')
+        # research view with candidates: decisions are research-only
+        rv = self.ok(self.alice.get('/api/cockpit/view', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1', 'include_candidates': 'true'}))
+        if rv['brain'].get('eligible'):
+            self.assertTrue(rv['brain']['research_only'] or rv['brain']['eligible'] == 0 or all(
+                x['status'] in ('VALIDATED', 'PRODUCTION') for x in rv['brain']['views']))
+        # --- statuses
+        with self.connect() as db:
+            db.execute("UPDATE truth_cells SET status='CANDIDATE' WHERE id=%s", (ema['id'],))
+        self.ok(self.alice.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'PRODUCTION', 'reason': 'not yet validated'}), 409)
+        with self.connect() as db:
+            db.execute("UPDATE truth_cells SET status='VALIDATED' WHERE id=%s", (ema['id'],))
+        self.ok(tom.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'PRODUCTION', 'reason': 'trader may not promote'}), 403)
+        prod = self.ok(self.alice.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'PRODUCTION', 'reason': 'reviewed the evidence'}))
+        self.assertEqual(prod['status'], 'PRODUCTION')
+        self.ok(olga.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'RETIRED', 'reason': 'observer cannot'}), 403)
+        # --- settings
+        s = self.ok(self.alice.get('/api/cockpit/settings'))
+        self.assertEqual(s['value']['take_p'], 0.55)
+        bad = {**s['value'], 'sl_min_atr': 5.0, 'sl_max_atr': 1.0}
+        self.ok(self.alice.put('/api/cockpit/settings', json={'value': bad, 'version': s['version'], 'reason': 'try a bad range'}), 422)
+        self.ok(tom.put('/api/cockpit/settings', json={'value': s['value'], 'version': s['version'], 'reason': 'trader cannot'}), 403)
+        good = self.ok(self.alice.put('/api/cockpit/settings', json={'value': {**s['value'], 'take_p': 0.56}, 'version': s['version'], 'reason': 'stricter take level'}))
+        self.assertEqual(good['take_p'], 0.56)
+        self.ok(self.alice.put('/api/cockpit/settings', json={'value': s['value'], 'version': s['version'], 'reason': 'stale version'}), 409)
+        # --- watches
+        body = {'account_id': a['id'], 'broker_symbol': 'EURUSD', 'timeframe': 'H1', 'trade_account_id': a['id'], 'mode': 'SHOW', 'reason': 'follow EURUSD'}
+        self.ok(olga.post('/api/cockpit/watches', json=body), 403)
+        w = self.ok(self.alice.post('/api/cockpit/watches', json=body), 201)
+        self.ok(self.alice.post('/api/cockpit/watches', json=body), 409)
+        r = self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'mode': 'AUTO', 'order_mode': 'BROKER', 'reason': 'try auto on broker'})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn('resolved live decisions', r.text)
+        w = self.ok(self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'mode': 'ASK', 'reason': 'ask me', 'version': w['version']}))
+        ev = self.ok(self.alice.post(f"/api/cockpit/watches/{w['id']}/evaluate"))
+        self.assertIsNotNone(ev['decision'])
+        again = self.ok(self.alice.post(f"/api/cockpit/watches/{w['id']}/evaluate"))
+        self.assertIsNone(again['decision'], 'one decision per closed bar')
+        # --- a held plan, approved: two COCKPIT orders through the order engine
+        self.quote(a['id'], 1.08000, 1.08010)
+        plan = {'side': 'BUY', 'entry': '1.08010', 'sl': '1.07800', 'tp1': '1.08220', 'tp2': '1.08430', 'order_type': 'MARKET', 'partial': 0.5,
+                'size': {'legs': [{'quantity': '0.05', 'take_profit': '1.08220'}, {'quantity': '0.05', 'take_profit': '1.08430'}]}}
+        dec_id, rej_id = uuid4(), uuid4()
+        with self.connect() as db:
+            for did, t in ((dec_id, datetime(2026, 1, 1, tzinfo=UTC)), (rej_id, datetime(2026, 1, 2, tzinfo=UTC))):
+                db.execute("""INSERT INTO cockpit_decisions(id, watch_id, bar_time, decision, side, p_final, plan, why, state, expires_at)
+                              VALUES (%s,%s,%s,'TAKE','BUY',0.61,%s,%s,'PENDING',%s)""",
+                           (did, w['id'], t, Jsonb(plan), Jsonb({'research_only': False}), datetime.now(UTC) + timedelta(hours=1)))
+        att = self.ok(self.alice.get('/api/command/attention'))['items']
+        self.assertTrue(any(x['area'] == 'Cockpit' for x in att), att)
+        self.ok(olga.post(f'/api/cockpit/decisions/{dec_id}/approve', json={'reason': 'observer cannot'}), 403)
+        placed = self.ok(tom.post(f'/api/cockpit/decisions/{dec_id}/approve', json={'reason': 'plan looks right'}))
+        self.assertEqual(len(placed['placed']), 2)
+        self.assertTrue(all(o['source'] == 'COCKPIT' for o in placed['placed']))
+        self.assertEqual({Decimal(o['take_profit']) for o in placed['placed']}, {Decimal('1.0822'), Decimal('1.0843')})
+        self.ok(tom.post(f'/api/cockpit/decisions/{dec_id}/approve', json={'reason': 'twice'}), 409)
+        self.ok(tom.post(f'/api/cockpit/decisions/{rej_id}/reject', json={'reason': 'not today'}))
+        states = {d['id']: d['state'] for d in self.ok(self.alice.get('/api/cockpit/decisions'))['items']}
+        self.assertIn(states[str(dec_id)], ('PLACED', 'FAILED'))
+        self.assertEqual(states[str(rej_id)], 'REJECTED')
+        self.ok(self.alice.request('DELETE', f"/api/cockpit/watches/{w['id']}", json={'reason': 'remove it'}), 409)
+        # AUTO on paper is allowed once a formula here is in Production (it is, above); the loop step runs clean
+        w2 = self.ok(self.alice.get('/api/cockpit/watches'))['items'][0]
+        auto = self.ok(self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'mode': 'AUTO', 'reason': 'paper auto', 'version': w2['version']}))
+        self.assertEqual(auto['mode'], 'AUTO')
+        self.ok(self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'mode': 'AUTO', 'pick': 'MANUAL', 'kinds': ['EMA_TREND'],
+                                                                     'reason': 'manual auto', 'version': auto['version']}), 409)
+        from corei_os_mini.trading import cockpit
+        tick = cockpit.tick(datetime.now(UTC), force=True)
+        self.assertEqual(tick['errors'], [], tick)
+        # --- the Command view
+        for lens in ('PERSON', 'BROKER', 'STRATEGY', 'RISK', 'EXECUTION'):
+            out = self.ok(self.alice.get('/api/command', params={'lens': lens}))
+            self.assertEqual(out['kpis']['accounts'], 3)
+        ex = self.ok(self.alice.get('/api/command', params={'lens': 'EXECUTION'}))
+        self.assertTrue(any(o['source'] == 'COCKPIT' for o in ex['blotter']))
+        person = self.ok(self.alice.get('/api/command', params={'lens': 'PERSON', 'q': 'VTM_A'}))
+        self.assertEqual([x['code'] for x in person['accounts']], ['VTM_A'])
+        drawer = self.ok(self.alice.get(f"/api/command/accounts/{a['id']}"))
+        self.assertTrue(drawer['orders'])
+        # saved views: owner edits, others see shared only
+        sv = self.ok(self.alice.post('/api/command/views', json={'name': 'My LIVE risk', 'lens': 'RISK', 'config': {'env': 'LIVE'}, 'shared': True}), 201)
+        self.ok(self.alice.post('/api/command/views', json={'name': 'My LIVE risk', 'lens': 'RISK'}), 409)
+        self.assertTrue(any(x['id'] == sv['id'] and not x['mine'] for x in self.ok(olga.get('/api/command/views'))['items']))
+        self.ok(olga.put(f"/api/command/views/{sv['id']}", json={'name': 'Hijack', 'lens': 'RISK'}), 404)
+        self.ok(self.alice.put(f"/api/command/views/{sv['id']}", json={'name': 'LIVE risk', 'lens': 'RISK', 'pinned': True, 'version': sv['version']}))
+        self.ok(olga.delete(f"/api/command/views/{sv['id']}"), 404)
+        self.ok(self.alice.delete(f"/api/command/views/{sv['id']}"), 204)
+        # audit
+        with self.connect() as db:
+            acts = {(r['entity'], r['action']) for r in db.execute("SELECT entity, action FROM cfg_audit_log WHERE entity LIKE 'cockpit%%' OR entity LIKE 'truth%%'").fetchall()}
+        self.assertTrue({('cockpit watch', 'CREATE'), ('cockpit decision', 'APPROVE'), ('cockpit decision', 'REJECT'), ('truth cell', 'STATUS'),
+                         ('truth settings', 'UPDATE')} <= acts, acts)
+
+
+if __name__ == '__main__':
+    import unittest
+    unittest.main()

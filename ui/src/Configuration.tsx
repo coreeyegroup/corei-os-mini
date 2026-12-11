@@ -2035,7 +2035,7 @@ export default function Configuration() {
   }, []);
   // Software update moved to the main Settings (0.67.1): old links (?view=Configuration&section=update) arrive there.
   useEffect(() => { if (new URLSearchParams(window.location.search).get('section') === 'update') goto('Settings', 'software-update'); }, []);
-  const aud = useAudience();   // 1.39.0 (DEC-191): platform-only and advanced sections by who is looking
+  const aud = useAudience();   // 1.40.0 (DEC-192): platform-only and advanced sections by who is looking
   const [section, setSection] = useSection<Section>('Configuration', 'guide', SECTIONS.map(x => x.id)), [refs, setRefs] = useState<Record<string, Row[]>>({ providers: [], connections: [], instruments: [], groups: [], accounts: [] });
   const [summary, setSummary] = useState<Row | null>(null), [openId, setOpenId] = useState<{ id?: string; n: number }>({ n: 0 });
   // The broker's redirect result, shown once: the address is cleaned so a saved link never repeats an old message.

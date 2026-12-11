@@ -61,7 +61,7 @@ function Gaps() {
 }
 
 export default function MarketData() {
-  const aud = useAudience();   // 1.39.0 (DEC-191): Archive is the platform team's; plans, backfill and gaps are advanced
+  const aud = useAudience();   // 1.40.0 (DEC-192): Archive is the platform team's; plans, backfill and gaps are advanced
   const tabs = TABS.filter(t => aud.sees(`Market data:${t.id}`)), shown = tabs.map(t => t.id).join(',');
   useEffect(() => { publishSections('Market data', tabs.map(t => ({ id: t.id, label: t.label, group: groupOf(t.id) }))); }, [shown]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [user, setUser] = useState<Row | null | undefined>(undefined), [tab0, setTab] = useSection<Tab>('Market data', 'workspace', TABS.map(t => t.id));

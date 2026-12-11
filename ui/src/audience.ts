@@ -1,10 +1,10 @@
-/* Screens by who is looking (1.39.0, DEC-191).
+/* Screens by who is looking (1.40.0, DEC-192).
  *
  * Why it exists: the audit of an individual's login (11 Dec 2026) found a personal customer seeing the installation's
  * own controls — Platform mode, the database editor, the archive, the installation banner — next to their trading.
  * Purpose: one map from a screen (a view, or "View:section") to the audience it is for, and useAudience(), which says
  * whether the person looking sees it.
- * Audiences: platform — the developer / platform team only (the server refuses the actions anyway; DEC-191 gate);
+ * Audiences: platform — the developer / platform team only (the server refuses the actions anyway; DEC-192 gate);
  * firm — firms, and anyone who turned on "Show advanced screens"; advanced — everyone who turned it on (on by default
  * for firms and the platform, off for individuals and families); anything not listed is for everyone.
  * Must never: delete or disable a screen (Access › Settings › "Show advanced screens" brings the advanced ones back);

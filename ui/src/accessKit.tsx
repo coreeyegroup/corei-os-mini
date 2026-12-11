@@ -24,7 +24,7 @@ export function useMe(): [Row | null, () => void] {
   const [me, , reload] = useMeData();
   return [me, reload];
 }
-/* 1.39.0: the same, with whether the server failed to answer (audience.ts treats an older server as "show everything"). */
+/* 1.40.0: the same, with whether the server failed to answer (audience.ts treats an older server as "show everything"). */
 export function useMeOrError(): [Row | null, string] {
   const [me, err] = useMeData();
   return [me, err];

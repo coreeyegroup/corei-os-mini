@@ -1,0 +1,41 @@
+/* Instrument cockpit and Command view (1.39.0, DEC-191). Rule D: 11–14 px type, 2–8 px spacing, no cards for lists. */
+.sck { display: flex; flex-direction: column; gap: var(--sp-3, 6px); min-width: 0; }
+.sck h4 { margin: var(--sp-3, 6px) 0 var(--sp-1, 2px); font-size: var(--fs-3, 13px); }
+.sck .intel-bar { flex-wrap: wrap; gap: var(--sp-2, 4px) var(--sp-4, 8px); align-items: center; }
+.sck-scroll { overflow-x: auto; max-width: 100%; }
+.sck-formulas td, .sck-grid td { white-space: nowrap; }
+.sck-formulas tbody tr, .sck-grid tbody tr { cursor: pointer; }
+.sck-formulas tr.sel td, .sck-grid tr.sel td { background: var(--accent-soft, rgba(41, 98, 255, .14)); }
+.sck-grid tr.sck-live td:first-child { box-shadow: inset 3px 0 0 #ef5350; }
+.sck-ctx { display: flex; flex-wrap: wrap; gap: var(--sp-2, 4px); }
+.sck-ctx .cfg-pill { font-size: var(--fs-1, 11px); }
+.sck-dec { border: 1px solid var(--line, #30363d); padding: var(--sp-3, 6px) var(--sp-4, 8px); display: flex; flex-direction: column; gap: var(--sp-2, 4px); }
+.sck-dec-head { display: flex; flex-wrap: wrap; gap: var(--sp-2, 4px) var(--sp-4, 8px); align-items: center; font-size: var(--fs-2, 12px); }
+.sck-dec-head b.up, .sck td.up, .sck .up { color: #26a69a; }
+.sck-dec-head b.down, .sck td.down, .sck .down { color: #ef5350; }
+.sck-why { margin: 0; padding-left: 16px; font-size: var(--fs-2, 12px); }
+.sck-cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--sp-4, 8px); }
+.sck-cols > div { min-width: 0; overflow-x: auto; }
+.sck-dec td small, .sck-card td small { white-space: normal; }
+.sck-plan table td:nth-child(2) { font-variant-numeric: tabular-nums; font-weight: 600; }
+.sck-warn { color: #ffb300; font-size: var(--fs-2, 12px); }
+.sck-chart-wrap { display: flex; flex-direction: column; gap: var(--sp-1, 2px); }
+.sck-chart { height: 340px; width: 100%; border: 1px solid var(--line, #30363d); }
+.sck-fail { font-size: var(--fs-2, 12px); }
+.sck-card { border: 1px solid var(--line, #30363d); padding: var(--sp-3, 6px) var(--sp-4, 8px); display: flex; flex-direction: column; gap: var(--sp-2, 4px); }
+.sck-card-head { display: flex; flex-wrap: wrap; gap: var(--sp-4, 8px); align-items: center; font-size: var(--fs-3, 13px); }
+.sck-card-head .link { margin-left: auto; }
+.sck-act { display: inline-flex; gap: var(--sp-2, 4px); align-items: center; }
+.sck-act input { width: 120px; }
+.sck-form { display: flex; flex-wrap: wrap; gap: var(--sp-2, 4px) var(--sp-4, 8px); align-items: center; }
+.sck-form h4 { flex-basis: 100%; }
+.sck-set { border: 1px solid var(--line, #30363d); padding: var(--sp-2, 4px) var(--sp-4, 8px); margin: 0 0 var(--sp-3, 6px);
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-2, 4px) var(--sp-4, 8px); }
+.sck-set legend { font-size: var(--fs-3, 13px); font-weight: 600; }
+.sck-set label { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: var(--sp-1, 2px) var(--sp-3, 6px); align-items: center; font-size: var(--fs-2, 12px); }
+.sck-set label small { grid-column: 2; font-size: var(--fs-1, 11px); opacity: .7; }
+.sck-group h4 small { font-weight: 400; }
+.sck-cols-pick { position: relative; }
+.sck-cols-pick[open] > label { display: block; font-size: var(--fs-2, 12px); }
+@container (max-width: 900px) { .sck-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .sck-cols { grid-template-columns: minmax(0, 1fr); } }

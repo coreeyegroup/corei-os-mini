@@ -1,8 +1,8 @@
--- 1.39.0 (DEC-191): installation-wide versus per-organisation data.
+-- 1.40.0 (DEC-192): installation-wide versus per-organisation data.
 -- Why: the audit of an individual's login (11 Dec 2026) found watchlists, alert rules (and their fires), option-chain plans
 -- and governance evidence kept in one copy for every organisation: a customer's watchlist appeared to the developer and
 -- the option-chain journal listed every organisation's plans. These tables now carry their organisation under the same
--- row-level security as the rest (corei_tenant_visible); rows written before 1.39.0 belong to the home organisation.
+-- row-level security as the rest (corei_tenant_visible); rows written before 1.40.0 belong to the home organisation.
 -- Also: an owner who joined by invitation was stored as an ordinary member (the Owner role was right) — repaired; and
 -- cfg_user_renames keeps every login rename (old → new) so history stays readable.
 -- Must never: drop a row; weaken row-level security; change who can sign in.
@@ -34,7 +34,7 @@ ALTER TABLE intel_rules DROP CONSTRAINT IF EXISTS intel_rules_name_key;
 CREATE UNIQUE INDEX IF NOT EXISTS intel_watchlists_tenant_name ON intel_watchlists (tenant_id, name);
 CREATE UNIQUE INDEX IF NOT EXISTS intel_rules_tenant_name ON intel_rules (tenant_id, name);
 
--- Owners stored as members (owner invitations before 1.39.0).
+-- Owners stored as members (owner invitations before 1.40.0).
 UPDATE org_memberships m SET kind = 'OWNER'
  WHERE m.kind <> 'OWNER' AND m.status = 'ACTIVE'
    AND EXISTS (SELECT 1 FROM org_grants g WHERE g.membership_id = m.id AND g.role_code = 'OWNER' AND g.status = 'ACTIVE');

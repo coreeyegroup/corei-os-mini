@@ -4,7 +4,7 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
-## [1.39.0] · 2026-12-11 · Agent: Claude
+## [1.40.0] · 2026-12-11 · Agent: Claude
 - **Platform lock-down: a customer owner no longer reaches installation-wide actions** (owner, 11 Dec, after the audit
   of the individual login "Somashekar NS": "user have many access which they should not be"). Root cause: an owner of a
   personal organisation is given the classic roles (Administrator, Risk approver, Trading operations) so their own
@@ -12,10 +12,12 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   installation-wide actions (`access/gate.py` `PLATFORM_ONLY`) checked at sign-in level for every request: platform mode,
   software update, the order-sending master switch, the bridge tunnel, market-intelligence settings, indicators, events
   and refresh, trading settings, FX rates, reference data (holidays, fees, corporate actions), setup policy, governance
-  rules, risk and SPAN settings, strategy-intelligence settings, the market-event calendar and archive/backup jobs.
+  rules, risk and SPAN settings, strategy-intelligence settings, the market-event calendar, archive/backup jobs, and
+  (from 1.39.0) the Signal Truth settings, a truth cell's status and the cockpit loop for everyone (running research
+  stays open: its results are measured, not chosen).
   Reading settings stays open. The Permission map now says "no" for these, and marks them platform-only.
 - **Customer data is per organisation**: watchlists, intelligence rules and their fires, option-chain plans (journal)
-  and governance evidence gain an organisation column with row security (migration 112); names are unique per
+  and governance evidence gain an organisation column with row security (migration 113); names are unique per
   organisation. Platform problems (backups, data integrity, LIVE readiness, order sending, market data) are no longer
   listed on a customer's Home; the credential-key message no longer shows server commands to customers.
 - **Each organisation stops its own orders**: Access › Settings › Trading & screens › "DEMO/LIVE orders may be sent"
@@ -32,15 +34,67 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   for firms, off for individuals and families) brings them all back: nothing is deleted. Customers no longer see the
   PROD · TEAM chip, the installation banners, the "Choose how this installation runs" next step, or the version,
   commit and schema on Home.
-- **Repairs**: an invited owner is stored as owner (membership kind; existing ones repaired by migration 112); an
+- **Repairs**: an invited owner is stored as owner (membership kind; existing ones repaired by migration 113); an
   owner invitation fixes the login chosen by the developer, so a different (mistyped) login is refused and the
   sign-up form shows it locked — the root cause of `somashwkarns`; a login flag and warning "owner without e-mail".
 - Tests: `backend/tests/test_platform_lockdown.py` signs in as an individual owner and calls every route in the list
   (all refused), checks per-organisation watchlists, the organisation's order switch, the fixed invitation login and
-  owner kind, and renaming. DEC-191, MW-87.
+  owner kind, and renaming. DEC-192, MW-88.
 - Not done in this release (proposals from 11 Dec, waiting for the owner): "New client" naming, sign-up with developer
   approval, three ways to create a login with a copyable Login details card; the live backup failure under row
   security. After deploying: rename `somashwkarns` → `somashekarns` in Platform › Logins.
+
+## [1.39.0] · 2026-12-11 · Agent: Claude
+- **Signal Truth Engine, Combination Brain, Instrument cockpit and Command view** (owner, 11 Dec: "build all above … every
+  feature, option, control, setting" — the designs `claude/signal-truth-engine-and-combination-brain-2026-12-11.md` and
+  `claude/signal-cockpit-and-command-view-2026-12-11.md`; MW-87, DEC-191).
+  - **Truth Engine (Step 2, seven layers)** `trading/truth_events.py`, `truth_context.py`, `truth_stats.py`, `truth.py`:
+    events, not bars (entry / flip / strength step, hysteresis) with uniqueness weights; every event replayed as a real
+    trade from the next open (SL, TP1 part with break-even, TP2, time-out; stop first on a bar touching both; spread,
+    slippage, commission) and on the opposite side for the random-direction baseline; a context fingerprint of 14
+    features (market state with/against, volatility, session by market, day, expiry day and news window from the event
+    calendar, higher timeframe, key level, round number, related market, spread, since last signal, score speed);
+    empirical-Bayes shrinkage along a path (all instruments → asset class → cell → strength → state → volatility →
+    session) stored as a count tree; purged and embargoed walk-forward with reliability bins, ECE and Brier; edge over
+    random with a weighted t; Benjamini–Hochberg q across the run; stability by year and state; SL/TP1/TP2 learned from
+    MAE/MFE; when it works / fails. **Research factory**: nightly (and on request) for every signal formula × collected
+    instrument × timeframe, statuses NEEDS_DATA / CANDIDATE / VALIDATED / PRODUCTION (a Risk approver only) / WATCH /
+    RETIRED with written rules and an insert-only log. **Live truth**: each live prediction stored and resolved from later
+    bars; a sequential z-test puts a drifting formula on Watch and drops every AUTO watch using it to ASK.
+  - **Combination Brain (Step 3, eight mechanisms)** `trading/brain.py`: groups learned from the formulas' score
+    correlation (independent views counted), market-state specialists (a view is muted where it is not proven or not
+    above its baseline), meta-labelling (L2 logistic in time order, used only when it beats the base rate on the last
+    30 %), ABSTAIN on confident disagreement, weights from recent edge shrunk to long-run and capped at 40 %, the selection
+    rule tested for k = 1/2/3/5 with deflated Sharpe and PBO, portfolio currency/asset budget, contributions in
+    percentage points and what would change the decision; size multiplier = fractional Kelly × confidence × portfolio.
+  - **Instrument cockpit** (`trading/cockpit.py`, new view Signal cockpit): every signal formula with evidence grade
+    (A/B/C, sources, overridable), strength, status and its probabilities in conditions like now with cases and borrowed
+    share; the Brain; the plan — entry (market or limit at the formula line), SL (structure, never tighter than the
+    learned stop nor wider than the cap), TP1 (learned or the nearest level), TP2, the odds of each level at exactly these
+    distances, size from risk % × multiplier cut by the account limits, two legs; the chart with past outcomes and the
+    plan levels; a formula's truth card (outcomes with bands, calibration, lifts, years, events, status history,
+    promote / watch / retire / reset); filters now. **Watches**: SHOW / ASK / AUTO per instrument × timeframe (AUTO only
+    with every voting view in Production; broker AUTO only after live decisions without drift; AUTO waits while the
+    runtime is paused); **Decisions**: held plans approved (two COCKPIT orders through oms.place, risk and kill switches
+    always apply) or rejected; expiry. **Research factory** and **Research settings** (every parameter, versioned,
+    audited, admin) and **Evidence grades** screens.
+  - **Command view** (`command_view.py`, new view): Needs attention first (Home's list plus broker logins, loss-limit use,
+    kill switches, unknown and held orders, breaks, cockpit plans, truth cells on Watch, drifting strategies); five lenses
+    over every account in the person's scope — by person (holder groups, logins), broker (connections, logins, rejects,
+    feeds), strategy (runs with drift, watches), risk (accounts × limits heat map), execution (one blotter, unknown first,
+    slippage, held plans) — an account drawer (risk & limits, portfolio, execution, strategies, activity), columns,
+    filters, saved and shared views.
+  - Migration `112_signal_truth_cockpit.sql`: truth_settings, truth_runs, truth_cells, truth_status_log (insert-only),
+    cockpit_watches, cockpit_decisions, truth_live, ops_saved_views (organisation tables with tenant fill and RLS); order
+    source COCKPIT. `deploy/workstation.Caddyfile` forwards /api/cockpit and /api/command. Runtime cycle runs the cockpit loop (throttled: watches each minute, live truth every 5 minutes,
+    the nightly run after the configured hour).
+- Tests: `test_signal_truth.py` (23, pure), `test_cockpit.py` (factory, cockpit, statuses and permissions, settings,
+  watches, AUTO rules, approval to two COCKPIT orders, reject, the five lenses, attention, drawer, saved views, audit);
+  UI `tests/intelligence.cjs` (4) — UI suite 137 PASS; classic roles gain or lose nothing (checked against main).
+- Not done / not verified: the second leg's stop is not moved to entry automatically after TP1 (the order engine has no
+  amend for a filled order's protective stop) — an alert asks the operator; DXY, yields and India VIX feed the context
+  only when collected and named in `context_symbols`; the event calendar is the existing F&O events table; numbers need a
+  research run first (nothing is measured on deploy); the live server is not verified until deployed.
 
 ## [1.38.1] · 2026-12-11 · Agent: Claude
 - **Fix: Access opened only My account** (owner, 11 Dec: "apart from my account nothing is opening"). The side list

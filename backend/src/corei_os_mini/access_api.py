@@ -147,7 +147,7 @@ def endpoints(c: Ctx = Depends(ctx)):
     from .access import gate
     import re as _re
     plat = bool(c.r.get('platform_roles')) or str(c.tenant_id) == str(HOME)
-    # 1.39.0: the platform gate counts too (it said "yes" to every action for a customer owner)
+    # 1.40.0: the platform gate counts too (it said "yes" to every action for a customer owner)
     walled = _re.compile(r'^/api/(infra|admin/db)(/|$)|^/api/access/platform/|^/api/admin/(users|user-account-options)')
     walled_writes = _re.compile(r'^/api/(md|bridge)/')
     rows = []
@@ -389,7 +389,7 @@ class InviteIn(BaseModel):
     access: Literal['VIEW', 'TRADE'] | None = None          # 1.38.0: a family / delegate invitation shares these accounts
     account_ids: list[UUID] = Field(default_factory=list, max_length=100)
     ends_at: datetime | None = None
-    login: str | None = Field(None, pattern=r'^[A-Za-z0-9._@-]{3,80}$')   # 1.39.0: the login the person must use (optional)
+    login: str | None = Field(None, pattern=r'^[A-Za-z0-9._@-]{3,80}$')   # 1.40.0: the login the person must use (optional)
 
 
 def base_url(request: Request) -> str:

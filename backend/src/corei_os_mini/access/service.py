@@ -757,10 +757,10 @@ def signup(*, kind: str, username: str, display_name: str, password: str, email:
             target = db.execute('SELECT kind FROM org_tenants WHERE id=%s', (invite['tenant_id'],)).fetchone()
             mode = 'owner_family' if target and target['kind'] == 'INDIVIDUAL' else 'in_house'
         owner_invite = bool(invite and invite['purpose'] == 'JOIN' and invite['role_code'] == 'OWNER')
-        if owner_invite:   # 1.39.0: the platform made this organisation and invites its owner — not a public sign-up mode
+        if owner_invite:   # 1.40.0: the platform made this organisation and invites its owner — not a public sign-up mode
             mode = 'owner_invitation'
         fixed = ((invite or {}).get('scope') or {}).get('login') if invite else None
-        if fixed and username != str(fixed).lower():   # 1.39.0: the login the inviter chose (fixes a mistyped login)
+        if fixed and username != str(fixed).lower():   # 1.40.0: the login the inviter chose (fixes a mistyped login)
             raise HTTPException(422, f'This invitation is for the login {fixed}: use it (you choose only your password).')
         if not owner_invite and not opts['modes'].get(mode):
             raise HTTPException(403, f"Sign-up for {mode.replace('_', ' ')} is switched off on this platform"

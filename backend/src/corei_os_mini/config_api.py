@@ -53,7 +53,7 @@ def parse(model: type[BaseModel], payload: object, secret: bool = False) -> Base
 @router.get('/summary')
 def summary(response: Response, user: Principal = Depends(current_user)):
     _no_store(response)
-    from .access import gate as _gate   # 1.39.0: server paths and commands are the platform's; a customer is told it is being fixed
+    from .access import gate as _gate   # 1.40.0: server paths and commands are the platform's; a customer is told it is being fixed
     problem = storage_problem()
     if problem and not _gate.is_platform(user):
         problem = 'Saved broker passwords and tokens cannot be opened on this server right now; the platform team has been told. Try again later.'

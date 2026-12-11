@@ -574,11 +574,11 @@ class RenameIn(Reason):
 
 @router.post('/people/{membership_id}/rename')
 def rename_person(membership_id: UUID, payload: RenameIn, c: Ctx = Depends(_need('org.members.manage'))):
-    """1.39.0: an owner (or member manager) renames a login that belongs to this organisation."""
+    """1.40.0: an owner (or member manager) renames a login that belongs to this organisation."""
     return manage.rename_member(c.actor, c.tenant_id, membership_id, payload.new_login, payload.reason, platform=_platform_here(c))
 
 
 @router.post('/platform/users/{user_id}/rename')
 def p_rename_login(user_id: UUID, payload: RenameIn, c: Ctx = Depends(_platform('platform.users.manage'))):
-    """1.39.0: the platform renames any login (a typo at sign-up, a name change)."""
+    """1.40.0: the platform renames any login (a typo at sign-up, a name change)."""
     return manage.rename_login(c.actor, user_id, payload.new_login, payload.reason)
