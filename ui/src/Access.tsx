@@ -93,11 +93,29 @@ function PersonRoute({ me }: { me: Row }) {
 
 /* ---------- sign-up (L1, L2, L6, L11) ---------- */
 
+/* 1.40.1: when a session expires every open workspace shows its own sign-in form, and each asked for the sign-up options
+ * and the legal links (about 25 requests in one second). They now share one request per path for a minute. */
+const publicOnce = new Map<string, { at: number; p: Promise<Row> }>();
+function usePublic(path: string): Row | null {
+  const [v, setV] = useState<Row | null>(null);
+  useEffect(() => {
+    let live = true, hit = publicOnce.get(path);
+    if (!hit || Date.now() - hit.at > 60_000) {
+      hit = { at: Date.now(), p: api(path) };
+      publicOnce.set(path, hit);
+      hit.p.catch(() => publicOnce.delete(path));
+    }
+    hit.p.then(r => { if (live) setV(r); }, () => undefined);
+    return () => { live = false; };
+  }, [path]);
+  return v;
+}
+
 /* Shown on the sign-in screen: with an invitation link (?invite=CODE) it opens by itself and asks only for the login,
  * name, e-mail and password — the organisation and role come from the invitation. Without one, public sign-up when the
  * platform allows it. After creating the account it signs in and the welcome steps follow. */
 export function SignUp({ done }: { done: () => void }) {
-  const [opts] = useData<Row>(`${A}/signup/options`, 0);
+  const opts = usePublic(`${A}/signup/options`);
   const code0 = urlParam('invite');
   const [open, setOpen] = useState(!!code0);
   const [f, setF] = useState<Row>({ kind: 'INDIVIDUAL', username: '', display_name: '', password: '', email: '', organisation: '', jurisdiction: 'GLOBAL', base_currency: 'USD', invite_code: code0 });
@@ -172,7 +190,7 @@ export function ResetWithLink({ token, done }: { token: string; done: () => void
 
 /* L11: the platform's terms and privacy notice, under the sign-in form. */
 export function LegalLinks() {
-  const [l] = useData<Row>(`${A}/signup/legal`, 0);
+  const l = usePublic(`${A}/signup/legal`);
   if (!l || !(l.terms_url || l.privacy_url)) return null;
   return <p className="acc-legal">{l.terms_url && <a href={l.terms_url} target="_blank" rel="noreferrer">Terms of use</a>}{l.terms_url && l.privacy_url && ' · '}
     {l.privacy_url && <a href={l.privacy_url} target="_blank" rel="noreferrer">Privacy notice</a>}</p>;

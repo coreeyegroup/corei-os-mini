@@ -2417,3 +2417,14 @@ Source: the owner, 11 Dec 2026, on the audit of an individual's login: "now fix 
   login is what others recognise in approvals and audit). History stays linked by id; the old name is recorded.
 - **Screens by audience, nothing deleted:** platform / firm / advanced / everyone, in one map; "Show advanced screens"
   per organisation. The UI hides; the server decides.
+
+## DEC-193 · Hashed app files are cached; the page and the API are not (1.40.1, MW-89)
+Source: the owner, 11 Dec 2026: "webpage loading taking too long time", then "fix it in git - merge - push".
+- **Measured before changing:** the server, Caddy and Cloudflare answer in under 0.2 s; the owner's browser received files
+  at about 5–25 KB/s, and `no-store` on every file made each load download the full app again.
+- **Rule:** files under `/assets/` (names carry a content hash) are `public, max-age=31536000, immutable`; `index.html`
+  and every `/api` answer stay `no-store`. A release changes the file names, so nothing stale can be served.
+- **Compression only for static files** (`encode` inside the static handle): API streams and WebSockets are untouched.
+- **Rejected for now:** splitting the app per workspace (largest first-load gain) until the UI tests can load chunks;
+  a service worker (offline caching adds a second source of truth for the app version).
+

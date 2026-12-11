@@ -83,6 +83,14 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  // A layout saved by an older release that still names removed views falls back to defaults.
  const old=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/',runScripts:'outside-only',pretendToBeVisual:true});const ow=old.window;ow.HTMLElement.prototype.scrollIntoView=function(){};
  ow.localStorage.setItem('corei-os-mini.workstation.layout.v1',JSON.stringify({version:1,workspace:'Research',activity:'Providers',groups:[['Providers']],active:['Providers'],focus:0,left:true,right:false,bottom:false,axis:'row',leftWidth:220,rightWidth:270,bottomHeight:180,maximized:false}));
+ // 1.40.1: signed-out windows share one sign-up options / legal request per path (each open workspace has its own form).
+ const pub={};const pf=async(url)=>{for(const k of ['signup/options','signup/legal'])if(url.includes(k))pub[k]=(pub[k]||0)+1;return dw.fetch(url);};
+ const so=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/',runScripts:'outside-only',pretendToBeVisual:true});const sow=so.window;sow.HTMLElement.prototype.scrollIntoView=function(){};
+ sow.localStorage.setItem('corei-os-mini.workstation.layout.v1',JSON.stringify({version:1,workspace:'Research',activity:'Intelligence',groups:[['Overview'],['Intelligence'],['Market data'],['Infrastructure']],active:['Overview','Intelligence','Market data','Infrastructure'],focus:0,left:false,right:false,bottom:false,axis:'row',leftWidth:220,rightWidth:270,bottomHeight:180,maximized:false}));
+ sow.fetch=pf;sow.eval(js);for(let i=0;i<6;i++)await tick();
+ assert.ok(sow.document.querySelectorAll('.cfg-signin').length>=1,'a sign-in form is shown');
+ for(const k of ['signup/options','signup/legal'])assert.ok((pub[k]||0)<=1,`${k} requested ${pub[k]} times`);
+ console.log(`PASS: signed out, ${sow.document.querySelectorAll('.cfg-signin').length} sign-in form(s) share one sign-up options and one legal request.`);sow.close();
  ow.fetch=dw.fetch;ow.eval(js);await tick();await tick();assert.ok(ow.document.querySelector('nav.activity [aria-label="Overview"][aria-current="page"]'));
  // A panel link opens that panel alone in a detached window.
  const dp=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/?view=Risk&section=limits&detached=1',runScripts:'outside-only',pretendToBeVisual:true});
