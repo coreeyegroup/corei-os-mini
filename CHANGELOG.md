@@ -4,6 +4,19 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.3] · 2026-12-12 · Agent: Claude
+- **Background tabs load nothing until they are shown** (owner, 12 Dec: pages still slow after 1.40.2). Measured on
+  1.40.2 in the owner's browser: page 0.16 s and the app from cache, but every page sent about 100 API requests in its
+  first 12 s (median 1-2 s, Risk 2 s): the data of every open tab, shown or not (Market data asked for strategy cases,
+  Risk and post-trade). `useData` (StageShell) and the boards' `usePoll` now wait until their workspace is first shown;
+  once shown a tab keeps its data and polls only while visible, as before (MW-91, DEC-195).
+- Test: a group with Overview shown and Risk, Post-trade, Portfolio behind it asks nothing for those three; clicking Risk
+  loads it.
+- Network, for the owner: the server is in London (Cloudflare `colo=LHR`, Hostinger IPv6); the owner's browser enters
+  Cloudflare in Singapore (46 ms), so each request crosses Singapore to London (about 0.25 s idle, more under load).
+  Screens that build their requests themselves (not through `useData`/`usePoll`) still load in the background: next
+  step if needed.
+
 ## [1.40.2] · 2026-12-12 · Agent: Claude
 - **Requests no longer pile up when the network is slow** (owner, 12 Dec: "only Command view is ok, all other pages
   loading taking time"). Measured in the owner's browser on Cockpit: Cloudflare's edge (Singapore) answers in 46 ms, but

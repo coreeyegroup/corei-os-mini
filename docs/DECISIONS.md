@@ -2436,3 +2436,10 @@ Source: the owner, 12 Dec 2026: "all other pages loading taking time", "fix in g
   POST/PUT/DELETE, bodies and re-authentication retries always go out on their own.
 - **Kept:** every screen keeps its own refresh rate; nothing is cached after the answer arrives (the next poll asks again).
 
+## DEC-195 · A workspace loads when it is first shown (1.40.3, MW-91)
+Source: the owner, 12 Dec 2026, after 1.40.2: other pages still slow.
+- **Measured:** about 100 requests per page load, most for tabs that were not on screen.
+- **Rule:** the shared hooks (`useData`, `usePoll`) do nothing while their workspace is hidden and has never been shown;
+  after that a hidden tab keeps its last data and stops polling (unchanged). Nothing is removed: every tab still loads in
+  full the moment it is opened.
+
