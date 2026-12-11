@@ -2428,3 +2428,11 @@ Source: the owner, 11 Dec 2026: "webpage loading taking too long time", then "fi
 - **Rejected for now:** splitting the app per workspace (largest first-load gain) until the UI tests can load chunks;
   a service worker (offline caching adds a second source of truth for the app version).
 
+## DEC-194 · A GET already on its way is joined, not repeated (1.40.2, MW-90)
+Source: the owner, 12 Dec 2026: "all other pages loading taking time", "fix in git - merge - push".
+- **Measured:** edge 46 ms, edge→server ≈1.4 s per request; pollers faster than the answers made 141 requests with a
+  median of 24 s in 90 s.
+- **Rule:** `api()` keeps one pending request per GET path; later callers wait for it and get a copy of the answer.
+  POST/PUT/DELETE, bodies and re-authentication retries always go out on their own.
+- **Kept:** every screen keeps its own refresh rate; nothing is cached after the answer arrives (the next poll asks again).
+
