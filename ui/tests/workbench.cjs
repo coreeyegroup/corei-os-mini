@@ -101,6 +101,17 @@ const tick=()=>new Promise(r=>setTimeout(r,40));
  assert.deepEqual(crowded,[],`same GET on its way more than once: ${JSON.stringify(crowded)}`);
  assert.ok((asked['/api/operator/session']||0)>=1);
  console.log(`PASS: slow answers: ${Object.keys(peak).length} paths, never two of the same GET on their way at once.`);slw.close();
+ // 1.40.3: tabs in the background load nothing until shown; showing one loads it.
+ const bgAsked=[];const bgf=async(url,o={})=>{bgAsked.push(url.split('?')[0]);return sw0fetch(url,o);};
+ const sw0fetch=async(url)=>url.includes('operator/session')?{ok:true,status:200,json:async()=>({username:'u',roles:['ADMIN','TRADING_OPS','RISK_APPROVER']})}:{ok:true,status:200,json:async()=>({items:[],project_id:'corei-os-mini',contract_version:2,release:'t',database_connected:false,demo_enabled:false,capabilities:[],kinds:{}})};
+ const bg=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/',runScripts:'outside-only',pretendToBeVisual:true});const bgw=bg.window;bgw.HTMLElement.prototype.scrollIntoView=function(){};
+ bgw.localStorage.setItem('corei-os-mini.workstation.layout.v1',JSON.stringify({version:1,workspace:'Research',activity:'Overview',groups:[['Overview','Risk','Post-trade','Portfolio']],active:['Overview'],focus:0,left:false,right:false,bottom:false,axis:'row',leftWidth:220,rightWidth:270,bottomHeight:180,maximized:false}));
+ bgw.fetch=bgf;bgw.eval(js);for(let i=0;i<10;i++)await tick();
+ for(const k of ['/api/trading/risk/cockpit','/api/trading/posttrade/overview','/api/trading/portfolio/accounts'])assert.ok(!bgAsked.includes(k),`background tab loaded ${k}`);
+ const riskTab=[...bgw.document.querySelectorAll('[role="tab"]')].find(t=>/^\s*Risk/.test(t.textContent));assert.ok(riskTab,'Risk tab');
+ riskTab.dispatchEvent(new bgw.MouseEvent('click',{bubbles:true}));for(let i=0;i<10;i++)await tick();
+ assert.ok(bgAsked.includes('/api/trading/risk/cockpit'),'showing Risk loads it');
+ console.log(`PASS: background tabs load nothing until shown (${new Set(bgAsked).size} paths after opening Risk).`);bgw.close();
  ow.fetch=dw.fetch;ow.eval(js);await tick();await tick();assert.ok(ow.document.querySelector('nav.activity [aria-label="Overview"][aria-current="page"]'));
  // A panel link opens that panel alone in a detached window.
  const dp=new JSDOM('<div id="root"></div>',{url:'https://corei-os-mini.coreeye.in/?view=Risk&section=limits&detached=1',runScripts:'outside-only',pretendToBeVisual:true});

@@ -57,10 +57,11 @@ export function usePoll<T = Row>(path: string | null, every: number): [T | null,
   const visible = useVisible();
   useEffect(() => {
     if (!path) { setData(null); return; }
+    if (!visible) return;   // 1.40.3: a background workspace waits until it is shown
     let live = true;
     const load = async () => { try { const d = await api(path); if (live) { setData(d); setError(''); } } catch (e) { if (live) setError((e as Error).message); } };
     void load();
-    if (!visible || !every) return () => { live = false; };
+    if (!every) return () => { live = false; };
     const t = window.setInterval(() => void load(), every);
     return () => { live = false; window.clearInterval(t); };
   }, [path, every, visible]);

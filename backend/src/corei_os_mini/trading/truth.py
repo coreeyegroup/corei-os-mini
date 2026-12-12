@@ -54,6 +54,7 @@ log = logging.getLogger(__name__)
 UTC = timezone.utc
 STATUSES = ('NEEDS_DATA', 'CANDIDATE', 'VALIDATED', 'PRODUCTION', 'WATCH', 'RETIRED')
 EXECUTABLE = ('VALIDATED', 'PRODUCTION')
+HISTORY_ALL = 1_000_000   # upper bound on bars read when history_bars is 0 (every stored bar)
 LABEL_KEYS = {'tp1': 'tp1_before_sl', 'tp2': 'tp2', 'sl': 'sl', 'timeout': 'timeout'}
 
 DEFAULTS: dict = {
@@ -70,7 +71,7 @@ DEFAULTS: dict = {
     'ece_max': 0.05, 'stability_min': 0.6, 'retire_after': 2, 'events_kept': 300,
     # factory (L6)
     'enabled': True, 'run_hour_utc': 22, 'timeframes': ['M15', 'H1', 'H4', 'D1'], 'max_instruments': 10,
-    'instruments': [], 'kinds': [],
+    'instruments': [], 'kinds': [], 'history_bars': 0,
     # live (L7)
     'live_min': 20, 'live_z_alarm': 2.5,
     # Combination Brain (Step 3)
@@ -113,6 +114,7 @@ class SettingsIn(BaseModel):
     run_hour_utc: int = Field(22, ge=0, le=23)
     timeframes: list[str] = Field(default_factory=lambda: list(DEFAULTS['timeframes']), min_length=1, max_length=8)
     max_instruments: int = Field(10, ge=1, le=200)
+    history_bars: int = Field(0, ge=0, le=1_000_000)   # 0 = every stored bar (1.40.4)
     instruments: list[str] = Field(default_factory=list, max_length=200)   # 'ACCOUNT_ID|SYMBOL'; empty = active plans
     kinds: list[str] = Field(default_factory=list, max_length=200)          # empty = every signal formula
     live_min: int = Field(20, ge=5, le=10000)
@@ -417,11 +419,21 @@ def cross_series(db, account_id, symbol: str, tf: str, market, bars: list[dict],
     return [by_t.get(_bt(b)) for b in bars]
 
 
-def load(db, account_id, symbol: str, tf: str) -> tuple[list[dict], list[dict], str | None]:
+def load(db, account_id, symbol: str, tf: str, history_bars: int | None = None) -> tuple[list[dict], list[dict], str | None]:
+    """Closed bars and features. The cockpit and the live check read the platform's usual window; the research run
+    passes `history_bars` (1.40.4): 0 = every stored bar, otherwise the newest that many. Before 1.40.4 research read only
+    the newest 3 000 bars (about six months of H1), too few events for any formula to pass the validation rules."""
     from . import ideas
     market = _market(db, account_id, symbol)
-    bars, feats = ideas.history(db, account_id, symbol, tf, market)
-    return bars, feats, market
+    if history_bars is None:
+        bars, feats = ideas.history(db, account_id, symbol, tf, market)
+        return bars, feats, market
+    from ..intel import engine
+    keep = int(history_bars) or None
+    native = engine._load(db, str(account_id), symbol, tf, keep or HISTORY_ALL) if tf != 'M1' else []
+    m1 = engine._load(db, str(account_id), symbol, 'M1', keep or HISTORY_ALL) if tf == 'M1' else engine._load(db, str(account_id), symbol, 'M1')
+    bars, _used = engine.choose(m1, native, tf, market, window=keep)
+    return bars, (engine.features(bars, tf, None, market) if bars else []), market
 
 
 def scores_for(kind: str, bars: list[dict], params: dict | None = None) -> tuple[list | None, str | None]:
@@ -475,7 +487,7 @@ def run(trigger: str = 'MANUAL', actor: str = 'factory', scope: dict | None = No
             pending: list[dict] = []
             for tgt in targets:
                 with store.transaction('read') as db:
-                    bars, feats, market = load(db, tgt['account_id'], tgt['broker_symbol'], tf)
+                    bars, feats, market = load(db, tgt['account_id'], tgt['broker_symbol'], tf, int(cfg.get('history_bars') or 0))
                     if len(bars) < 100:
                         continue
                     events_at, expiry = calendar(db, market, bars)

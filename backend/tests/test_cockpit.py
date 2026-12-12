@@ -13,6 +13,7 @@ Dependencies: COREI_TEST_DATABASE_URL, tests.test_trading (accounts, plans, quot
 """
 from __future__ import annotations
 
+from unittest.mock import patch
 import importlib
 import importlib.util
 import random
@@ -70,7 +71,28 @@ class Cockpit(tt.Trading):
                                 "VALUES (%s,'EURUSD','H1',%s,%s,%s,%s,%s,10,'BROKER') ON CONFLICT DO NOTHING", rows)
         return a, b, ins
 
-    def test_factory_cockpit_watches_and_command_view(self):
+    def test_research_reads_every_stored_bar(self):
+        """1.40.4: research reads every stored bar (history_bars 0) or the newest N; the cockpit keeps its usual window."""
+        a, _b, _ins = self.seed()   # 1 500 H1 bars
+        with self.connect() as db:
+            with db.cursor() as cur:
+                start = datetime(2026, 1, 1, tzinfo=UTC)   # 2 000 older bars before the seeded ones: 3 500 in all
+                cur.executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                                "VALUES (%s,'EURUSD','H1',%s,1.1,1.1004,1.0996,1.1,10,'BROKER') ON CONFLICT DO NOTHING",
+                                [(a['id'], start + timedelta(hours=i)) for i in range(2000)])
+        with self.connect() as db:
+            every, feats, _m = truth.load(db, a['id'], 'EURUSD', 'H1', 0)
+            newest, _f, _m2 = truth.load(db, a['id'], 'EURUSD', 'H1', 2500)
+            usual, _f3, _m3 = truth.load(db, a['id'], 'EURUSD', 'H1')
+        self.assertEqual(len(every), 3500, 'every stored bar')
+        self.assertEqual(len(feats), len(every))
+        self.assertEqual(len(newest), 2500)
+        self.assertEqual(newest[-1]['bar_time'], every[-1]['bar_time'], 'the newest bars are kept')
+        self.assertLessEqual(len(usual), 3000, 'the cockpit keeps the usual window')
+        self.assertEqual(truth.DEFAULTS['history_bars'], 0)
+
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # not about market hours: must not depend on the wall clock
+    def test_factory_cockpit_watches_and_command_view(self, _open):
         a, b, ins = self.seed()
         tom = self.person('tom', ['TRADING_OPS'])
         olga = self.person('olga', ['OBSERVER'])

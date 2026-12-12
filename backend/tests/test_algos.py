@@ -40,10 +40,9 @@ class Algos(tt.Trading):
         return {'account_id': a['id'], 'instrument_id': ins['id'], 'side': 'BUY', 'quantity': '1.00', 'ticket_key': kw.pop('key', 'algo-ticket-1'),
                 'reason': 'work the order', **kw}
 
-    def test_twap_iceberg_cap_pause_resume_cancel(self):
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # not about market hours: must not depend on the wall clock
+    def test_twap_iceberg_cap_pause_resume_cancel(self, _open):
         _c, a, ins, now = self.ready('EU_ALGO')
-        if now.weekday() >= 5:
-            return  # FX is closed at the weekend: the market check refuses every child
         cat = self.ok(self.alice.get('/api/trading/execution/algos'))
         self.assertEqual(set(cat['algos']), {'TWAP', 'VWAP', 'POV', 'ICEBERG'})
         # TWAP: 1.00 in 5 slices over a minute — the first slice goes at once, then one every 12 s.
@@ -110,10 +109,9 @@ class Algos(tt.Trading):
         bad = self.alice.post('/api/trading/execution/algos', json=self.body(a, ins, key='algo-bad-1', algo='ICEBERG'))
         self.assertEqual(bad.status_code, 422, 'an iceberg needs its visible clip')
 
-    def test_pov_and_vwap_follow_volume(self):
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # not about market hours: must not depend on the wall clock
+    def test_pov_and_vwap_follow_volume(self, _open):
         _c, a, ins, now = self.ready('EU_ALGO2')
-        if now.weekday() >= 5:
-            return
         start = now.replace(second=0, microsecond=0)
         # VWAP: the last days traded mostly in the second half of this hour.
         with self.connect() as db:
@@ -179,10 +177,9 @@ class Algos(tt.Trading):
         self.assertIn('WORKING_ORDER', str(r), r)
         self.assertIn('TWAP', str(r))
 
-    def test_amend_a_working_order(self):
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # not about market hours: must not depend on the wall clock
+    def test_amend_a_working_order(self, _open):
         _c, a, ins, now = self.ready('EU_AMEND')
-        if now.weekday() >= 5:
-            return
         body = {'account_id': a['id'], 'instrument_id': ins['id'], 'side': 'BUY', 'quantity': '0.50', 'order_type': 'LIMIT', 'limit_price': '1.07000',
                 'ticket_key': 'amend-0001'}
         o = self.ok(self.alice.post('/api/trading/orders', json=body), 201)

@@ -122,11 +122,12 @@ export default function StageShell({ view, sections, title, allPanels = true, de
 export function useData<T = Row>(path: string | null, every = 15_000, deps: unknown[] = []): [T | null, string, () => void] {
   const [result, setResult] = useState<{ path: string; data: T | null; error: string } | null>(null);
   const [n, setN] = useState(0);
-  const visible = useViewVisible(), loaded = useRef(false);
+  const visible = useViewVisible();
   useEffect(() => {
     if (!path) return;
-    if (!visible && loaded.current) return; // a background workspace keeps what it has and polls again when shown
-    loaded.current = true;
+    // 1.40.3: a background workspace loads nothing until it is first shown (each page load used to fetch every open tab's
+    // data, ~100 requests); once shown it keeps what it has and polls again when shown.
+    if (!visible) return;
     let live = true;
     const load = () => void api(path).then(d => { if (live) setResult({ path, data: d, error: '' }); }).catch(e => {
       if (live) setResult(previous => ({ path, data: previous?.path === path ? previous.data : null, error: (e as Error).message }));

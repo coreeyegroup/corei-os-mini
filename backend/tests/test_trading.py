@@ -185,14 +185,13 @@ class Trading(tmd.MarketData):
         self.assertEqual(Decimal(realised), (Decimal('1.08099') - Decimal('1.08011')) * Decimal('0.1') * 100000, 'sold at the bid less a tick')
         self.ok(self.alice.post(f"/api/trading/risk/kill-switches/{kill['id']}/release", json={'reason': 'review done'}))
 
-    def test_tickets_limits_and_unknown(self):
+    @patch('corei_os_mini.md.markets.is_open', return_value=True)   # not about market hours: must not depend on the wall clock
+    def test_tickets_limits_and_unknown(self, _open):
         connection, (a, _b, _c), instrument = self.setup_accounts()
         self.start(self.plan(a, instrument, 'EU_T'))
         now = datetime.now(UTC)
         self.quote(a['id'], 1.08000, 1.08010, now)
         body = {'account_id': a['id'], 'instrument_id': instrument['id'], 'side': 'BUY', 'quantity': '0.05', 'ticket_key': 'ticket-0001'}
-        if now.weekday() >= 5:
-            return  # FX is closed at the weekend: the market check refuses tickets (covered by test_paper_trade_end_to_end)
         o1 = self.ok(self.alice.post('/api/trading/orders', json=body), 201)
         again = self.ok(self.alice.post('/api/trading/orders', json=body), 201)
         self.assertEqual((o1['state'], again['id'], again.get('duplicate')), ('FILLED', o1['id'], True), 'the same ticket is one order')
