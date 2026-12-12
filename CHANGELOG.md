@@ -12,6 +12,15 @@ and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `doc
   once shown a tab keeps its data and polls only while visible, as before (MW-91, DEC-195).
 - Test: a group with Overview shown and Risk, Post-trade, Portfolio behind it asks nothing for those three; clicking Risk
   loads it.
+- **Research reads every stored bar** (owner, 13 Dec: first EURUSD H1 run ended with 0 Validated). The run read only
+  the newest 3 000 bars (about six months of H1): the best EURUSD formulas made +0.25 to +0.33 R after costs on 66-105
+  events but could not reach t 3.0. New research setting `history_bars` (Factory group, default 0 = every stored bar,
+  otherwise the newest N); the cockpit view and the live check keep their usual window. The owner is backfilling years of
+  H1/H4/D1 (Market data › Backfill) so research has more than one year (MW-91, DEC-195).
+- **Order tests no longer depend on the wall clock**: five tests (algos ×3, tickets, cockpit factory) skipped only on
+  Saturday/Sunday but failed on Friday after the 22:00 UTC FX close (CI of this PR, 11 Dec). They now pin market hours
+  open, as `test_paper_trade_end_to_end` already did, and run every day.
+- Test: research reads 3 500 of 3 500 stored bars (or the newest 2 500 when set); the cockpit keeps at most 3 000.
 - Network, for the owner: the server is in London (Cloudflare `colo=LHR`, Hostinger IPv6); the owner's browser enters
   Cloudflare in Singapore (46 ms), so each request crosses Singapore to London (about 0.25 s idle, more under load).
   Screens that build their requests themselves (not through `useData`/`usePoll`) still load in the background: next

@@ -2441,5 +2441,7 @@ Source: the owner, 12 Dec 2026, after 1.40.2: other pages still slow.
 - **Measured:** about 100 requests per page load, most for tabs that were not on screen.
 - **Rule:** the shared hooks (`useData`, `usePoll`) do nothing while their workspace is hidden and has never been shown;
   after that a hidden tab keeps its last data and stops polling (unchanged). Nothing is removed: every tab still loads in
-  full the moment it is opened.
+  full the moment it is opened.- **Research history (same release):** the research run reads every stored bar by default (`history_bars` 0); the
+  cockpit and the live check keep the usual window, so screens stay fast. A formula can only be proven on enough events;
+  six months of H1 gave 66-105, below what t 3.0 and the stability rule need.
 

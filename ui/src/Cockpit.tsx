@@ -410,7 +410,7 @@ const GROUPS: [string, string[]][] = [
   ['Events', ['threshold', 'buckets']],
   ['Context', ['path', 'event_window_hours', 'context_symbols']],
   ['Estimation and validation', ['prior_strength', 'folds', 'embargo_bars', 'min_cases', 't_min', 'fdr_q', 'ece_max', 'stability_min', 'retire_after', 'events_kept']],
-  ['Factory', ['enabled', 'run_hour_utc', 'timeframes', 'max_instruments', 'instruments', 'kinds']],
+  ['Factory', ['enabled', 'run_hour_utc', 'timeframes', 'max_instruments', 'history_bars', 'instruments', 'kinds']],
   ['Live truth', ['live_min', 'live_z_alarm']],
   ['Combination Brain', ['brain_statuses', 'cluster_corr', 'cluster_window', 'min_regime_cases', 'conflict_min_p', 'conflict_margin', 'weight_cap', 'weight_halflife',
     'weight_shrink', 'take_p', 'kelly_fraction', 'size_cap', 'currency_budget', 'top_k', 'meta_l2', 'meta_min_events']],
