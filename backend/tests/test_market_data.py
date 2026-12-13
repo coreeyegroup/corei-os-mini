@@ -233,7 +233,9 @@ class MarketData(unittest.TestCase):
     def test_archive_keeps_research_bars(self):
         """1.40.6 (DEC-198): the nightly archive deleted every bar older than bars_hot_days (365), every timeframe; research
         never had more than a year of H1/H4/D1. Only bars of md_bars_archive_max_minutes or fewer (5: S1, M1, M5) leave."""
-        _c, (a, _b, _x), _ins = self.setup_accounts()
+        with self.connect() as db:   # subclasses (OrderIntegrity) set up their accounts already
+            row = db.execute('SELECT id FROM cfg_accounts ORDER BY created_at LIMIT 1').fetchone()
+        a = {'id': str(row['id'])} if row else self.setup_accounts()[1][0]
         old = datetime(2023, 3, 1, tzinfo=timezone.utc)
         with self.connect() as db:
             with db.cursor() as cur:
