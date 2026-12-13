@@ -81,6 +81,11 @@ def _fill(db, order: dict, qty: Decimal, price: Decimal, q: dict | None, actor: 
     ref = (q['ask'] if order['side'] == 'BUY' else q['bid']) if q else arrival
     slip = ((price - ref) if order['side'] == 'BUY' else (ref - price)) if ref is not None else None
     latency = int((at - order['submitted_at']).total_seconds() * 1000) if order.get('submitted_at') else None
+    # 1.40.5: latency_ms is a 32-bit column (about 24.8 days). A limit order filled later than that, or a fill stamped
+    # before the order was sent (clock skew), failed the whole fill write with "integer out of range"; such a value is
+    # not a latency, so it is left empty and the fill is recorded.
+    if latency is not None and not 0 <= latency <= 2_147_483_647:
+        latency = None
     fill = {'id': uuid4(), 'order_id': order['id'], 'deployment_id': order.get('deployment_id'), 'account_id': order['account_id'],
             'instrument_id': order['instrument_id'], 'side': order['side'], 'quantity': qty, 'price': price, 'mode': order['mode'], 'at': at,
             'stop_loss': order.get('stop_loss'), 'take_profit': order.get('take_profit')}

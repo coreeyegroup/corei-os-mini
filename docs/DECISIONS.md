@@ -2459,5 +2459,6 @@ Source: the owner, 13 Dec 2026: the first full-history EURUSD H1 run did not fin
   test at 30 000 rows.
 - **Same answers:** checked against the old code (1e-12).
 - **Still open:** research runs inside the web server process; a separate low-priority worker is proposed with the
-  1 000-instrument rotation (not built).
+  1 000-instrument rotation (not built).- **Fill latency (same release):** a latency that does not fit `latency_ms` (negative, or over about 24.8 days) is
+  stored empty; recording the fill always comes first.
 
