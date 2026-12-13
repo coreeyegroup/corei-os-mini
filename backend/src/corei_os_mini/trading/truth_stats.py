@@ -60,6 +60,27 @@ class PathModel:
 
     def __init__(self, evs: list[dict], label: str, path: tuple[str, ...], prior: float, k: float):
         self.evs, self.label, self.path, self.prior, self.k = evs, label, path, prior, k
+        self._idx: dict | None = None
+
+    def _index(self) -> dict:
+        """Weighted hits and cases for every prefix of the path, counted once (1.40.5). Before, each prediction filtered
+        all training events again: research slowed with the square of the history (61 000 H1 bars took over 30 min)."""
+        if self._idx is None:
+            idx: dict = {}
+            for e in self.evs:
+                w = e['w']
+                hit = w if e[self.label] else 0.0
+                key: tuple = ()
+                acc = idx.setdefault(key, [0.0, 0.0])
+                acc[0] += hit
+                acc[1] += w
+                for feat in self.path:
+                    key = key + ((feat, e['ctx'].get(feat)),)
+                    acc = idx.setdefault(key, [0.0, 0.0])
+                    acc[0] += hit
+                    acc[1] += w
+            self._idx = idx
+        return self._idx
 
     @staticmethod
     def _counts(evs: list[dict], label: str) -> tuple[float, float]:
@@ -68,22 +89,23 @@ class PathModel:
         return h, n
 
     def predict(self, ctx: dict) -> dict:
-        h, n = self._counts(self.evs, self.label)
+        idx = self._index()
+        h, n = idx.get((), (0.0, 0.0))
         p = shrink(h, n, self.prior, self.k)
         steps = [{'level': 'cell', 'n': round(n, 2), 'p': round(p, 4)}]
-        sub = self.evs
+        key: tuple = ()
         last_n = n
         for feat in self.path:
             v = ctx.get(feat)
             if v in (None, 'NA'):
                 break
-            nxt = [e for e in sub if e['ctx'].get(feat) == v]
-            h2, n2 = self._counts(nxt, self.label)
+            key = key + ((feat, v),)
+            h2, n2 = idx.get(key, (0.0, 0.0))
             if n2 <= 0:
                 break
             p = shrink(h2, n2, p, self.k)
             steps.append({'level': feat, 'value': v, 'n': round(n2, 2), 'p': round(p, 4)})
-            sub, last_n = nxt, n2
+            last_n = n2
         borrowed = self.k / (last_n + self.k) if last_n + self.k > 0 else 1.0
         return {'p': p, 'own_n': round(last_n, 2), 'borrowed': round(borrowed, 4), 'steps': steps}
 

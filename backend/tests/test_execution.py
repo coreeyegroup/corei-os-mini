@@ -156,6 +156,23 @@ class Execution(tt.Trading):
     def order(self, oid):
         return self.ok(self.alice.get(f'/api/trading/orders/{oid}'))
 
+    def test_a_fill_long_after_sending_is_recorded(self):
+        """1.40.5: latency_ms is 32-bit (about 24.8 days); a limit order filled 40 days after sending, or a fill stamped
+        before sending, used to fail the whole fill write (integer out of range). The fill is recorded, latency empty."""
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+        lim = self.place(a, ins, 'late-fill', order_type='LIMIT', limit_price=Decimal('1.07000'))
+        execution.dispatch()
+        sent = self.order(lim['id'])['submitted_at']
+        sent = datetime.fromisoformat(sent) if isinstance(sent, str) else sent
+        with store.transaction('write') as db:
+            cur = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (lim['id'],)).fetchone())
+            cur = oms._fill(db, cur, Decimal('0.04'), Decimal('1.07000'), None, 'broker', sent + timedelta(days=40), deal_id='late-1', copy_to_followers=False)
+            cur = oms._fill(db, cur, Decimal('0.06'), Decimal('1.07000'), None, 'broker', sent - timedelta(days=40), deal_id='late-2', copy_to_followers=False)
+            self.assertEqual(cur['state'], 'FILLED')
+            rows = db.execute('SELECT latency_ms FROM oms_fills WHERE order_id=%s', (lim['id'],)).fetchall()
+        self.assertEqual([r['latency_ms'] for r in rows], [None, None])
+
     def test_amendment_is_replace_pending_until_the_broker_answers(self):
         """C-05: REPLACE_PENDING is on record before the broker is asked; old terms stay until the broker accepts;
         refused → old terms; no answer → stays pending, blocks a second amend or cancel, resolved by look-up or operator."""

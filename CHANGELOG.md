@@ -4,6 +4,22 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.5] · 2026-12-13 · Agent: Claude
+- **Research runs in about a minute per instrument and timeframe on years of history** (owner, 13 Dec: EURUSD H1 run on
+  61 364 bars still RUNNING after 15+ minutes on the server). Profiled: two steps grew with the square of the history:
+  the path model in walk-forward filtered every training event again for each prediction, and SEASONALITY recomputed
+  the sd of all past returns on every bar. The path model now counts each path prefix once per fold (`PathModel._index`);
+  SEASONALITY keeps running totals (Welford sd, per-day sum and count). Measured here: 61 000 H1 bars, all formulas,
+  51 s (12 000 bars: 26.7 s before, 9.5 s after) (MW-93, DEC-197).
+- **A fill more than about 24.8 days after sending is recorded** (found by this PR's CI on 13 Dec: three amendment tests
+  failed with "integer out of range"). `oms_fills.latency_ms` is 32-bit; a limit order filled later than that (or a fill
+  stamped before sending) failed the whole fill write with a 503. Such a value is not a latency: it is now left empty
+  and the fill is recorded. The tests' fixed clock (18 Nov) crossed the limit on 13 Dec.
+- Same results: predictions equal the old rule to 1e-12 (walk-forward max difference 6e-15); SEASONALITY scores equal.
+- Tests: a fill 40 days after sending and one stamped before sending are recorded with latency empty (fails on the
+  old code); the indexed model matches the old level-by-level filter; walk-forward on 30 000 events and SEASONALITY on
+  30 000 bars each under 5 s (both fail on the old code).
+
 ## [1.40.4] · 2026-12-13 · Agent: Claude
 - **Upstox history backfill of H4 (and long minute ranges) works** (owner, 13 Dec: Nifty Bank H4 backfill "failed:
   BadRequest: Upstox HTTP 400: UDAPI1148 Invalid date range"). The collector asks 1 000 bars per request; for H4 that is

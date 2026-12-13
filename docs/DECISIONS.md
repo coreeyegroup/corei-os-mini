@@ -2452,3 +2452,13 @@ Source: the owner, 13 Dec 2026: Nifty Bank H4 backfill failed with Upstox UDAPI1
   few days inside each limit). Bars from all windows are merged, one per time.
 - **Source of the limits:** Upstox Historical Candle Data V3 documentation (checked 13 Dec 2026).
 
+## DEC-197 · Research cost grows with the history, not its square (1.40.5, MW-93)
+Source: the owner, 13 Dec 2026: the first full-history EURUSD H1 run did not finish.
+- **Rule:** statistics over events are counted once and looked up (path prefixes per fold); formulas keep running
+  totals instead of recomputing over all past bars. Any change that re-scans the history per bar or per event needs a
+  test at 30 000 rows.
+- **Same answers:** checked against the old code (1e-12).
+- **Still open:** research runs inside the web server process; a separate low-priority worker is proposed with the
+  1 000-instrument rotation (not built).- **Fill latency (same release):** a latency that does not fit `latency_ms` (negative, or over about 24.8 days) is
+  stored empty; recording the fill always comes first.
+

@@ -12,6 +12,7 @@ Must never: need a database.
 Dependencies: corei_os_mini.trading (truth_events, truth_stats, truth, brain). Consumers: pytest.
 """
 import random
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -274,6 +275,54 @@ class Brain(unittest.TestCase):
         d = self._decide([self._view('A', 'BUY', regime='RANGE')])
         self.assertEqual(d['decision'], 'SKIP')
         self.assertTrue(any('not proven in this market state' in w for w in d['why']), d['why'])
+
+
+class ResearchSpeed(unittest.TestCase):
+    """1.40.5: research grew with the square of the history (61 000 EURUSD H1 bars ran over 30 minutes on the server)."""
+
+    def test_path_model_counts_once_and_predicts_as_before(self):
+        random.seed(11)
+        path = ('bucket', 'regime', 'vol', 'session')
+        evs = [{'i': i, 'exit': i + 4, 'w': random.choice([1.0, 0.6]), 'tp1': random.random() < 0.55,
+                'ctx': {f: random.choice(['a', 'b', 'c', None, 'NA']) for f in path}} for i in range(3000)]
+        model = ts.PathModel(evs, 'tp1', path, 0.5, 10)
+
+        def brute(ctx):   # the pre-1.40.5 rule: filter the events level by level
+            sub = evs
+            h, n = sum(e['w'] for e in sub if e['tp1']), sum(e['w'] for e in sub)
+            p = ts.shrink(h, n, 0.5, 10)
+            for f in path:
+                v = ctx.get(f)
+                if v in (None, 'NA'):
+                    break
+                nxt = [e for e in sub if e['ctx'].get(f) == v]
+                h2, n2 = sum(e['w'] for e in nxt if e['tp1']), sum(e['w'] for e in nxt)
+                if n2 <= 0:
+                    break
+                p, sub = ts.shrink(h2, n2, p, 10), nxt
+            return p
+        for e in evs[:300]:
+            self.assertAlmostEqual(model.predict(e['ctx'])['p'], brute(e['ctx']), places=12)
+        big = evs * 10   # 30 000 events: walk-forward must stay fast
+        for j, e in enumerate(big):
+            big[j] = {**e, 'i': j, 'exit': j + 4}
+        t = time.perf_counter()
+        out = ts.walk_forward(big, 'tp1', path, 0.5, 10, 5, 10)
+        self.assertTrue(out)
+        self.assertLess(time.perf_counter() - t, 5.0, 'walk-forward on 30 000 events')
+
+    def test_seasonality_keeps_running_totals(self):
+        from corei_os_mini.trading import strategy_lib
+        random.seed(5)
+        px, t0, bars = 100.0, datetime(2000, 1, 1, tzinfo=timezone.utc), []
+        for i in range(30000):
+            o = px
+            px *= 1 + random.gauss(0, 0.01)
+            bars.append({'bar_time': t0 + timedelta(hours=i), 'open': o, 'high': max(o, px), 'low': min(o, px), 'close': px, 'volume': 1})
+        t = time.perf_counter()
+        out = strategy_lib.compute('SEASONALITY', None, bars)
+        self.assertEqual(len(out), len(bars))
+        self.assertLess(time.perf_counter() - t, 5.0, 'seasonality on 30 000 bars')
 
 
 if __name__ == '__main__':

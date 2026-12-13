@@ -204,16 +204,19 @@ def kelly(bars, p, ctx):
 def seasonality(bars, p, ctx):
     _, _, _, c, _ = cols(bars)
     r = logret(c)
-    by: dict[int, list[float]] = {}
-    allr: list[float] = []
+    by: dict[int, list[float]] = {}   # day → [sum, count] of returns so far
+    n, mean_r, m2 = 0, 0.0, 0.0       # running sample sd of every return so far (Welford; 1.40.5: was recomputed each bar)
     out = []
     for i, b in enumerate(bars):
         d = b['bar_time'].day
-        hist = by.get(d, [])
-        s = sd(allr) if len(allr) > 10 else None
-        out.append(None if len(hist) < p['min_samples'] or not s else
-                   (100 * (sum(hist) / len(hist)) / s / p['scale'], {'day': float(d), 'avg_return': sum(hist) / len(hist), 'samples': float(len(hist))}))
+        tot, cnt = by.get(d, (0.0, 0))
+        s = math.sqrt(m2 / (n - 1)) if n > 10 else None
+        out.append(None if cnt < p['min_samples'] or not s else
+                   (100 * (tot / cnt) / s / p['scale'], {'day': float(d), 'avg_return': tot / cnt, 'samples': float(cnt)}))
         if r[i] is not None:
-            by.setdefault(d, []).append(r[i])
-            allr.append(r[i])
+            by[d] = (tot + r[i], cnt + 1)
+            n += 1
+            delta = r[i] - mean_r
+            mean_r += delta / n
+            m2 += delta * (r[i] - mean_r)
     return score_rows(len(c), lambda i: out[i])
