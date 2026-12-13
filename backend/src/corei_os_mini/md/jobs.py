@@ -119,6 +119,9 @@ def _target(root: Path, kind: str, day: date, account_code: str, symbol: str) ->
     return path
 
 
+BAR_MINUTES = {'S1': 1 / 60, 'M1': 1, 'M5': 5, 'M15': 15, 'M30': 30, 'H1': 60, 'H4': 240, 'D1': 1440, 'W1': 10080}
+
+
 def archive(root: Path | None = None, now: date | None = None) -> dict:
     root, now = root or md_root(), now or today()
     summary = {'tick_files': 0, 'tick_rows': 0, 'bar_files': 0, 'bar_rows': 0, 'deleted_without_archive': 0, 'partitions_dropped': 0, 'errors': []}
@@ -159,18 +162,24 @@ def archive(root: Path | None = None, now: date | None = None) -> dict:
             if not db.execute(sql.SQL('SELECT 1 FROM {} LIMIT 1').format(sql.Identifier(part))).fetchone():
                 db.execute(sql.SQL('DROP TABLE {}').format(sql.Identifier(part)))
                 summary['partitions_dropped'] += 1
-    # Bars, per account × symbol × day, beyond bars_hot_days.
-    with cfg.transaction('read') as db:
-        groups = db.execute("SELECT account_id, broker_symbol, (bar_time AT TIME ZONE 'UTC')::date AS day FROM md_bars "
-                            "WHERE bar_time < %s GROUP BY 1, 2, 3 ORDER BY 3", (datetime.combine(now, datetime.min.time(), timezone.utc),)).fetchall()
+    # Bars, per account × symbol × day, beyond bars_hot_days — only the small ones (1.40.6, DEC-198): research reads
+    # stored bars, so M15 and above stay; before, every timeframe older than a year was deleted from the database.
+    max_minutes = int(store.policy('md_bars_archive_max_minutes', 5))
+    frames = [f for f, minutes in BAR_MINUTES.items() if minutes <= max_minutes]
+    groups = []
+    if frames:
+        with cfg.transaction('read') as db:
+            groups = db.execute("SELECT account_id, broker_symbol, (bar_time AT TIME ZONE 'UTC')::date AS day FROM md_bars "
+                                "WHERE bar_time < %s AND timeframe = ANY(%s) GROUP BY 1, 2, 3 ORDER BY 3",
+                                (datetime.combine(now, datetime.min.time(), timezone.utc), frames)).fetchall()
     for g in groups:
         account, symbol, day = str(g['account_id']), g['broker_symbol'], g['day']
         plan = plans.get((account, symbol), {'bars_hot_days': 365, 'archive': True})
         if day >= now - timedelta(days=plan['bars_hot_days']):
             continue
         start = datetime.combine(day, datetime.min.time(), timezone.utc)
-        where = sql.SQL('FROM md_bars WHERE account_id=%s AND broker_symbol=%s AND bar_time >= %s AND bar_time < %s')
-        params = (g['account_id'], symbol, start, start + timedelta(days=1))
+        where = sql.SQL('FROM md_bars WHERE account_id=%s AND broker_symbol=%s AND bar_time >= %s AND bar_time < %s AND timeframe = ANY(%s)')
+        params = (g['account_id'], symbol, start, start + timedelta(days=1), frames)
         try:
             with cfg.transaction('write') as db:
                 if plan['archive']:

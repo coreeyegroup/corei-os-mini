@@ -230,6 +230,32 @@ class MarketData(unittest.TestCase):
         audit = {x['action'] for x in self.ok(self.alice.get('/api/config/audit'))['items']}
         self.assertTrue({'MD_PAUSE', 'MD_BACKFILL', 'MD_BACKFILL_CANCEL', 'APPLY_CHANGE'} <= audit)
 
+    def test_archive_keeps_research_bars(self):
+        """1.40.6 (DEC-198): the nightly archive deleted every bar older than bars_hot_days (365), every timeframe; research
+        never had more than a year of H1/H4/D1. Only bars of md_bars_archive_max_minutes or fewer (5: S1, M1, M5) leave."""
+        with self.connect() as db:   # subclasses (OrderIntegrity) set up their accounts already
+            row = db.execute('SELECT id FROM cfg_accounts ORDER BY created_at LIMIT 1').fetchone()
+        a = {'id': str(row['id'])} if row else self.setup_accounts()[1][0]
+        old = datetime(2023, 3, 1, tzinfo=timezone.utc)
+        with self.connect() as db:
+            with db.cursor() as cur:
+                for tf in ('M1', 'M5', 'M15', 'H1', 'H4', 'D1'):
+                    cur.execute("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                                "VALUES (%s,'EURUSD',%s,%s,1.1,1.1,1.1,1.1,1,'BROKER')", (a['id'], tf, old))
+        summary = jobs.archive(self.root, now=datetime.now(timezone.utc).date())
+        self.assertEqual(summary['errors'], [])
+        self.assertEqual(summary['bar_files'], 1)
+        with self.connect() as db:
+            kept = sorted(r['timeframe'] for r in db.execute('SELECT timeframe FROM md_bars WHERE bar_time=%s', (old,)).fetchall())
+            archived = db.execute("SELECT rows FROM md_files WHERE kind='BARS'").fetchone()
+        self.assertEqual(kept, ['D1', 'H1', 'H4', 'M15'], 'M15 and above stay for research')
+        self.assertEqual(archived['rows'], 2, 'M1 and M5 went to the archive file')
+        with self.connect() as db:   # 0 = no bar is archived
+            db.execute("UPDATE cfg_policies SET value='0'::jsonb WHERE key='md_bars_archive_max_minutes'")
+            db.execute("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                       "VALUES (%s,'EURUSD','M1',%s,1.1,1.1,1.1,1.1,1,'BROKER')", (a['id'], old))
+        self.assertEqual(jobs.archive(self.root, now=datetime.now(timezone.utc).date())['bar_files'], 0)
+
     def test_collector_end_to_end(self):
         _, (a, b, c), instrument = self.setup_accounts()
         primary = self.start(self.plan(a, instrument, 'EU_A', on_breach='SWITCH'))

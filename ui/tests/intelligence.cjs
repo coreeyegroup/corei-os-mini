@@ -60,12 +60,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  w.fetch=async(url,options={})=>{
   const method=options.method||'GET';const body=options.body?JSON.parse(options.body):undefined;calls.push({url,method,body});
   if(url.endsWith('/operator/session'))return ok({username:'ops',display_name:'Ops',roles:['ADMIN','TRADING_OPS','RISK_APPROVER'],must_change_password:false});
-  if(url.includes('/cockpit/targets'))return ok({items:[{account_id:'a1',broker_symbol:'EURUSD',account_code:'VTM_A'}],watches});
+  if(url.includes('/cockpit/targets'))return ok({items:[{account_id:'a1',broker_symbol:'EURUSD',account_code:'VTM_A',proven:3,measured:62},{account_id:'a0',broker_symbol:'EURUSD-VIP',account_code:'VTM_B',proven:0,measured:0}],watches});
   if(url.includes('/config/accounts'))return ok({items:[{id:'a1',code:'VTM_A'},{id:'a2',code:'UPX_1'}]});
   if(url.includes('/cockpit/view?'))return ok(view);
   if(url.includes('/cockpit/formula?'))return ok(card);
   if(url.includes('/cockpit/truth/cells/c1/status')&&method==='POST'){card.status=body.status;card.log.unshift({id:2,at:now,status_from:'VALIDATED',status_to:body.status,actor:'ops',reason:body.reason});return ok({status:body.status});}
-  if(url.includes('/cockpit/truth/cells'))return ok({items:[{id:'c1',kind:'EMA_TREND',broker_symbol:'EURUSD',account_code:'VTM_A',timeframe:'H1',status:'PRODUCTION',n_events:214,p_tp1:0.58,baseline_p:0.5,edge_r:0.21,t_stat:3.4,q_value:0.02,ece:0.03,stability:0.8,why_not:[]}],counts:{PRODUCTION:1,CANDIDATE:58,NEEDS_DATA:19}});
+  if(url.includes('/cockpit/truth/cells'))return ok({items:[{id:'c1',kind:'EMA_TREND',account_id:'a1',broker_symbol:'EURUSD',account_code:'VTM_A',timeframe:'H1',status:'PRODUCTION',n_events:214,p_tp1:0.58,baseline_p:0.5,edge_r:0.21,t_stat:3.4,q_value:0.02,ece:0.03,stability:0.8,why_not:[]}],counts:{PRODUCTION:1,CANDIDATE:58,NEEDS_DATA:19}});
   if(url.includes('/cockpit/truth/runs'))return ok({items:[{id:'r1',trigger:'NIGHTLY',started_by:'factory',status:'DONE',started_at:now,stats:{cells:78,validated:4,needs_data:19,errors:[]}}]});
   if(url.includes('/cockpit/truth/run')&&method==='POST')return ok({id:'r2',status:'RUNNING'},202);
   if(url.includes('/cockpit/decisions/d1/approve')){decisions=decisions.map(d=>({...d,state:'PLACED'}));return ok({id:'d1',state:'PLACED',placed:[{state:'FILLED'},{state:'FILLED'}]});}
@@ -109,6 +109,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match($('[aria-label="Trade plan"]').textContent,/reached before the stop 60 %/,'odds of each level at these distances');
  assert.match(text(),/Chart drawing is not available in this browser/,'no canvas here: plan levels as text');
  assert.match(text(),/0\.22 → 1\.08420 \+ 0\.22 → 1\.08540/,'two legs: TP1 part and TP2 part');
+ // 1.40.6: the researched instrument first, each labelled; links to every home; the Brain's views open their card
+ assert.match($('select[aria-label="Cockpit instrument"]').selectedOptions[0].textContent,/EURUSD · VTM_A · 3 proven/,'opens on the researched instrument');
+ assert.match([...$('select[aria-label="Cockpit instrument"]').options].map(o=>o.textContent).join('|'),/EURUSD-VIP · VTM_B · not researched/);
+ assert.equal($$('[aria-label="Open in its home"] button').length,7,'links to data, signals, research, deployments, decision queue, limits, kill switches');
+ const viewRow=$$('[aria-label="Brain decision"] tbody tr').find(r=>r.classList.contains('sck-click'));
+ assert.ok(viewRow,'the Brain views are clickable');
+ viewRow.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await settle(8);
+ assert.ok($('.sck-card[role="region"]'),'a Brain view opens its formula card');
+ button('close').click();await settle(4);
  const rows=$$('[aria-label="Formulas"] tbody tr');
  assert.equal(rows.length,3);
  fill($('select[aria-label="Grade"]'),'A');await settle(4);
@@ -137,6 +146,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  nav('Research factory').click();await settle(10);
  assert.ok($('[aria-label="Research runs"]'));
  assert.match($('[aria-label="Research cells"]').textContent,/EMA_TREND/);
+ $$('[aria-label="Research cells"] tbody tr')[0].dispatchEvent(new w.MouseEvent('click',{bubbles:true}));await settle(8);
+ assert.ok($('[aria-label="EMA_TREND truth"]'),'a research cell opens its formula card (status, evidence, promote)');
+ assert.ok(calls.some(c=>c.url.includes('/cockpit/formula?')&&c.url.includes('account_id=a1')&&c.url.includes('tf=H1')&&c.url.includes('kind=EMA_TREND')),'the card is for that cell');
  button('Run now').click();await settle(6);
  assert.ok(calls.some(c=>c.url.endsWith('/cockpit/truth/run')&&c.method==='POST'));
  nav('Watches').click();await settle(10);

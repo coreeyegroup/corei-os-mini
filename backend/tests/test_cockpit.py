@@ -71,6 +71,33 @@ class Cockpit(tt.Trading):
                                 "VALUES (%s,'EURUSD','H1',%s,%s,%s,%s,%s,10,'BROKER') ON CONFLICT DO NOTHING", rows)
         return a, b, ins
 
+    def test_watch_skips_until_a_new_bar_can_close_and_researched_first(self):
+        """1.40.6: the watch loop ran the full view every minute; it now looks up the newest bar first. The cockpit lists
+        researched instruments first (it opened on one never researched)."""
+        from corei_os_mini.trading import cockpit
+        a, _b, _ins = self.seed()   # H1 bars from 2026-07-01 00:00, 1 500 of them
+        last = datetime(2026, 7, 1, tzinfo=UTC) + timedelta(hours=1499)
+        w = {'account_id': a['id'], 'broker_symbol': 'EURUSD', 'timeframe': 'H1', 'last_bar': last}
+        with self.connect() as db:
+            self.assertTrue(cockpit._no_new_bar(db, w), 'the newest bar is the one already decided')
+            self.assertFalse(cockpit._no_new_bar(db, {**w, 'last_bar': last - timedelta(hours=1)}), 'a newer closed bar exists')
+            self.assertFalse(cockpit._no_new_bar(db, {**w, 'last_bar': None}), 'never decided: compute')
+            with db.cursor() as cur:   # one more hour of M1 data: a new H1 bar can be built from it
+                cur.executemany("INSERT INTO md_bars(account_id, broker_symbol, timeframe, bar_time, open, high, low, close, ticks, source) "
+                                "VALUES (%s,'EURUSD','M1',%s,1.1,1.1,1.1,1.1,1,'BROKER') ON CONFLICT DO NOTHING",
+                                [(a['id'], last + timedelta(minutes=60 + m)) for m in range(60)])
+            self.assertFalse(cockpit._no_new_bar(db, w), 'M1 reached the next hour')
+        with self.connect() as db:
+            with db.cursor() as cur:
+                cur.execute("INSERT INTO md_collection_plans SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'code', 'AAA_FIRST', "
+                            "'broker_symbol', 'AAA_FIRST'))).* FROM md_collection_plans p WHERE account_id=%s AND broker_symbol='EURUSD' LIMIT 1", (a['id'],))
+                cur.execute("INSERT INTO truth_cells(id, kind, account_id, broker_symbol, timeframe, params_hash, status) VALUES (gen_random_uuid(), 'CAMARILLA', %s, 'EURUSD', 'H1', 'default', 'VALIDATED')",
+                            (a['id'],))
+            ts = cockpit.targets(db)
+        self.assertEqual(ts[0]['broker_symbol'], 'EURUSD', 'the researched instrument comes first, before AAA_FIRST')
+        self.assertEqual((ts[0]['proven'], ts[0]['measured']), (1, 1))
+        self.assertEqual([t['proven'] for t in ts if t['broker_symbol'] == 'AAA_FIRST'], [0])
+
     def test_research_reads_every_stored_bar(self):
         """1.40.4: research reads every stored bar (history_bars 0) or the newest N; the cockpit keeps its usual window."""
         a, _b, _ins = self.seed()   # 1 500 H1 bars

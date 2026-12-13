@@ -4,6 +4,30 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.6] · 2026-12-14 · Agent: Claude
+Part B1 of the alignment plan (Part A map: project doc `claude/part-a-platform-map-2026-12-14.md`).
+- **The cockpit no longer slows the site every minute**: a watch ran the full view (every formula on 3 000 bars, about
+  7 s of CPU inside the web process) on each one-minute loop and only then saw there was no new bar; on 14 Dec simple API
+  calls took 6-9 s with one EURUSD H1 watch active. One indexed lookup of the newest bar now decides first
+  (`cockpit._no_new_bar`); the view runs only when a new closed bar can exist (MW-94, DEC-198).
+- **Opens on the right instrument**: the instrument list is sorted researched-first and each entry says "N proven",
+  "researched" or "not researched"; the cockpit opens on the link's `?target=`, else the last one used, else the most
+  proven. Before, it opened on the first plan by account id (EURUSD-VIP, never researched), and research was run on it
+  twice by mistake on 13 Dec.
+- **No blank screen**: "Calculating every formula on EURUSD H1… (about 5-10 s)" while the view loads.
+- **No dead clicks**: research cells, the Brain's views and every formula row open the formula card (status, evidence,
+  Promote / Watch / Retire); the card opens above and scrolls into view.
+- **Links to every home** on the instrument cockpit and research factory: Market data (plans), Signals (explain an
+  instrument, signal research), Strategy deployments, Execution decision queue, Risk limits, kill switches.
+- **Research history is no longer deleted every night** (B2, found 14 Dec): the nightly archive moved every bar older
+  than a plan's bars_hot_days (365) to files and deleted it, for every timeframe. That is why H1/H4/D1 never held more
+  than one year, and the eight years backfilled on 13 Dec were removed at the next run (02:30 IST). Only bars of
+  `md_bars_archive_max_minutes` or fewer are archived now (new setting, default 5: S1, M1, M5; 0 = none); M15 and above
+  stay (about 10 MB per instrument for eight years). Migration 114. After deploying: queue the H1/H4/D1 backfills again.
+- Tests: archive keeps M15-D1 and archives M1/M5 (fails on the old code); 0 archives no bar.
+- Tests: UI (researched instrument first and labelled, seven home links, Brain view and research cell open the card for
+  that cell); DB (watch skips until a newer bar or M1 hour exists; targets sorted by proven formulas).
+
 ## [1.40.5] · 2026-12-13 · Agent: Claude
 - **Research runs in about a minute per instrument and timeframe on years of history** (owner, 13 Dec: EURUSD H1 run on
   61 364 bars still RUNNING after 15+ minutes on the server). Profiled: two steps grew with the square of the history:
