@@ -4,6 +4,17 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.4] · 2026-12-13 · Agent: Claude
+- **Upstox history backfill of H4 (and long minute ranges) works** (owner, 13 Dec: Nifty Bank H4 backfill "failed:
+  BadRequest: Upstox HTTP 400: UDAPI1148 Invalid date range"). The collector asks 1 000 bars per request; for H4 that is
+  about 166 days, while Upstox V3 allows one quarter per request for hours (one month for minutes 1-15, one quarter above
+  15, one decade for days). The Upstox reader now splits every history request into windows inside those limits
+  (`span_days`, `windows`) and keeps one bar per time (MW-92, DEC-196).
+- Test: the fake Upstox server refuses ranges over its caps exactly as Upstox does; an H4 backfill of 6+ months now
+  arrives in quarter windows with no gap (the old reader reproduces UDAPI1148); the windows cover 2000-2026 for every
+  unit with no gap or overlap.
+- To do on the server after deploying: queue the failed Nifty Bank H4 backfill again (Market data › Backfill).
+
 ## [1.40.3] · 2026-12-12 · Agent: Claude
 - **Background tabs load nothing until they are shown** (owner, 12 Dec: pages still slow after 1.40.2). Measured on
   1.40.2 in the owner's browser: page 0.16 s and the app from cache, but every page sent about 100 API requests in its

@@ -44,6 +44,27 @@ FRAMES = {'M1': ('minutes', 1), 'M5': ('minutes', 5), 'M15': ('minutes', 15), 'M
 out_lock = threading.Lock()
 
 
+def span_days(unit: str, interval: int) -> int:
+    """Upstox V3 history: the longest date range one request may cover (UDAPI1148 "Invalid date range" beyond it):
+    minutes 1-15 one month, minutes above 15 and hours one quarter, days one decade. Kept a little inside each limit."""
+    if unit == 'minutes':
+        return 28 if interval <= 15 else 88
+    if unit == 'hours':
+        return 88
+    return 3650
+
+
+def windows(unit: str, interval: int, first: date, last: date) -> list[tuple[date, date]]:
+    """The inclusive day ranges [first, last] split so that no request exceeds `span_days` (1.40.4: an H4 backfill
+    asked 166 days in one request and was refused)."""
+    step, out, lo = span_days(unit, interval), [], first
+    while lo <= last:
+        hi = min(last, lo + timedelta(days=step - 1))
+        out.append((lo, hi))
+        lo = hi + timedelta(days=1)
+    return out
+
+
 def emit(message: dict) -> None:
     with out_lock:
         sys.stdout.write(json.dumps(message, separators=(',', ':')) + '\n')
@@ -163,8 +184,9 @@ class Reader:
             candles = []
             if start.date() < date.today():
                 to_day = min(end.date(), date.today() - timedelta(days=1))
-                data = self.client.get(f'/v3/historical-candle/{key}/{unit}/{interval}/{to_day.isoformat()}/{start.date().isoformat()}')
-                candles += (data.get('data') or {}).get('candles') or []
+                for lo, hi in windows(unit, interval, start.date(), to_day):   # 1.40.4: Upstox caps each request's range
+                    data = self.client.get(f'/v3/historical-candle/{key}/{unit}/{interval}/{hi.isoformat()}/{lo.isoformat()}')
+                    candles += (data.get('data') or {}).get('candles') or []
             if end.date() >= date.today() and unit != 'days':
                 data = self.client.get(f'/v3/historical-candle/intraday/{key}/{unit}/{interval}')
                 candles += (data.get('data') or {}).get('candles') or []
@@ -173,7 +195,7 @@ class Reader:
                 t = datetime.fromisoformat(c[0]).astimezone(UTC)
                 if start <= t < end:
                     bars.append({'t': t.isoformat(), 'o': c[1], 'h': c[2], 'l': c[3], 'c': c[4], 'v': c[5] if len(c) > 5 else None})
-            bars.sort(key=lambda b: b['t'])
+            bars = sorted({b['t']: b for b in bars}.values(), key=lambda b: b['t'])   # one bar per time across windows
             emit({'t': 'bars', 'id': m.get('id'), 'bars': bars})
         except (KeyError, ValueError, OSError, Refused) as exc:
             emit({'t': 'history_error', 'id': m.get('id'), 'msg': f'{type(exc).__name__}: {exc}'[:300]})
