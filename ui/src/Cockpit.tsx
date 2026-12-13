@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CandlestickSeries, LineSeries, createChart, createSeriesMarkers, type IChartApi, type SeriesMarker, type Time } from 'lightweight-charts';
 import { api } from './Configuration';
+import { goto, setUrlParam, urlParam } from './nav';
 import StageShell, { Kpis, Msg, ago, pill, useData, type Ctx, type Row } from './StageShell';
 import { Info } from './Info';
 import './cockpit.css';
@@ -29,16 +30,42 @@ function useTargets() {
   return d;
 }
 
+const LAST_TARGET = 'corei-os-mini.cockpit.target';
+const keyOf = (i: Row) => `${i.account_id}|${i.broker_symbol}`;
+
+/* 1.40.6: opens on the instrument in the link (?target=), else the last one used here, else the one with the most proven
+ * formulas (the list is sorted researched-first). Before, it opened on the first plan by account id, never researched. */
 function TargetPick({ value, change, tf, setTf }: { value: string; change: (v: string) => void; tf: string; setTf: (v: string) => void }) {
   const t = useTargets();
   const items: Row[] = t?.items ?? [];
-  useEffect(() => { if (!value && items.length) change(`${items[0].account_id}|${items[0].broker_symbol}`); }, [items.length]);
+  useEffect(() => {
+    if (value || !items.length) return;
+    let last = '';
+    try { last = localStorage.getItem(LAST_TARGET) ?? ''; } catch { /* storage off */ }
+    const want = [urlParam('target'), last].find(k => k && items.some(i => keyOf(i) === k));
+    change(want || keyOf(items[0]));
+  }, [items.length]);
+  const pick = (k: string) => { try { localStorage.setItem(LAST_TARGET, k); } catch { /* storage off */ } setUrlParam('target', k); change(k); };
   return <>
-    <label>Instrument <select aria-label="Cockpit instrument" value={value} onChange={e => change(e.target.value)}>
+    <label>Instrument <select aria-label="Cockpit instrument" value={value} onChange={e => pick(e.target.value)}>
       {!items.length && <option value="">— no collection plan —</option>}
-      {items.map(i => <option key={`${i.account_id}|${i.broker_symbol}`} value={`${i.account_id}|${i.broker_symbol}`}>{i.broker_symbol} · {i.account_code}</option>)}</select></label>
+      {items.map(i => <option key={keyOf(i)} value={keyOf(i)}>{i.broker_symbol} · {i.account_code}{i.proven ? ` · ${i.proven} proven` : i.measured ? ' · researched' : ' · not researched'}</option>)}</select></label>
     <label>Timeframe <select aria-label="Cockpit timeframe" value={tf} onChange={e => setTf(e.target.value)}>{TFS.map(x => <option key={x}>{x}</option>)}</select></label>
   </>;
+}
+
+/* 1.40.6: the cockpit is a front panel; each subject has its home elsewhere and opens there. */
+function Homes() {
+  return <nav className="sck-homes" aria-label="Open in its home">
+    <span>Open in its home:</span>
+    <button type="button" onClick={() => goto('Market data', 'plans')}>Data · Market data</button>
+    <button type="button" onClick={() => goto('Signals', 'explain')}>Signals on an instrument</button>
+    <button type="button" onClick={() => goto('Signals', 'research')}>Signal research</button>
+    <button type="button" onClick={() => goto('Strategies', 'deployments')}>Strategy deployments</button>
+    <button type="button" onClick={() => goto('Execution', 'queue')}>Decision queue</button>
+    <button type="button" onClick={() => goto('Risk', 'limits')}>Risk limits</button>
+    <button type="button" onClick={() => goto('Risk', 'kill')}>Kill switches</button>
+  </nav>;
 }
 
 /* ---------- chart ---------- */
@@ -89,7 +116,7 @@ function CockpitChart({ chart, plan, precision = 5 }: { chart: Row; plan: Row | 
 
 /* ---------- the decision and the plan ---------- */
 
-function Decision({ b }: { b: Row }) {
+function Decision({ b, open }: { b: Row; open?: (kind: string) => void }) {
   return <div className="sck-dec" aria-label="Brain decision">
     <div className="sck-dec-head">
       {pill(b.decision, DEC_CLS[b.decision])}{b.side && <b className={b.side === 'BUY' ? 'up' : 'down'}>{b.side}</b>}
@@ -101,7 +128,7 @@ function Decision({ b }: { b: Row }) {
     <div className="sck-cols">
       <div><h4>Views (one per group learned from the data)</h4>
         <table className="cfg-table compact"><thead><tr><th>View</th><th>Family</th><th>Group</th><th>Status</th><th>Side</th><th>P TP1 now</th><th>Own cases</th><th>Weight</th><th>Speaks?</th></tr></thead>
-          <tbody>{(b.views ?? []).map((v: Row) => <tr key={v.kind}><td><b>{v.kind}</b></td><td><small>{v.family}</small></td><td><small>{v.members?.length} formula(s)</small></td>
+          <tbody>{(b.views ?? []).map((v: Row) => <tr key={v.kind} className="sck-click" title="Open this formula's card" onClick={() => open?.(v.kind)}><td><b>{v.kind}</b></td><td><small>{v.family}</small></td><td><small>{v.members?.length} formula(s)</small></td>
             <td>{pill(v.status, STATUS_CLS[v.status])}</td><td>{v.side ?? '–'}</td><td>{pct(v.p, 1)}</td><td>{v.own_n ?? '–'}{v.borrowed != null && <small> · {pct(v.borrowed)} borrowed</small>}</td>
             <td>{pct(v.weight)}</td><td>{v.active ? 'yes' : <small>{v.mute}</small>}</td></tr>)}
             {!(b.views ?? []).length && <tr><td colSpan={9} className="cfg-note">No proven view on this instrument and timeframe yet.</td></tr>}</tbody></table></div>
@@ -140,7 +167,7 @@ function Plan({ p }: { p: Row }) {
 /* ---------- the formulas table and one formula's card ---------- */
 
 function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: string; close: () => void; ctx: Ctx; done: () => void }) {
-  const [d, , reload] = useData<Row>(`cockpit/formula?${q}&kind=${kind}`, 0, [kind]);
+  const [d, , reload] = useData<Row>(`cockpit/formula?${q}&kind=${kind}`, 0, [kind, q]);
   const [feat, setFeat] = useState('session');
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
@@ -200,10 +227,9 @@ function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: string; c
   </div>;
 }
 
-function Formulas({ rows, q, ctx, reload }: { rows: Row[]; q: string; ctx: Ctx; reload: () => void }) {
+function Formulas({ rows, open, setOpen }: { rows: Row[]; open: string; setOpen: (k: string) => void }) {
   const [fam, setFam] = useState(''), [st, setSt] = useState(''), [side, setSide] = useState(''), [grade, setGrade] = useState(''), [find, setFind] = useState('');
   const [sort, setSort] = useState<'no' | 'p' | 'edge' | 'score'>('edge');
-  const [open, setOpen] = useState('');
   const fams = useMemo(() => [...new Set(rows.map(r => r.family))].sort(), [rows]);
   const shown = rows.filter(r => (!fam || r.family === fam) && (!st || r.status === st) && (!side || (side === 'NONE' ? !r.side : r.side === side)) && (!grade || r.grade === grade)
     && (!find || `${r.kind} ${r.label}`.toLowerCase().includes(find.toLowerCase())))
@@ -224,7 +250,7 @@ function Formulas({ rows, q, ctx, reload }: { rows: Row[]; q: string; ctx: Ctx; 
     <div className="sck-scroll"><table className="cfg-table compact sck-formulas" aria-label="Formulas">
       <thead><tr><th>#</th><th>Formula</th><th>Family</th><th>Grade</th><th>Score</th><th>Side</th><th>Status</th><th>P TP1 now</th><th>P TP2</th><th>P SL</th>
         <th>Edge R</th><th>Exp R</th><th>t</th><th>q</th><th>Cases</th><th>Borrowed</th><th>Calib.</th><th>Years +</th><th>Learned SL/TP1/TP2</th><th>Best session</th></tr></thead>
-      <tbody>{shown.map(r => { const now = r.now?.tp1; return <tr key={r.kind} className={open === r.kind ? 'sel' : ''} onClick={() => setOpen(open === r.kind ? '' : r.kind)}>
+      <tbody>{shown.map(r => { const now = r.now?.tp1; return <tr key={r.kind} className={`sck-click${open === r.kind ? ' sel' : ''}`} title="Open this formula's card" onClick={() => setOpen(open === r.kind ? '' : r.kind)}>
         <td>{r.no}</td><td><b>{r.kind}</b> <small>{r.label}</small></td><td><small>{r.family}</small></td><td title={r.source}>{r.grade}</td>
         <td className={(r.score ?? 0) > 0 ? 'up' : (r.score ?? 0) < 0 ? 'down' : ''}>{r.score ?? '–'}</td><td>{r.side ?? '–'}</td>
         <td>{pill(r.status, STATUS_CLS[r.status])}</td>
@@ -233,7 +259,6 @@ function Formulas({ rows, q, ctx, reload }: { rows: Row[]; q: string; ctx: Ctx; 
         <td>{r.n_events ?? '–'}{r.n_eff != null && <small> / {f(r.n_eff, 0)}</small>}</td><td>{pct(now?.borrowed)}</td><td>{f(r.ece, 3)}</td><td>{pct(r.stability)}</td>
         <td><small>{r.suggest?.sl_atr ?? '–'} / {r.suggest?.tp1_atr ?? '–'} / {r.suggest?.tp2_atr ?? '–'}</small></td>
         <td><small>{sp(r.stats_brief?.best_session?.value)}</small></td></tr>; })}</tbody></table></div>
-    {open && <FormulaCard q={q} kind={open} close={() => setOpen('')} ctx={ctx} done={reload} />}
   </>;
 }
 
@@ -242,7 +267,9 @@ function Formulas({ rows, q, ctx, reload }: { rows: Row[]; q: string; ctx: Ctx; 
 function InstrumentPane({ ctx }: { ctx: Ctx }) {
   const [target, setTarget] = useState(''), [tf, setTf] = useState('H1');
   const [cands, setCands] = useState(false), [manual, setManual] = useState(''), [trade, setTrade] = useState(''), [risk, setRisk] = useState('0.5');
-  const [err, setErr] = useState(''), [msg, setMsg] = useState('');
+  const [err, setErr] = useState(''), [msg, setMsg] = useState(''), [open, setOpenRaw] = useState('');
+  const cardRef = useRef<HTMLDivElement>(null);
+  const setOpen = (k: string) => { setOpenRaw(k); if (k) window.setTimeout(() => cardRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0); };
   const [acc, sym] = target.split('|');
   const accounts: Row[] = useData<Row>('config/accounts', 300_000)[0]?.items ?? [];
   const q = acc ? `account_id=${acc}&symbol=${encodeURIComponent(sym)}&tf=${tf}` : '';
@@ -269,7 +296,9 @@ function InstrumentPane({ ctx }: { ctx: Ctx }) {
       {v?.watch && <span>watched · {pill(v.watch.mode)}</span>}
     </div>
     <Msg error={err || vErr} notice={msg} />
+    <Homes />
     {!acc && <p className="cfg-note">Add a collection plan in Market data to open an instrument here.</p>}
+    {acc && !v && !vErr && <p className="cfg-note" role="status" aria-live="polite">Calculating every formula on {sym} {tf}… (about 5–10 s)</p>}
     {v?.note && <p className="sck-warn" role="note">{v.note}</p>}
     {v && !v.note && <>
       <Kpis items={[['Last closed bar', v.last_bar?.slice(0, 16).replace('T', ' ')], ['Close', v.close], ['ATR', f(v.atr, 5)], ['Formulas', `${v.counts.computable} of ${v.counts.formulas}`],
@@ -278,11 +307,12 @@ function InstrumentPane({ ctx }: { ctx: Ctx }) {
       {!v.last_run && <p className="sck-warn" role="note">Nothing is measured yet: run the research (button above, or Research › Run now). Until then every probability is empty and the Brain skips.</p>}
       <div className="sck-ctx" aria-label="Conditions now">{Object.entries(v.context.BUY ?? {}).filter(([k]) => k !== 'bucket').map(([k, val]) =>
         <span key={k} className="cfg-pill">{v.context_labels?.[k] ?? k}: {sp(String(k === 'regime' ? `${val} (long) / ${v.context.SELL.regime} (short)` : val))}</span>)}</div>
-      {b && <Decision b={b} />}
+      <div ref={cardRef}>{open && <FormulaCard q={q} kind={open} close={() => setOpen('')} ctx={ctx} done={reload} />}</div>
+      {b && <Decision b={b} open={setOpen} />}
       {v.plan ? <Plan p={v.plan} /> : <p className="cfg-note">No plan: the Brain did not choose a side on the last closed bar.</p>}
       <CockpitChart chart={v.chart} plan={v.plan} precision={Number(v.instrument?.price_precision ?? 5)} />
       <h4>Every formula</h4>
-      <Formulas rows={v.formulas} q={q} ctx={ctx} reload={reload} />
+      <Formulas rows={v.formulas} open={open} setOpen={setOpen} />
       <h4>Filters now</h4>
       <table className="cfg-table compact"><tbody>{(v.filters ?? []).map((x: Row) => <tr key={x.kind}><td>{x.label}</td><td>{x.score ?? '–'}</td><td><small>{x.error ?? x.reading}</small></td></tr>)}</tbody></table>
     </>}
@@ -369,6 +399,10 @@ function ResearchPane({ ctx }: { ctx: Ctx }) {
   const [runs, , reloadRuns] = useData<Row>('cockpit/truth/runs', 20_000);
   const [scope, setScope] = useState({ timeframes: '', instruments: '', kinds: '' });
   const [e2, setE2] = useState(''), [msg, setMsg] = useState('');
+  const [card, setCard] = useState<Row | null>(null);   // 1.40.6: a research cell opens its formula card here
+  const cardRef = useRef<HTMLDivElement>(null);
+  const openCell = (c: Row) => { setCard(card?.id === c.id ? null : c); window.setTimeout(() => cardRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0); };
+  const cardQ = card ? `account_id=${card.account_id}&symbol=${encodeURIComponent(card.broker_symbol)}&tf=${card.timeframe}` : '';
   const run = () => act(() => api('cockpit/truth/run', 'POST', { timeframes: scope.timeframes ? scope.timeframes.split(',').map(s => s.trim()) : [],
     instruments: scope.instruments ? scope.instruments.split(',').map(s => s.trim()) : [], kinds: scope.kinds ? scope.kinds.split(',').map(s => s.trim().toUpperCase()) : [] }),
     setE2, () => { setMsg('Research run started.'); reloadRuns(); });
@@ -383,6 +417,7 @@ function ResearchPane({ ctx }: { ctx: Ctx }) {
       <input aria-label="Run formulas" placeholder="formulas (empty = every signal)" value={scope.kinds} onChange={e => setScope({ ...scope, kinds: e.target.value })} />
       <button type="button" className="primary" onClick={() => void run()}>Run now</button></div>}
     <Msg error={err || e2} notice={msg} />
+    <Homes />
     <h4>Runs</h4>
     <table className="cfg-table compact" aria-label="Research runs"><thead><tr><th>Started</th><th>Trigger</th><th>By</th><th>Status</th><th>Cells</th><th>Validated</th><th>Needs data</th><th>Errors</th></tr></thead>
       <tbody>{(runs?.items ?? []).map((r: Row) => <tr key={r.id}><td>{ago(r.started_at)}</td><td>{sp(r.trigger)}</td><td>{r.started_by}</td><td>{pill(r.status, r.status === 'FAILED' ? 'live' : '')}</td>
@@ -394,10 +429,11 @@ function ResearchPane({ ctx }: { ctx: Ctx }) {
       <select aria-label="Cell timeframe" value={tf} onChange={e => setTf(e.target.value)}><option value="">every timeframe</option>{TFS.map(x => <option key={x}>{x}</option>)}</select>
       <input aria-label="Cell symbol" placeholder="symbol" value={sym} onChange={e => setSym(e.target.value.toUpperCase())} />
       <input aria-label="Cell formula" placeholder="formula" value={kind} onChange={e => setKind(e.target.value.toUpperCase())} />
-      <button type="button" onClick={reload}>Refresh</button></div>
+      <button type="button" onClick={reload}>Refresh</button><small>click a row to open its card (status, evidence, promote)</small></div>
+    <div ref={cardRef}>{card && <FormulaCard q={cardQ} kind={card.kind} close={() => setCard(null)} ctx={ctx} done={reload} />}</div>
     <div className="sck-scroll"><table className="cfg-table compact" aria-label="Research cells"><thead><tr><th>Formula</th><th>Instrument</th><th>TF</th><th>Status</th><th>Events</th><th>P TP1</th><th>Baseline</th>
       <th>Edge R</th><th>t</th><th>q</th><th>Calib.</th><th>Years +</th><th>Why not / reason</th></tr></thead>
-      <tbody>{(cells?.items ?? []).map((c: Row) => <tr key={c.id}><td><b>{c.kind}</b></td><td>{c.broker_symbol} <small>{c.account_code}</small></td><td>{c.timeframe}</td>
+      <tbody>{(cells?.items ?? []).map((c: Row) => <tr key={c.id} className={`sck-click${card?.id === c.id ? ' sel' : ''}`} title="Open this formula's card" onClick={() => openCell(c)}><td><b>{c.kind}</b></td><td>{c.broker_symbol} <small>{c.account_code}</small></td><td>{c.timeframe}</td>
         <td>{pill(c.status, STATUS_CLS[c.status])}</td><td>{c.n_events}</td><td>{pct(c.p_tp1, 1)}</td><td>{pct(c.baseline_p, 1)}</td>
         <td className={(c.edge_r ?? 0) > 0 ? 'up' : 'down'}>{f(c.edge_r, 3)}</td><td>{f(c.t_stat, 1)}</td><td>{f(c.q_value, 3)}</td><td>{f(c.ece, 3)}</td><td>{pct(c.stability)}</td>
         <td><small>{(c.why_not ?? []).join('; ') || c.status_reason}</small></td></tr>)}

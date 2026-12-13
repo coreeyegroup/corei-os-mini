@@ -91,11 +91,23 @@ def _bt(b) -> datetime:
 
 
 def targets(db) -> list[dict]:
+    """Every instrument with a collection plan, researched ones first (1.40.6: the cockpit opened on the first plan by
+    account id, an instrument never researched, while the proven formulas sat on another account's EURUSD)."""
     rows = db.execute("""SELECT DISTINCT ON (p.account_id, p.broker_symbol) p.account_id, p.broker_symbol, p.instrument_id, a.code AS account_code,
                                 i.symbol AS instrument, i.asset_class, i.market, p.status
                          FROM md_collection_plans p JOIN cfg_accounts a ON a.id=p.account_id LEFT JOIN cfg_instruments i ON i.id=p.instrument_id
                          WHERE p.status <> 'ARCHIVED' ORDER BY p.account_id, p.broker_symbol, p.created_at""").fetchall()
-    return [store.clean(r) for r in rows]
+    counts = {(str(r['account_id']), r['broker_symbol']): r for r in db.execute(
+        """SELECT account_id, broker_symbol, count(*) FILTER (WHERE status IN ('VALIDATED','PRODUCTION')) AS proven,
+                  count(*) FILTER (WHERE status <> 'NEEDS_DATA') AS measured, max(updated_at) AS researched_at
+           FROM truth_cells GROUP BY 1, 2""").fetchall()}
+    out = []
+    for r in rows:
+        c = counts.get((str(r['account_id']), r['broker_symbol']))
+        out.append({**store.clean(r), 'proven': int(c['proven']) if c else 0, 'measured': int(c['measured']) if c else 0,
+                    'researched_at': c['researched_at'].isoformat() if c and c['researched_at'] else None})
+    out.sort(key=lambda t: (-t['proven'], -t['measured'], t['broker_symbol'], t['account_code']))
+    return out
 
 
 def instrument_of(db, account_id, symbol: str) -> dict:
@@ -611,8 +623,23 @@ def _alert(db, severity: str, title: str, body: str, refs: dict) -> None:
         pass
 
 
+def _no_new_bar(db, w: dict) -> bool:
+    """True when no bar newer than the watch's last decided bar can have closed (1.40.6). The loop runs every minute but a
+    new H1 bar closes once an hour: the full view (every formula on 3 000 bars, about 7 s of CPU in the web process) was
+    computed 59 times an hour for nothing and slowed every screen. One indexed lookup decides; when it cannot (no
+    decided bar yet) the view is computed as before."""
+    if not w.get('last_bar'):
+        return False
+    r = db.execute("SELECT max(bar_time) AS t FROM md_bars WHERE account_id=%s AND broker_symbol=%s AND timeframe IN (%s, 'M1')",
+                   (str(w['account_id']), w['broker_symbol'], w['timeframe'])).fetchone()
+    latest = r['t'] if r else None
+    return latest is None or latest < w['last_bar'] + timedelta(minutes=TF_MINUTES.get(w['timeframe'], 60))
+
+
 def decide_watch(db, w: dict, cfg: dict, auto: bool = True) -> dict | None:
     """The Brain on the watch's last closed bar; recorded once per bar. Returns the decision row or None (no new bar)."""
+    if _no_new_bar(db, w):
+        return None
     v = view(db, account_id=w['account_id'], symbol=w['broker_symbol'], tf=w['timeframe'], include_candidates=w['include_candidates'],
              manual=w['kinds'] if w['pick'] == 'MANUAL' else None, trade_account_id=w['trade_account_id'], risk_pct=float(w['risk_pct']))
     if 'last_bar' not in v:

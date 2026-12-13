@@ -2462,3 +2462,13 @@ Source: the owner, 13 Dec 2026: the first full-history EURUSD H1 run did not fin
   1 000-instrument rotation (not built).- **Fill latency (same release):** a latency that does not fit `latency_ms` (negative, or over about 24.8 days) is
   stored empty; recording the fill always comes first.
 
+## DEC-198 · The cockpit is a front panel; each subject keeps its home (1.40.6, MW-94)
+Source: the owner, 14 Dec 2026: "every features, options, control, settings, configuration haves its original place, but
+we operate from many place as convenient"; Part A map.
+- **Rule:** a screen that gathers things from several homes shows them and links to each home; it does not grow a second
+  copy of a home's logic. Parts B3-B5 move proving formulas to Signals, the Brain into Strategy Studio as a blend option,
+  and watches/decisions into Strategies deployments and the Execution decision queue.
+- **Rule:** loops inside the web process do the cheapest check first (is there new input?) before any heavy work.
+- **Rule:** any row that shows one formula, order or account opens it; no table looks clickable in one place and is dead
+  in another.
+
