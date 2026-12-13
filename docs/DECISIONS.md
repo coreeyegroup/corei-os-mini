@@ -2470,5 +2470,6 @@ we operate from many place as convenient"; Part A map.
   and watches/decisions into Strategies deployments and the Execution decision queue.
 - **Rule:** loops inside the web process do the cheapest check first (is there new input?) before any heavy work.
 - **Rule:** any row that shows one formula, order or account opens it; no table looks clickable in one place and is dead
-  in another.
+  in another.- **Bars research needs stay in the database (same release):** the archive removes only bars of
+  `md_bars_archive_max_minutes` or fewer (default 5) after bars_hot_days; M15 and above are never archived by default.
 

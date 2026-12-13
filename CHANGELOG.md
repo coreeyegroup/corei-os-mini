@@ -19,6 +19,12 @@ Part B1 of the alignment plan (Part A map: project doc `claude/part-a-platform-m
   Promote / Watch / Retire); the card opens above and scrolls into view.
 - **Links to every home** on the instrument cockpit and research factory: Market data (plans), Signals (explain an
   instrument, signal research), Strategy deployments, Execution decision queue, Risk limits, kill switches.
+- **Research history is no longer deleted every night** (B2, found 14 Dec): the nightly archive moved every bar older
+  than a plan's bars_hot_days (365) to files and deleted it, for every timeframe. That is why H1/H4/D1 never held more
+  than one year, and the eight years backfilled on 13 Dec were removed at the next run (02:30 IST). Only bars of
+  `md_bars_archive_max_minutes` or fewer are archived now (new setting, default 5: S1, M1, M5; 0 = none); M15 and above
+  stay (about 10 MB per instrument for eight years). Migration 114. After deploying: queue the H1/H4/D1 backfills again.
+- Tests: archive keeps M15-D1 and archives M1/M5 (fails on the old code); 0 archives no bar.
 - Tests: UI (researched instrument first and labelled, seven home links, Brain view and research cell open the card for
   that cell); DB (watch skips until a newer bar or M1 hour exists; targets sorted by proven formulas).
 
