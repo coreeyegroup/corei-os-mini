@@ -2445,3 +2445,10 @@ Source: the owner, 12 Dec 2026, after 1.40.2: other pages still slow.
   cockpit and the live check keep the usual window, so screens stay fast. A formula can only be proven on enough events;
   six months of H1 gave 66-105, below what t 3.0 and the stability rule need.
 
+## DEC-196 · Each broker reader keeps its requests inside the broker's own limits (1.40.4, MW-92)
+Source: the owner, 13 Dec 2026: Nifty Bank H4 backfill failed with Upstox UDAPI1148.
+- **Rule:** the collector's chunk (1 000 bars) is broker-neutral; a reader whose broker caps the date range per request
+  splits it further. Upstox V3: minutes 1-15 one month, minutes above 15 and hours one quarter, days one decade (kept a
+  few days inside each limit). Bars from all windows are merged, one per time.
+- **Source of the limits:** Upstox Historical Candle Data V3 documentation (checked 13 Dec 2026).
+

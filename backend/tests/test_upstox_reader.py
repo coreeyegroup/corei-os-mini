@@ -6,7 +6,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from corei_os_mini.md.upstox_reader import parse_quote
+from datetime import date
+
+from corei_os_mini.md.upstox_reader import parse_quote, span_days, windows
 
 KEY = 'NSE_EQ|INE002A01018'
 STATE = {'price': 1300.0, 'auth': 'Bearer good'}
@@ -37,6 +39,12 @@ class Fake(BaseHTTPRequestHandler):
         if self.path.startswith('/v3/historical-candle/intraday/'):
             return self._send(200, {'status': 'success', 'data': {'candles': []}})
         if self.path.startswith('/v3/historical-candle/'):
+            parts = self.path.split('?')[0].split('/')   # /v3/historical-candle/{key}/{unit}/{interval}/{to}/{from}
+            unit, interval, hi, lo = parts[-4], int(parts[-3]), date.fromisoformat(parts[-2]), date.fromisoformat(parts[-1])
+            limit = {'minutes': 31 if interval <= 15 else 92, 'hours': 92}.get(unit, 3653)   # Upstox's caps (1 month, 1 quarter, 1 decade)
+            STATE.setdefault('ranges', []).append((unit, lo, hi))
+            if (hi - lo).days + 1 > limit:
+                return self._send(400, {'status': 'error', 'errors': [{'errorCode': 'UDAPI1148', 'message': 'Invalid date range'}]})
             return self._send(200, {'status': 'success', 'data': {'candles': [
                 ['2026-11-10T09:16:00+05:30', 1, 2, 0.5, 1.5, 100, 0], ['2026-11-10T09:15:00+05:30', 1, 2, 0.5, 1.2, 90, 0]]}})
         return self._send(404, {})
@@ -84,6 +92,26 @@ class UpstoxReader(unittest.TestCase):
         bars = next(m for m in out if m['t'] == 'bars')
         self.assertEqual([b['t'] for b in bars['bars']], ['2026-11-10T03:45:00+00:00', '2026-11-10T03:46:00+00:00'], 'IST → UTC, sorted')
         self.assertNotIn('good', json.dumps(out), 'the token is never printed')
+
+    def test_long_backfill_is_split_within_upstox_limits(self):
+        """1.40.4: an H4 backfill of 166+ days in one request was refused (UDAPI1148); it is now split by quarter."""
+        STATE['ranges'] = []
+        out = self.run_reader({'token': 'good', 'api_base': self.base, 'symbols': [KEY], 'poll_ms': 500},
+                              [{'cmd': 'history', 'id': 'j2', 'symbol': KEY, 'timeframe': 'H4', 'from': '2026-05-01T00:00:00', 'to': '2026-11-20T00:00:00'}], lines=8)
+        self.assertFalse([m for m in out if m['t'] == 'history_error'], out)
+        bars = next(m for m in out if m['t'] == 'bars')
+        self.assertEqual(len(bars['bars']), 2, 'one bar per time across windows')
+        hours = [r for r in STATE['ranges'] if r[0] == 'hours']
+        self.assertGreaterEqual(len(hours), 3)
+        self.assertEqual((hours[0][1], hours[-1][2]), (date(2026, 5, 1), date(2026, 11, 20)), 'the whole range, no gap')
+
+    def test_windows_cover_the_range_without_gaps(self):
+        for unit, interval in (('minutes', 1), ('minutes', 30), ('hours', 4), ('days', 1)):
+            w = windows(unit, interval, date(2000, 1, 1), date(2026, 12, 12))
+            self.assertEqual((w[0][0], w[-1][1]), (date(2000, 1, 1), date(2026, 12, 12)))
+            self.assertTrue(all((b[0] - a[1]).days == 1 for a, b in zip(w, w[1:])), 'consecutive, no gap, no overlap')
+            self.assertTrue(all((hi - lo).days + 1 <= span_days(unit, interval) for lo, hi in w))
+        self.assertEqual(windows('hours', 1, date(2026, 1, 5), date(2026, 1, 5)), [(date(2026, 1, 5), date(2026, 1, 5))])
 
     def test_expired_login_is_a_refusal(self):
         out = self.run_reader({'token': 'expired', 'api_base': self.base, 'symbols': [KEY]}, lines=1)
