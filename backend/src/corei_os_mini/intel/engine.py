@@ -285,11 +285,33 @@ def market_of(db, account_id, symbol: str) -> str | None:
     return markets.market_for(r['market'] if r else None, symbol, (r or {}).get('platform') or '', (r or {}).get('asset_class') or '')
 
 
+def on_grid(native: list[dict], tf: str) -> tuple[list[dict], int]:
+    """The broker's bars that sit on the series' own grid, and how many did not (1.40.7). A history backfilled while the
+    broker clock was mis-measured (e.g. 2 h 45 m instead of 2 h) was stored 45 minutes off; with a correct backfill of
+    the same period both copies sat side by side, and research read a bar that already held the next hour's prices: 13
+    formulas "validated" at t 28-56. The grid is the most common start offset within the bar length; any other start is
+    left out (never deleted here)."""
+    if tf == 'M1' or len(native) < 3:
+        return native, 0
+    size = MINUTES[tf] * 60
+    counts: dict[int, int] = {}
+    for b in native:
+        k = int((b['bar_time'] - mdbars.EPOCH).total_seconds()) % size
+        counts[k] = counts.get(k, 0) + 1
+    if len(counts) == 1:
+        return native, 0
+    grid = max(counts, key=lambda k: (counts[k], -k))
+    kept = [b for b in native if int((b['bar_time'] - mdbars.EPOCH).total_seconds()) % size == grid]
+    return kept, len(native) - len(kept)
+
+
 def choose(m1: list[dict], native: list[dict], tf: str, market: str | None = None, window: int | None = WINDOW) -> tuple[list[dict], str]:
-    """The bars a feature or a strategy uses (the bar-source policy in the module header): (bars, BROKER | M1 | MIXED)."""
+    """The bars a feature or a strategy uses (the bar-source policy in the module header): (bars, BROKER | M1 | MIXED).
+    Broker bars off the series' grid are left out (`on_grid`)."""
     cut = (lambda xs: xs[-window:]) if window else (lambda xs: xs)
     if tf == 'M1':
         return cut(m1), 'M1'
+    native, _off = on_grid(native, tf)
     built = resample(m1, tf, market, grid_offset(native, tf, market))
     if not native:
         return cut(built), 'M1'

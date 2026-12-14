@@ -759,9 +759,9 @@ class SourceWorker(threading.Thread):
         source = parse_time(m.get('st'))
         if source and not self.offset_stated:
             self._remeasure_offset(source, rx, symbol)
-        if source and not self.offset_known:
-            # First live tick: broker time minus receipt time, rounded to 15 minutes, is the broker clock offset.
-            self.offset = timedelta(minutes=round((source - rx).total_seconds() / 60 / 15) * 15)
+        if source and not self.offset_known and clock_offset(source - rx) is not None:
+            # First live tick: broker time minus receipt time, on a whole or half hour, is the broker clock offset.
+            self.offset = clock_offset(source - rx)
             self.offset_known = True
             self._event('CLOCK_MEASURED', 'INFO', server_offset_minutes=int(self.offset.total_seconds() // 60), symbol=symbol)
             from .. import controls
@@ -815,7 +815,11 @@ class SourceWorker(threading.Thread):
         if len(self.offset_samples) < 5 or time.monotonic() - self.offset_checked < self.OFFSET_RECHECK:
             return
         self.offset_checked = time.monotonic()
-        measured = timedelta(minutes=round(median(self.offset_samples) / 60 / 15) * 15)
+        measured = clock_offset(timedelta(seconds=median(self.offset_samples)))
+        if measured is None:   # 1.40.7: old ticks (closed market) measure nonsense such as 2 h 45 m: keep the offset, say so
+            self._event('CLOCK_UNSURE', 'WARNING', symbol=symbol, measured_seconds=round(median(self.offset_samples)),
+                        kept_minutes=int(self.offset.total_seconds() // 60), samples=len(self.offset_samples))
+            return
         if measured != self.offset:
             before = self.offset
             self.offset = measured
@@ -930,6 +934,15 @@ class SourceWorker(threading.Thread):
         if self.job:
             store.job_progress(self.job['id'], 'FAILED', error=message[:300])
             self.job = None
+
+
+def clock_offset(raw: timedelta, tolerance_s: int = 180) -> timedelta | None:
+    """A broker clock offset measured from ticks: the nearest half hour when the measurement lies within 3 minutes of
+    it, else None (1.40.7). Rounding any measurement to 15 minutes turned a tick 45 minutes old (closed market) into a
+    2 h 45 m clock, and a year of backfilled H1 bars was stored 45 minutes off."""
+    seconds = raw.total_seconds()
+    nearest = round(seconds / 1800) * 1800
+    return timedelta(seconds=nearest) if abs(seconds - nearest) <= tolerance_s else None
 
 
 class Collector:

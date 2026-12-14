@@ -293,7 +293,7 @@ def decide(*, views_all: list[dict], series: dict[str, list], bar_index: dict[st
         cell = v['cell']
         fam = sorted({by_kind[k]['family'] for k in g})
         view = {'kind': rep, 'label': v['label'], 'family': ', '.join(fam), 'members': g, 'status': cell['status'], 'score': v['score'],
-                'side': v['side'], 'events': list(cell.get('events') or []), 'cell_id': str(cell['id']), 'baseline_p': cell.get('baseline_p'),
+                'side': v['side'], 'events': list(cell.get('events') or []), 'cell_id': str(cell['id']), 'baseline_p': float(cell['baseline_p']) if cell.get('baseline_p') is not None else None,
                 'edge_r': cell.get('edge_r'), 'n_eff': cell.get('n_eff')}
         if v['side'] is None:
             view.update(active=False, mute='no signal on the last closed bar')
@@ -305,7 +305,7 @@ def decide(*, views_all: list[dict], series: dict[str, list], bar_index: dict[st
             reg_step = next((s for s in p1.get('steps', []) if s['level'] == 'regime'), None)
             view.update(p=round(p1.get('p', 0.0), 4), own_n=p1.get('own_n'), borrowed=p1.get('borrowed'), steps=p1.get('steps'),
                         p_tp2=round(pr.get('tp2', {}).get('p', 0.0), 4), p_sl=round(pr.get('sl', {}).get('p', 0.0), 4))
-            base = cell.get('baseline_p') or 0.5
+            base = float(cell.get('baseline_p') or 0.5)
             regime = ctx_now[v['side']].get('regime')
             if regime not in (None, 'NA') and (reg_step is None or reg_step['n'] < cfg['min_regime_cases']):
                 view.update(active=False, mute=f"not proven in this market state ({regime.lower().replace('_', ' ')}: "
@@ -362,7 +362,7 @@ def decide(*, views_all: list[dict], series: dict[str, list], bar_index: dict[st
     train.sort(key=lambda r: r[0])
     m = meta([(x, y) for _, x, y in train], features(ctx_now[side], agreement), cfg['meta_l2'], int(cfg['meta_min_events']))
     p_final = m['p'] if m.get('used') else p_table
-    base = sum(x['weight'] * (x.get('baseline_p') or 0.5) for x in on_side) / sw if sw else 0.5
+    base = sum(x['weight'] * float(x.get('baseline_p') or 0.5) for x in on_side) / sw if sw else 0.5   # 1.40.7: stored as numeric (Decimal)
     wins = [e['r'] for x in on_side for e in x['events'] if e['r'] > 0]
     losses = [-e['r'] for x in on_side for e in x['events'] if e['r'] < 0]
     b = (sum(wins) / len(wins)) / (sum(losses) / len(losses)) if wins and losses else 1.0

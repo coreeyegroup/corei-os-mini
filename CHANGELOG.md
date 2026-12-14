@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.7] · 2026-12-14 · Agent: Claude
+Part B2 continued: clean bars before anything else (owner's server, 14 Dec).
+- **Research no longer reads bars that hold the next hour.** EURUSD H1 held 6 201 broker bars stamped at :45 (Dec 2025 -
+  Dec 2026) beside the correct :00 backfill of the same year: an earlier backfill ran while the broker clock was
+  mis-measured (2 h 45 m instead of 2 h). The nightly run of 13 Dec read both, so a bar already contained the next hour's
+  prices: 13 formulas "validated" at t 28-56 (TP1 hit 83 % against a 48 % baseline; eight clean years gave at most t 5.9).
+  Research, the cockpit and every screen built on `engine.choose` now read only the series' own grid: `engine.on_grid`
+  leaves out broker bars whose start is off the most common offset (nothing is deleted) (MW-95, DEC-199).
+- **False validations cleared**: migration 115 returns every Validated or Watch formula to Candidate with a status-log row
+  (actor migration-115); Production is left as it is. Re-run research after deploying.
+- **The broker clock is measured only when it makes sense**: a clock offset from ticks is accepted only within 3 minutes of
+  a whole or half hour (`collector.clock_offset`); otherwise the offset is kept and a CLOCK_UNSURE warning is recorded.
+  Before, any measurement was rounded to 15 minutes, and a 45-minute-old tick on a closed market became the clock.
+- **Cockpit EURUSD H1 "Internal Server Error" fixed**: the Brain multiplied a float by a stored numeric (Decimal) baseline
+  once validated cells existed; cell numbers are converted where they enter the Brain. The ASK watch failed the same way.
+- Tests: off-grid bars left out (and a 09:15 session grid kept whole); clock offset accepted only near a whole/half hour;
+  the Brain accepts Decimal inputs (reproduces the server's TypeError on the old code); migration 115 resets Validated
+  and Watch, keeps Production, logs each change.
+- Not done here: the off-grid bars stay in the table (left out on read); a Market data quality finding and an archive of
+  them are proposed for B3.
+
 ## [1.40.6] · 2026-12-14 · Agent: Claude
 Part B1 of the alignment plan (Part A map: project doc `claude/part-a-platform-map-2026-12-14.md`).
 - **The cockpit no longer slows the site every minute**: a watch ran the full view (every formula on 3 000 bars, about
