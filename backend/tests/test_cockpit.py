@@ -98,6 +98,21 @@ class Cockpit(tt.Trading):
         self.assertEqual((ts[0]['proven'], ts[0]['measured']), (1, 1))
         self.assertEqual([t['proven'] for t in ts if t['broker_symbol'] == 'AAA_FIRST'], [0])
 
+    def test_reset_of_cells_measured_off_grid(self):
+        """1.40.7 migration 115: Validated and Watch cells go back to Candidate with a log row; Production stays."""
+        from pathlib import Path
+        a, _b, _ins = self.seed()
+        with self.connect() as db:
+            ids = {}
+            for kind, status in (('A_VAL', 'VALIDATED'), ('B_WATCH', 'WATCH'), ('C_PROD', 'PRODUCTION'), ('D_CAND', 'CANDIDATE')):
+                ids[kind] = db.execute("INSERT INTO truth_cells(id, kind, account_id, broker_symbol, timeframe, params_hash, status) "
+                                       "VALUES (gen_random_uuid(), %s, %s, 'EURUSD', 'H1', 'default', %s) RETURNING id", (kind, a['id'], status)).fetchone()['id']
+            db.execute((Path(__file__).resolve().parents[1] / 'sql' / '115_truth_reset_off_grid.sql').read_text())
+            st = {k: db.execute('SELECT status FROM truth_cells WHERE id=%s', (i,)).fetchone()['status'] for k, i in ids.items()}
+            logs = db.execute("SELECT count(*) AS n FROM truth_status_log WHERE actor='migration-115'").fetchone()['n']
+        self.assertEqual(st, {'A_VAL': 'CANDIDATE', 'B_WATCH': 'CANDIDATE', 'C_PROD': 'PRODUCTION', 'D_CAND': 'CANDIDATE'})
+        self.assertEqual(logs, 2)
+
     def test_research_reads_every_stored_bar(self):
         """1.40.4: research reads every stored bar (history_bars 0) or the newest N; the cockpit keeps its usual window."""
         a, _b, _ins = self.seed()   # 1 500 H1 bars

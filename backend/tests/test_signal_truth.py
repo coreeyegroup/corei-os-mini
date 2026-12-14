@@ -267,6 +267,16 @@ class Brain(unittest.TestCase):
         self.assertTrue(d['contributions'])
         self.assertTrue(d['counterfactual'])
 
+    def test_numbers_stored_as_numeric_are_accepted(self):
+        """1.40.7: baseline_p and edge_r come from the database as Decimal; the cockpit's EURUSD H1 view failed."""
+        from decimal import Decimal
+        views = [self._view('A', 'BUY'), self._view('B', 'BUY', p_hit=0.8)]
+        for v in views:
+            v['cell'].update(baseline_p=Decimal('0.45'), edge_r=Decimal('0.3'), n_eff=Decimal('80'))
+        d = self._decide(views)
+        self.assertIn(d['decision'], ('TAKE', 'SKIP', 'ABSTAIN'))
+        self.assertIsInstance(d['baseline_p'], float)
+
     def test_conflict_abstains(self):
         d = self._decide([self._view('A', 'BUY'), self._view('B', 'SELL')])
         self.assertEqual(d['decision'], 'ABSTAIN', d)
@@ -275,6 +285,35 @@ class Brain(unittest.TestCase):
         d = self._decide([self._view('A', 'BUY', regime='RANGE')])
         self.assertEqual(d['decision'], 'SKIP')
         self.assertTrue(any('not proven in this market state' in w for w in d['why']), d['why'])
+
+
+class DataIntegrity(unittest.TestCase):
+    """1.40.7: a year of H1 stored 45 minutes off (mis-measured broker clock) sat beside the correct backfill; research read
+    bars that already held the next hour and 13 EURUSD H1 formulas validated at t 28-56. The cockpit failed on a
+    Decimal baseline."""
+
+    def test_off_grid_broker_bars_are_left_out(self):
+        from corei_os_mini.intel import engine
+        t0 = datetime(2026, 1, 5, tzinfo=timezone.utc)
+        good = [{'bar_time': t0 + timedelta(hours=i), 'close': 1.0} for i in range(100)]
+        shifted = [{'bar_time': t0 + timedelta(hours=i, minutes=45), 'close': 9.0} for i in range(40)]
+        mixed = sorted(good + shifted, key=lambda b: b['bar_time'])
+        kept, off = engine.on_grid(mixed, 'H1')
+        self.assertEqual((len(kept), off), (100, 40))
+        self.assertTrue(all(b['bar_time'].minute == 0 for b in kept))
+        bars, _src = engine.choose([], mixed, 'H1', 'FX', None)
+        self.assertEqual(len(bars), 100, 'research and the cockpit read only the series grid')
+        self.assertEqual(engine.on_grid(good, 'H1'), (good, 0))
+        nse = [{'bar_time': t0 + timedelta(hours=i, minutes=15)} for i in range(10)]   # a session grid (09:15) is kept whole
+        self.assertEqual(engine.on_grid(nse, 'H1')[1], 0)
+
+    def test_clock_offset_only_near_a_whole_or_half_hour(self):
+        from corei_os_mini.md.collector import clock_offset
+        self.assertEqual(clock_offset(timedelta(hours=2, seconds=40)), timedelta(hours=2))
+        self.assertEqual(clock_offset(timedelta(hours=5, minutes=29)), timedelta(hours=5, minutes=30))
+        self.assertIsNone(clock_offset(timedelta(hours=2, minutes=45)), 'a 45-minute-old tick is not a clock')
+        self.assertIsNone(clock_offset(timedelta(hours=1, minutes=15)))
+        self.assertEqual(clock_offset(timedelta(seconds=-20)), timedelta(0))
 
 
 class ResearchSpeed(unittest.TestCase):

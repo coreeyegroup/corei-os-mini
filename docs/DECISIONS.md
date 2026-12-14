@@ -2473,3 +2473,13 @@ we operate from many place as convenient"; Part A map.
   in another.- **Bars research needs stay in the database (same release):** the archive removes only bars of
   `md_bars_archive_max_minutes` or fewer (default 5) after bars_hot_days; M15 and above are never archived by default.
 
+## DEC-199 · Evidence only from bars on their own grid (1.40.7, MW-95)
+Source: owner's server, 14 Dec 2026: 6 201 EURUSD H1 bars at :45 beside the :00 backfill; 13 false validations.
+- **Rule:** any calculation reads one series per timeframe on one grid (the most common start offset); other broker bars
+  are left out on read, never silently mixed. A result that looks impossibly good (t far above any clean run) is treated
+  as a data fault first.
+- **Rule:** a measured broker clock offset is accepted only near a whole or half hour; otherwise keep the previous one and
+  warn. Offsets stated by the source at connect are used as stated.
+- **Rule:** when evidence is found to rest on faulty data, the statuses built on it go back to Candidate with a log row;
+  a person's Production approval is not changed by a machine.
+
