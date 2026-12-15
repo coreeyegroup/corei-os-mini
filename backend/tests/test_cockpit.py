@@ -271,6 +271,21 @@ class Cockpit(tt.Trading):
             acts = {(r['entity'], r['action']) for r in db.execute("SELECT entity, action FROM cfg_audit_log WHERE entity LIKE 'cockpit%%' OR entity LIKE 'truth%%'").fetchall()}
         self.assertTrue({('cockpit watch', 'CREATE'), ('cockpit decision', 'APPROVE'), ('cockpit decision', 'REJECT'), ('truth cell', 'STATUS'),
                          ('truth settings', 'UPDATE')} <= acts, acts)
+        # 1.40.9: the plan's stop is the one research measured; a TAKE needs the plan's own expected result above min_plan_r
+        v = self.ok(self.alice.get('/api/cockpit/view', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))
+        if v['plan']:
+            lrn = v['plan']['learned']['sl_atr']
+            self.assertAlmostEqual(v['plan']['sl_atr'], min(max(lrn, 0.5), 3.0), places=2)
+            self.assertIn('learned stop', v['plan']['sl_basis'])
+            if v['brain']['decision'] == 'TAKE' and v['plan']['odds'].get('n'):
+                self.assertGreater(v['plan']['odds']['exp_r'], 0)
+            s = self.ok(self.alice.get('/api/cockpit/settings'))
+            self.ok(self.alice.put('/api/cockpit/settings', json={'value': {**s['value'], 'min_plan_r': 5.0}, 'version': s['version'], 'reason': 'demand 5 R'}))
+            v2 = self.ok(self.alice.get('/api/cockpit/view', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))
+            if v2['plan'] and v2['plan']['odds'].get('n'):
+                self.assertNotEqual(v2['brain']['decision'], 'TAKE')
+                if v['brain']['decision'] == 'TAKE':
+                    self.assertIn("this plan's own expected result", ' '.join(v2['brain']['why']))
 
 
 if __name__ == '__main__':

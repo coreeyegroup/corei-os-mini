@@ -200,6 +200,19 @@ def history_odds(bars: list[dict], atrs: list, views: list[dict], bar_index: dic
     return {'n': n, 'p_tp1': round(tp1 / n, 4), 'p_tp2': round(tp2 / n, 4), 'p_sl': round(sl / n, 4), 'exp_r': round(sum(rs) / n, 4)}
 
 
+def plan_gate(dec: dict, the_plan: dict | None, cfg: dict) -> dict:
+    """1.40.9: the plan re-measures the views' history at its own stop and targets (`odds`); a TAKE whose own expected
+    result is not above min_plan_r becomes a SKIP with the reason (a 55 % TP1 at a 3-ATR stop against a 1-ATR target
+    lost 0.03 R a trade on the owner's EURUSD H1, 15 Dec)."""
+    odds = (the_plan or {}).get('odds') or {}
+    floor_r = float(cfg.get('min_plan_r', 0.0))
+    if dec.get('decision') != 'TAKE' or not odds.get('n') or odds.get('exp_r') is None or odds['exp_r'] > floor_r:
+        return dec
+    why = f"this plan's own expected result is {odds['exp_r']:+.3f} R a trade (stop {the_plan.get('sl_atr')} ATR, TP1 " \
+          f"{the_plan.get('tp1_atr')} ATR): not above {floor_r:+.2f} R"
+    return {**dec, 'decision': 'SKIP', 'why': [*dec.get('why', []), why]}
+
+
 def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_index: dict, cfg: dict, instrument: dict, tf: str,
          account: dict | None, risk_pct: float, multiplier: float, lines_now: dict) -> dict:
     a = atrs[-1]
@@ -230,9 +243,13 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
     struct = abs(entry - swing) + 0.1 * a
     lo_dist = max(cfg['sl_min_atr'], sl_learned) * a
     hi_dist = cfg['sl_max_atr'] * a
-    sl_dist = min(max(struct, lo_dist), hi_dist)
-    sl_basis = ('recent swing' if lo_dist <= struct <= hi_dist else
-                f'learned stop {sl_learned:.2f} ATR (the swing is closer)' if struct < lo_dist else f'capped at {cfg["sl_max_atr"]} ATR')
+    if cfg.get('sl_mode', 'LEARNED') == 'STRUCTURE':
+        sl_dist = min(max(struct, lo_dist), hi_dist)
+        sl_basis = ('recent swing' if lo_dist <= struct <= hi_dist else
+                    f'learned stop {sl_learned:.2f} ATR (the swing is closer)' if struct < lo_dist else f'capped at {cfg["sl_max_atr"]} ATR')
+    else:   # 1.40.9: the stop research measured; the swing stop (3 ATR) made a 55 % TP1 plan lose 0.03 R a trade
+        sl_dist = min(max(sl_learned, cfg['sl_min_atr']), cfg['sl_max_atr']) * a
+        sl_basis = f'learned stop {sl_learned:.2f} ATR (the stop research measured)'
     lv = tc._prev_day_levels(bars, len(bars) - 1)
     tp1_dist = tp1_learned * a
     tp1_basis = f'learned target {tp1_learned:.2f} ATR (typical best move)'
@@ -388,6 +405,7 @@ def view(db, *, account_id, symbol: str, tf: str, include_candidates: bool = Fal
                         account=trade_account, risk_pct=risk_pct or 0.5, multiplier=dec.get('size_multiplier') or 0.0, lines_now=lines_now)
         for v in on:
             v.pop('events', None)
+        dec = plan_gate(dec, the_plan, cfg)
     # chart: bars, the representative's lines, past events with outcomes, plan levels
     start = max(0, n - chart_bars)
     chart = {'bars': [{'t': _bt(b).isoformat(), 'o': float(b['open']), 'h': float(b['high']), 'l': float(b['low']), 'c': float(b['close'])}

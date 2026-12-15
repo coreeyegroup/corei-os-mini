@@ -4,6 +4,21 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.9] · 2026-12-16 · Agent: Claude
+- **A cockpit plan uses the stop research measured, and a losing plan is never a TAKE** (owner's server, 15 Dec: the
+  EURUSD H1 watch offered TAKE BUY, TP1 55 %, with a 34-pip stop and a 12-pip TP1; the plan's own expected result was
+  -0.03 R a trade). The probabilities come from research at the learned stop (about 0.9 ATR) but the plan placed its stop
+  at the recent swing, capped at 3 ATR. Now:
+  - the stop is the learned one by default (`sl_mode` LEARNED); the swing stop stays available as `sl_mode` STRUCTURE
+    (Research settings › Plan);
+  - `plan_gate`: the plan re-measures the views' history at its own stop and targets, and a TAKE whose own expected
+    result is not above `min_plan_r` (default 0) becomes SKIP with the reason (MW-97, DEC-201).
+- Migration 117 expires cockpit decisions still pending (made with the swing stop).
+- Test fix: the F&O coverage test used the CI machine's UTC date while the app counts days in India time; it failed
+  between 00:00 and 05:30 IST (CI of this PR, 01:30 IST). It now uses the India date (reproduced with TZ=UTC).
+- Tests: plan stop equals the measured 0.92 ATR with a far swing low (the old code gives 3.0, as on the server); the swing
+  stop is still available; the gate turns a -0.03 R TAKE into SKIP, keeps +0.08 R, honours min_plan_r.
+
 ## [1.40.8] · 2026-12-15 · Agent: Claude
 - **The live cockpit reads the market's real clock** (found on the owner's server, 15 Dec). Research on 1.40.7 was clean
   (EURUSD H1, 8 years: CAMARILLA t 6.75, CONNORS_RSI2 5.11, CPR 3.52, TSMOM 3.33), but the cockpit's last H1 bar was

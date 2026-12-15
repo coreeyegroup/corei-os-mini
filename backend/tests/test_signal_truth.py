@@ -331,6 +331,45 @@ class DataIntegrity(unittest.TestCase):
         self.assertEqual(clock_offset(timedelta(seconds=-20)), timedelta(0))
 
 
+class PlanConsistency(unittest.TestCase):
+    """1.40.9: on the owner's EURUSD H1 the Brain said TAKE (TP1 55 %) on a plan with a 3-ATR swing stop and a 1-ATR
+    target whose own expected result was -0.03 R a trade; research had measured a 0.92-ATR stop."""
+
+    def _plan(self, **cfg_over):
+        from corei_os_mini.trading import cockpit
+        random.seed(4)
+        t0, px, bars = datetime(2026, 1, 5, tzinfo=timezone.utc), 1.10, []
+        for i in range(400):
+            o = px
+            px += random.gauss(0, 0.001) - (0.02 if i == 385 else 0)   # a deep dip 15 bars ago: a far swing low
+            bars.append({'bar_time': t0 + timedelta(hours=i), 'open': o, 'high': max(o, px) + 0.0004, 'low': min(o, px) - 0.0004, 'close': px})
+        atrs = te.atr(bars, 14)
+        events = [{'t': bars[i]['bar_time'].isoformat(), 'side': 'BUY'} for i in range(30, 360, 7)]
+        view = {'kind': 'A', 'weight': 1.0, 'events': events, 'suggest': {'sl_atr': 0.92, 'tp1_atr': 1.02, 'tp2_atr': 1.75}}
+        cfg = {**truth._merge(None), **cfg_over}
+        idx = {b['bar_time'].isoformat(): i for i, b in enumerate(bars)}
+        return cockpit.plan(None, bars=bars, atrs=atrs, side='BUY', views=[view], bar_index=idx, cfg=cfg, instrument={'tick_size': '0.00001'},
+                            tf='H1', account=None, risk_pct=0.5, multiplier=1.0, lines_now={}), cfg
+
+    def test_stop_is_the_one_research_measured(self):
+        p, _ = self._plan()
+        self.assertAlmostEqual(p['sl_atr'], 0.92, places=2)
+        self.assertIn('learned stop', p['sl_basis'])
+        s, _ = self._plan(sl_mode='STRUCTURE')   # the swing stop stays available
+        self.assertGreater(s['sl_atr'], 2.0)
+
+    def test_a_losing_plan_is_not_a_take(self):
+        from corei_os_mini.trading import cockpit
+        dec = {'decision': 'TAKE', 'side': 'BUY', 'why': []}
+        bad = {'odds': {'n': 50, 'exp_r': -0.03}, 'sl_atr': 3.0, 'tp1_atr': 1.0}
+        out = cockpit.plan_gate(dec, bad, {'min_plan_r': 0.0})
+        self.assertEqual(out['decision'], 'SKIP')
+        self.assertIn("this plan's own expected result is -0.030 R", out['why'][-1])
+        self.assertEqual(cockpit.plan_gate(dec, {**bad, 'odds': {'n': 50, 'exp_r': 0.08}}, {'min_plan_r': 0.0})['decision'], 'TAKE')
+        self.assertEqual(cockpit.plan_gate(dec, {**bad, 'odds': {'n': 50, 'exp_r': 0.08}}, {'min_plan_r': 0.1})['decision'], 'SKIP')
+        self.assertEqual(cockpit.plan_gate(dec, {'odds': {'n': 0}}, {})['decision'], 'TAKE', 'no history at these levels: the Brain decides')
+
+
 class ResearchSpeed(unittest.TestCase):
     """1.40.5: research grew with the square of the history (61 000 EURUSD H1 bars ran over 30 minutes on the server)."""
 
