@@ -307,6 +307,21 @@ class DataIntegrity(unittest.TestCase):
         nse = [{'bar_time': t0 + timedelta(hours=i, minutes=15)} for i in range(10)]   # a session grid (09:15) is kept whole
         self.assertEqual(engine.on_grid(nse, 'H1')[1], 0)
 
+    def test_grid_follows_the_markets_clock_not_the_count(self):
+        """1.40.8: in the newest 3 000 H1 bars the wrong :45 copy outnumbered the :00 one, and the live cockpit read it."""
+        from corei_os_mini.intel import engine
+        t0 = datetime(2026, 1, 5, tzinfo=timezone.utc)
+        fx = [{'bar_time': t0 + timedelta(hours=i)} for i in range(30)] + [{'bar_time': t0 + timedelta(hours=i, minutes=45)} for i in range(60)]
+        kept, off = engine.on_grid(sorted(fx, key=lambda b: b['bar_time']), 'H1', 'FX')
+        self.assertEqual((len(kept), off), (30, 60), 'a whole-hour clock wins over a larger :45 copy')
+        h4 = [{'bar_time': t0 + timedelta(hours=4 * i + 2)} for i in range(20)]   # a broker on GMT+2: H4 at 02:00, 06:00 ...
+        self.assertEqual(engine.on_grid(h4 + [{'bar_time': t0 + timedelta(hours=3)}], 'H4', 'FX')[1], 1)
+        nse_day = datetime(2026, 1, 5, 3, 45, tzinfo=timezone.utc)   # 09:15 IST
+        nse = [{'bar_time': nse_day + timedelta(days=d, hours=h)} for d in range(5) for h in range(6)]
+        stray = [{'bar_time': datetime(2026, 1, 5 + d, 5, 0, tzinfo=timezone.utc)} for d in range(8)]
+        kept, off = engine.on_grid(sorted(nse + stray, key=lambda b: b['bar_time']), 'H1', 'NSE')
+        self.assertEqual((len(kept), off), (30, 8), 'NSE keeps its 09:15 session grid')
+
     def test_clock_offset_only_near_a_whole_or_half_hour(self):
         from corei_os_mini.md.collector import clock_offset
         self.assertEqual(clock_offset(timedelta(hours=2, seconds=40)), timedelta(hours=2))

@@ -4,6 +4,18 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.40.8] · 2026-12-15 · Agent: Claude
+- **The live cockpit reads the market's real clock** (found on the owner's server, 15 Dec). Research on 1.40.7 was clean
+  (EURUSD H1, 8 years: CAMARILLA t 6.75, CONNORS_RSI2 5.11, CPR 3.52, TSMOM 3.33), but the cockpit's last H1 bar was
+  16:45: `on_grid` chose the most common start, and in the newest 3 000 bars the copy stored 45 minutes off outnumbered
+  the correct one. The grid is now the market's clock: a session market keeps the exchange's session grid (NSE H1 at
+  09:15 IST); elsewhere the most common start on a whole or half hour wins (a broker's H4/D1 on its server hour stays);
+  only when no bar sits on one does the count decide (MW-96, DEC-200).
+- **Plans made on the wrong grid expire**: migration 116 expires every PENDING cockpit decision (state_reason says why);
+  placed, rejected and closed decisions are untouched; the next closed bar makes a new plan.
+- Tests: a larger :45 copy loses to the :00 clock; an H4 broker grid at 02:00 is kept; NSE keeps 09:15 against stray
+  :00 bars; migration 116 expires only PENDING.
+
 ## [1.40.7] · 2026-12-14 · Agent: Claude
 Part B2 continued: clean bars before anything else (owner's server, 14 Dec).
 - **Research no longer reads bars that hold the next hour.** EURUSD H1 held 6 201 broker bars stamped at :45 (Dec 2025 -

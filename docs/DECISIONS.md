@@ -2483,3 +2483,9 @@ Source: owner's server, 14 Dec 2026: 6 201 EURUSD H1 bars at :45 beside the :00 
 - **Rule:** when evidence is found to rest on faulty data, the statuses built on it go back to Candidate with a log row;
   a person's Production approval is not changed by a machine.
 
+## DEC-200 · A bar grid is chosen by the market's clock (1.40.8, MW-96)
+Source: owner's server, 15 Dec 2026: the live cockpit read the :45 copy because it outnumbered the :00 one in its window.
+- **Rule:** session markets use the exchange's session grid; other markets use a start on a whole or half hour (broker
+  clocks); counting decides only among those, and only when none exists does the plain count decide.
+- **Rule:** a plan computed on data later found faulty is not left approvable; it expires with a stated reason.
+
