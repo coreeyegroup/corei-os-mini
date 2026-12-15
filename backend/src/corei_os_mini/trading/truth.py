@@ -81,6 +81,7 @@ DEFAULTS: dict = {
     'meta_min_events': 30,
     # plan (Step 4)
     'entry': 'MARKET', 'valid_bars': 3, 'structure_bars': 20, 'sl_min_atr': 0.5, 'sl_max_atr': 3.0, 'grade_overrides': {},
+    'sl_mode': 'LEARNED', 'min_plan_r': 0.0,
 }
 
 
@@ -136,6 +137,8 @@ class SettingsIn(BaseModel):
     meta_l2: float = Field(1.0, ge=0, le=1000)
     meta_min_events: int = Field(30, ge=10, le=10000)
     entry: str = Field('MARKET', pattern=r'^(MARKET|LIMIT_LINE)$')
+    sl_mode: str = Field('LEARNED', pattern=r'^(LEARNED|STRUCTURE)$')   # 1.40.9: LEARNED = the stop research measured
+    min_plan_r: float = Field(0.0, ge=-1, le=5)                        # 1.40.9: a TAKE needs the plan's expected R above this
     valid_bars: int = Field(3, ge=1, le=100)
     structure_bars: int = Field(20, ge=3, le=500)
     sl_min_atr: float = Field(0.5, ge=0.1, le=10)

@@ -2489,3 +2489,9 @@ Source: owner's server, 15 Dec 2026: the live cockpit read the :45 copy because 
   clocks); counting decides only among those, and only when none exists does the plain count decide.
 - **Rule:** a plan computed on data later found faulty is not left approvable; it expires with a stated reason.
 
+## DEC-201 · A plan trades what was measured (1.40.9, MW-97)
+Source: owner's server, 15 Dec 2026: TAKE at TP1 55 % on a plan losing 0.03 R a trade.
+- **Rule:** the probabilities shown with a plan are measured at the plan's own stop and targets; by default the stop is
+  the one research measured. Any other stop (swing, manual) is re-measured before it is offered.
+- **Rule:** a TAKE requires the plan's own expected result above `min_plan_r` (default 0 R); otherwise SKIP with the reason.
+
