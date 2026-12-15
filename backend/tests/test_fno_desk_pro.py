@@ -45,12 +45,13 @@ class DeskPro(to.Baskets):
     def test_coverage_finds_the_live_gap_and_clears(self):
         acct = self.setup_book()
         from corei_os_mini.fno import calendar as fcal
+        today = datetime.now(fcal.IST).date()   # the app counts days in India time; the CI clock is UTC (failed 00:00-05:30 IST)
         with self.connect() as db:   # the broker lists the next two weeklies from the day the suite runs
-            wk = [x['expiry'] for x in fcal.expiries(db, 'NIFTY', date.today(), weeks=3, months=0) if x['kind'] == 'WEEKLY'][:2]
+            wk = [x['expiry'] for x in fcal.expiries(db, 'NIFTY', today, weeks=3, months=0) if x['kind'] == 'WEEKLY'][:2]
             db.execute('DELETE FROM fno_contracts')
             for n, ex in enumerate(wk):
                 db.execute("""INSERT INTO fno_contracts(instrument_key, source, underlying, underlying_key, exchange, segment, instrument_type, expiry, strike, lot_size, seen_on)
-                              VALUES (%s,'UPSTOX','NIFTY','NSE_INDEX|Nifty 50','NSE','NSE_FO','CE',%s,26000,65,%s)""", (f'NSE_FO|W{n}', ex, date.today()))
+                              VALUES (%s,'UPSTOX','NIFTY','NSE_INDEX|Nifty 50','NSE','NSE_FO','CE',%s,26000,65,%s)""", (f'NSE_FO|W{n}', ex, today))
         self.ok(self.alice.post('/api/oc/watches', json={'underlying': 'NIFTY', 'expiry_rule': 'NEAREST', 'account_id': acct, 'every_s': 30}), 201)
         cov = self.ok(self.alice.get('/api/oc/coverage?underlyings=NIFTY&rule=NEXT_WEEK'))['NIFTY']
         e = date.fromisoformat(cov['expiry'])
