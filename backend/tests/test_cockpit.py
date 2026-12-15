@@ -113,6 +113,20 @@ class Cockpit(tt.Trading):
         self.assertEqual(st, {'A_VAL': 'CANDIDATE', 'B_WATCH': 'CANDIDATE', 'C_PROD': 'PRODUCTION', 'D_CAND': 'CANDIDATE'})
         self.assertEqual(logs, 2)
 
+    def test_pending_plans_on_the_wrong_grid_expire(self):
+        """1.40.8 migration 116: PENDING cockpit decisions expire; others stay."""
+        from pathlib import Path
+        a, _b, _ins = self.seed()
+        with self.connect() as db:
+            wid = db.execute("INSERT INTO cockpit_watches(id, account_id, broker_symbol, timeframe, mode, created_by, updated_by) VALUES (gen_random_uuid(), %s, 'EURUSD', 'H1', 'ASK', 'test', 'test') RETURNING id",
+                             (a['id'],)).fetchone()['id']
+            for i, state in enumerate(('PENDING', 'PLACED', 'REJECTED')):
+                db.execute("INSERT INTO cockpit_decisions(id, watch_id, bar_time, decision, state) VALUES (gen_random_uuid(), %s, %s, 'TAKE', %s)",
+                           (wid, datetime(2026, 12, 15, 16, 45, tzinfo=UTC) + timedelta(hours=i), state))
+            db.execute((Path(__file__).resolve().parents[1] / 'sql' / '116_expire_off_grid_decisions.sql').read_text())
+            st = sorted(r['state'] for r in db.execute('SELECT state FROM cockpit_decisions WHERE watch_id=%s', (wid,)).fetchall())
+        self.assertEqual(st, ['EXPIRED', 'PLACED', 'REJECTED'])
+
     def test_research_reads_every_stored_bar(self):
         """1.40.4: research reads every stored bar (history_bars 0) or the newest N; the cockpit keeps its usual window."""
         a, _b, _ins = self.seed()   # 1 500 H1 bars

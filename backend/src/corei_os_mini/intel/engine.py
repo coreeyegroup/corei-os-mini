@@ -285,22 +285,31 @@ def market_of(db, account_id, symbol: str) -> str | None:
     return markets.market_for(r['market'] if r else None, symbol, (r or {}).get('platform') or '', (r or {}).get('asset_class') or '')
 
 
-def on_grid(native: list[dict], tf: str) -> tuple[list[dict], int]:
+def on_grid(native: list[dict], tf: str, market: str | None = None) -> tuple[list[dict], int]:
     """The broker's bars that sit on the series' own grid, and how many did not (1.40.7). A history backfilled while the
     broker clock was mis-measured (e.g. 2 h 45 m instead of 2 h) was stored 45 minutes off; with a correct backfill of
     the same period both copies sat side by side, and research read a bar that already held the next hour's prices: 13
-    formulas "validated" at t 28-56. The grid is the most common start offset within the bar length; any other start is
-    left out (never deleted here)."""
+    formulas "validated" at t 28-56. Any start off the chosen grid is left out (never deleted here).
+    The grid (1.40.8): a session market keeps the exchange's own session grid (NSE H1 starts at 09:15 IST = :45 UTC);
+    elsewhere a broker's clock runs in whole or half hours, so the most common start on a half-hour multiple wins (H4/D1
+    may sit on the broker's server hour). Only when no bar sits on one does the most common start win. In 1.40.7 the
+    most common start of the newest 3 000 H1 bars was the wrong :45 copy, so the live cockpit read it."""
     if tf == 'M1' or len(native) < 3:
         return native, 0
     size = MINUTES[tf] * 60
+    off = lambda t: int((t - mdbars.EPOCH).total_seconds()) % size
     counts: dict[int, int] = {}
     for b in native:
-        k = int((b['bar_time'] - mdbars.EPOCH).total_seconds()) % size
+        k = off(b['bar_time'])
         counts[k] = counts.get(k, 0) + 1
     if len(counts) == 1:
         return native, 0
-    grid = max(counts, key=lambda k: (counts[k], -k))
+    if session_market(market):
+        expected = off(mdbars.bucket(native[-1]['bar_time'], size, market))
+        preferred = [k for k in counts if k == expected]
+    else:
+        preferred = [k for k in counts if k % 1800 == 0]
+    grid = max(preferred or counts, key=lambda k: (counts[k], -k))
     kept = [b for b in native if int((b['bar_time'] - mdbars.EPOCH).total_seconds()) % size == grid]
     return kept, len(native) - len(kept)
 
@@ -311,7 +320,7 @@ def choose(m1: list[dict], native: list[dict], tf: str, market: str | None = Non
     cut = (lambda xs: xs[-window:]) if window else (lambda xs: xs)
     if tf == 'M1':
         return cut(m1), 'M1'
-    native, _off = on_grid(native, tf)
+    native, _off = on_grid(native, tf, market)
     built = resample(m1, tf, market, grid_offset(native, tf, market))
     if not native:
         return cut(built), 'M1'
