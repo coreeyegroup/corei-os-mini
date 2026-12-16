@@ -31,6 +31,7 @@ RULES: list[tuple[frozenset[str], str, str]] = [
     # signed in only: own session, own preferences, the access module (it checks its own permissions), automation keys
     (ANY, r'^/$|^/health$|^/api/(operator|workstation)(/|$)', AUTH),
     (ANY, r'^/api/access/', AUTH),
+    (ANY, r'^/api/notifications/', AUTH),   # 1.43.0: the notifications API checks the person, owner or platform itself
     (ANY, r'^/api/(v1|research/v1|bridge-enroll|oauth)/', AUTH),
     (W, r'^/api/config/approvals/\{request_id\}/withdraw$', AUTH),
     # endpoints whose handler decides by permission itself (Principal.may: duty permission or the classic roles)

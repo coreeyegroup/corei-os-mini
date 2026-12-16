@@ -13,7 +13,12 @@ Delivery settings: e-mail uses COREI_SMTP_HOST, COREI_SMTP_PORT (587), COREI_SMT
 COREI_SMTP_PASSWORD, COREI_SMTP_FROM, COREI_SMTP_STARTTLS (true). Telegram uses the bot
 token stored on the channel. Webhooks are POSTed JSON, signed with HMAC-SHA256 of the
 body in X-COREI-Signature when the channel has a secret.
-Must never: drop an alert silently, or put a credential or secret in a message.
+1.43.0 (DEC-204): every alert belongs to one organisation — the account's (refs.account_id), else the session's, else the
+home organisation — and goes only to that organisation's channels (a background job with no organisation used to send to
+every organisation's channels). Each alert also goes to the organisation's people (notify.fanout: their own Telegram and
+e-mail, by their choices, and the in-app inbox). E-mail uses the service set in Platform › Notifications (environment
+settings remain the fallback); an organisation's Telegram channel without its own bot uses the platform's COREI bot.
+Must never: drop an alert silently, put a credential or secret in a message, or send one organisation's alert to another's.
 """
 from __future__ import annotations
 
@@ -40,18 +45,44 @@ MAX_ATTEMPTS = 5
 SEVERITY_MARK = {'INFO': 'ℹ️', 'WARNING': '⚠️', 'CRITICAL': '🛑'}
 
 
-def enqueue(db, event: str, severity: str, title: str, body: str, refs: dict | None = None) -> int:
+def tenant_for(db, refs: dict | None) -> str:
+    """1.43.0: the organisation an alert belongs to — the session's (a request: row security already limits it to that
+    organisation); else, in a background job, the account's; else the home organisation."""
+    r = db.execute("SELECT NULLIF(current_setting('corei.tenant_id', true), '') AS t").fetchone()
+    if (r or {}).get('t'):
+        return r['t']
+    acc = (refs or {}).get('account_id')
+    if acc:
+        a = db.execute('SELECT tenant_id FROM cfg_accounts WHERE id=%s', (str(acc),)).fetchone()
+        if a and a['tenant_id']:
+            return str(a['tenant_id'])
+    return HOME
+
+
+HOME = '00000000-0000-0000-0000-000000000001'
+
+
+def enqueue(db, event: str, severity: str, title: str, body: str, refs: dict | None = None, tenant_id: str | None = None) -> int:
     """Queue one alert per active channel subscribed to the event. Returns the count.
     refs (0.76.0): the ids the alert is about — order_id, deployment_id, run_id, plan_id, account_id, symbol — kept with
     the alert and sent with its webhook, so a reader can open the exact record."""
     refs = {k: str(v) for k, v in (refs or {}).items() if v is not None} or None
-    channels = db.execute("SELECT id FROM cfg_alert_channels WHERE status='ACTIVE' AND %s = ANY(events)", (event,)).fetchall()
+    tenant = str(tenant_id or tenant_for(db, refs))
+    channels = db.execute("SELECT id FROM cfg_alert_channels WHERE status='ACTIVE' AND %s = ANY(events) AND tenant_id=%s", (event, tenant)).fetchall()
     for channel in channels:
-        db.execute('INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, refs) VALUES (%s,%s,%s,%s,%s,%s)',
-                   (event, severity, title[:200], body[:2000], channel['id'], json.dumps(refs) if refs else None))
+        db.execute('INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, refs, tenant_id) VALUES (%s,%s,%s,%s,%s,%s,%s)',
+                   (event, severity, title[:200], body[:2000], channel['id'], json.dumps(refs) if refs else None, tenant))
     if not channels:   # still recorded for the history and its links, never sent
-        db.execute("INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, status, refs) VALUES (%s,%s,%s,%s,NULL,'SKIPPED',%s)",
-                   (event, severity, title[:200], body[:2000], json.dumps(refs) if refs else None))
+        db.execute("INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, status, refs, tenant_id) VALUES (%s,%s,%s,%s,NULL,'SKIPPED',%s,%s)",
+                   (event, severity, title[:200], body[:2000], json.dumps(refs) if refs else None, tenant))
+    # 1.43.0: the organisation's people — their own Telegram and e-mail, by their choices, and the inbox. A savepoint keeps
+    # a problem here from aborting the caller's change; the organisation's channels above are already queued.
+    try:
+        from . import notify
+        with db.transaction():
+            notify.fanout(db, tenant, event, severity, title, body, refs)
+    except Exception:  # noqa: BLE001
+        log.warning('person notifications not queued for %s', event, exc_info=True)
     # Integration webhooks (0.65.0): the same event, to subscribed applications. A savepoint keeps any problem here
     # from aborting the caller's transaction; the alert itself is never affected.
     try:
@@ -115,6 +146,12 @@ def delete_channel(db, actor: str, channel_id: UUID, audit) -> None:
 # ---------- delivery ----------
 
 def _send_email(target: str, title: str, body: str) -> None:
+    """1.43.0: the e-mail service set in Platform › Notifications (notify.send_email), else the environment settings."""
+    from . import notify
+    return notify.send_email(target, title, body)
+
+
+def _send_email_env(target: str, title: str, body: str) -> None:
     host = os.getenv('COREI_SMTP_HOST')
     if not host:
         raise RuntimeError('E-mail is not configured on the server (COREI_SMTP_HOST).')
@@ -145,8 +182,9 @@ def deliver(channel: dict, severity: str, title: str, body: str) -> None:
     if channel['kind'] == 'EMAIL':
         _send_email(channel['target'], title, body)
     elif channel['kind'] == 'TELEGRAM':
-        if not secret:
-            raise RuntimeError('No bot token stored.')
+        if not secret:   # 1.43.0: an organisation channel without its own bot uses the platform's COREI bot
+            from . import notify
+            secret = notify._bot()[0]
         text = f"{SEVERITY_MARK.get(severity, '')} COREI · {title}\n\n{body}"
         _post(f'https://api.telegram.org/bot{secret}/sendMessage',
               json.dumps({'chat_id': channel['target'], 'text': text[:4000], 'disable_web_page_preview': True}).encode(), {})
@@ -181,13 +219,19 @@ def daily_checks(transaction) -> int:
     with transaction('update') as db:
         days = db.execute("SELECT value FROM cfg_policies WHERE key='expiry_warning_days'").fetchone()
         days = int(days['value']) if days else 7
-        rows = db.execute("SELECT code, expires_on, mandate_expires_on FROM cfg_accounts WHERE status='ACTIVE' AND "
-                          "(expires_on BETWEEN current_date AND current_date + %s OR mandate_expires_on BETWEEN current_date AND current_date + %s)",
+        rows = db.execute("SELECT code, tenant_id, expires_on, mandate_expires_on FROM cfg_accounts WHERE status='ACTIVE' AND "
+                          "(expires_on BETWEEN current_date AND current_date + %s OR mandate_expires_on BETWEEN current_date AND current_date + %s) ORDER BY tenant_id, code",
                           (days, days)).fetchall()
-        if not rows or db.execute("SELECT 1 FROM cfg_alert_outbox WHERE event='EXPIRY' AND created_at > now() - interval '20 hours'").fetchone():
-            return 0
-        body = '\n'.join(f"{r['code']}: account expires {r['expires_on'] or '—'}, mandate expires {r['mandate_expires_on'] or '—'}" for r in rows)
-        return enqueue(db, 'EXPIRY', 'WARNING', f'{len(rows)} account(s) expiring within {days} days', body)
+        n = 0
+        by_org: dict[str, list] = {}
+        for r in rows:   # 1.43.0: one message per organisation, to that organisation only
+            by_org.setdefault(str(r['tenant_id'] or HOME), []).append(r)
+        for tenant, rs in by_org.items():
+            if db.execute("SELECT 1 FROM cfg_alert_outbox WHERE event='EXPIRY' AND tenant_id=%s AND created_at > now() - interval '20 hours'", (tenant,)).fetchone():
+                continue
+            body = '\n'.join(f"{r['code']}: account expires {r['expires_on'] or '—'}, mandate expires {r['mandate_expires_on'] or '—'}" for r in rs)
+            n += enqueue(db, 'EXPIRY', 'WARNING', f'{len(rs)} account(s) expiring within {days} days', body, tenant_id=tenant)
+        return n
 
 
 heartbeat: dict[str, float | None] = {'at': None, 'failed_at': None}
@@ -208,14 +252,14 @@ def deadman(ok: bool) -> None:
 
 def escalate(db) -> int:
     """S-8.4: a CRITICAL alert that could not be delivered (all retries failed) goes once to every active channel."""
-    rows = db.execute("SELECT o.id, o.event, o.title, o.body, o.last_error, c.name AS channel FROM cfg_alert_outbox o "
+    rows = db.execute("SELECT o.id, o.event, o.title, o.body, o.last_error, o.tenant_id, c.name AS channel FROM cfg_alert_outbox o "
                       "LEFT JOIN cfg_alert_channels c ON c.id=o.channel_id WHERE o.severity='CRITICAL' AND o.status='FAILED' "
                       "AND o.escalated_at IS NULL AND o.event <> 'ESCALATION' FOR UPDATE OF o SKIP LOCKED").fetchall()
     queued = 0
     for r in rows:
-        for ch in db.execute("SELECT id FROM cfg_alert_channels WHERE status='ACTIVE'").fetchall():
-            db.execute("INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id) VALUES ('ESCALATION','CRITICAL',%s,%s,%s)",
-                       (f"Not delivered: {r['title']}", f"Channel {r['channel'] or '—'} failed ({r['last_error'] or 'no reason'}).\n\n{r['body']}", ch['id']))
+        for ch in db.execute("SELECT id FROM cfg_alert_channels WHERE status='ACTIVE' AND tenant_id=%s", (r['tenant_id'],)).fetchall():   # 1.43.0: its organisation's
+            db.execute("INSERT INTO cfg_alert_outbox(event, severity, title, body, channel_id, tenant_id) VALUES ('ESCALATION','CRITICAL',%s,%s,%s,%s)",
+                       (f"Not delivered: {r['title']}", f"Channel {r['channel'] or '—'} failed ({r['last_error'] or 'no reason'}).\n\n{r['body']}", ch['id'], r['tenant_id']))
             queued += 1
         db.execute('UPDATE cfg_alert_outbox SET escalated_at=now() WHERE id=%s', (r['id'],))
     return queued
@@ -228,6 +272,8 @@ async def run_forever(transaction, interval: float = 15.0) -> None:
         ok = True
         try:
             await loop.run_in_executor(None, send_pending, transaction)
+            from . import notify   # 1.43.0: people's notifications (Telegram connect links, then delivery)
+            await loop.run_in_executor(None, notify.cycle, transaction)
 
             def _escalate() -> int:
                 with transaction('update') as db:

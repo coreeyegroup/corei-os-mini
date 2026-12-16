@@ -13,6 +13,7 @@ import { goto, setUrlParam, urlParam } from './nav';
 import StageShell, { useData, type Section } from './StageShell';
 import './access.css';
 import { useAudience } from './audience';
+import { MyNotifications, PlatformNotifications, PlatformSignIn, RecoveryRequests } from './Notifications';
 import { A, Loading, PasswordFields, api, useMe, type Row } from './accessKit';
 import MyAccount, { switchOrganisation } from './AccessMe';
 import Team from './AccessTeam';
@@ -64,18 +65,22 @@ export default function AccessView() {
   const waiting = ap?.count ?? 0;
   const sections = [
     s('me', 'My account', 'Overview', 'Your profile, password, two-factor sign-in, devices, sign-in history, organisations and roles.', () => <MyAccount />),
+    s('notifications', 'My notifications', 'Overview', 'Connect your Telegram and e-mail; choose what reaches you, for which accounts, and quiet hours.', () => <MyNotifications />),
     s('members', 'Team', 'Work', 'People in this organisation: roles, accounts, limits, invitations and groups. Open someone for their page.', () => <PersonRoute me={me} />, has('org.view') && !(familyLike && !has('org.members.manage'))),
     s('roles', 'Roles', 'Work', 'What each role can and cannot do; adjust built-in roles; custom roles; compare roles.', () => <Roles me={me} openPerson={openPerson} />, has('org.view') && aud.sees('Access:roles')),
     s('approvals', waiting ? `Approvals (${waiting})` : 'Approvals', 'Work', 'Everything waiting for a decision, and the decisions taken.', () => <Approvals me={me} openPerson={openPerson} />, has('org.view')),
     s('delegations', 'Family & delegates', 'Work', 'Share named accounts with family, a delegate or an advisor: view, or view and trade.', () => <Family me={me} />, has('org.delegations.manage') && familyLike),
     s('reviews', 'Access reviews', 'Work', 'Roles due for confirmation, upcoming reviews, history and campaigns.', () => <Reviews me={me} />, has('org.reviews.decide') || has('org.members.manage')),
     s('activity', 'Activity', 'Work', 'Who changed access, and every sign-in, in this organisation.', () => <Activity />, has('audit.view') || has('org.members.manage') || has('org.admin')),
+    s('recovery', 'Two-factor recovery', 'Work', 'People who lost their authenticator and proved it with codes: approve or reject the reset.', () => <RecoveryRequests />, has('org.members.manage') && !platform),
     s('settings', 'Settings', 'Work', 'Organisation details, security, approvals and duties, invitations, developer team access, history.', () => <OrgSettings me={me} platform={platform} />, has('org.view')),
     s('platform-orgs', 'Organisations', 'Configure', 'Every organisation: create with its owner, open, edit, enter (logged), plan and limits, isolation, delete.', () => <PlatformOrgs me={me} />, platform),
     s('platform-users', 'Logins', 'Configure', 'Every login: organisations, developer roles, lock, reset, delete.', () => <PlatformUsers />, platform),
     s('platform-invites', 'Invitations', 'Configure', 'Every invitation on the platform: pending, used, expired, revoked.', () => <PlatformInvites />, platform),
     s('platform-settings', 'Platform settings', 'Configure', 'Onboarding, legal links, developer access, ceilings, catalogue, reviews, plans, jurisdictions, history.', () => <PlatformSettings />, platform),
     s('platform-tiers', 'Isolation tiers', 'Configure', 'Each organisation\'s tier and every move to an own schema or a dedicated database.', () => <TierMoves openOrg={id => { setUrlParam('org', id); goto('Access', 'platform-orgs'); }} />, platform),
+    s('platform-notify', 'Notifications', 'Configure', 'The COREI Telegram bot, the e-mail service, test sends and every delivery across organisations.', () => <PlatformNotifications />, platform),
+    s('platform-signin', 'Sign-in security', 'Configure', 'Two-factor for everyone, developer logins, step-up and recovery codes, sign-in monitor, recovery requests, emergency.', () => <PlatformSignIn />, platform),
     s('platform-log', 'Access log', 'Configure', 'Every developer-team entry into an organisation, with its reason.', () => <PlatformLog />, platform),
     s('permissions', 'Permission map', 'Configure', 'Developer tool: every API action, the permission it needs and whether you can do it here.', () => <PermissionMap />, platform),
   ].filter(Boolean) as Section[];

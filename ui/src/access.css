@@ -164,3 +164,8 @@ tr.acc-bad td { color: color-mix(in srgb, var(--live, #c62828) 75%, var(--text))
 .acc-inline input[type=number] { width: 72px; }
 .acc-inline label.acc-check { gap: 4px; }
 .cfg-signup .acc-form h2 { margin: 4px 0; font-size: 15px; }
+
+/* 1.43.0: Telegram connect (QR code + link) and unread notifications in the bell */
+.ntf-link { display: flex; gap: 8px; align-items: flex-start; }
+.ntf-link a { word-break: break-all; }
+.tb-note.unread b::before { content: '● '; color: var(--accent, #4aa3ff); }

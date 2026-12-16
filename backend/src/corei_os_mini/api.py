@@ -146,6 +146,8 @@ from .access_api import router as access_router  # noqa: E402  (1.33.0 organisat
 app.include_router(access_router)
 from .access_manage_api import router as access_manage_router  # noqa: E402  (1.38.0 Access management actions)
 app.include_router(access_manage_router)
+from .notify_api import router as notify_router   # 1.43.0 (DEC-204): notifications and sign-in security
+app.include_router(notify_router)
 app.include_router(trading_router)
 app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)
