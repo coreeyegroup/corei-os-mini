@@ -190,7 +190,7 @@ class PublicShell(unittest.TestCase):
 
 
     def test_hashed_assets_are_cached_and_the_page_and_api_are_not(self):
-        """1.40.1 (DEC-193): /assets/* (content-hashed names) may be kept a year; index.html and /api stay no-store;
+        """1.40.1 (DEC-203): /assets/* (content-hashed names) may be kept a year; index.html and /api stay no-store;
         compression only in the static block, so API streams are untouched."""
         import re
         from pathlib import Path

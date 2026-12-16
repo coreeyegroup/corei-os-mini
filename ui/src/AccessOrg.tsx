@@ -351,6 +351,7 @@ export function OrgSettings({ me, platform }: { me: Row; platform: boolean }) {
         <div className="acc-inline">{['DEMO', 'LIVE'].map(env => <label key={env} className="acc-check"><input type="checkbox" disabled={!can}
           checked={!(eff.orders_paused ?? {})[env]} onChange={e => set('orders_paused', { ...(eff.orders_paused ?? {}), [env]: !e.target.checked })} /> {env} orders may be sent</label>)}</div>
         <small className="cfg-note">Stops new orders of this organisation only; closing positions (flatten) still works. The installation's own switch, set by the platform team, applies on top: Setup › Order sending shows it.</small></Section>
+      <Section title="Option-chain sources (in order)"><OcSources order={eff.oc_sources ?? []} can={can} set={v => set('oc_sources', v)} /></Section>
       <Section title="Screens">
         <label className="acc-check"><input type="checkbox" disabled={!can} checked={!!eff.advanced_screens} onChange={e => set('advanced_screens', e.target.checked)} /> Show advanced screens</label>
         <small className="cfg-note">Adds the catalogue (instruments, symbol mappings, reference data, provider capabilities, FX rates), collection plans, backfill and gaps, and Roles, Groups and Import, for everyone in {o.name}. Nothing is removed when it is off; the screens come back when it is on.</small></Section></div>}
@@ -418,3 +419,20 @@ export function Invites({ platform }: { platform: boolean }) {
 }
 
 export { status };
+
+/* 1.42.0: the organisation's option-chain sources in order — "Auto" in Option chain › Source tries them top to bottom and
+ * falls back to the next when one cannot read (daily login expired, provider planned). Chains are never shared between
+ * organisations: only this organisation's own broker accounts are listed. */
+function OcSources({ order, can, set }: { order: string[]; can: boolean; set: (v: string[]) => void }) {
+  const [d] = useData<Row>('oc/sources', 0);
+  const items: Row[] = d?.items ?? [];
+  const ids = [...order.filter(x => items.some(i => i.account_id === x)), ...items.map(i => i.account_id).filter(x => !order.includes(x))];
+  const move = (i: number, k: number) => { const x = [...ids]; const [v] = x.splice(i, 1); x.splice(i + k, 0, v); set(x); };
+  if (d && !items.length) return <small className="cfg-note">None of your broker accounts can read an option chain yet (Upstox today; Zerodha, Angel One, Dhan, Fyers, ICICI and Kotak are planned). Add one in Setup › Accounts.</small>;
+  return <><table className="cfg-table compact"><thead><tr><th>#</th><th>Account</th><th>Provider</th><th>Today</th><th /></tr></thead><tbody>
+    {ids.map((id, i) => { const s = items.find(x => x.account_id === id)!; return <tr key={id}><td>{i + 1}</td><td>{s.account_code}</td><td>{s.provider}</td>
+      <td>{s.ready ? 'ready' : <small>{s.why}</small>}</td>
+      <td>{can && <><button aria-label={`Move ${s.account_code} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button aria-label={`Move ${s.account_code} down`} disabled={i === ids.length - 1} onClick={() => move(i, 1)}>↓</button></>}</td></tr>; })}
+  </tbody></table>
+    <small className="cfg-note">Option chain › Source › Auto tries these from the top and uses the next when one cannot read. Your chains are yours: no other organisation sees them, and you see no one else's.</small></>;
+}

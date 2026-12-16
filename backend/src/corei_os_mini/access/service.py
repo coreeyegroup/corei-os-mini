@@ -156,6 +156,7 @@ def tenant_settings(t: dict) -> dict:
             'family': bool(s.get('family')), 'review_campaign': s.get('review_campaign'),
             'orders_paused': {'DEMO': bool((s.get('orders_paused') or {}).get('DEMO')), 'LIVE': bool((s.get('orders_paused') or {}).get('LIVE'))},
             'advanced_screens': bool(s.get('advanced_screens', (t or {}).get('kind') == 'FIRM')),
+            'oc_sources': [str(x) for x in (s.get('oc_sources') or [])],
             **{k: v for k, v in _security.policy(t).items() if k != 'ip_allow'}}
 
 
@@ -554,7 +555,7 @@ def put_tenant_settings(actor: str, tenant_id, patch: dict, reason: str) -> dict
             raise HTTPException(422, 'Duty set: ' + ', '.join(cat.DUTY_SET_CHOICES))
         _security.validate(patch)
         new = cur | {k: v for k, v in patch.items() if k in {'self_approval', 'grant_approval', 'duty_set', 'mfa_required', 'session_minutes', 'ip_allow',
-                                                             'transparency', 'review_days', 'orders_paused', 'advanced_screens', *_security.DEFAULTS}}
+                                                             'transparency', 'review_days', 'orders_paused', 'advanced_screens', 'oc_sources', *_security.DEFAULTS}}
         after = db.execute('UPDATE org_tenants SET settings=%s, version=version+1, updated_at=now() WHERE id=%s RETURNING *', (Jsonb(new), str(tenant_id))).fetchone()
         store.audit(db, actor, 'SETTINGS', 'organisation', tenant_id, {'settings': cur}, {'settings': new}, reason)
         return store.clean(dict(after)) | {'effective': tenant_settings(dict(after))}

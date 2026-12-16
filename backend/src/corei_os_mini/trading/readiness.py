@@ -79,8 +79,8 @@ def live_policy(db) -> dict:
     if approvers < 2 and not platform_mode.is_solo(db):
         checks.append({'code': 'LIVE_NO_SECOND_APPROVER', 'step': 'APPROVER', 'title': 'Add a second approver',
                        'detail': f'Only {approvers} person can approve risk; team mode needs two. Add a user with the Risk approver role, '
-                                 'or switch Platform mode to single user (SOLO).', 'fix': 'Setup › Users & roles, or Setup › Platform mode.',
-                       'goto': {'view': 'Configuration', 'section': 'users'}})
+                                 'or switch Platform mode to single user (SOLO).', 'fix': 'Access › Team (give a second person the Risk approver role), or Setup › Platform mode.',
+                       'goto': {'view': 'Access', 'section': 'team'}})
     channels = db.execute("SELECT count(*) AS n FROM cfg_alert_channels WHERE status='ACTIVE'").fetchone()['n']
     if not channels:
         checks.append({'code': 'LIVE_NO_ALERT_CHANNEL', 'step': 'ALERTS', 'title': 'Add an alert channel',

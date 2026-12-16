@@ -409,6 +409,15 @@ def overview(response: Response, user: Principal = Depends(current_user)):
     platform = _gate.is_platform(user)
     if not platform:
         attention = [a for a in attention if a['area'] not in PLATFORM_AREAS]
+        # 1.42.0: a customer's set-up path leaves out the provider catalogue (the platform's) and sends people steps to Access › Team
+        steps = [c for c in setup['steps'] if c['section'] != 'providers']
+        for c in steps:
+            if c['section'] == 'users':
+                c['view'], c['section'] = 'Access', 'team'
+        nxt = next((c for c in steps if not c['done']), None)
+        setup = {'done': sum(1 for c in steps if c['done']), 'total': len(steps), 'steps': steps,
+                 'next': None if nxt is None else {'step': nxt['step'], 'goto': {'view': nxt.get('view') or ('Market data' if nxt['section'] == 'plans' else 'Configuration'),
+                                                                              'section': 'plans' if nxt['section'] == 'plans' and not nxt.get('view') else nxt['section']}}}
     return {'user': {'username': user.username, 'roles': sorted(user.roles)}, 'platform': platform,
             'feeds': {'active_plans': active_plans, 'collectors': len(collectors), 'live': live,
                       'problems': sum(1 for c in collectors if c.get('problem')) + sum(n for k, n in plan_states.items() if k in PROBLEMS),

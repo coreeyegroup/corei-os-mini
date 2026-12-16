@@ -67,7 +67,8 @@ PRESETS: dict[str, dict[str, dict[str, str]]] = {
     'STRICT': {'PAPER': {g: 'SOFT' for g in ENFORCED}, 'DEMO': {g: 'SUPERVISED' for g in ENFORCED}, 'LIVE': {g: 'HARD' for g in ENFORCED}},
 }
 WHERE = {   # where each gate is fixed: (view, section)
-    'PEOPLE': ('Configuration', 'users'), 'ACCOUNTS': ('Configuration', 'accounts'), 'SYMBOLS': ('Configuration', 'mappings'),
+    # 1.42.0: people are managed in Access › Team (the old Users & roles screen is the platform's)
+    'PEOPLE': ('Access', 'team'), 'ACCOUNTS': ('Configuration', 'accounts'), 'SYMBOLS': ('Configuration', 'mappings'),
     'MARKET_DATA': ('Market data', 'plans'), 'RISK': ('Risk', 'limits'), 'EVIDENCE': ('Configuration', 'strategies'),
     'PAPER_RECORD': ('My Workspaces', 'desks'), 'ORDER_SENDING': ('Configuration', 'controls'),
 }
@@ -383,11 +384,13 @@ def _relevant(item: dict, accounts, instruments, strategies) -> bool:
 def check(db, track: str, accounts=None, instruments=None, strategies=None, only_hard: bool = False, cached: bool = False) -> dict:
     """What blocks, warns or is overridden for an action on this track, narrowed to what it touches."""
     if cached:
-        hit = _cache.get(track)
+        # 1.42.0: the cache is per organisation — one organisation's gate state never answers for another's
+        key = f"{(db.execute("SELECT current_setting('corei.tenant_id', true) AS t").fetchone() or {}).get('t') or ''}:{track}"
+        hit = _cache.get(key)
         st = hit[1] if hit and hit[0] > time.monotonic() else None   # machine clock: a 30 s cache, never trading logic
         if st is None:
             st = status(db, (track,))
-            _cache[track] = (time.monotonic() + 30, st)
+            _cache[key] = (time.monotonic() + 30, st)
     else:
         st = status(db, (track,))
     blocking, warnings, overridden = [], [], []

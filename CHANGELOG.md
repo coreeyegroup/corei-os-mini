@@ -4,6 +4,41 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.42.0] · 2026-12-16 · Agent: Claude
+Fixes from the option-chain and individual-login audit of 16 Dec 2026 (`claude/option-chain-and-individual-audit-2026-12-16.md`).
+- **A customer never sees another organisation's option chain.** Stored chain reads and scheduled reads now belong to
+  the organisation of the account that read them (migration 118, row security). "Stored reads only" returns your own reads;
+  history, term structure, levels, the forecast report and the strategy builder follow. Signal labels and basket exit
+  checks (background jobs) use the signal's or basket's own organisation's reads. Existing reads belong to the home
+  organisation. Owner's decision assumed: each organisation reads through its own broker accounts; nothing is
+  re-shared from another organisation's broker feed (exchange data rights).
+- **Option chain › Source** replaces "Read with": only your accounts that can read a chain (provider shown; "login
+  needed" and planned providers marked), "your stored reads only", and **Auto** — your sources in the order set in
+  Access › Settings › Trading & screens › Option-chain sources, falling back to the next when one cannot read. The
+  contract-sync picker lists the same accounts.
+- **Freshness on every read:** the bar shows LIVE / MARKET CLOSED / STALE, the full date and time (IST), the provider and
+  the account, and why a read is stale. The strategy builder will not price on a stale read unless you tick "price on
+  it anyway". Failing scheduled reads (e.g. an expired daily login) are shown on the Option chain bar. Term structure
+  greys rows from an earlier day than the newest read and shows each read's source; history carries source and account.
+- **Exchange rules are shared reference data:** every organisation reads the platform's dated rules (lot size, expiry
+  weekday, freeze), so a customer's F&O order check has its lot size again; an organisation may add its own rule (it wins
+  on the same date). The rules table says who keeps each rule.
+- **The NSE participant-OI upload is the platform's** (it sets the gamma sign for everyone); chain-history import is
+  per organisation.
+- **Set-up gates' 30-second cache is per organisation** (one organisation's gate state could answer for another's order
+  check for up to 30 s).
+- **Individual screens:**
+  - a customer's Home set-up path leaves out the provider catalogue and sends people steps to Access › Team, as does the
+    top bar's "People and alerts";
+  - an advanced screen opens when a set-up step or problem links there;
+  - Monitor shows the organisation's problems without the server health checks;
+  - Home › Trading flow hides the build counters;
+  - the Setup header names the organisation, not the classic roles.
+- Not done: a second option-chain provider (Dhan / Fyers / Zerodha — needs real credentials to build and test); a
+  licensed shared vendor feed (owner's decision D1); the Execution "today (UTC)" day boundary.
+- Correction to the audit: the expiry list was not out of order — it lists weekly expiries, then monthly ones.
+- Tests: `backend/tests/test_oc_ownership.py` (row security as in production: a non-superuser role).
+
 ## [1.41.0] · 2026-12-16 · Agent: Claude
 Part B3 of the alignment plan: Signals is the home of formula proof, and a formula's status shows wherever it is listed.
 - **Signals › Formula proof** (Work) and **Signals › Proof settings** (Configure): the research runs, every formula ×

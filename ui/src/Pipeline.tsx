@@ -69,10 +69,11 @@ export default function Stage({ view, open }: { view: View; open: (v: View) => v
 }
 
 /* Side bar pane: the eight stages, each with its built count. */
-export function FlowList({ view, open }: { view: View; open: (v: View) => void }) {
+export function FlowList({ view, open, counts = true }: { view: View; open: (v: View) => void; counts?: boolean }) {
+  // 1.42.0: the built/total counters describe the installation's build — shown to the platform team only
   return <>{PIPELINE.map(s => { const p = progress(s); return (
     <button key={s.view} className={'sb-row' + (s.view === view ? ' selected' : '')} onClick={() => open(s.view)} title={s.question}>
       <span className="sb-meta pl-n">{s.n}</span><span className="sb-grow">{s.title}</span>
-      <span className="pl-bar sm"><i style={{ width: p.pct + '%' }} /></span><span className="sb-meta">{p.built}/{p.total}</span>
+      {counts && <><span className="pl-bar sm"><i style={{ width: p.pct + '%' }} /></span><span className="sb-meta">{p.built}/{p.total}</span></>}
     </button>); })}</>;
 }

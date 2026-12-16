@@ -62,7 +62,8 @@ PLATFORM_ONLY: list[tuple[frozenset[str], str]] = [
     (W, r'^/api/trading/risk/(settings|span/params)$'),
     (W, r'^/api/strategy-intel/settings$'),
     (R, r'^/api/md/(backups|jobs)'),
-    (W, r'^/api/oc/events'),   # the market-event calendar every organisation reads
+    (W, r'^/api/oc/events'),
+    (W, r'^/api/oc/participants'),   # 1.42.0: NSE participant OI sets the gamma sign for every organisation   # the market-event calendar every organisation reads
     (W, r'^/api/cockpit/(settings|truth/cells/|tick)'),   # 1.39.0's shared Signal Truth settings, cell status and the loop for everyone
 ]
 _COMPILED = [(m, _re.compile(p)) for m, p in PLATFORM_ONLY]

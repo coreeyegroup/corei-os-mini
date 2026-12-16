@@ -241,8 +241,8 @@ def check_all(underlying: str | None = None, expiry=None) -> list[dict]:
             # market time: from the read the basket was priced on (not the machine clock of its creation)
             t0 = db.execute('SELECT taken_at FROM oc_snapshots WHERE id=%s', (b['snapshot_id'],)).fetchone()
             t0 = t0['taken_at'] if t0 else b['created_at']
-            reads = db.execute('SELECT taken_at, rows FROM oc_snapshots WHERE underlying=%s AND expiry=%s AND taken_at >= %s ORDER BY taken_at',
-                               (b['underlying'], b['expiry'], t0)).fetchall()
+            reads = db.execute('SELECT taken_at, rows FROM oc_snapshots WHERE underlying=%s AND expiry=%s AND taken_at >= %s AND tenant_id=%s ORDER BY taken_at',
+                               (b['underlying'], b['expiry'], t0, str(b['tenant_id']))).fetchall()   # 1.42.0: the basket's organisation's reads
             ev = evaluate(plan, legs, [dict(r) for r in reads], t0)
             if ev['fire']:
                 todo.append((b['id'], ev))

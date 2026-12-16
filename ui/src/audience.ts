@@ -41,7 +41,10 @@ export function audienceOf(me: Row | null, failed: boolean) {
     if (a === 'firm') return platform || kind === 'FIRM' || advanced;
     return advanced;
   };
-  return { platform, advanced, kind, known, sees };
+  // 1.42.0: an advanced or firm screen not listed for this person still opens when a link leads there (a set-up step, a
+  // problem): nothing is out of reach except the platform's own screens.
+  const opens = (key: string) => sees(key) || (known && SCREEN_AUDIENCE[key] !== 'platform');
+  return { platform, advanced, kind, known, sees, opens, org: (me?.tenant?.name as string | undefined) ?? '' };
 }
 
 export function useAudience() {

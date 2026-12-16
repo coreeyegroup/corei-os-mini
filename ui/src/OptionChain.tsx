@@ -18,6 +18,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
 import StageShell, { Msg, pill, useData, type Row, type Section } from './StageShell';
+import { useAudience } from './audience';
 import { goto } from './nav';
 
 type Sel = { underlying: string; expiry: string; account: string; width: number; every: number; cols: string[]; rule?: string };
@@ -48,7 +49,8 @@ function Provider({ children }: { children: ReactNode }) {
     if (!sel.underlying || !sel.expiry) return;
     setBusy(true);
     const q = new URLSearchParams({ underlying: sel.underlying, expiry: sel.expiry, max_age: broker ? '5' : '3600' });
-    if (broker && sel.account) q.set('account_id', sel.account);
+    if (broker && sel.account === 'AUTO') q.set('auto', 'true');   // 1.42.0: your sources in order, with fallback
+    else if (broker && sel.account) q.set('account_id', sel.account);
     api(`oc/chain?${q}`).then(d => { setChain(d); setError(''); setAt(Date.now()); })
       .catch(e => { if (!broker && sel.account && /has been read yet|No .* chain/i.test(String(e.message ?? e))) read(true); else setError(String(e.message ?? e)); })
       .finally(() => setBusy(false));
@@ -101,13 +103,30 @@ function ExpiryChooser({ compact = false }: { compact?: boolean }) {
   </span>;
 }
 
+/* ---------- 1.42.0: what the chain on screen is — its date and time, source account, provider and freshness ---------- */
+const FRESH: Record<string, string> = { LIVE: 'ok', CLOSED: 'off', STALE: 'live', NONE: 'off' };
+function Freshness({ chain, age, paused }: { chain: Row | null; age: number | null; paused: boolean }) {
+  if (!chain) return <span className="oc-age">—</span>;
+  const f: Row = chain.freshness ?? {};
+  const when = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' }).format(new Date(chain.taken_at));
+  return <span className="oc-age" title={f.note ?? ''}>
+    {f.state && <span role="status">{pill(f.state === 'CLOSED' ? 'MARKET_CLOSED' : f.state, FRESH[f.state] ?? '')}</span>}
+    {' '}{chain.cached ? 'stored read' : 'new read'} · {when} IST · {chain.source ?? '—'}{chain.account_code ? ` · ${chain.account_code}` : ''}
+    {chain.auto && <> · auto{chain.auto.used ? ` used ${chain.auto.used}` : ': no source could read'}{(chain.auto.tried ?? []).length ? ` (tried ${chain.auto.tried.map((t: Row) => t.account).join(', ')})` : ''}</>}
+    {age !== null && <> · checked {age}s ago</>}{paused ? ' · paused' : ''}
+    {f.state === 'STALE' && f.note && <b className="cfg-error-text"> · {f.note}</b>}
+  </span>;
+}
+
 /* ---------- the selection bar every section shares ---------- */
 function Picker() {
   const { sel, set, chain, busy, at, read } = useOC();
   const [uls, ulErr, reloadUls] = useData<Row>('oc/underlyings', 0), [exps, exErr, reloadExps] = useData<Row>(sel.underlying ? `oc/expiries?underlying=${encodeURIComponent(sel.underlying)}` : null, 0, [sel.underlying]);
-  const [accts] = useData<Row>('config/accounts', 0);
+  const [srcs] = useData<Row>('oc/sources', 60_000);   // 1.42.0: only accounts of yours that can read a chain
+  const [watches] = useData<Row>('oc/watches', 60_000);
   const [tick, setTick] = useState(0), [sync, setSync] = useState('');
-  const doSync = () => { setSync('Syncing…'); api('oc/contracts/sync', 'POST', { account_id: sel.account, underlying: sel.underlying })
+  const syncAcct = sel.account === 'AUTO' ? (srcs?.items ?? []).find((x: Row) => x.ready)?.account_id : sel.account;
+  const doSync = () => { setSync('Syncing…'); api('oc/contracts/sync', 'POST', { account_id: syncAcct, underlying: sel.underlying })
     .then(d => { setSync(`${d.contracts} contracts, ${d.expiries} expiries synced.`); reloadUls(); reloadExps(); }).catch(e => setSync(String(e.message ?? e))); };
   useEffect(() => { const t = setInterval(() => setTick(x => x + 1), 1000); return () => clearInterval(t); }, []);
   const list: Row[] = uls?.items ?? [], ex: Row[] = exps?.items ?? [];
@@ -118,16 +137,25 @@ function Picker() {
     <label>Underlying <select aria-label="Underlying" value={sel.underlying} onChange={e => set({ underlying: e.target.value, expiry: '' })}>
       {[...new Set([sel.underlying, ...list.map(u => u.underlying)])].filter(Boolean).map(u => <option key={u}>{u}</option>)}</select></label>
     <label>Expiry <ExpiryChooser /></label>
-    <label>Read with <select aria-label="Broker account" value={sel.account} onChange={e => set({ account: e.target.value })}>
-      <option value="">stored reads only</option>{(accts?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code}{a.platform ? ` · ${a.platform}` : ''}</option>)}</select></label>
+    <label>Source <select aria-label="Option-chain source" value={sel.account} onChange={e => set({ account: e.target.value })}
+      title="Where the chain comes from. Auto tries your sources in the order set in Access › Settings › Trading & screens, and falls back to the next when one cannot read (for example, its daily login expired).">
+      <option value="">your stored reads only</option>
+      {(srcs?.items ?? []).length > 0 && <option value="AUTO">Auto — your sources in order</option>}
+      {(srcs?.items ?? []).map((a: Row) => <option key={a.account_id} value={a.account_id} disabled={!a.can_read}>{a.account_code} · {a.provider}{a.can_read ? (a.login_ok ? '' : ' · login needed') : ' · planned'}</option>)}
+      {(srcs?.providers ?? []).filter((p: Row) => p.status !== 'BUILT').length > 0 && <optgroup label="Planned providers (not readable yet)">
+        {(srcs?.providers ?? []).filter((p: Row) => p.status !== 'BUILT').map((p: Row) => <option key={p.code} disabled>{p.label ?? p.code}</option>)}</optgroup>}
+    </select></label>
     <label>Strikes ± <input aria-label="Strikes each side" type="number" min={2} max={60} value={sel.width} onChange={e => set({ width: Math.max(2, Math.min(60, Number(e.target.value) || 12)) })} /></label>
     <label>Update <select aria-label="Update every" value={sel.every} onChange={e => set({ every: Number(e.target.value) })}>
       {[[0, 'paused'], [15, '15 s'], [30, '30 s'], [60, '1 min'], [180, '3 min']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
     <button onClick={() => read(true)} disabled={busy || !sel.expiry} title="Ask the broker now (with the account chosen in Read with)">{busy ? 'Reading…' : 'Read now'}</button>
-    <span className="oc-age">{chain ? <>{chain.cached ? 'stored read' : 'new read'} · taken {new Date(chain.taken_at).toLocaleTimeString()}{age !== null && <> · checked {age}s ago</>}{sel.every ? '' : ' · paused'}</> : '—'}</span>
-    {exps && !ex.length && <span className="oc-setup" role="note">No {sel.underlying} contracts synced yet — {sel.account
+    <Freshness chain={chain} age={age} paused={!sel.every} />
+    {srcs && !(srcs.items ?? []).length && <span className="oc-setup" role="note">None of your broker accounts can read an option chain yet. Add an Indian broker API account (Upstox today) in Setup › Accounts; chains are never shared between organisations.</span>}
+    {(() => { const bad = (watches?.items ?? []).filter((w: Row) => w.enabled && w.last_error); return bad.length > 0 &&
+      <span className="cfg-error-text" role="alert">{bad.length} scheduled read{bad.length === 1 ? '' : 's'} failing{bad[0].last_ok_at ? ` since the last good read ${new Date(bad[0].last_ok_at).toLocaleString()}` : ''}: {String(bad[0].last_error).slice(0, 160)}</span>; })()}
+    {exps && !ex.length && <span className="oc-setup" role="note">No {sel.underlying} contracts synced yet — {syncAcct
       ? <button onClick={doSync}>Sync contracts now</button>
-      : 'choose a broker account, then sync'} (gives expiries, lot and freeze quantity).</span>}
+      : 'choose one of your broker accounts in Source, then sync'} (gives expiries, lot and freeze quantity).</span>}
     {sync && <span className="oc-age" role="status">{sync}</span>}
     {(ulErr || exErr) && <span className="cfg-error-text" role="alert">{ulErr || exErr}</span>}
   </div>;
@@ -336,7 +364,7 @@ function Term() {
     setErr('');
     for (const e of (exps?.items ?? []).slice(0, 6)) {
       setBusy(e.expiry);
-      try { await api(`oc/chain?underlying=${encodeURIComponent(sel.underlying)}&expiry=${e.expiry}&account_id=${sel.account}&max_age=60`); }
+      try { await api(`oc/chain?underlying=${encodeURIComponent(sel.underlying)}&expiry=${e.expiry}&${sel.account === 'AUTO' ? 'auto=true' : `account_id=${sel.account}`}&max_age=60`); }
       catch (x: any) { setErr(`${e.expiry}: ${x.message ?? x}`); }
     }
     setBusy(''); reload();
@@ -344,12 +372,13 @@ function Term() {
   return <>
     <h4>Term structure — newest read of each expiry</h4>
     <div className="intel-bar">{sel.account ? <button disabled={!!busy} onClick={() => void readAll()}>{busy ? `Reading ${busy}…` : 'Read the next 6 expiries'}</button>
-      : <small className="cfg-note">Choose a broker account in “Read with” to read every expiry.</small>}</div>
+      : <small className="cfg-note">Choose one of your sources (or Auto) in “Source” to read every expiry.</small>}</div>
+    {items.some(t => t.same_day === false) && <small className="cfg-note">Rows in grey are from an earlier day than the newest read: read every expiry again before comparing them.</small>}
     <Msg error={err} />
     {items.length >= 2 && <Bars title="ATM IV by days to expiry" items={items.map(t => ({ x: t.days, a: n(t.atm_iv) }))} />}
     <table className="cfg-table compact"><thead><tr><th>Expiry</th><th>Days</th><th>ATM IV</th><th>Straddle</th><th>1 SD</th><th>PCR</th><th>Max pain</th><th>Walls</th><th>Score</th><th>Read</th></tr></thead><tbody>
-      {items.map(t => <tr key={t.expiry}><td>{t.expiry}</td><td>{t.days}</td><td>{fmt(t.atm_iv)}</td><td>{fmt(t.straddle)}</td><td>{fmt(t.move_1sd)}</td><td>{fmt(t.pcr_oi, 3)}</td>
-        <td>{fmt(t.max_pain, 0)}</td><td>{fmt(t.put_wall, 0)} – {fmt(t.call_wall, 0)}</td><td className={sign(t.score)}>{fmt(t.score, 1)}</td><td><small>{new Date(t.taken_at).toLocaleString()}</small></td></tr>)}
+      {items.map(t => <tr key={t.expiry} className={t.same_day === false ? 'muted' : ''} title={t.same_day === false ? 'From an earlier day than the newest read' : ''}><td>{t.expiry}</td><td>{t.days}</td><td>{fmt(t.atm_iv)}</td><td>{fmt(t.straddle)}</td><td>{fmt(t.move_1sd)}</td><td>{fmt(t.pcr_oi, 3)}</td>
+        <td>{fmt(t.max_pain, 0)}</td><td>{fmt(t.put_wall, 0)} – {fmt(t.call_wall, 0)}</td><td className={sign(t.score)}>{fmt(t.score, 1)}</td><td><small>{new Date(t.taken_at).toLocaleString()}{t.source ? ` · ${t.source}` : ''}</small></td></tr>)}
       {data && !items.length && <tr><td colSpan={10} className="cfg-note">No live expiry read yet.</td></tr>}
     </tbody></table>
   </>;
@@ -369,19 +398,23 @@ const PRESETS: [string, (atm: number, step: number) => Leg[]][] = [
 function Builder() {
   const { sel, chain, legs, setLegs, error } = useOC();
   const [ivShift, setIvShift] = useState(0), [days, setDays] = useState(0), [out, setOut] = useState<Row | null>(null), [err, setErr] = useState('');
+  const [anyway, setAnyway] = useState(false);   // 1.42.0: no pricing on a stale read unless the person asks
+  const stale = chain?.freshness?.state === 'STALE' && !anyway;
   const rows: Row[] = chain?.rows ?? [], strikes = rows.map(r => r.strike);
   const atm = chain?.intel?.metrics?.atm ?? strikes[Math.floor(strikes.length / 2)];
   const step = strikes.length > 1 ? Math.min(...strikes.slice(1).map((k, i) => k - strikes[i])) : 50;
   const dte = n(chain?.intel?.metrics?.days_to_expiry) ?? 0;
-  const key = JSON.stringify([sel.underlying, sel.expiry, legs, ivShift, days, chain?.id]);
+  const key = JSON.stringify([sel.underlying, sel.expiry, legs, ivShift, days, chain?.id, stale]);
   useEffect(() => {
-    if (!legs.length || !sel.expiry) { setOut(null); return; }
+    if (!legs.length || !sel.expiry || stale) { setOut(null); return; }
     const t = setTimeout(() => api('oc/payoff', 'POST', { underlying: sel.underlying, expiry: sel.expiry, legs: legs.map(l => ({ ...l, price: l.price || undefined, strike: l.kind === 'FUT' ? undefined : l.strike })), iv_shift: ivShift, days_forward: days })
       .then(d => { setOut(d); setErr(''); }).catch(e => { setOut(null); setErr(String(e.message ?? e)); }), 250);
     return () => clearTimeout(t);
   }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
   const edit = (i: number, p: Partial<Leg>) => setLegs(legs.map((l, j) => j === i ? { ...l, ...p } : l));
   return <section className="intel"><Msg error={error || err} />
+    {chain?.freshness?.state === 'STALE' && <p className="cfg-error-text" role="alert">The chain is stale ({chain.freshness.note}) — prices, payoff and probability of profit would be from then.{' '}
+      <label><input type="checkbox" checked={anyway} onChange={e => setAnyway(e.target.checked)} /> price on it anyway</label></p>}
     <div className="intel-bar"><span>Templates (around ATM {atm ?? '—'}):</span>{PRESETS.map(([name, f]) => <button key={name} disabled={atm == null} onClick={() => setLegs(f(atm, step))}>{name}</button>)}
       <button onClick={() => setLegs([...legs, { kind: 'CE', side: 'BUY', strike: String(atm ?? ''), lots: 1 }])}>Add leg</button>
       {legs.length > 0 && <button onClick={() => setLegs([])}>Clear</button>}</div>
@@ -443,6 +476,7 @@ function Payoff({ out }: { out: Row }) {
 /* ---------- participants ---------- */
 function Participants({ canOps }: { canOps: boolean }) {
   const [data, error, reload] = useData<Row>('oc/participants?days=30', 0);
+  const { platform } = useAudience();   // 1.42.0: the NSE file sets the gamma sign for every organisation — the platform uploads it
   const [msg, setMsg] = useState(''), [err, setErr] = useState('');
   const upload = async (f: File | undefined) => {
     if (!f) return;
@@ -452,7 +486,8 @@ function Participants({ canOps }: { canOps: boolean }) {
   const days: Row[] = data?.items ?? [];
   return <section className="intel">
     <p className="cfg-note">NSE publishes participant-wise open interest (Client, DII, FII, Pro) after each day's close and blocks automated downloads, so it is uploaded here. Once stored, the gamma map uses FII + Pro signs instead of assuming, and FII positioning becomes a score component.</p>
-    {canOps && <label className="intel-bar">Upload the NSE CSV (fao_participant_oi_DDMMYYYY.csv) <input aria-label="Participant OI file" type="file" accept=".csv,text/csv" onChange={e => void upload(e.target.files?.[0])} /></label>}
+    {!platform && <p className="cfg-note">The platform team uploads this file for every organisation.</p>}
+    {canOps && platform && <label className="intel-bar">Upload the NSE CSV (fao_participant_oi_DDMMYYYY.csv) <input aria-label="Participant OI file" type="file" accept=".csv,text/csv" onChange={e => void upload(e.target.files?.[0])} /></label>}
     <Msg error={error || err} notice={msg} />
     {days.map(d => <details key={d.trade_date} open={d === days[0]}><summary>{d.trade_date}</summary>
       <table className="cfg-table compact"><thead><tr><th>Participant</th><th>Index futures net</th><th>Index calls net</th><th>Index puts net</th></tr></thead><tbody>
@@ -466,9 +501,10 @@ function Participants({ canOps }: { canOps: boolean }) {
 function Rules({ canOps, canRisk }: { canOps: boolean; canRisk: boolean }) {
   const { sel } = useOC();
   const [data, error, reload] = useData<Row>('oc/rules', 0);
-  const [accts] = useData<Row>('config/accounts', 0);
+  const [srcs] = useData<Row>('oc/sources', 0);   // 1.42.0: only your accounts that can read contracts
+  const aud = useAudience();
   const [f, setF] = useState<Row>({ exchange: 'NSE', underlying: sel.underlying, field: 'FREEZE_QTY', value: '', effective_from: '', source: '', note: '' });
-  const [msg, setMsg] = useState(''), [err, setErr] = useState(''), [acct, setAcct] = useState(sel.account);
+  const [msg, setMsg] = useState(''), [err, setErr] = useState(''), [acct, setAcct] = useState(sel.account === 'AUTO' ? '' : sel.account);
   const add = () => api('oc/rules', 'POST', f).then(() => { setMsg('Rule added (audited).'); setErr(''); reload(); }).catch(e => setErr(String(e.message ?? e)));
   const sync = () => api('oc/contracts/sync', 'POST', { account_id: acct, underlying: sel.underlying }).then(d => { setMsg(`${sel.underlying}: ${d.contracts} contracts, ${d.expiries} expiries synced.`); setErr(''); })
     .catch(e => setErr(String(e.message ?? e)));
@@ -476,14 +512,14 @@ function Rules({ canOps, canRisk }: { canOps: boolean; canRisk: boolean }) {
     <Msg error={error || err} notice={msg} />
     <h4>Contracts (lot, freeze quantity, tick, expiries) from the broker's contract master</h4>
     {canOps ? <div className="intel-bar"><span>{sel.underlying}</span><select aria-label="Sync account" value={acct} onChange={e => setAcct(e.target.value)}><option value="">choose a broker account</option>
-      {(accts?.items ?? []).map((a: Row) => <option key={a.id} value={a.id}>{a.code}</option>)}</select><button disabled={!acct} onClick={sync}>Sync contracts</button></div>
+      {(srcs?.items ?? []).map((a: Row) => <option key={a.account_id} value={a.account_id} disabled={!a.can_read}>{a.account_code} · {a.provider}</option>)}</select><button disabled={!acct} onClick={sync}>Sync contracts</button></div>
       : <p className="cfg-note">Trading operations can sync contracts.</p>}
     <h4>Dated rules</h4>
-    <p className="cfg-note">Exchange rules change (lot sizes each January and July, expiry weekdays, freeze limits). Each rule is dated, so an old expiry keeps its old lot. The contract master wins when both exist.</p>
-    <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>Exchange</th><th>Underlying</th><th>Rule</th><th>Value</th><th>From</th><th>Source</th></tr></thead><tbody>
-      {(data?.items ?? []).map((r: Row) => <tr key={r.id ?? `${r.exchange}${r.underlying}${r.field}${r.effective_from}`}><td>{r.exchange}</td><td>{r.underlying}</td><td>{r.field.replace(/_/g, ' ').toLowerCase()}</td><td>{r.value}</td><td>{r.effective_from}</td><td><small>{r.source}</small></td></tr>)}
+    <p className="cfg-note">Exchange rules change (lot sizes each January and July, expiry weekdays, freeze limits). Each rule is dated, so an old expiry keeps its old lot. The contract master wins when both exist. Shared rules are kept by the platform team for every organisation; an organisation may add its own (they win on the same date).</p>
+    <div className="cfg-scroll"><table className="cfg-table compact"><thead><tr><th>Exchange</th><th>Underlying</th><th>Rule</th><th>Value</th><th>From</th><th>Source</th><th>Kept by</th></tr></thead><tbody>
+      {(data?.items ?? []).map((r: Row) => <tr key={r.id ?? `${r.exchange}${r.underlying}${r.field}${r.effective_from}`}><td>{r.exchange}</td><td>{r.underlying}</td><td>{r.field.replace(/_/g, ' ').toLowerCase()}</td><td>{r.value}</td><td>{r.effective_from}</td><td><small>{r.source}</small></td><td><small>{r.shared === false ? 'your organisation' : 'platform (shared)'}</small></td></tr>)}
     </tbody></table></div>
-    {canRisk && <><h4>Add a rule</h4><div className="intel-bar oc-form">
+    {canRisk && (aud.platform || aud.advanced) && <><h4>{aud.platform ? 'Add a rule' : "Add your organisation's own rule"}</h4><div className="intel-bar oc-form">
       <select aria-label="Rule exchange" value={f.exchange} onChange={e => setF({ ...f, exchange: e.target.value })}>{['NSE', 'BSE', 'MCX'].map(x => <option key={x}>{x}</option>)}</select>
       <input aria-label="Rule underlying" value={f.underlying} onChange={e => setF({ ...f, underlying: e.target.value.toUpperCase() })} />
       <select aria-label="Rule field" value={f.field} onChange={e => setF({ ...f, field: e.target.value })}>{['LOT_SIZE', 'FREEZE_QTY', 'WEEKLY_EXPIRY_DOW', 'MONTHLY_EXPIRY_DOW', 'STRIKE_STEP', 'TICK_SIZE'].map(x => <option key={x}>{x}</option>)}</select>

@@ -55,6 +55,15 @@ def validate(patch: dict) -> None:
         raise HTTPException(422, 'Order sending is a DEMO / LIVE on-off choice.')
     if 'advanced_screens' in patch and not isinstance(patch['advanced_screens'], bool):
         raise HTTPException(422, 'Advanced screens is on or off.')
+    if 'oc_sources' in patch:   # 1.42.0: option-chain sources in order (account ids of this organisation)
+        import uuid as _uuid
+        v = patch['oc_sources']
+        try:
+            ok = isinstance(v, list) and len(v) <= 50 and all(_uuid.UUID(str(x)) for x in v)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise HTTPException(422, 'Option-chain sources are a list of your account ids, in order.')
     for rule in patch.get('ip_allow') or []:
         try:
             ipaddress.ip_network(str(rule).strip(), strict=False)

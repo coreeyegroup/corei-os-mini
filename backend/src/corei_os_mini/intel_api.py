@@ -55,7 +55,7 @@ def screener(response: Response, timeframe: str = 'H1', _: str = Depends(require
                                  AND minute > now() - interval '60 minutes') q ON true
             LEFT JOIN md_plan_health h ON h.plan_id = p.plan_id
             WHERE s.timeframe = %s""", (timeframe,)).fetchall()
-        everything = db.execute('SELECT account_id, broker_symbol, timeframe, regime FROM intel_snapshot').fetchall()
+        everything = db.execute('SELECT s.account_id, s.broker_symbol, s.timeframe, s.regime FROM intel_snapshot s JOIN cfg_accounts a ON a.id=s.account_id').fetchall()   # 1.42.0: own accounts only
         window = (engine.settings().get('event_window_minutes') or 30)
         now = datetime.now(timezone.utc)
         upcoming = [store.clean(e) for e in db.execute("SELECT * FROM intel_events WHERE at BETWEEN %s AND %s AND impact IN ('HIGH', 'HOLIDAY')",
