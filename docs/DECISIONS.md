@@ -2495,3 +2495,10 @@ Source: owner's server, 15 Dec 2026: TAKE at TP1 55 % on a plan losing 0.03 R a 
   the one research measured. Any other stop (swing, manual) is re-measured before it is offered.
 - **Rule:** a TAKE requires the plan's own expected result above `min_plan_r` (default 0 R); otherwise SKIP with the reason.
 
+## DEC-202 · Formula proof lives in Signals; its status travels with the formula (1.41.0, MW-98)
+Source: the owner, 14 Dec 2026 ("every feature has its original place, but we operate from many places"); Part A map.
+- **Rule:** proving formulas (research runs, statuses, evidence, promotion, settings) has one home, Signals; other screens
+  (the cockpit) show the same screens or link to them, never a second implementation.
+- **Rule:** wherever a formula is listed for an instrument and timeframe, its measured status is shown with it, from one
+  source (`truth_cells` via `/api/cockpit/truth/status`), and opens the same card.
+

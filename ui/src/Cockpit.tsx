@@ -60,7 +60,7 @@ function Homes() {
     <span>Open in its home:</span>
     <button type="button" onClick={() => goto('Market data', 'plans')}>Data · Market data</button>
     <button type="button" onClick={() => goto('Signals', 'explain')}>Signals on an instrument</button>
-    <button type="button" onClick={() => goto('Signals', 'research')}>Signal research</button>
+    <button type="button" onClick={() => goto('Signals', 'proof')}>Formula proof · Signals</button>
     <button type="button" onClick={() => goto('Strategies', 'deployments')}>Strategy deployments</button>
     <button type="button" onClick={() => goto('Execution', 'queue')}>Decision queue</button>
     <button type="button" onClick={() => goto('Risk', 'limits')}>Risk limits</button>
@@ -166,7 +166,7 @@ function Plan({ p }: { p: Row }) {
 
 /* ---------- the formulas table and one formula's card ---------- */
 
-function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: string; close: () => void; ctx: Ctx; done: () => void }) {
+export function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: string; close: () => void; ctx: Ctx; done: () => void }) {
   const [d, , reload] = useData<Row>(`cockpit/formula?${q}&kind=${kind}`, 0, [kind, q]);
   const [feat, setFeat] = useState('session');
   const [reason, setReason] = useState('');
@@ -392,7 +392,7 @@ function WatchesPane({ ctx }: { ctx: Ctx }) {
   </div>;
 }
 
-function ResearchPane({ ctx }: { ctx: Ctx }) {
+export function ResearchPane({ ctx }: { ctx: Ctx }) {
   const [status, setStatus] = useState(''), [tf, setTf] = useState(''), [sym, setSym] = useState(''), [kind, setKind] = useState('');
   const qs = new URLSearchParams(Object.entries({ status, tf, symbol: sym, kind }).filter(([, v]) => v) as [string, string][]).toString();
   const [cells, err, reload] = useData<Row>(`cockpit/truth/cells${qs ? `?${qs}` : ''}`, 60_000, [qs]);
@@ -454,7 +454,7 @@ const GROUPS: [string, string[]][] = [
   ['Evidence grades', ['grade_overrides']],
 ];
 
-function SettingsPane({ ctx }: { ctx: Ctx }) {
+export function SettingsPane({ ctx }: { ctx: Ctx }) {
   const [d, err, reload] = useData<Row>('cockpit/settings', 0);
   const [val, setVal] = useState<Row | null>(null), [reason, setReason] = useState('');
   const [e2, setE2] = useState(''), [msg, setMsg] = useState('');

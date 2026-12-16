@@ -46,3 +46,10 @@
 .sck-homes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0 6px; font-size: 12px; }
 .sck-homes > span { color: var(--muted); }
 .sck-homes button { padding: 2px 6px; }
+
+/* 1.41.0: a formula's measured status, shown wherever the formula is listed */
+.proof-chip { display: inline-block; padding: 0 5px; border-radius: 8px; font-size: 11px; line-height: 16px; border: 1px solid var(--line, #3334); white-space: nowrap; background: none; cursor: default; }
+button.proof-chip { cursor: pointer; }
+.proof-chip.ok { color: var(--ok, #2e9e5b); border-color: currentColor; }
+.proof-chip.warn { color: var(--warn, #c98a12); border-color: currentColor; }
+.proof-chip.off { color: var(--muted, #888); }

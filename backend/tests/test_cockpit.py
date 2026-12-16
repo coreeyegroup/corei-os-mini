@@ -193,6 +193,13 @@ class Cockpit(tt.Trading):
         self.ok(tom.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'PRODUCTION', 'reason': 'trader may not promote'}), 403)
         prod = self.ok(self.alice.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'PRODUCTION', 'reason': 'reviewed the evidence'}))
         self.assertEqual(prod['status'], 'PRODUCTION')
+        # 1.41.0: the same status for every screen that lists the formula (Signals chips)
+        st = self.ok(self.alice.get('/api/cockpit/truth/status', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))['items']
+        self.assertEqual(st['EMA_TREND']['status'], 'PRODUCTION')
+        self.assertEqual(st['EMA_TREND']['cell_id'], str(ema['id']))
+        self.assertIsInstance(st['EMA_TREND']['n'], int)
+        self.assertEqual(self.ok(self.alice.get('/api/cockpit/truth/status', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'D1'}))['items'], {})
+        self.ok(olga.get('/api/cockpit/truth/status', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))
         self.ok(olga.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'RETIRED', 'reason': 'observer cannot'}), 403)
         # --- settings
         s = self.ok(self.alice.get('/api/cockpit/settings'))
