@@ -15,6 +15,10 @@ decimal text as the broker sent them; IV and greeks are statistics); edit a stor
 Dependencies: fno.option_math, fno.oc_intel, fno.rules, trading.brokers (Upstox read-only GET), config_store.
 Consumers: oc_api (/api/oc/chain, /api/oc/history), chart levels, desk flow, execution_intel (oc group).
 Architectural position: Stage 1 (market data) and Stage 2 (intelligence) for Indian derivatives.
+1.42.0 (DEC-203): every read belongs to the organisation of the account that made it (row security, migration 118), so a
+customer never sees another organisation's chain; background jobs pass the organisation explicitly. read() can try the
+organisation's chain-capable accounts in order (auto, with fallback) and every answer says its account, provider, age and
+freshness (LIVE / STALE / CLOSED) so an old read is never shown as current.
 """
 from __future__ import annotations
 
@@ -108,9 +112,63 @@ def enrich(rows: list[dict], spot: float | None, expiry: date, now: datetime, r:
     return {'forward': f, 't_years': t, 'rate': r, 'priced': priced, 'broker_iv_missing': missing, 'iv_diverging': diverge}
 
 
-def _latest(db, underlying: str, expiry: date) -> dict | None:
-    r = db.execute('SELECT * FROM oc_snapshots WHERE underlying=%s AND expiry=%s ORDER BY taken_at DESC LIMIT 1', (underlying, expiry)).fetchone()
+def _latest(db, underlying: str, expiry: date, account_id=None, tenant_id=None) -> dict | None:
+    r = db.execute("""SELECT * FROM oc_snapshots WHERE underlying=%s AND expiry=%s AND (%s::uuid IS NULL OR account_id=%s::uuid)
+                      AND (%s::uuid IS NULL OR tenant_id=%s::uuid) ORDER BY taken_at DESC LIMIT 1""",
+                   (underlying, expiry, _u(account_id), _u(account_id), _u(tenant_id), _u(tenant_id))).fetchone()
     return dict(r) if r else None
+
+
+def _u(v) -> str | None:
+    return str(v) if v else None
+
+
+def tenant_of(db, account_id) -> str | None:
+    """1.42.0: the organisation a read belongs to — its account's, else the session's (None: a job with no organisation)."""
+    if account_id:
+        r = db.execute('SELECT tenant_id FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone()
+        if r:
+            return str(r['tenant_id'])
+    r = db.execute("SELECT NULLIF(current_setting('corei.tenant_id', true), '') AS t").fetchone()
+    return r['t'] if r else None
+
+
+LIVE_S = 120   # a read during the session counts as live for two minutes (the update setting can make it shorter)
+
+
+def freshness(db, underlying: str, taken_at: datetime | None, now: datetime, live_s: int = LIVE_S) -> dict:
+    """1.42.0: how current a read is. LIVE: the market is open and the read is younger than live_s. CLOSED: the market is
+    closed and the read is from the last session's final half hour (that is the closing picture). STALE: anything else —
+    the screen says so and the strategy builder will not price on it unless the person asks."""
+    from . import scheduler
+    from ..md import markets
+    from . import calendar as fcal
+    if not taken_at:
+        return {'state': 'NONE', 'age_s': None, 'note': 'No read yet.'}
+    age = max(0, int((now - taken_at).total_seconds()))
+    if scheduler.is_open(db, underlying, now):
+        ok = age <= live_s
+        return {'state': 'LIVE' if ok else 'STALE', 'age_s': age, 'market_open': True,
+                'note': None if ok else f'The market is open but this read is {_ago(age)} old.'}
+    seg = scheduler._segment(underlying)
+    m = markets.MARKETS[seg]
+    today = now.astimezone(fcal.IST).date()
+    hol = fcal.holidays(db, rules.exchange_of(underlying), today - timedelta(days=15), today)
+    close = None
+    for n in range(0, 15):
+        d = today - timedelta(days=n)
+        c = datetime.combine(d, m.close, fcal.IST)
+        if d.isoweekday() in m.days and d not in hol and c <= now:
+            close = c
+            break
+    if close and taken_at >= close - timedelta(minutes=30):
+        return {'state': 'CLOSED', 'age_s': age, 'market_open': False, 'note': 'Market closed: this is the last session\'s closing picture.'}
+    return {'state': 'STALE', 'age_s': age, 'market_open': False,
+            'note': f'This read is {_ago(age)} old and is not the last session\'s close.'}
+
+
+def _ago(s: int) -> str:
+    return f'{s} s' if s < 120 else f'{s // 60} min' if s < 7200 else f'{s // 3600} h' if s < 172800 else f'{s // 86400} days'
 
 
 def recent(db, underlying: str, expiry: date, before: datetime, limit: int = 20) -> list[dict]:
@@ -122,27 +180,31 @@ def recent(db, underlying: str, expiry: date, before: datetime, limit: int = 20)
     return [dict(r) for r in reversed(rs)]
 
 
-def history(db, underlying: str, expiry: date | None = None, limit: int = 2000, with_intel: bool = True) -> list[dict]:
-    """Metrics of stored snapshots, oldest first (rows left out; intel too when not needed — 0.91.0, report cards read metrics only)."""
-    rs = db.execute(f"""SELECT taken_at, expiry, spot, forward, metrics{', intel' if with_intel else ''} FROM oc_snapshots
-                       WHERE underlying=%s AND (%s::date IS NULL OR expiry=%s) ORDER BY taken_at DESC LIMIT %s""", (underlying, expiry, expiry, limit)).fetchall()
+def history(db, underlying: str, expiry: date | None = None, limit: int = 2000, with_intel: bool = True, tenant_id=None) -> list[dict]:
+    """Metrics of stored snapshots, oldest first (rows left out; intel too when not needed — 0.91.0, report cards read metrics only).
+    1.42.0: with the source and account of each read; tenant_id limits a job (no session organisation) to one organisation."""
+    rs = db.execute(f"""SELECT o.taken_at, o.expiry, o.spot, o.forward, o.source, o.account_id, a.code AS account_code, o.metrics{', o.intel' if with_intel else ''}
+                       FROM oc_snapshots o LEFT JOIN cfg_accounts a ON a.id=o.account_id
+                       WHERE o.underlying=%s AND (%s::date IS NULL OR o.expiry=%s) AND (%s::uuid IS NULL OR o.tenant_id=%s::uuid)
+                       ORDER BY o.taken_at DESC LIMIT %s""", (underlying, expiry, expiry, _u(tenant_id), _u(tenant_id), limit)).fetchall()
     return [dict(r) for r in reversed(rs)]
 
 
 def store_snapshot(db, actor: str, underlying: str, expiry: date, taken_at: datetime, source: str, account_id, spot, rows, meta: dict) -> dict:
-    prev = _latest(db, underlying, expiry)
+    tid = tenant_of(db, account_id)   # 1.42.0: the previous read and the history are this organisation's only
+    prev = _latest(db, underlying, expiry, tenant_id=tid)
     spec = rules.contract_spec(db, underlying, expiry, taken_at.date())
     parts = participants_latest(db)
-    hist = history(db, underlying, None, 2000, with_intel=False)
+    hist = history(db, underlying, None, 2000, with_intel=False, tenant_id=tid)
     intel = oc_intel.analyse(rows, spot, meta, expiry, taken_at, prev_rows=prev['rows'] if prev else None, spec=spec, participants=parts, history=hist)
     sid = uuid4()
-    db.execute("""INSERT INTO oc_snapshots(id, underlying, expiry, taken_at, source, account_id, spot, forward, rows, metrics, intel, actor)
-                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+    db.execute("""INSERT INTO oc_snapshots(id, underlying, expiry, taken_at, source, account_id, spot, forward, rows, metrics, intel, actor, tenant_id)
+                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                (sid, underlying, expiry, taken_at, source, str(account_id) if account_id else None,
                 None if spot is None else Decimal(str(spot)), None if meta.get('forward') is None else Decimal(str(round(meta['forward'], 4))),
-                Jsonb(rows), Jsonb(json.loads(json.dumps(intel['metrics'], default=str))), Jsonb(json.loads(json.dumps(intel, default=str))), actor))
+                Jsonb(rows), Jsonb(json.loads(json.dumps(intel['metrics'], default=str))), Jsonb(json.loads(json.dumps(intel, default=str))), actor, tid))
     return {'id': str(sid), 'underlying': underlying, 'expiry': expiry, 'taken_at': taken_at, 'source': source, 'spot': spot, 'rows': rows,
-            'meta': meta, 'intel': intel, 'spec': spec}
+            'meta': meta, 'intel': intel, 'spec': spec, 'account_id': _u(account_id)}
 
 
 def participants_latest(db) -> list[dict]:
@@ -152,19 +214,37 @@ def participants_latest(db) -> list[dict]:
     return [dict(x) for x in db.execute('SELECT * FROM oc_participant_oi WHERE trade_date=%s ORDER BY participant', (r['d'],)).fetchall()]
 
 
-def read(actor: str, underlying: str, expiry: date, account_id=None, *, min_age: int = 30, fetch=None, now: datetime | None = None) -> dict:
-    """The chain now: the stored snapshot when younger than min_age seconds (or when no account is given), else a new read."""
-    from ..trading import brokers
+def read(actor: str, underlying: str, expiry: date, account_id=None, *, min_age: int = 30, fetch=None, now: datetime | None = None,
+         auto: bool = False) -> dict:
+    """The chain now: the stored snapshot when younger than min_age seconds (or when no account is given), else a new read.
+    1.42.0: only this organisation's reads (row security); auto=True tries the organisation's chain sources in order
+    (sources()) and falls back to the next when one cannot read (login expired, planned provider); every answer carries
+    the read's account and its freshness."""
     now = now or datetime.now(timezone.utc)
+    if auto and not account_id and fetch is None:
+        tried = []
+        with store.transaction('read') as db:
+            order = [s for s in sources(db) if s['can_read']]
+        for s in order:
+            try:
+                out = read(actor, underlying, expiry, s['account_id'], min_age=min_age, now=now)
+                return {**out, 'auto': {'used': s['account_code'], 'tried': tried}}
+            except HTTPException as e:
+                tried.append({'account': s['account_code'], 'detail': str(e.detail)[:240]})
+        with store.transaction('read') as db:
+            last = _latest(db, underlying, expiry)
+        if not last:
+            raise HTTPException(409, 'No source of yours could read this chain: ' + ('; '.join(f"{t['account']}: {t['detail']}" for t in tried)
+                                     or 'no broker account of this organisation can read option chains (Setup › Accounts).'))
+        return {**_stored(last, underlying, expiry, now), 'auto': {'used': None, 'tried': tried}}
     with store.transaction('read') as db:
-        last = _latest(db, underlying, expiry)
-        spec = rules.contract_spec(db, underlying, expiry, now.date())
+        last = _latest(db, underlying, expiry, account_id)
     fresh = last and (now - last['taken_at']).total_seconds() < min_age
     if fresh or (not account_id and fetch is None):
         if not last:
-            raise HTTPException(409, f'No {underlying} {expiry} chain has been read yet. Choose a broker account (Upstox) to read it.')
-        return {'id': str(last['id']), 'underlying': underlying, 'expiry': expiry, 'taken_at': last['taken_at'], 'source': last['source'], 'spot': _f(last['spot']),
-                'rows': last['rows'], 'meta': {'forward': _f(last['forward'])}, 'intel': last['intel'], 'spec': spec, 'cached': True}
+            raise HTTPException(409, f'No {underlying} {expiry} chain of yours has been read yet. Choose one of your broker accounts '
+                                     '(or Auto) in "Source" to read it.')
+        return _stored(last, underlying, expiry, now, min_age)
     from . import providers
     prov = providers.Upstox(fetch) if fetch is not None else providers.for_account(account_id, actor, 'option chain')
     rows, spot = prov.chain(underlying, expiry)
@@ -185,19 +265,63 @@ def read(actor: str, underlying: str, expiry: date, account_id=None, *, min_age:
     meta['provider'] = prov.code
     with store.transaction() as db:
         snap = store_snapshot(db, actor, underlying, expiry, now, prov.code, account_id, spot, rows, meta)
-    return {**snap, 'cached': False}
+        fr = freshness(db, underlying, now, now)
+        code = db.execute('SELECT code FROM cfg_accounts WHERE id=%s', (str(account_id),)).fetchone() if account_id else None
+    return {**snap, 'cached': False, 'account_code': code['code'] if code else None, 'freshness': fr}
+
+
+def _stored(last: dict, underlying: str, expiry: date, now: datetime, min_age: int = 30) -> dict:
+    with store.transaction('read') as db:
+        spec = rules.contract_spec(db, underlying, expiry, now.date())
+        fr = freshness(db, underlying, last['taken_at'], now, max(LIVE_S, 2 * min_age))
+        code = db.execute('SELECT code FROM cfg_accounts WHERE id=%s', (str(last['account_id']),)).fetchone() if last.get('account_id') else None
+    return {'id': str(last['id']), 'underlying': underlying, 'expiry': expiry, 'taken_at': last['taken_at'], 'source': last['source'], 'spot': _f(last['spot']),
+            'rows': last['rows'], 'meta': {'forward': _f(last['forward'])}, 'intel': last['intel'], 'spec': spec, 'cached': True,
+            'account_id': _u(last.get('account_id')), 'account_code': code['code'] if code else None, 'freshness': fr}
+
+
+def sources(db) -> list[dict]:
+    """1.42.0: this organisation's accounts that can read an option chain, in the organisation's chosen order
+    (Access › Settings › Trading & screens › option-chain sources), with the provider and whether today's login is valid.
+    Accounts with no chain provider are left out; planned providers are listed as not readable, with the reason."""
+    from . import providers
+    rs = db.execute("""SELECT a.id, a.code, a.tenant_id, c.platform, c.environment, c.settings->>'api_base_url' AS api_base, t.expires_at
+                         FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id
+                         LEFT JOIN cfg_session_tokens t ON t.account_id=a.id
+                         WHERE a.status IS DISTINCT FROM 'ARCHIVED' ORDER BY a.code""").fetchall()
+    t = db.execute("SELECT settings FROM org_tenants WHERE id = NULLIF(current_setting('corei.tenant_id', true), '')::uuid").fetchone()
+    order = [str(x) for x in ((t['settings'] or {}).get('oc_sources') or [])] if t else []
+    now = datetime.now(timezone.utc)
+    out = []
+    for r in rs:
+        code = providers.code_for(r['api_base'])
+        if not code:
+            continue
+        built = code in providers.BUILT
+        login_ok = bool(r['expires_at'] and r['expires_at'] > now)
+        why = (None if built and login_ok else
+               f"{providers.PLANNED[code]['label']} is planned: its option-chain adapter is not built yet." if code in providers.PLANNED else
+               'Broker login needed today (Setup › Accounts › this account › Log in at broker).' if built else 'No option-chain provider.')
+        out.append({'account_id': str(r['id']), 'account_code': r['code'], 'provider': code, 'environment': r['environment'],
+                    'built': built, 'login_ok': login_ok, 'login_expires_at': r['expires_at'], 'can_read': built, 'ready': built and login_ok, 'why': why})
+    rank = {a: i for i, a in enumerate(order)}
+    out.sort(key=lambda s: (rank.get(s['account_id'], len(rank)), not s['ready'], s['account_code']))
+    return out
 
 
 VIX_FOR = {'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50'}
 
 
 def term(db, underlying: str, today: date) -> list[dict]:
-    """The newest read of each live expiry: the volatility term structure and how positioning differs across expiries."""
-    rs = db.execute("""SELECT DISTINCT ON (expiry) expiry, taken_at, spot, metrics FROM oc_snapshots WHERE underlying=%s AND expiry >= %s
+    """The newest read of each live expiry: the volatility term structure and how positioning differs across expiries.
+    1.42.0: each row says whether it is from the same IST day as the newest read (same_day); older rows are kept, marked."""
+    rs = db.execute("""SELECT DISTINCT ON (expiry) expiry, taken_at, spot, source, metrics FROM oc_snapshots WHERE underlying=%s AND expiry >= %s
                        ORDER BY expiry, taken_at DESC""", (underlying, today)).fetchall()
     keys = ('atm_iv', 'straddle', 'move_1sd', 'pcr_oi', 'max_pain', 'call_wall', 'put_wall', 'gamma_flip', 'vix', 'score')
-    return [{'expiry': r['expiry'], 'days': (r['expiry'] - today).days, 'taken_at': r['taken_at'], 'spot': r['spot'],
-             **{k: (r['metrics'] or {}).get(k) for k in keys}} for r in rs]
+    newest = max((r['taken_at'] for r in rs), default=None)
+    day = newest.astimezone(om.IST).date() if newest else None
+    return [{'expiry': r['expiry'], 'days': (r['expiry'] - today).days, 'taken_at': r['taken_at'], 'spot': r['spot'], 'source': r['source'],
+             'same_day': r['taken_at'].astimezone(om.IST).date() == day, **{k: (r['metrics'] or {}).get(k) for k in keys}} for r in rs]
 
 
 def latest(db, underlying: str, expiry: date) -> dict | None:

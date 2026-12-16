@@ -2502,3 +2502,14 @@ Source: the owner, 14 Dec 2026 ("every feature has its original place, but we op
 - **Rule:** wherever a formula is listed for an instrument and timeframe, its measured status is shown with it, from one
   source (`truth_cells` via `/api/cockpit/truth/status`), and opens the same card.
 
+## DEC-203 · Option-chain data belongs to the organisation that read it; exchange rules are shared (1.42.0, MW-99)
+Source: the owner, 16 Dec 2026: "still its showing option chain of main admin account, this should not be" and "no option /
+control which provider option chain to be view"; then "now fix the above issues".
+- **Ownership.** A chain read belongs to the organisation of the account that read it. No organisation sees another's
+  reads, live or stored, nor anything derived from them. Re-showing one organisation's broker feed to another would be
+  redistribution of exchange data; a shared source is possible later only as an explicitly licensed one (decision D1).
+- **Source is a choice.** Per organisation: one account, its stored reads only, or Auto (its own accounts in its chosen
+  order, falling back to the next). Fallback never crosses organisations.
+- **Freshness is always stated.** LIVE / MARKET CLOSED / STALE with date, provider and account; nothing prices on a stale
+  read without the person's explicit choice.
+- **Exchange rules are reference data** kept by the platform and readable by all; organisations may add their own.

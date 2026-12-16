@@ -78,9 +78,20 @@ def oc_expiries(response: Response, underlying: str = UL, _: str = Depends(requi
 
 @router.get('/chain')
 def oc_chain(response: Response, underlying: str = UL, expiry: date = Query(...), account_id: UUID | None = None,
-             max_age: int = Query(30, ge=5, le=3600), user: str = Depends(require_operator)):
+             max_age: int = Query(30, ge=5, le=3600), auto: bool = False, user: str = Depends(require_operator)):
+    """1.42.0: only this organisation's reads; auto=true tries its option-chain sources in order (with fallback)."""
     _nc(response)
-    return _j(chain.read(user, underlying, expiry, account_id, min_age=max_age))
+    return _j(chain.read(user, underlying, expiry, account_id, min_age=max_age, auto=auto))
+
+
+@router.get('/sources')
+def oc_sources(response: Response, _: str = Depends(require_operator)):
+    """1.42.0: the organisation's accounts that can read an option chain, in its chosen order, with the provider, whether
+    today's login is valid and why one cannot read; plus every provider of the catalogue (built or planned)."""
+    _nc(response)
+    with store.transaction('read') as db:
+        items = chain.sources(db)
+    return _j({'items': items, 'providers': providers.catalogue()})
 
 
 @router.get('/history')
@@ -90,7 +101,8 @@ def oc_history(response: Response, underlying: str = UL, expiry: date | None = N
     with store.transaction('read') as db:
         return {'items': _j([{'taken_at': h['taken_at'], 'expiry': h['expiry'], 'spot': h['spot'], **{k: (h['metrics'] or {}).get(k) for k in
                 ('pcr_oi', 'pcr_near', 'atm_iv', 'call_wall', 'put_wall', 'max_pain', 'gamma_flip', 'score', 'straddle', 'quality')},
-                'regime': (h['intel'] or {}).get('regime')} for h in chain.history(db, underlying, expiry, limit)])}
+                'regime': (h['intel'] or {}).get('regime'), 'source': h.get('source'), 'account_code': h.get('account_code')}
+                for h in chain.history(db, underlying, expiry, limit)])}
 
 
 @router.get('/levels')

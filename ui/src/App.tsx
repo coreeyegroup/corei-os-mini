@@ -665,14 +665,15 @@ function SystemMap({ overview }: { overview: OverviewData | null }) {
 }
 
 function Monitor({ overview, signedOut }: { overview: OverviewData | null; signedOut: boolean }) {
+  const { platform } = useAudience();   // 1.42.0: the server's health checks are the platform team's; a customer sees their own problems
   if (signedOut) return <SignIn title="MONITOR" done={() => window.dispatchEvent(new Event('corei-session'))} />;
   const problems = overview?.attention ?? [];
   return <div className="dense-page monitor">
-    <div className="dense-bar"><b>Monitor</b><span className="muted">problems and the health of every part of the system · refreshes by itself</span></div>
+    <div className="dense-bar"><b>Monitor</b><span className="muted">{platform ? 'problems and the health of every part of the system · refreshes by itself' : 'problems of your organisation · refreshes by itself'}</span></div>
     <section className="dense-box wide"><header>Problems <span className="muted">{problems.length}</span></header>
       <table className="dense-table"><tbody>{problems.map((a, n) => <tr key={n} title={`${a.title}\n${a.detail}`} onClick={() => { if (!openRef(a.ref, a.title)) goto(a.goto.view, a.goto.section); }}>
         <td className={`sev ${a.severity}`}>{a.severity === 'CRITICAL' ? '⛔' : '⚠'}</td><td className="muted nowrap">{a.area}</td><td><b>{a.title}</b></td><td className="muted">{a.detail}</td></tr>)}
         {overview && !problems.length && <tr><td className="muted">No problems.</td></tr>}</tbody></table></section>
-    <Health />
+    {platform ? <Health /> : <p className="muted">The server and database are watched by the platform team; problems that need you appear above.</p>}
   </div>;
 }

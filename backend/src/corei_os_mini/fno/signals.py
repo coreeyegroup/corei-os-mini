@@ -78,9 +78,9 @@ def _chosen_pnl(chosen: dict | None, rows: list[dict], lot: float) -> Decimal | 
 def label_due(db, limit: int = 500) -> int:
     """Label every signal whose horizon has passed, from the first read of the same underlying within the label window
     (same IST day). Signals with no such read stay unlabelled and are counted in the report."""
-    rs = db.execute("""SELECT s.id, s.underlying, s.expiry, s.taken_at, s.horizon_min, s.spot, s.chosen, (s.features->>'reads') AS reads
+    rs = db.execute("""SELECT s.id, s.tenant_id, s.underlying, s.expiry, s.taken_at, s.horizon_min, s.spot, s.chosen, (s.features->>'reads') AS reads
                        FROM fno_signals s LEFT JOIN fno_signal_labels l ON l.signal_id=s.id
-                       WHERE l.signal_id IS NULL AND EXISTS (SELECT 1 FROM oc_snapshots o WHERE o.underlying=s.underlying
+                       WHERE l.signal_id IS NULL AND EXISTS (SELECT 1 FROM oc_snapshots o WHERE o.underlying=s.underlying AND o.tenant_id=s.tenant_id
                              AND o.taken_at >= s.taken_at + make_interval(mins => s.horizon_min)
                              AND o.taken_at <= s.taken_at + make_interval(mins => s.horizon_min + %s))
                        ORDER BY s.taken_at LIMIT %s""", (LABEL_WINDOW_MIN, limit)).fetchall()
@@ -89,8 +89,8 @@ def label_due(db, limit: int = 500) -> int:
         due = s['taken_at'] + timedelta(minutes=s['horizon_min'])
         day = s['taken_at'].astimezone(om.IST).date()
         snap = db.execute("""SELECT id, taken_at, spot, expiry, rows, metrics FROM oc_snapshots WHERE underlying=%s AND taken_at >= %s AND taken_at <= %s
-                             AND spot IS NOT NULL ORDER BY (expiry = %s) DESC, taken_at LIMIT 1""",
-                          (s['underlying'], due, due + timedelta(minutes=LABEL_WINDOW_MIN), s['expiry'])).fetchone()
+                             AND spot IS NOT NULL AND tenant_id=%s ORDER BY (expiry = %s) DESC, taken_at LIMIT 1""",
+                          (s['underlying'], due, due + timedelta(minutes=LABEL_WINDOW_MIN), str(s['tenant_id']), s['expiry'])).fetchone()   # 1.42.0: its own organisation's reads
         if not snap or snap['taken_at'].astimezone(om.IST).date() != day:
             continue
         spot0, spot1 = float(s['spot']), float(snap['spot'])

@@ -41,14 +41,19 @@ def exchange_of(underlying: str) -> str:
 
 
 def rule(db, exchange: str, underlying: str, field: str, on: date) -> dict | None:
+    # 1.42.0: the platform's shared rules (home organisation) and this organisation's own; on the same date its own wins
     r = db.execute("""SELECT value, effective_from, source, underlying FROM fno_rules WHERE exchange=%s AND field=%s AND underlying IN (%s, '*')
-                      AND effective_from <= %s ORDER BY (underlying = '*'), effective_from DESC LIMIT 1""", (exchange, field, underlying, on)).fetchone()
+                      AND effective_from <= %s ORDER BY (underlying = '*'), effective_from DESC, (tenant_id = %s) LIMIT 1""",
+                   (exchange, field, underlying, on, HOME)).fetchone()
     return dict(r) if r else None
 
 
 def rules(db, underlying: str | None = None) -> list[dict]:
     q = 'SELECT * FROM fno_rules' + (" WHERE underlying IN (%s, '*')" if underlying else '') + ' ORDER BY exchange, underlying, field, effective_from'
-    return [dict(r) for r in db.execute(q, (underlying,) if underlying else ()).fetchall()]
+    return [dict(r) | {'shared': str(r['tenant_id']) == HOME} for r in db.execute(q, (underlying,) if underlying else ()).fetchall()]
+
+
+HOME = '00000000-0000-0000-0000-000000000001'   # 1.42.0: rules of the home organisation are the shared exchange reference
 
 
 def add_rule(actor: str, data: dict) -> dict:

@@ -2051,6 +2051,8 @@ export default function Configuration() {
   // Software update moved to the main Settings (0.67.1): old links (?view=Configuration&section=update) arrive there.
   useEffect(() => { if (new URLSearchParams(window.location.search).get('section') === 'update') goto('Settings', 'software-update'); }, []);
   const aud = useAudience();   // 1.40.0 (DEC-192): platform-only and advanced sections by who is looking
+  // 1.42.0: a customer is shown their organisation, not the classic roles the server keeps for compatibility
+  const who = aud.platform ? (user?.roles ?? []).map((r: string) => ROLE_LABEL[r]).join(', ') : (aud.org || 'your organisation');
   const [section, setSection] = useSection<Section>('Configuration', 'guide', SECTIONS.map(x => x.id)), [refs, setRefs] = useState<Record<string, Row[]>>({ providers: [], connections: [], instruments: [], groups: [], accounts: [] });
   const [summary, setSummary] = useState<Row | null>(null), [openId, setOpenId] = useState<{ id?: string; n: number }>({ n: 0 });
   // The broker's redirect result, shown once: the address is cleaned so a saved link never repeats an old message.
@@ -2109,7 +2111,7 @@ export default function Configuration() {
       done={() => { setChanging(false); setUser({ ...user, must_change_password: false }); }} />
     {user.must_change_password && <button className="link" onClick={() => void signOut()}>Sign out</button>}</div>;
 
-  const sections = SECTIONS.filter(s => (s.id !== 'users' || user.roles.includes('ADMIN')) && aud.sees(`Configuration:${s.id}`));
+  const sections = SECTIONS.filter(s => (s.id !== 'users' || user.roles.includes('ADMIN')) && (aud.sees(`Configuration:${s.id}`) || (s.id === section && aud.opens(`Configuration:${s.id}`))));
   const canEdit = user.roles.includes('TRADING_OPS');
   const current = sections.find(s => s.id === section) ?? sections[0];
   const live = summary?.execution_controls?.find((c: Row) => c.environment === 'LIVE');
@@ -2127,8 +2129,8 @@ export default function Configuration() {
       <header className="cfg-head page-head"><h1>{current.label}</h1><Info label={`About ${current.label}`}>{current.hint}</Info>
         {homeOf('Configuration', current.id) && <button className="linkish" title="The page that owns this record; set-up stays here too."
           onClick={() => { const h = homeOf('Configuration', current.id)!; goto(h.view as never, h.section); }}>Home: {homeOf('Configuration', current.id)!.label} ↗</button>}<span className="push" />
-        <div className="cfg-user" title={`${user.display_name || user.username} · ${user.roles.map(r => ROLE_LABEL[r]).join(', ')}`}>
-          <span className="sr-only">{user.display_name || user.username} · {user.roles.map(r => ROLE_LABEL[r]).join(', ')}</span>
+        <div className="cfg-user" title={`${user.display_name || user.username} · ${who}`}>
+          <span className="sr-only">{user.display_name || user.username} · {who}</span>
           <button className="link" onClick={() => setChanging(true)}>Change password</button> · <button className="link" onClick={() => setTwoFactor(true)}>Two-factor sign-in</button> · <button className="link" onClick={() => void signOut()}>Sign out</button></div></header>
       {summary && !summary.credential_storage_ready && <p role="alert" className="cfg-error">{summary.credential_storage_problem ?? 'Credential encryption is not set up on the server. Run scripts/setup-broker-accounts.sh.'}</p>}
       {summary && summary.four_eyes_live_changes === false && <p role="alert" className="cfg-error">Four-eyes on LIVE changes is OFF: one person can change LIVE addresses and passwords. Turn it on under Order sending › Policies.</p>}
