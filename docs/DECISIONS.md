@@ -2513,3 +2513,21 @@ control which provider option chain to be view"; then "now fix the above issues"
 - **Freshness is always stated.** LIVE / MARKET CLOSED / STALE with date, provider and account; nothing prices on a stale
   read without the person's explicit choice.
 - **Exchange rules are reference data** kept by the platform and readable by all; organisations may add their own.
+
+## DEC-204 · Notifications reach people, codes are for recovery and step-up, sign-in strength is the developer's (1.43.0, MW-100)
+Source: the owner, 16 Dec 2026:
+- "user connected his telegram and email, all updates about his account goes to their telegram or email … developer need all this control";
+- "recommend recovery and step-up only";
+- "keep authentication developer control";
+- recovery: "immediate with owner or developer approval";
+- an installation-wide network gate: "keep it as an option".
+
+Decisions:
+- **One organisation per alert.** An alert never reaches another organisation's channels or people.
+- **People, not only channels.** A person's own verified Telegram (one platform bot, one-time link) and e-mail receive what
+  they choose, for the accounts they may see. Security and critical alerts cannot be switched off; the inbox keeps all.
+- **Codes are not a second factor.** The authenticator is the sign-in second factor. E-mail and Telegram codes confirm a
+  sensitive action for people without an authenticator, and prove a lost authenticator. The reset itself is an owner's
+  or the developer's audited decision, never the person's own.
+- **The developer sets the floor.** By default: two-factor for everyone, and developer logins always. Organisations may be
+  stricter, never weaker.

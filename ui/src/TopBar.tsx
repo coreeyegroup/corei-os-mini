@@ -89,6 +89,8 @@ function Menu({ label, icon, children, badge }: { label: string; icon: string; c
 }
 
 export function TopBarRight({ overview, layout, patch, open, onBell }: { overview: Overview | null; layout: LayoutBits; patch: (p: Partial<LayoutBits>) => void; open: Open; onBell: () => void }) {
+  const [inbox, , reloadInbox] = useData<{ items: unknown[]; unread: number }>('notifications/inbox', 60_000);
+  const unread = inbox?.unread ?? 0;
   useSettings();
   const attention = overview?.attention ?? [];
   const critical = attention.filter(a => a.severity === 'CRITICAL').length;
@@ -107,11 +109,18 @@ export function TopBarRight({ overview, layout, patch, open, onBell }: { overvie
         <button className="link" onClick={() => { close(); open('Settings'); }}>All settings…</button>
       </>}</Menu>
     </div>}
-    {overview && <Menu label={`Notifications${attention.length ? ` (${attention.length})` : ''}`} icon="🔔" badge={attention.length}>{close => <>
+    {overview && <Menu label={`Notifications${attention.length + unread ? ` (${attention.length + unread})` : ''}`} icon="🔔" badge={attention.length + unread}>{close => <>
       <div className="tb-pop-h">Needs attention{critical ? ` · ${critical} critical` : ''}</div>
       {attention.length ? attention.slice(0, 12).map((a, i) => <button key={i} className={`tb-note ${a.severity.toLowerCase()}`} onClick={() => { close(); open(a.goto.view, a.goto.section); }}>
         <b>{a.title}</b><small>{a.area} · {a.detail}</small></button>) : <p className="tb-empty">Nothing needs attention.</p>}
       <button className="link" onClick={() => { close(); onBell(); }}>Open the panel</button>
+      {inbox && <>{/* 1.43.0: the person's own notifications (also sent to their Telegram and e-mail by their choices) */}
+        <div className="tb-pop-h">For you{unread ? ` · ${unread} unread` : ''}</div>
+        {(inbox.items ?? []).length ? (inbox.items as { id: number; title: string; body: string; severity: string; category: string; read_at: string | null; created_at: string }[]).slice(0, 8).map(n =>
+          <div key={n.id} className={`tb-note ${n.severity.toLowerCase()}${n.read_at ? '' : ' unread'}`}><b>{n.title}</b><small>{fmtTime(n.created_at)} · {n.body.slice(0, 120)}</small></div>)
+          : <p className="tb-empty">Nothing for you yet.</p>}
+        {unread > 0 && <button className="link" onClick={() => void api('notifications/inbox/read', 'POST', {}).then(reloadInbox)}>Mark all read</button>}
+        <button className="link" onClick={() => { close(); open('Access', 'notifications'); }}>Where notifications reach you…</button></>}
     </>}</Menu>}
     <button className="tb-icon" aria-label="Settings" title="Settings (Ctrl+,)" onClick={() => open('Settings')}>⚙</button>
     {overview && <Menu label={`Account ${overview.user.username}`} icon={overview.user.username.slice(0, 1).toUpperCase()}>{close => <>

@@ -36,16 +36,39 @@ PRIVILEGED_PERMS = frozenset(('org.admin', 'org.members.manage', 'org.roles.edit
 CLASSIC_PRIVILEGED = frozenset(('ADMIN', 'RISK_APPROVER', 'TRADING_OPS'))
 
 
+_FLOOR: dict = {'at': 0.0, 'mode': None}
+
+
+def platform_floor() -> str:
+    """1.43.0 (DEC-204): the platform's minimum two-factor rule (Platform › Sign-in security); cached 30 s."""
+    import time as _t
+    if _FLOOR['mode'] is None or _t.monotonic() - _FLOOR['at'] > 30:
+        try:
+            from .. import authcodes, config_store as store
+            with store.transaction('read') as db:
+                _FLOOR['mode'] = authcodes.floor(db)
+        except Exception:  # noqa: BLE001 - unreadable: the strictest
+            _FLOOR['mode'] = 'ALL'
+        _FLOOR['at'] = _t.monotonic()
+    return _FLOOR['mode']
+
+
 def policy(t: dict | None) -> dict:
     s = dict((t or {}).get('settings') or {})
     out = {k: s.get(k, v) for k, v in DEFAULTS.items()}
     out['ip_allow'] = list(s.get('ip_allow') or [])
+    floor = platform_floor()   # 1.43.0: an organisation's rule is never weaker than the platform's floor
+    out['mfa_floor'] = floor
+    if MFA_MODES.index(out['mfa_mode'] if out['mfa_mode'] in MFA_MODES else 'OFF') < MFA_MODES.index(floor):
+        out['mfa_mode'] = floor
     return out
 
 
 def validate(patch: dict) -> None:
     if 'mfa_mode' in patch and patch['mfa_mode'] not in MFA_MODES:
         raise HTTPException(422, 'Two-factor rule is OFF, PRIVILEGED or ALL.')
+    if 'mfa_mode' in patch and MFA_MODES.index(patch['mfa_mode']) < MFA_MODES.index(platform_floor()):
+        raise HTTPException(422, f"The platform requires at least {platform_floor()} for two-factor sign-in; an organisation can be stricter, not weaker.")
     for k, lo, hi in (('lockout_attempts', 3, 50), ('lockout_minutes', 1, 1440), ('password_expiry_days', 0, 3650), ('password_reuse', 0, 24),
                       ('idle_minutes', 0, 1440), ('max_sessions', 0, 100), ('session_minutes', 15, 43200)):
         if k in patch and patch[k] is not None and not (isinstance(patch[k], int) and lo <= patch[k] <= hi):
@@ -155,15 +178,22 @@ def send_email(to: str | None, subject: str, body: str) -> bool:
 
 def email_configured() -> bool:
     import os
-    return bool(os.getenv('COREI_SMTP_HOST'))
+    try:   # 1.43.0: the service set in Platform › Notifications, or the environment settings
+        from .. import config_store as store, notify
+        with store.transaction('read') as db:
+            return bool(notify.providers_public(db)['EMAIL']['ready'])
+    except Exception:  # noqa: BLE001
+        return bool(os.getenv('COREI_SMTP_HOST'))
 
 
 def alert_new_sign_in(db, row: dict, ip: str, ua: str, t: dict | None) -> None:
-    if not policy(t)['sign_in_alerts'] or not row.get('email'):
+    if not policy(t)['sign_in_alerts']:
         return
     seen = db.execute('SELECT 1 FROM cfg_sessions WHERE user_id=%s AND ip=%s AND user_agent=%s LIMIT 1', (row['id'], ip, ua)).fetchone()
     if seen:
         return
-    send_email(row['email'], 'New sign-in to your COREI account',
-               f"Your login {row['username']} signed in from {device_name(ua)} at address {ip or 'unknown'}.\n"
-               'If this was not you, change your password now and ask your administrator to end your sessions.')
+    # 1.43.0: to every contact of the person (Telegram and e-mail) and their inbox, through the notification outbox
+    from .. import notify
+    notify.to_person(db, row['id'], 'SECURITY', 'WARNING', 'New sign-in to your COREI account',
+                     f"Your login {row['username']} signed in from {device_name(ua)} at address {ip or 'unknown'}.\n"
+                     'If this was not you, change your password now and ask your administrator to end your sessions.')

@@ -4,6 +4,57 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.43.0] · 2026-12-16 · Agent: Claude
+Notifications to each person, codes for recovery and step-up, and sign-in under the developer's control
+(design `claude/notifications-telegram-email-design-2026-12-16.md`; owner's decisions of 16 Dec 2026).
+- **Fixed: alerts could reach another organisation.**
+  - A background job (no organisation in its session) sent alerts to every organisation's channels, and the daily
+    expiring-accounts check listed every organisation's accounts in one message.
+  - Each alert now belongs to one organisation (the session's, else the account's, else the home organisation) and goes
+    only to that organisation's channels and people.
+  - The expiry check sends one message per organisation; escalation stays inside the organisation.
+- **Each person's own Telegram and e-mail.**
+  - One COREI Telegram bot for the installation (Platform › Notifications).
+  - A person connects their chat in Access › My notifications with a one-time link or QR code (10 minutes, single use).
+    The bot matches it, so nobody types chat ids.
+  - Extra e-mail addresses are verified by code.
+  - If the bot is blocked, the contact is marked disconnected and the person is told by e-mail.
+- **What reaches whom.**
+  - Every alert also goes to the organisation's people who may see it: an account's alert only to people allowed to view
+    that account, checked when it is queued.
+  - It reaches them on their channels by their choices: categories × Telegram/e-mail, accounts, minimum severity, quiet
+    hours.
+  - Security and Platform categories cannot be turned off; critical alerts ignore quiet hours.
+  - New sign-ins are announced on every connected channel.
+  - Everything also lands in the person's inbox in the top-bar bell (with mark as read).
+- **E-mail service on screen** (Platform › Notifications):
+  - SMTP server, port, user, password (encrypted), sender and STARTTLS — your own server or SES / Postmark / SendGrid SMTP;
+  - the server's COREI_SMTP_* settings remain the fallback;
+  - test sends for e-mail and Telegram, and the delivery log across organisations.
+- **Codes for recovery and step-up only** (never at sign-in).
+  - Step-up: for a person without an authenticator, a code sent to their Telegram or e-mail. Single use, tied to the
+    session, 5 minutes (10 for e-mail), 5 tries, 3 sends per 15 minutes.
+  - **Lost authenticator** (sign-in › "Lost your authenticator?"): the password plus a separate code on each connected
+    channel create a request.
+  - The organisation's owner (Access › Two-factor recovery) or the developer (Platform › Sign-in security) approves it at
+    once; nobody approves their own.
+  - Approval removes the authenticator and ends sessions; the person sets it up again at sign-in.
+- **Sign-in under developer control** (Platform › Sign-in security):
+  - the platform floor for two-factor — **Everyone** by default (owner's decision);
+  - developer logins always use two-factor;
+  - days a new person may wait, and the step-up and recovery code rules;
+  - the sign-in monitor (sign-ins, failures, locks, recoveries, logins without two-factor);
+  - an emergency "end every session".
+  - An organisation can be stricter than the floor, never weaker.
+  - Kept open, not built: limiting sign-in to allowed networks for the whole installation, or putting COREI behind a VPN
+    or access proxy.
+- **After this update everyone — including the developer — sets up the authenticator at their next sign-in** (QR code,
+  then 10 recovery codes). To delay it, set "Days a new person may wait" or the floor in Platform › Sign-in security.
+- Not built in this release (next): escalation until someone acknowledges a critical alert, the approver readiness gate,
+  scheduled reports, WhatsApp/SMS/push, read-only bot commands.
+- The web server routes `/api/notifications/*` (deploy/workstation.Caddyfile; the deploy script applies it).
+- Tests: `backend/tests/test_notifications.py`; the shared test fixture keeps the floor neutral for older tests.
+
 ## [1.42.0] · 2026-12-16 · Agent: Claude
 Fixes from the option-chain and individual-login audit of 16 Dec 2026 (`claude/option-chain-and-individual-audit-2026-12-16.md`).
 - **A customer never sees another organisation's option chain.** Stored chain reads and scheduled reads now belong to

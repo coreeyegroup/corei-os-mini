@@ -32,7 +32,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
-from . import config_store as store
+from . import authcodes, config_store as store
 
 router = APIRouter(prefix='/api/operator')
 admin_router = APIRouter(prefix='/api/admin')
@@ -157,7 +157,7 @@ def session_user(request: Request) -> Principal:
             "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u, (SELECT last_seen_at AS prev FROM cfg_sessions WHERE token_hash=%s) p "
             "WHERE s.token_hash=%s AND s.expires_at > now() AND u.id=s.user_id AND u.status='ACTIVE' "
             "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at, "
-            "u.platform_roles, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id, p.prev",
+            "u.platform_roles, u.created_at, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id, p.prev",
             (_token_hash(token), _token_hash(token))).fetchone()
         from . import mfa
         from .access import security
@@ -166,9 +166,10 @@ def session_user(request: Request) -> Principal:
         if row and idle and row['prev'] and row['prev'].timestamp() < time.time() - idle * 60 and not row['platform_roles']:
             db.execute('DELETE FROM cfg_sessions WHERE token_hash=%s', (_token_hash(token),))   # 1.38.0: idle time-out (S7)
             row = None
-        setup = bool(row) and not row['mfa_enabled_at'] and (
+        from . import authcodes   # 1.43.0: the platform floor and "developer logins always" (DEC-204)
+        setup = bool(row) and authcodes.must_set_up(db, dict(row), bool(
             mfa.required(db, sorted(resolved['legacy'])) or security.mfa_needed(resolved['tenant'], resolved['permissions'], resolved['legacy'],
-                                                                                (resolved.get('membership') or {}).get('restrictions')))
+                                                                                (resolved.get('membership') or {}).get('restrictions'))))
     if not row:
         raise HTTPException(401, 'Sign in to access operational records')
     if request.method not in ('GET', 'HEAD'):
@@ -373,8 +374,9 @@ def login(payload: Login, request: Request, response: Response):
             from . import mfa
             row = dict(row) | {'tenant_id': row.get('home_tenant_id'), 'must_change_password': must_change}
             resolved = _resolve(db, row)
-            setup = not row['mfa_enabled_at'] and (mfa.required(db, sorted(resolved['legacy'])) or security.mfa_needed(
-                resolved['tenant'], resolved['permissions'], resolved['legacy'], (resolved.get('membership') or {}).get('restrictions')))
+            from . import authcodes
+            setup = authcodes.must_set_up(db, row, bool(mfa.required(db, sorted(resolved['legacy'])) or security.mfa_needed(
+                resolved['tenant'], resolved['permissions'], resolved['legacy'], (resolved.get('membership') or {}).get('restrictions'))))
     # Raised after commit so the failure count and its audit record are kept.
     if failure:
         raise HTTPException(401, failure)
@@ -437,6 +439,68 @@ class Reauth(BaseModel):
     code: str | None = Field(default=None, max_length=32)
 
 
+def _session_ref(token: str) -> str:
+    """A step-up code is tied to the session that asked for it (hex of the session token's hash)."""
+    h = _token_hash(token)
+    return h.hex() if isinstance(h, (bytes, bytearray, memoryview)) else str(h)
+
+
+def _stepup_by_channel(db, row) -> bool:
+    """1.43.0: a step-up code by Telegram or e-mail is asked when the person has no authenticator, the platform allows these
+    codes, and the person has a contact to send it to."""
+    from . import notify
+    return bool(authcodes.policy(db)['stepup_channel_codes']) and any(c['status'] == 'ACTIVE' for c in notify.contacts(db, row['id']))
+
+
+@router.post('/reauth/code')
+def reauth_send_code(request: Request, response: Response, user: Principal = Depends(current_user)):
+    """1.43.0: send a step-up code (single use, tied to this session) to the person's Telegram, else e-mail."""
+    response.headers['Cache-Control'] = 'no-store'
+    _rate_limit()
+    token = request.cookies.get(COOKIE, '')
+    with store.transaction('update') as db:
+        row = db.execute('SELECT * FROM cfg_users WHERE id=%s', (user.user_id,)).fetchone()
+        if row['mfa_enabled_at']:
+            raise HTTPException(409, 'Use the code from your authenticator app.')
+        if not authcodes.policy(db)['stepup_channel_codes']:
+            raise HTTPException(409, 'The platform does not allow step-up codes by Telegram or e-mail; set up the authenticator (My account › Security).')
+        sent = authcodes.send_codes(db, row['id'], 'STEP_UP', session_hash=_session_ref(token))
+        store.audit(db, user.username, 'STEP_UP_CODE_SENT', 'user', user.user_id, None, {'to': sent})
+    if not sent:
+        raise HTTPException(409, 'No Telegram or e-mail could receive a code. Connect one in My account › Notifications.')
+    return {'sent': sent}
+
+
+class RecoveryStart(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class RecoverySubmit(RecoveryStart):
+    codes: dict[Literal['TELEGRAM', 'EMAIL'], str] = Field(default_factory=dict)
+
+
+@router.post('/recovery/start')
+def recovery_start(payload: RecoveryStart, request: Request, response: Response):
+    """1.43.0: lost authenticator — password first, then a separate code to each connected Telegram and e-mail."""
+    mutation_guard(request)
+    _rate_limit()
+    response.headers['Cache-Control'] = 'no-store'
+    from .access import security
+    return authcodes.recovery_start(payload.username, payload.password, security.client(request)[0])
+
+
+@router.post('/recovery/submit')
+def recovery_submit(payload: RecoverySubmit, request: Request, response: Response):
+    """1.43.0: the codes are right → a request that the organisation's owner or the developer approves (then two-factor is reset)."""
+    mutation_guard(request)
+    _rate_limit()
+    response.headers['Cache-Control'] = 'no-store'
+    from .access import security
+    return authcodes.recovery_submit(payload.username, payload.password, dict(payload.codes), security.client(request)[0])
+
+
 @router.post('/reauth')
 def reauthenticate(payload: Reauth, request: Request, response: Response, user: Principal = Depends(current_user)):
     response.headers['Cache-Control'] = 'no-store'
@@ -452,6 +516,12 @@ def reauthenticate(payload: Reauth, request: Request, response: Response, user: 
         elif row['mfa_enabled_at'] and mfa.verify(db, row, payload.code, user.username) is None:
             store.audit(db, user.username, 'REAUTH_FAILED', 'user', user.user_id, None, None, 'two-factor code missing or not correct')
             failure = (401, {'code': 'MFA_REQUIRED', 'message': 'Enter your password and the 6-digit code from your authenticator app.'})
+        elif not row['mfa_enabled_at'] and _stepup_by_channel(db, row) and not authcodes.check_code(db, row['id'], 'STEP_UP', payload.code,
+                                                                                                    session_hash=_session_ref(token)):
+            # 1.43.0 (DEC-204): no authenticator yet — a code sent to the person's Telegram or e-mail confirms the action
+            store.audit(db, user.username, 'REAUTH_FAILED', 'user', user.user_id, None, None, 'step-up code missing or not correct')
+            failure = (401, {'code': 'STEP_UP_CODE_REQUIRED', 'message': 'Enter your password and the code sent to your Telegram or e-mail '
+                                                                         '(press "Send code").'})
         elif len(payload.password) < platform_mode.get(db)['password_min']:
             store.audit(db, user.username, 'REAUTH_POLICY_BLOCKED', 'user', user.user_id, None, None,
                         'The existing password is shorter than the current environment minimum.')

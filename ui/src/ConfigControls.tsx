@@ -379,11 +379,19 @@ export function ImportAccounts({ close, done }: { close: () => void; done: () =>
 
 export function ReauthDialog({ done }: { done: (ok: boolean) => void }) {
   const [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false);
+  const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false), [byChannel, setByChannel] = useState(false), [sent, setSent] = useState('');
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
-    try { await api('operator/reauth', 'POST', { password, ...(askCode ? { code } : {}) }); setPassword(''); setCode(''); done(true); }
-    catch (err) { if (needsCode(err)) setAskCode(true); setError((err as Error).message); } finally { setBusy(false); }
+    try { await api('operator/reauth', 'POST', { password, ...(askCode || byChannel ? { code } : {}) }); setPassword(''); setCode(''); done(true); }
+    catch (err) {
+      if (needsCode(err)) setAskCode(true);
+      if ((err as { detail?: { code?: string } })?.detail?.code === 'STEP_UP_CODE_REQUIRED') setByChannel(true);   // 1.43.0: no authenticator yet
+      setError((err as Error).message);
+    } finally { setBusy(false); }
+  }
+  async function sendCode() {
+    setError('');
+    try { const r = await api('operator/reauth/code', 'POST'); setSent(`Code sent to ${(r.sent ?? []).join(', ')}.`); } catch (err) { setError((err as Error).message); }
   }
   return <div className="cfg-modal" role="dialog" aria-modal="true" aria-label="Confirm with your password">
     <form className="cfg-form cfg-modal-box" onSubmit={submit}>
@@ -392,6 +400,8 @@ export function ReauthDialog({ done }: { done: (ok: boolean) => void }) {
         It is then not asked again for a while: 5 minutes in Production, 60 in Development (Settings › Policies: reauth_minutes, reauth_minutes_development; 0 switches it off in Development).</p>
       <Field label="Your password"><input aria-label="Your password" type="password" autoComplete="current-password" autoFocus required value={password} onChange={e => setPassword(e.target.value)} /></Field>
       {askCode && <Field label="Authenticator code"><input aria-label="Authenticator code" required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
+      {byChannel && !askCode && <Field label="Code sent to your Telegram or e-mail"><input aria-label="Step-up code" required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} />
+        <button type="button" onClick={() => void sendCode()}>Send code</button>{sent && <small> {sent}</small>}</Field>}
       {error && <p role="alert" className="cfg-error">{error}</p>}
       <div className="cfg-actions"><button className="primary" disabled={busy}>Confirm</button><button type="button" onClick={() => done(false)}>Cancel</button></div>
     </form>

@@ -2,6 +2,7 @@
  * view and editor. Health is open to every operator; the database is for administrators.
  * Every change asks for a reason and (within the policy window) the password again, and is
  * logged before and after. Secret columns are never shown or editable. */
+import { LostAuthenticator } from './Notifications';
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { api, Field, needsCode } from './Configuration';
 import { publishSections, takeTable, useSection } from './nav';
@@ -63,7 +64,8 @@ export function SignIn({ done, title = "INFRASTRUCTURE" }: { done: (s: Session) 
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState('');
   const [code, setCode] = useState(''), [askCode, setAskCode] = useState(false);
   // 1.38.0 (L3): forgotten password and the e-mailed reset link; (L1) an invitation link opens sign-up by itself.
-  const [mode, setMode] = useState<'in' | 'forgot' | 'reset'>(() => urlParam('reset') ? 'reset' : 'in');
+  const [mode, setMode] = useState<'in' | 'forgot' | 'reset' | 'lost'>(() => urlParam('reset') ? 'reset' : 'in');
+  if (mode === 'lost') return <div className="content cfg-signin"><div className="eyebrow">{title}</div><LostAuthenticator back={() => setMode('in')} /></div>;
   if (mode === 'forgot') return <div className="content cfg-signin"><div className="eyebrow">{title}</div><ForgotPassword back={() => setMode('in')} /><LegalLinks /></div>;
   if (mode === 'reset') return <div className="content cfg-signin"><div className="eyebrow">{title}</div><ResetWithLink token={urlParam('reset')} done={() => setMode('in')} /></div>;
   async function submit(e: FormEvent) {
@@ -76,7 +78,8 @@ export function SignIn({ done, title = "INFRASTRUCTURE" }: { done: (s: Session) 
       <Field label="Password"><input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>
       {askCode && <Field label="Authenticator code" hint="6 digits from the app, or a recovery code"><input aria-label="Authenticator code" required autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field>}
       {error && <p role="alert" className="cfg-error">{error}</p>}<div className="cfg-actions"><button className="primary">Sign in</button>
-        <button type="button" className="linkish" onClick={() => setMode('forgot')}>Forgot password?</button></div></form>
+        <button type="button" className="linkish" onClick={() => setMode('forgot')}>Forgot password?</button>
+        {askCode && <button type="button" className="linkish" onClick={() => setMode('lost')}>Lost your authenticator?</button>}</div></form>
     <SignUp done={() => setError('')} /><LegalLinks /></div>;
 }
 
