@@ -16,6 +16,8 @@ import { openGraph } from './calc/ports';
 import { openFormula } from './calc/FormulaGraph';
 import { utcShort } from './userSettings';
 import { splitSource } from './source';
+import { FormulaCard } from './Cockpit';
+import { ProofChip, useProof } from './Proof';
 
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 const scoreCls = (s: any) => s == null ? 'sig-none' : s >= 60 ? 'sig-l3' : s >= 20 ? 'sig-l2' : s > 0 ? 'sig-l1' : s <= -60 ? 'sig-s3' : s <= -20 ? 'sig-s2' : s < 0 ? 'sig-s1' : 'sig-zero';
@@ -205,9 +207,11 @@ function Inputs({ inputs }: { inputs?: Row | null }) {
   return <div className="sig-inputs">{Object.entries(inputs).map(([k, v]) => <span key={k} className="sig-kv"><code>{k}</code> {fmtVal(v)}</span>)}</div>;
 }
 
-export function SignalExplain() {
+export function SignalExplain({ ctx }: { ctx?: Ctx } = {}) {
   const [f] = useFocus();
   const [account, symbol] = splitSource(f.src);
+  const proof = useProof(f.src, f.tf);   // 1.41.0: each formula's measured status on this instrument × timeframe
+  const [card, setCard] = useState('');
   const [data, error] = useData<Row>(f.src ? `trading/signal-library/explain?account_id=${account}&symbol=${encodeURIComponent(symbol)}&timeframe=${f.tf}` : null, 60_000, [f.src, f.tf]);
   const [big, setBig] = useState('');
   const chosen = (data?.items ?? []).find((r: Row) => r.code === big);
@@ -219,8 +223,9 @@ export function SignalExplain() {
     {cons && cons.score != null && <p className="sig-consensus">Composite of {cons.n} signals <span className={`sig-badge ${scoreCls(cons.score)}`}>{fmtScore(cons.score)}</span> · {cons.agree_pct}% agree · <small className="cfg-note">composite = mean of every score; agreement = share with the composite's sign</small></p>}
     {chosen && data && <div className="sig-detail"><h4>{chosen.code} on {data.symbol} {data.timeframe} — last {Math.min(200, data.closes?.length ?? 0)} bars <button className="link" onClick={() => setBig('')}>close</button></h4>
       <ScoreChart series={(data.closes ?? []).map((c: Row, k: number) => ({ close: c.close, score: chosen.history?.[k - ((data.closes?.length ?? 0) - (chosen.history?.length ?? 0))] ?? null }))} threshold={Number(chosen.threshold)} /></div>}
+    {card && ctx && <FormulaCard q={`account_id=${account}&symbol=${encodeURIComponent(symbol)}&tf=${f.tf}`} kind={card} close={() => setCard('')} ctx={ctx} done={() => undefined} />}
     {data && <div className="sig-cards">{(data.items ?? []).map((r: Row) => <div key={r.code} className={`sig-card ${big === r.code ? 'sel' : ''}`}>
-      <header><b>{r.code}</b> <small className="cfg-note">{r.family}</small><button className="linkish" onClick={() => showGraph(r.graph?.code ?? `SIG_${r.kind}`)} title="Open as a graph with these numbers">{r.graph ? `graph ${r.graph.code}` : 'graph'}</button><span className={`sig-badge ${scoreCls(r.score)}`}>{fmtScore(r.score)}</span>{dirPill(r.direction)}</header>
+      <header><b>{r.code}</b> <small className="cfg-note">{r.family}</small> <ProofChip cell={proof?.[r.kind]} open={ctx && proof?.[r.kind] ? () => setCard(r.kind) : undefined} /><button className="linkish" onClick={() => showGraph(r.graph?.code ?? `SIG_${r.kind}`)} title="Open as a graph with these numbers">{r.graph ? `graph ${r.graph.code}` : 'graph'}</button><span className={`sig-badge ${scoreCls(r.score)}`}>{fmtScore(r.score)}</span>{dirPill(r.direction)}</header>
       <p className="sig-eqline"><small>Formula</small><code className="sig-eq">{r.equation}</code></p>
       <p className="sig-eqline"><small>This bar</small><code className="sig-eq">{r.worked}</code></p>
       <Inputs inputs={r.inputs} />
@@ -317,8 +322,11 @@ export function SignalDashboard() {
   </section>;
 }
 
-export function ResearchAll() {
+export function ResearchAll({ ctx }: { ctx?: Ctx } = {}) {
   const [f] = useFocus();
+  const proof = useProof(f.src, f.tf);   // 1.41.0: the long-history proof next to this quick ranking
+  const [card, setCard] = useState('');
+  const [pAcc, pSym] = splitSource(f.src);
   const [days, setDays] = useState(180), [hz, setHz] = useState('1, 2, 5, 10, 20');
   const [res, setRes] = useState<Row | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const run = async () => {
@@ -333,8 +341,10 @@ export function ResearchAll() {
       <button className="primary" disabled={busy || !f.src} onClick={() => void run()}>{busy ? 'Researching…' : 'Rank every signal'}</button></FocusBar>
     <Msg error={err} />
     {!res && <p className="cfg-note">Every active signal researched on the same bars, ranked by the strength of its best horizon (|IC t-stat|). Use it to pick the components of a signal blend (Strategies).</p>}
-    {res && <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>#</th><th>Signal</th><th>Verdict</th><th>Best horizon</th><th>IC</th><th>t</th><th>Hit rate</th><th title="Average return with the score, and the spread paid">Edge / cost (bp)</th><th title="Edge minus the spread">Net edge (bp)</th><th title="IC on the last 30% of bars (out of sample)">OOS IC</th><th>Coverage</th><th>Turnover</th><th>IC by horizon</th></tr></thead><tbody>
-      {(res.items ?? []).map((r: Row, i: number) => <tr key={r.code}><td>{i + 1}</td><td><b>{r.code}</b><br /><small className="cfg-note">{r.family}</small></td><td>{r.error ? <small className="cfg-error-text">{r.error}</small> : pill(r.verdict ?? '–', vcls(r.verdict))}</td>
+    {card && ctx && <FormulaCard q={`account_id=${pAcc}&symbol=${encodeURIComponent(pSym)}&tf=${f.tf}`} kind={card} close={() => setCard('')} ctx={ctx} done={() => undefined} />}
+    {res && <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>#</th><th>Signal</th><th title="Measured over the full stored history (Signals › Formula proof): proven, not proven, not measured">Proof</th><th>Verdict</th><th>Best horizon</th><th>IC</th><th>t</th><th>Hit rate</th><th title="Average return with the score, and the spread paid">Edge / cost (bp)</th><th title="Edge minus the spread">Net edge (bp)</th><th title="IC on the last 30% of bars (out of sample)">OOS IC</th><th>Coverage</th><th>Turnover</th><th>IC by horizon</th></tr></thead><tbody>
+      {(res.items ?? []).map((r: Row, i: number) => <tr key={r.code}><td>{i + 1}</td><td><b>{r.code}</b><br /><small className="cfg-note">{r.family}</small></td>
+        <td><ProofChip cell={proof?.[r.kind]} open={ctx && proof?.[r.kind] ? () => setCard(r.kind) : undefined} /></td><td>{r.error ? <small className="cfg-error-text">{r.error}</small> : pill(r.verdict ?? '–', vcls(r.verdict))}</td>
         <td>{r.best_horizon ?? '–'}</td><td>{r.ic ?? '–'}</td><td>{r.ic_t ?? '–'}</td><td>{r.hit_rate_pct == null ? '–' : `${r.hit_rate_pct}%`}</td><td>{r.edge_bp ?? '–'} / {r.cost_bp ?? '–'}</td><td className={Number(r.net_edge_bp) > 0 ? 'up' : Number(r.net_edge_bp) < 0 ? 'down' : ''}>{r.net_edge_bp ?? '–'}</td>
         <td title={r.verdict_note || ''}>{r.oos_ic ?? '–'}</td>
         <td>{r.coverage_pct == null ? '–' : `${r.coverage_pct}%`}</td><td>{r.turnover_per_bar ?? '–'}</td>

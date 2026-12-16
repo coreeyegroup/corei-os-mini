@@ -121,6 +121,22 @@ def run_now(payload: RunIn, user: Principal = Depends(_research)):
     return truth.start_background('MANUAL', user.username, scope)
 
 
+@router.get('/truth/status')
+def truth_status(response: Response, account_id: UUID, symbol: str = Query(max_length=60), tf: str = Query(pattern=TF),
+                 _: str = Depends(require_operator)):
+    """Each formula's measured status on one instrument × timeframe (1.41.0): the chip every screen shows next to a formula
+    (Signals, the cockpit), read from the same truth cells. A formula never researched here is absent."""
+    _ns(response)
+    with store.transaction('read') as db:
+        rows = db.execute("""SELECT id, kind, status, n_events, p_tp1, baseline_p, edge_r, t_stat, stability, updated_at FROM truth_cells
+                             WHERE account_id=%s AND broker_symbol=%s AND timeframe=%s""", (str(account_id), symbol, tf)).fetchall()
+    num = lambda v: float(v) if v is not None else None
+    return {'items': {r['kind']: {'cell_id': str(r['id']), 'status': r['status'], 'n': r['n_events'], 'p_tp1': num(r['p_tp1']),
+                                  'baseline_p': num(r['baseline_p']), 'edge_r': num(r['edge_r']), 't': num(r['t_stat']),
+                                  'stability': num(r['stability']), 'measured_at': r['updated_at'].isoformat() if r['updated_at'] else None}
+                      for r in rows}}
+
+
 @router.get('/truth/cells')
 def cells(response: Response, status: str | None = Query(None, max_length=20), kind: str | None = Query(None, max_length=40),
           symbol: str | None = Query(None, max_length=40), tf: str | None = Query(None, pattern=TF), limit: int = Query(500, ge=1, le=5000),

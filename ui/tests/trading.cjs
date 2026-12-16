@@ -616,7 +616,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
      consensus:{M5:{score:40,agree_pct:100,n:1},H1:{score:-30,agree_pct:100,n:1}},overall:{score:5,agree_pct:50,n:2}});
    if(url.includes('/trading/signal-library/correlation'))return ok({codes:['EMA_TREND','SMA_TREND'],matrix:[[1,0.91],[0.91,1]],redundant:[{a:'EMA_TREND',b:'SMA_TREND',r:0.91}],bars:1000});
    if(url.includes('/trading/signal-library/explain'))return ok({symbol:'EURUSD',timeframe:'H1',bars:600,bar_source:'BROKER',last_bar:now,last_close:'1.0861',closes:[],consensus:{score:23.4,agree_pct:67,n:12},items:[]});
-   if(url.includes('/trading/signal-library/research-all'))return ok({symbol:'EURUSD',timeframe:'H1',bars:900,horizons:[1,5],items:[{code:'EMA_TREND',family:'Trend',verdict:'PREDICTIVE',best_horizon:5,ic:0.061,ic_t:3.1,hit_rate_pct:55.2,edge_bp:4.1,cost_bp:1.2,coverage_pct:40,turnover_per_bar:0.05,ic_by_horizon:{1:0.03,5:0.061}},
+   if(url.includes('/cockpit/truth/status'))return ok({items:{EMA_TREND:{cell_id:'c1',status:'VALIDATED',n:900,p_tp1:0.541,baseline_p:0.49,edge_r:0.081,t:4.23,stability:0.9}}});
+   if(url.includes('/trading/signal-library/research-all'))return ok({symbol:'EURUSD',timeframe:'H1',bars:900,horizons:[1,5],items:[{code:'EMA_TREND',kind:'EMA_TREND',family:'Trend',verdict:'PREDICTIVE',best_horizon:5,ic:0.061,ic_t:3.1,hit_rate_pct:55.2,edge_bp:4.1,cost_bp:1.2,coverage_pct:40,turnover_per_bar:0.05,ic_by_horizon:{1:0.03,5:0.061}},
      {code:'RSI_REVERSION',family:'Mean reversion',verdict:'NO_EDGE',best_horizon:1,ic:-0.004,ic_t:-0.2,ic_by_horizon:{1:-0.004,5:0.001}}]});
    if(url.includes('/trading/strategies/monitor'))return ok({items:[{id:'d1',status:'ACTIVE',mode:'PAPER',version:4,strategy_code:'EMA_FAST',version_number:1,algorithm:'EMA_CROSSOVER',symbol:'EURUSD',account_code:'VTM_A',timeframe:'M5',
      last_target:'LONG',handoff:'AUTO',execution:{},position:{quantity:'0.1',unrealised:'12.5',realised:'40',currency:'USD'},live:{trades:3,win_rate_pct:66.7,profit_factor:2.1},drift:{status:'OK'},
@@ -696,11 +697,11 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  console.log('PASS: start here: an empty trading stage starts a paper strategy on a collected instrument in one step.');
 
  // Every stage opens as one workspace: every panel (dashboard, work, monitor, settings) on one page.
- const PANELS=['Dashboard','Live signal board','Signal graphs','Explain an instrument','Across timeframes','Signal research','Rank every signal','Signal correlation','Signal flips','Signal library','Calculations & formulas'];
+ const PANELS=['Dashboard','Live signal board','Signal graphs','Explain an instrument','Across timeframes','Formula proof','Signal research','Rank every signal','Signal correlation','Signal flips','Proof settings','Signal library','Calculations & formulas'];
  assert.deepEqual($$('.ws-panel .ws-head b').map(b=>b.textContent),PANELS);
  assert.ok($$('.ws-panel .ws-body').length===PANELS.length,'all panels open');
  assert.ok($('.ws-panel [aria-label="Min strength"], .ws-panel input')!==null,'settings controls are on the workspace');
- const panelToggle = $$('.ws-head .ws-toggle')[7];
+ const panelToggle = $$('.ws-head .ws-toggle')[8];
  assert.equal(panelToggle.getAttribute('aria-expanded'), 'true');
  panelToggle.focus();
  panelToggle.click();await settle(2);
@@ -727,7 +728,13 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(panel('Explain an instrument').textContent,/Composite of 12 signals.*\+23\.4.*67% agree/);
  panel('Rank every signal').querySelector('button.primary').click();await settle(6);
  assert.deepEqual(calls.find(c=>c.url.endsWith('/signal-library/research-all')).body,{account_id:'a1',symbol:'EURUSD',timeframe:'H1',days:180,horizons:[1,2,5,10,20]});
- assert.match(panel('Rank every signal').textContent,/1EMA_TREND.*predictive.*3\.1.*2RSI_REVERSION.*no edge/i);
+ assert.match(panel('Rank every signal').textContent,/1EMA_TREND.*proven · t 4\.2.*predictive.*3\.1.*2RSI_REVERSION.*not measured.*no edge/i);
+ // 1.41.0: the long-history proof sits next to the quick ranking; the chip opens the formula's card (evidence, promote)
+ assert.ok(calls.some(c=>c.url.includes('/cockpit/truth/status?account_id=a1&symbol=EURUSD&tf=H1')),'one status call for the focused instrument');
+ panel('Rank every signal').querySelector('button.proof-chip').click();await settle(6);
+ assert.ok(calls.some(c=>c.url.includes('/cockpit/formula?account_id=a1&symbol=EURUSD&tf=H1&kind=EMA_TREND')),'the chip opens the card for that formula here');
+ assert.ok(panel('Formula proof').querySelector('[aria-label="Research cells"]'),'Signals is the home of formula proof');
+ assert.ok(panel('Proof settings').textContent.length>0);
  assert.match(panel('Signal flips').textContent,/RSI_REVERSION.*flat.*short/i);
  console.log('PASS: signals: dashboard, board with composite, one focus for explain, timeframes, correlation and the ranking of every signal; flips.');
  assert.match(boardPanel.querySelector('.sig-detail').textContent,/ema_fast 1\.0861/);

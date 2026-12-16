@@ -4,6 +4,22 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.41.0] · 2026-12-16 · Agent: Claude
+Part B3 of the alignment plan: Signals is the home of formula proof, and a formula's status shows wherever it is listed.
+- **Signals › Formula proof** (Work) and **Signals › Proof settings** (Configure): the research runs, every formula ×
+  instrument × timeframe with its status, its card (evidence, Promote / Watch / Retire) and the settings, in the home of
+  formulas. The Signal cockpit's Research factory and Research settings are the same screens (one implementation,
+  reachable from both); the cockpit's "Open in its home" now opens Signals › Formula proof (MW-98, DEC-202).
+- **Proof chip everywhere a formula is listed**: Signals › Explain an instrument (each formula card) and Rank every signal
+  (new Proof column) show "proven · t 4.2", "not proven", "on watch", "production" or "not measured" for the focused
+  instrument and timeframe; a click opens the formula's card in place. Hover shows t, edge, signals and TP1 vs random.
+- `GET /api/cockpit/truth/status?account_id&symbol&tf`: each formula's status on one instrument × timeframe (read-only,
+  strategy.view), one call per screen.
+- Tests: UI (Signals lists Formula proof and Proof settings; the Rank row shows "proven · t 4.2" and opens the card for
+  that formula; one status call for the focused instrument); DB (status endpoint returns the promoted cell, empty for
+  an unresearched timeframe, readable by an observer).
+- Next (B4): Strategy Studio starts from proven formulas, the Brain as a blend option, the filter NaN fixed.
+
 ## [1.40.9] · 2026-12-16 · Agent: Claude
 - **A cockpit plan uses the stop research measured, and a losing plan is never a TAKE** (owner's server, 15 Dec: the
   EURUSD H1 watch offered TAKE BUY, TP1 55 %, with a 34-pip stop and a 12-pip TP1; the plan's own expected result was
