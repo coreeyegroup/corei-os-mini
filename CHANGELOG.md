@@ -52,6 +52,7 @@ Notifications to each person, codes for recovery and step-up, and sign-in under 
   then 10 recovery codes). To delay it, set "Days a new person may wait" or the floor in Platform › Sign-in security.
 - Not built in this release (next): escalation until someone acknowledges a critical alert, the approver readiness gate,
   scheduled reports, WhatsApp/SMS/push, read-only bot commands.
+- The web server routes `/api/notifications/*` (deploy/workstation.Caddyfile; the deploy script applies it).
 - Tests: `backend/tests/test_notifications.py`; the shared test fixture keeps the floor neutral for older tests.
 
 ## [1.42.0] · 2026-12-16 · Agent: Claude
