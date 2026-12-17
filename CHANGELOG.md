@@ -4,6 +4,32 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.43.1] · 2026-12-17 · Agent: Claude
+Formula proof made clear, and proven formulas visible on every instrument (owner, 17 Dec 2026: "cant understand the
+process is completed or not … Run now doesnt show any click effect"; "I dont see CAMARILLA or proven · t 6.8"). MW-101,
+DEC-205.
+- **Signals › Formula proof is one page in three steps.**
+  - 1 · Pick: the instrument from a list (with how many formulas are proven there), the timeframes as ticks that show the
+    stored history (bars and since when; too little history is greyed out with **Load history…**), and the formulas
+    (all / only my library / pick).
+  - 2 · Run: **Run research** answers at once (Started: …), shows a banner with a progress bar and the step it is on, and
+    cannot start a second run while one is running. At the end: Done in N s · N proven (which, with t) · N close · N need
+    data.
+  - 3 · Results as cards grouped by what to do: Proven, waiting for approval · In use (Production) · On watch · Close to
+    passing (and the one or two tests missed) · Not proven (folded) · Need data the platform does not collect (folded).
+    A card opens the formula card (evidence, Promote, Watch, Retire).
+  - Every run and every cell stay under **Every run and every cell (advanced)**. Nothing removed.
+- **Research runs report progress.** Each run records the instruments, timeframes, number of formulas, step done/total,
+  the step it is on, the proven cells and the close misses (`truth_runs.stats`). `GET /api/cockpit/history` gives the
+  stored bars per timeframe for an instrument.
+- **Explain an instrument shows proven formulas even when they are not in your library.**
+  - Groups: Proven here (Production and Validated, strongest first) and My library, with a filter All / Proven here /
+    My library / Not measured. A proven formula outside the library is marked "not in my library".
+  - The composite (consensus) still counts only your library, as before.
+  - **Add to my library** on the formula card (risk approver, with a reason) adds the formula exactly as it was proven:
+    the formula's default parameters and the research threshold (40). A second add is refused (409).
+- Not verified: the live site (deploy pending). Next: promote Nifty Bank CAMARILLA M15; Nifty 50 backfill; Part B4.
+
 ## [1.43.0] · 2026-12-16 · Agent: Claude
 Notifications to each person, codes for recovery and step-up, and sign-in under the developer's control
 (design `claude/notifications-telegram-email-design-2026-12-16.md`; owner's decisions of 16 Dec 2026).

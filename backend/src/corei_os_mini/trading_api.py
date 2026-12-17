@@ -36,6 +36,7 @@ from .trading import (algorithms, algos, backtest, brokers, copytrade, handoff, 
                       signal_library, strategy_health, strategy_lib, var, workspace_control as desks, workspaces, governance, setup_gates, paper)
 from . import formulas
 from .trading import execution_intel as ei
+from .trading import truth as truth_mod
 from .trading.common import settings as read_settings
 
 router = APIRouter(prefix='/api/trading', tags=['trading'])
@@ -881,7 +882,18 @@ def signal_explain(response: Response, account_id: UUID, symbol: str = Query(...
         end = _last_bar_time(db, account_id, symbol)
         start = end - timedelta(minutes=_TF_MIN[timeframe] * 600)
         bars, source = backtest.load_bars(db, account_id, symbol, timeframe, start, end)
-        defs = signal_library.definitions(db, active_only=True)
+        defs = [{**d, 'in_library': True} for d in signal_library.definitions(db, active_only=True)]
+        # 1.43.1: formulas proven on this instrument × timeframe are shown even when they are not in the library, as
+        # research measured them (registry defaults, research's entry threshold).
+        have = {d['kind'] for d in defs}
+        cfg = truth_mod.settings(db)
+        for c in db.execute("SELECT kind, status FROM truth_cells WHERE account_id=%s AND broker_symbol=%s AND timeframe=%s "
+                            "AND status IN ('PRODUCTION','VALIDATED') ORDER BY t_stat DESC NULLS LAST", (str(account_id), symbol, timeframe)).fetchall():
+            if c['kind'] in have:
+                continue
+            e = strategy_lib.get(c['kind'])
+            defs.append({'code': c['kind'], 'name': e.get('label') or c['kind'], 'kind': c['kind'], 'family': e.get('family'), 'parameters': {},
+                         'threshold': float(cfg['threshold']), 'graph': None, 'equation': None, 'in_library': False})
     out = []
     for d in defs:
         params = signal_library.params_of(d['kind'], d['parameters'])
@@ -895,11 +907,11 @@ def signal_explain(response: Response, account_id: UUID, symbol: str = Query(...
                     'direction': signal_library.direction(score, float(d['threshold'])), 'inputs': inputs,
                     'worked': signal_library.worked(d['kind'], params, score, inputs),
                     'recent': [None if x is None else round(x[0], 1) for x in series[-60:]],
-                    'history': [None if x is None else round(x[0], 1) for x in series[-200:]]})
+                    'history': [None if x is None else round(x[0], 1) for x in series[-200:]], 'in_library': d['in_library']})
     return _j({'symbol': symbol, 'timeframe': timeframe, 'bars': len(bars), 'bar_source': source,
                'last_bar': bars[-1]['bar_time'] if bars else None, 'last_close': bars[-1]['close'] if bars else None, 'items': out,
                'closes': [{'t': b['bar_time'], 'close': b['close']} for b in bars[-200:]],
-               'consensus': signal_library.consensus([x['score'] for x in out])})
+               'consensus': signal_library.consensus([x['score'] for x in out if x['in_library']])})   # 1.43.1: proven extras shown, not counted
 
 
 class BlendPreviewIn(BaseModel):

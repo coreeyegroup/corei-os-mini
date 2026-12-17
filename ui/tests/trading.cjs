@@ -615,8 +615,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/trading/signal-library/instrument'))return ok({broker_symbol:'EURUSD',timeframes:['M5','H1'],signals:['EMA_TREND'],cells:{EMA_TREND:{M5:{code:'EMA_TREND',timeframe:'M5',score:'40',worked:'a'},H1:{code:'EMA_TREND',timeframe:'H1',score:'-30',worked:'b'}}},
      consensus:{M5:{score:40,agree_pct:100,n:1},H1:{score:-30,agree_pct:100,n:1}},overall:{score:5,agree_pct:50,n:2}});
    if(url.includes('/trading/signal-library/correlation'))return ok({codes:['EMA_TREND','SMA_TREND'],matrix:[[1,0.91],[0.91,1]],redundant:[{a:'EMA_TREND',b:'SMA_TREND',r:0.91}],bars:1000});
-   if(url.includes('/trading/signal-library/explain'))return ok({symbol:'EURUSD',timeframe:'H1',bars:600,bar_source:'BROKER',last_bar:now,last_close:'1.0861',closes:[],consensus:{score:23.4,agree_pct:67,n:12},items:[]});
-   if(url.includes('/cockpit/truth/status'))return ok({items:{EMA_TREND:{cell_id:'c1',status:'VALIDATED',n:900,p_tp1:0.541,baseline_p:0.49,edge_r:0.081,t:4.23,stability:0.9}}});
+   if(url.includes('/trading/signal-library/explain'))return ok({symbol:'EURUSD',timeframe:'H1',bars:600,bar_source:'BROKER',last_bar:now,last_close:'1.0861',closes:[],consensus:{score:23.4,agree_pct:67,n:12},items:[{code:'EMA_FAST',kind:'EMA_TREND',family:'Trend',threshold:20,score:31.2,direction:'LONG',in_library:true,recent:[],inputs:{}},{code:'RSI_REVERSION',kind:'RSI_REVERSION',family:'Mean reversion',threshold:20,score:-5,direction:'FLAT',in_library:true,recent:[],inputs:{}},{code:'CAMARILLA',kind:'CAMARILLA',family:'Intraday & levels',threshold:40,score:55,direction:'LONG',in_library:false,recent:[],inputs:{}}]});
+   if(url.includes('/cockpit/truth/status'))return ok({items:{EMA_TREND:{cell_id:'c1',status:'VALIDATED',n:900,p_tp1:0.541,baseline_p:0.49,edge_r:0.081,t:4.23,stability:0.9},CAMARILLA:{cell_id:'c9',status:'PRODUCTION',n:8502,p_tp1:0.529,baseline_p:0.491,edge_r:0.08,t:6.75,stability:1}}});
    if(url.includes('/trading/signal-library/research-all'))return ok({symbol:'EURUSD',timeframe:'H1',bars:900,horizons:[1,5],items:[{code:'EMA_TREND',kind:'EMA_TREND',family:'Trend',verdict:'PREDICTIVE',best_horizon:5,ic:0.061,ic_t:3.1,hit_rate_pct:55.2,edge_bp:4.1,cost_bp:1.2,coverage_pct:40,turnover_per_bar:0.05,ic_by_horizon:{1:0.03,5:0.061}},
      {code:'RSI_REVERSION',family:'Mean reversion',verdict:'NO_EDGE',best_horizon:1,ic:-0.004,ic_t:-0.2,ic_by_horizon:{1:-0.004,5:0.001}}]});
    if(url.includes('/trading/strategies/monitor'))return ok({items:[{id:'d1',status:'ACTIVE',mode:'PAPER',version:4,strategy_code:'EMA_FAST',version_number:1,algorithm:'EMA_CROSSOVER',symbol:'EURUSD',account_code:'VTM_A',timeframe:'M5',
@@ -726,6 +726,15 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.match(panel('Across timeframes').textContent,/Composite.*\+40\.0.*100%.*−?-30\.0/);
  assert.match(panel('Signal correlation').textContent,/Redundant pairs.*EMA_TREND ~ SMA_TREND \(0\.91\)/);
  assert.match(panel('Explain an instrument').textContent,/Composite of 12 signals.*\+23\.4.*67% agree/);
+ // 1.43.1: proven formulas show even when not in the library; library ones in their own group; a filter
+ const exP=panel('Explain an instrument');
+ assert.match(exP.querySelector('[aria-label="Proven here"]').textContent,/CAMARILLA.*production · t 6\.8.*not in my library.*EMA_FAST.*proven · t 4\.2/);
+ assert.match(exP.querySelector('[aria-label="My library"]').textContent,/RSI_REVERSION.*not measured/);
+ assert.ok(!/CAMARILLA/.test(exP.querySelector('[aria-label="My library"]').textContent));
+ [...exP.querySelectorAll('[aria-label="Show formulas"] button')].find(b=>b.textContent==='Not measured').click();await settle(3);
+ assert.ok(!exP.querySelector('[aria-label="Proven here"]'),'filter: only formulas without a measurement');
+ assert.match(exP.querySelector('[aria-label="My library"]').textContent,/RSI_REVERSION/);
+ [...exP.querySelectorAll('[aria-label="Show formulas"] button')].find(b=>b.textContent==='All').click();await settle(3);
  panel('Rank every signal').querySelector('button.primary').click();await settle(6);
  assert.deepEqual(calls.find(c=>c.url.endsWith('/signal-library/research-all')).body,{account_id:'a1',symbol:'EURUSD',timeframe:'H1',days:180,horizons:[1,2,5,10,20]});
  assert.match(panel('Rank every signal').textContent,/1EMA_TREND.*proven · t 4\.2.*predictive.*3\.1.*2RSI_REVERSION.*not measured.*no edge/i);

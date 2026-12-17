@@ -2531,3 +2531,15 @@ Decisions:
   or the developer's audited decision, never the person's own.
 - **The developer sets the floor.** By default: two-factor for everyone, and developer logins always. Organisations may be
   stricter, never weaker.
+
+## DEC-205 · Proof is a guided page; proven formulas are visible everywhere, voting stays with the library (1.43.1, MW-101)
+Source: the owner, 17 Dec 2026: the Formula proof page is "confusing", "cant understand the process is completed or
+not", Run gives no click effect; Explain did not show CAMARILLA although it is proven (t 6.8).
+
+Decisions:
+- **Pick, run, read.** The proof page asks for nothing typed: an instrument list, timeframe ticks that show stored
+  history, a formula choice. A run answers at once, shows progress, refuses a second run and ends with a one-line result.
+  Results are grouped by the action they call for; every raw run and cell stays under "advanced".
+- **Seeing is not voting.** Explain lists every formula proven on that instrument and timeframe, in or out of the
+  library, but the composite counts only the library. A proven formula joins the library only by a risk approver's
+  audited add, with the formula's defaults and the research threshold, so the library signal is the one that was proven.

@@ -57,6 +57,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   {id:'a2',code:'UPX_1',name:'Upstox',holder:'Yatheesh',relationship:'OWN',provider:'Upstox',connection:'UPX',environment:'LIVE',currency:'INR',login_state:'OK',equity:'100000',day_pnl:'250',positions:0,
    open_orders:0,unknown_orders:0,held_orders:0,breaks:0,strategies:[],watches:0,kill_switches:[],risk:[],risk_worst_pct:null}];
  const kpis={accounts:2,live:1,equity:{USD:'10000',INR:'100000'},day_pnl:{USD:'-12.5',INR:'250'},positions:1,open_orders:1,unknown_orders:1,breaks:2,kill_switches:0,risk_amber:1,risk_red:0};
+ let proofRuns=[];
  w.fetch=async(url,options={})=>{
   const method=options.method||'GET';const body=options.body?JSON.parse(options.body):undefined;calls.push({url,method,body});
   if(url.endsWith('/operator/session'))return ok({username:'ops',display_name:'Ops',roles:['ADMIN','TRADING_OPS','RISK_APPROVER'],must_change_password:false});
@@ -64,10 +65,13 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   if(url.includes('/config/accounts'))return ok({items:[{id:'a1',code:'VTM_A'},{id:'a2',code:'UPX_1'}]});
   if(url.includes('/cockpit/view?'))return ok(view);
   if(url.includes('/cockpit/formula?'))return ok(card);
+  if(url.includes('/cockpit/truth/cells/c1/library')&&method==='POST')return ok({id:'sd1',code:'EMA_TREND',kind:'EMA_TREND',threshold:'40'},200);
   if(url.includes('/cockpit/truth/cells/c1/status')&&method==='POST'){card.status=body.status;card.log.unshift({id:2,at:now,status_from:'VALIDATED',status_to:body.status,actor:'ops',reason:body.reason});return ok({status:body.status});}
   if(url.includes('/cockpit/truth/cells'))return ok({items:[{id:'c1',kind:'EMA_TREND',account_id:'a1',broker_symbol:'EURUSD',account_code:'VTM_A',timeframe:'H1',status:'PRODUCTION',n_events:214,p_tp1:0.58,baseline_p:0.5,edge_r:0.21,t_stat:3.4,q_value:0.02,ece:0.03,stability:0.8,why_not:[]}],counts:{PRODUCTION:1,CANDIDATE:58,NEEDS_DATA:19}});
-  if(url.includes('/cockpit/truth/runs'))return ok({items:[{id:'r1',trigger:'NIGHTLY',started_by:'factory',status:'DONE',started_at:now,stats:{cells:78,validated:4,needs_data:19,errors:[]}}]});
-  if(url.includes('/cockpit/truth/run')&&method==='POST')return ok({id:'r2',status:'RUNNING'},202);
+  if(url.includes('/cockpit/history?'))return ok({items:{H1:{bars:55617,first:'2018-01-01T00:00:00+00:00',last:now},D1:{bars:4403,first:'2010-01-01T00:00:00+00:00',last:now},M15:{bars:300,first:'2026-12-01T00:00:00+00:00',last:now}},min_bars:1000});
+  if(url.includes('/cockpit/truth/runs'))return ok({items:[...proofRuns,{id:'r1',trigger:'NIGHTLY',started_by:'factory',status:'DONE',started_at:now,stats:{cells:78,validated:4,needs_data:19,errors:[]}}]});
+  if(url.includes('/cockpit/truth/run')&&method==='POST'){proofRuns=[{id:'r2',trigger:'MANUAL',started_by:'ops',status:'RUNNING',started_at:now,scope:{instruments:body.instruments,timeframes:body.timeframes},
+    stats:{targets:['EURUSD'],timeframes:body.timeframes,formulas:81,progress:{done:1,total:2,now:'EURUSD H1'}}}];return ok({id:'r2',status:'RUNNING'},202);}
   if(url.includes('/cockpit/decisions/d1/approve')){decisions=decisions.map(d=>({...d,state:'PLACED'}));return ok({id:'d1',state:'PLACED',placed:[{state:'FILLED'},{state:'FILLED'}]});}
   if(url.includes('/cockpit/decisions'))return ok({items:decisions.filter(d=>!url.includes('state=')||url.includes('state='+d.state))});
   if(url.includes('/cockpit/watches')&&method==='POST'){const x={id:'w1',account_id:'a1',broker_symbol:body.broker_symbol,timeframe:body.timeframe,mode:body.mode,pick:body.pick??'AUTO',kinds:[],status:'ACTIVE',order_mode:'PAPER',risk_pct:body.risk_pct,version:1,account_code:'VTM_A',live:{n:0}};watches=[x];return ok(x,201);}
@@ -151,6 +155,34 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.ok(calls.some(c=>c.url.includes('/cockpit/formula?')&&c.url.includes('account_id=a1')&&c.url.includes('tf=H1')&&c.url.includes('kind=EMA_TREND')),'the card is for that cell');
  button('Run now').click();await settle(6);
  assert.ok(calls.some(c=>c.url.endsWith('/cockpit/truth/run')&&c.method==='POST'));
+ // 1.43.1: Formula proof — pick (no typing), run with progress, result banner, grouped cards
+ assert.match($('select[aria-label="Proof instrument"]').selectedOptions[0].textContent,/EURUSD · VTM_A · 3 proven/);
+ const tfBox=$('[aria-label="Proof timeframes"]');
+ assert.match(tfBox.textContent,/H1 55,617 bars since 2018.*D1 4,403 bars since 2010/);
+ const m15=[...tfBox.querySelectorAll('label')].find(l=>/M15/.test(l.textContent)).querySelector('input');
+ assert.ok(m15.disabled,'too little history: greyed out');
+ assert.ok(button('Load history…'),'a way to load more history');
+ assert.ok([...tfBox.querySelectorAll('label')].find(l=>/H1/.test(l.textContent)).querySelector('input').checked,'timeframes with enough history are ticked');
+ assert.ok($('[aria-label="Proven, waiting for approval"]')&&$('[aria-label="In use (Production)"]'),'results grouped by what to do');
+ assert.match($('[aria-label="In use (Production)"]').textContent,/EMA_TREND.*H1.*t 3\.4/);
+ const before=calls.length;
+ button('Run research').click();await settle(6);
+ const post=calls.slice(before).find(c=>c.url.endsWith('/cockpit/truth/run')&&c.method==='POST');
+ assert.deepEqual(post.body,{instruments:['a1|EURUSD'],timeframes:['H1','D1']});
+ assert.match(text(),/Started: EURUSD, H1, D1, all formulas/);
+ assert.match($('.proof-banner').textContent,/Running.*EURUSD.*81 formulas.*now: EURUSD H1.*step 1 of 2/);
+ assert.ok($$('button').find(b=>b.textContent==='Research running…').disabled,'a second run cannot start');
+ proofRuns=[{...proofRuns[0],status:'DONE',finished_at:new Date(Date.parse(now)+72000).toISOString(),stats:{...proofRuns[0].stats,progress:{done:2,total:2,now:''},needs_data:19,validated:1,
+   proven:[{kind:'CAMARILLA',symbol:'EURUSD',tf:'H1',status:'VALIDATED',t:6.75}],close:[{kind:'CPR',tf:'H1',t:2.9,why:['t 2.9 below 3.0']}]}}];
+ await new Promise(r=>setTimeout(r,2200));await settle(6);
+ assert.match($('.proof-banner').textContent,/Done in 72 s.*1 proven \(CAMARILLA H1, t 6\.8\).*1 close.*19 need data/);
+ $('[aria-label="In use (Production)"] .proof-card').click();await settle(8);
+ assert.ok($('[aria-label="EMA_TREND truth"]'),'a result card opens the formula card');
+ fill($('input[aria-label="Status reason"]'),'proven on EURUSD H1');await settle(2);
+ button('Add to my library').click();await settle(6);
+ assert.deepEqual(calls.find(c=>c.url.endsWith('/cockpit/truth/cells/c1/library')).body,{reason:'proven on EURUSD H1'});
+ assert.match(text(),/Added to your signal library as EMA_TREND \(threshold 40\)/);
+ console.log('PASS: formula proof: pick without typing, history per timeframe, run with progress and a guard, result banner, grouped cards, add to library.');
  nav('Watches').click();await settle(10);
  assert.match($('[aria-label="Watches"]').textContent,/EURUSD H1/);
  nav('Research settings').click();await settle(10);

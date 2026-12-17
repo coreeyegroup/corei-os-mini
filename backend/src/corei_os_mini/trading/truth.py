@@ -483,12 +483,22 @@ def run(trigger: str = 'MANUAL', actor: str = 'factory', scope: dict | None = No
             db.execute("INSERT INTO truth_runs(id, trigger, status, scope, started_by) VALUES (%s,%s,'RUNNING',%s,%s)",
                        (run_id, trigger, Jsonb(scope), actor))
         targets = instruments(db, cfg)
-    stats = {'instruments': len(targets), 'cells': 0, 'validated': 0, 'needs_data': 0, 'errors': [], 'by_status': {}}
+    stats = {'instruments': len(targets), 'cells': 0, 'validated': 0, 'needs_data': 0, 'errors': [], 'by_status': {},
+             'targets': [t['broker_symbol'] for t in targets][:20], 'timeframes': list(cfg['timeframes']), 'proven': [], 'close': [],
+             'progress': {'done': 0, 'total': len(targets) * len(cfg['timeframes']), 'now': ''}}
+
+    def progress(now: str) -> None:   # 1.43.1: the page shows "M15 done · H1 running" while a run goes
+        stats['progress']['now'] = now
+        with store.transaction('write') as db:
+            db.execute('UPDATE truth_runs SET stats=%s WHERE id=%s', (Jsonb({**stats, 'errors': stats['errors'][:50]}), run_id))
     try:
         kinds = signal_kinds(cfg)
+        stats['formulas'] = len(kinds)
         for tf in cfg['timeframes']:
             pending: list[dict] = []
             for tgt in targets:
+                progress(f"{tgt['broker_symbol']} {tf}")
+                stats['progress']['done'] += 1
                 with store.transaction('read') as db:
                     bars, feats, market = load(db, tgt['account_id'], tgt['broker_symbol'], tf, int(cfg.get('history_bars') or 0))
                     if len(bars) < 100:
@@ -551,6 +561,14 @@ def run(trigger: str = 'MANUAL', actor: str = 'factory', scope: dict | None = No
                     stats['by_status'][status] = stats['by_status'].get(status, 0) + 1
                     stats['validated'] += status in EXECUTABLE
                     stats['needs_data'] += status == 'NEEDS_DATA'
+                    t_val = float(an['t_stat']) if an.get('t_stat') is not None else None
+                    if status in EXECUTABLE:   # 1.43.1: the result banner names what passed and what came close
+                        stats['proven'].append({'kind': c['kind'], 'symbol': c['broker_symbol'], 'tf': tf, 'status': status, 't': t_val})
+                    elif status == 'CANDIDATE' and t_val is not None and t_val >= 2.5 and len(why) <= 2:
+                        stats['close'].append({'kind': c['kind'], 'symbol': c['broker_symbol'], 'tf': tf, 't': t_val, 'why': why[:2]})
+        stats['proven'].sort(key=lambda x: -(x['t'] or 0))
+        stats['close'] = sorted(stats['close'], key=lambda x: -(x['t'] or 0))[:10]
+        stats['progress']['now'] = ''
         with store.transaction('write') as db:
             db.execute("UPDATE truth_runs SET status='DONE', stats=%s, finished_at=now() WHERE id=%s", (Jsonb({**stats, 'errors': stats['errors'][:50]}), run_id))
     except Exception as exc:
