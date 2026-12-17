@@ -24,7 +24,7 @@ const SEV = ['INFO', 'WARNING', 'CRITICAL'];
 export function MyNotifications() {
   const [d, error, reload] = useData<Row>(`${N}/me`, 0);
   const [accts] = useData<Row>('config/accounts', 0);
-  const [msg, err, act] = useAct(reload);
+  const [err, msg, act] = useAct(reload);
   const [link, setLink] = useState<Row | null>(null), [email, setEmail] = useState(''), [code, setCode] = useState(''), [waiting, setWaiting] = useState('');
   const [p, setP] = useState<Row | null>(null);
   useEffect(() => { if (d && !p) setP(d.prefs); }, [d, p]);
@@ -120,33 +120,38 @@ export function RecoveryRequests() {
 export function PlatformNotifications() {
   const [d, error, reload] = useData<Row>(`${N}/platform/providers`, 0);
   const [log, , reloadLog] = useData<Row>(`${N}/platform/log`, 30_000);
-  const [msg, err, act] = useAct(() => { reload(); reloadLog(); });
+  const [err, msg, act] = useAct(() => { reload(); reloadLog(); });
   const [tg, setTg] = useState<Row>({}), [mail, setMail] = useState<Row>({}), [token, setToken] = useState(''), [pw, setPw] = useState('');
-  const [testTo, setTestTo] = useState(''), [testKind, setTestKind] = useState('EMAIL');
   useEffect(() => { if (d) { setTg({ username: d.TELEGRAM.username ?? '' }); setMail({ host: d.EMAIL.host ?? '', port: d.EMAIL.port ?? 587, user: d.EMAIL.user ?? '', sender: d.EMAIL.sender ?? '', starttls: d.EMAIL.starttls ?? true }); } }, [d]);
   if (!d) return error ? <p role="alert" className="cfg-error">{error}</p> : <Loading what="providers" />;
-  return <div className="acc-form" aria-label="Notification providers">
+  return <div className="acc-form ntf-providers" aria-label="Notification providers">
     {msg && <p className="cfg-ok" role="status">{msg}</p>}{err && <p role="alert" className="cfg-error">{err}</p>}
-    <h3>Telegram — the COREI bot {d.TELEGRAM.ready ? status('ACTIVE') : status('NOT_SET')}</h3>
-    <small className="cfg-note">One bot for the installation. Create it with @BotFather, paste its username and token. People connect their own chat from My account › Notifications (a one-time link); nobody types chat ids. The token is stored encrypted and never shown again.</small>
-    <div className="acc-inline">
-      <label>Bot username<input value={tg.username ?? ''} onChange={e => setTg({ ...tg, username: e.target.value })} placeholder="CoreiAlertsBot" /></label>
-      <label>Bot token{d.TELEGRAM.secret_set && <small> (set — leave empty to keep)</small>}<input type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} /></label>
-      <button className="primary" onClick={() => void act(async () => { await api(`${N}/platform/providers/TELEGRAM`, 'PUT', { settings: { username: tg.username, enabled: true }, ...(token ? { secret: token } : {}) }); setToken(''); }, 'Telegram bot saved.')}>Save</button>
-    </div>
-    <h3>E-mail service {d.EMAIL.ready ? status('ACTIVE') : status('NOT_SET')}{d.EMAIL.env_fallback && <small> (server settings in use)</small>}</h3>
-    <small className="cfg-note">Your own mail server or a sending service's SMTP (Amazon SES, Postmark, SendGrid…). Port 587 with STARTTLS, or 465. The sending domain needs SPF, DKIM and DMARC records so mail is not marked as spam.</small>
-    <div className="acc-inline">
-      <label>Server<input value={mail.host ?? ''} onChange={e => setMail({ ...mail, host: e.target.value })} placeholder="email-smtp.ap-south-1.amazonaws.com" /></label>
-      <label>Port<input type="number" value={mail.port ?? 587} onChange={e => setMail({ ...mail, port: Number(e.target.value) })} /></label>
-      <label>User<input value={mail.user ?? ''} onChange={e => setMail({ ...mail, user: e.target.value })} /></label>
-      <label>Password{d.EMAIL.secret_set && <small> (set)</small>}<input type="password" autoComplete="off" value={pw} onChange={e => setPw(e.target.value)} /></label>
-      <label>From<input value={mail.sender ?? ''} onChange={e => setMail({ ...mail, sender: e.target.value })} placeholder="COREI <alerts@coreeye.in>" /></label>
-      <label className="acc-check"><input type="checkbox" checked={!!mail.starttls} onChange={e => setMail({ ...mail, starttls: e.target.checked })} /> STARTTLS</label>
-      <button className="primary" onClick={() => void act(async () => { await api(`${N}/platform/providers/EMAIL`, 'PUT', { settings: { ...mail, enabled: true }, ...(pw ? { secret: pw } : {}) }); setPw(''); }, 'E-mail service saved.')}>Save</button>
-    </div>
-    <div className="acc-inline"><label>Send a test now<select value={testKind} onChange={e => setTestKind(e.target.value)}><option value="EMAIL">E-mail to</option><option value="TELEGRAM">Telegram chat id</option></select></label>
-      <input aria-label="Test recipient" value={testTo} onChange={e => setTestTo(e.target.value)} /><button disabled={!testTo} onClick={() => void act(() => api(`${N}/platform/test`, 'POST', { kind: testKind, to: testTo }), 'Sent.')}>Send test</button></div>
+    <section className="ntf-provider" aria-label="Telegram bot">
+      <h3>Telegram — the COREI bot {d.TELEGRAM.ready ? status('ACTIVE') : status('NOT_SET')}</h3>
+      <small className="cfg-note">One bot for the installation. Create it with @BotFather, paste its username and token. People connect their own chat from My account › Notifications (a one-time link); nobody types chat ids. The token is stored encrypted and never shown again.</small>
+      <div className="ntf-grid">
+        <label>Bot username<input value={tg.username ?? ''} onChange={e => setTg({ ...tg, username: e.target.value })} placeholder="e.g. CoreiAlertsBot" /></label>
+        <label><span>Bot token <small>{d.TELEGRAM.secret_set ? 'saved · empty keeps it' : 'from @BotFather'}</small></span><input type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)} placeholder={d.TELEGRAM.secret_set ? '••••••••' : '123456:ABC…'} /></label>
+        <div className="ntf-actions"><button className="primary" onClick={() => void act(async () => { await api(`${N}/platform/providers/TELEGRAM`, 'PUT', { settings: { username: tg.username, enabled: true }, ...(token ? { secret: token } : {}) }); setToken(''); }, 'Telegram bot saved.')}>Save</button></div>
+      </div>
+      <TestSend kind="TELEGRAM" ready={!!d.TELEGRAM.ready} label="Test Telegram" input="Chat id" placeholder="123456789 or @channel" button="Send test message"
+        hint="Your numeric chat id (open the bot and press Start first; @userinfobot shows your id) or a channel's @name with the bot as admin." onSent={reloadLog} />
+    </section>
+    <section className="ntf-provider" aria-label="E-mail service">
+      <h3>E-mail service {d.EMAIL.ready ? status('ACTIVE') : status('NOT_SET')}{d.EMAIL.env_fallback && <small> (server settings in use)</small>}</h3>
+      <small className="cfg-note">Your own mail server or a sending service's SMTP (Zoho, Amazon SES, Postmark, SendGrid…). Port 465 (SSL), or 587 with STARTTLS. Use an app password where the provider has two-step sign-in. The sending domain needs SPF, DKIM and DMARC records so mail is not marked as spam.</small>
+      <div className="ntf-grid">
+        <label>Server<input value={mail.host ?? ''} onChange={e => setMail({ ...mail, host: e.target.value })} placeholder="e.g. smtppro.zoho.in" /></label>
+        <label>Port<input type="number" value={mail.port ?? 587} onChange={e => setMail({ ...mail, port: Number(e.target.value) })} /></label>
+        <label>User<input value={mail.user ?? ''} autoComplete="off" onChange={e => setMail({ ...mail, user: e.target.value })} placeholder="e.g. alert@yourdomain.com" /></label>
+        <label><span>Password <small>{d.EMAIL.secret_set ? 'saved · empty keeps it' : 'app password'}</small></span><input type="password" autoComplete="new-password" value={pw} onChange={e => setPw(e.target.value)} placeholder={d.EMAIL.secret_set ? '••••••••' : ''} /></label>
+        <label>From<input value={mail.sender ?? ''} onChange={e => setMail({ ...mail, sender: e.target.value })} placeholder="e.g. COREI <alert@yourdomain.com>" /></label>
+        <div className="ntf-actions"><label className="acc-check"><input type="checkbox" checked={!!mail.starttls} onChange={e => setMail({ ...mail, starttls: e.target.checked })} /> STARTTLS <small>(587)</small></label>
+          <button className="primary" onClick={() => void act(async () => { await api(`${N}/platform/providers/EMAIL`, 'PUT', { settings: { ...mail, enabled: true }, ...(pw ? { secret: pw } : {}) }); setPw(''); }, 'E-mail service saved.')}>Save</button></div>
+      </div>
+      <TestSend kind="EMAIL" ready={!!d.EMAIL.ready} label="Test e-mail" input="Send to" placeholder="name@example.com" button="Send test e-mail"
+        hint="Sends one message now with the saved settings (save first). A failure shows the mail server's own reason here." onSent={reloadLog} />
+    </section>
     <h3>Deliveries (every organisation)</h3>
     {!(log?.items ?? []).length ? <Empty text="Nothing sent yet." /> :
       <table className="cfg-table compact"><thead><tr><th>Time</th><th>Login</th><th>Organisation</th><th>Category</th><th>Title</th><th>Channel</th><th>Status</th><th>Error</th></tr></thead><tbody>
@@ -156,11 +161,33 @@ export function PlatformNotifications() {
   </div>;
 }
 
+/* 1.43.2: one test per provider, with its own labelled box and its result beside the button (it used to show at the
+ * top of the panel, out of sight). */
+function TestSend({ kind, ready, label, input, placeholder, button, hint, onSent }: {
+  kind: 'EMAIL' | 'TELEGRAM'; ready: boolean; label: string; input: string; placeholder: string; button: string; hint: string; onSent: () => void;
+}) {
+  const [to, setTo] = useState(''), [busy, setBusy] = useState(false), [res, setRes] = useState<{ ok: boolean; text: string } | null>(null);
+  const send = async () => {
+    setBusy(true); setRes(null);
+    try { await api(`${N}/platform/test`, 'POST', { kind, to: to.trim() }); setRes({ ok: true, text: kind === 'EMAIL' ? `Sent to ${to.trim()}. Check the inbox (and spam).` : 'Sent. Check Telegram.' }); onSent(); }
+    catch (e) { setRes({ ok: false, text: (e as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return <div className="ntf-test" role="group" aria-label={label}>
+    <span className="ntf-test-title">{label}</span>
+    <label className="ntf-test-to">{input}<input type={kind === 'EMAIL' ? 'email' : 'text'} value={to} placeholder={placeholder} autoComplete="off"
+      onChange={e => { setTo(e.target.value); setRes(null); }} onKeyDown={e => { if (e.key === 'Enter' && to.trim() && ready && !busy) void send(); }} /></label>
+    <button disabled={!to.trim() || !ready || busy} title={!ready ? 'Save the settings above first.' : !to.trim() ? `Enter ${input.toLowerCase()} first.` : undefined} onClick={() => void send()}>{busy ? 'Sending…' : button}</button>
+    {res && <span role={res.ok ? 'status' : 'alert'} className={res.ok ? 'cfg-ok ntf-test-res' : 'cfg-error ntf-test-res'}>{res.ok ? '✓ ' : '✕ '}{res.text}</span>}
+    <small className="cfg-note ntf-test-hint">{!ready ? 'Not set yet: save the settings above first.' : hint}</small>
+  </div>;
+}
+
 /* ---------- Platform › Sign-in security ---------- */
 
 export function PlatformSignIn() {
   const [d, error, reload] = useData<Row>(`${N}/platform/signin`, 60_000);
-  const [msg, err, act] = useAct(reload);
+  const [err, msg, act] = useAct(reload);
   const [dialog, ask] = useConfirm(reload);
   const [p, setP] = useState<Row | null>(null);
   useEffect(() => { if (d) setP(d.policy); }, [d]);

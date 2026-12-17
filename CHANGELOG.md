@@ -4,6 +4,29 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.43.2] · 2026-12-17 · Agent: Claude
+Notification tests: one test per provider, a visible box, the result beside the button (owner, 17 Dec 2026: "empty box
+not look like input box, give separate test now button for telegram, and email, with its necessary input box with
+information"; "polish visual, alignment"). MW-102, DEC-206.
+- **Platform › Notifications.** Telegram and E-mail are two blocks. Each has its settings on an aligned grid (labels on
+  one line, the hint beside the label, examples marked "e.g."), its own Save and its own test row:
+  - **Test Telegram**: Chat id (a numeric id or @channel, with how to find it) and **Send test message**.
+  - **Test e-mail**: Send to (an e-mail box) and **Send test e-mail**; Enter sends.
+  - The result shows beside the button: ✓ green when sent, ✕ red with the server's own reason. A test is off until the
+    provider is saved, and says so.
+- **The real reason reaches the screen.** A failed test answered 502, which Cloudflare replaces with its own "Bad
+  gateway" page, so a refused password showed nothing useful. It answers 422 now with "Not sent: <reason>". An e-mail
+  test without one address is refused before anything is sent.
+- **Messages had their colours swapped** on My notifications, Platform › Notifications and Sign-in security (a success
+  showed red, an error green). Fixed.
+- Nothing removed: the same providers, fields, secrets handling and deliveries table.
+
+Tests: `test_notifications.py` (`test_platform_test_send_shows_its_reason`: 422 with the reason, address check, success
+for e-mail and Telegram, a customer owner refused); whole backend suite; UI type check and build; density check.
+Seen on a local copy (screenshots): the empty state, the saved state, a failed test with its reason beside the button.
+Not verified: a real send from the new screen on the live server (the e-mail service itself was proven on the server
+the same day with `SAVED and SENT`).
+
 ## [1.43.1] · 2026-12-17 · Agent: Claude
 Formula proof made clear, and proven formulas visible on every instrument (owner, 17 Dec 2026: "cant understand the
 process is completed or not … Run now doesnt show any click effect"; "I dont see CAMARILLA or proven · t 6.8"). MW-101,

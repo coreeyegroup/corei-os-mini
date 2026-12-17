@@ -2543,3 +2543,12 @@ Decisions:
 - **Seeing is not voting.** Explain lists every formula proven on that instrument and timeframe, in or out of the
   library, but the composite counts only the library. A proven formula joins the library only by a risk approver's
   audited add, with the formula's defaults and the research threshold, so the library signal is the one that was proven.
+
+## DEC-206 · A provider test shows its own reason; no 502 behind Cloudflare (1.43.2, MW-102)
+Source: the owner, 17 Dec 2026, setting up Zoho Mail: "cant send test", the test box did not look like an input.
+
+Decisions:
+- **One test per provider**, next to its settings, with a labelled box and the result beside the button.
+- **A refused send is 422 with the reason**, never 502: the public site sits behind Cloudflare, which replaces an
+  origin 502/504 with its own page and hides the reason (here, a wrong SMTP password). Other routes that can answer
+  502 keep it for now; a sweep is a proposal, not done.
