@@ -186,6 +186,8 @@ def save_provider(kind: Literal['TELEGRAM', 'EMAIL'], payload: ProviderIn, respo
 @router.post('/platform/test')
 def platform_test(payload: TestSendIn, response: Response, c: Ctx = Depends(ctx)):
     """Send one test message now (not queued) to an address or Telegram chat id, to prove the provider works."""
+    if payload.kind == 'EMAIL' and ('@' not in payload.to or ' ' in payload.to):
+        raise HTTPException(422, 'Not sent: enter one e-mail address, for example name@example.com.')
     _nc(response)
     _platform(c)
     try:
@@ -194,7 +196,9 @@ def platform_test(payload: TestSendIn, response: Response, c: Ctx = Depends(ctx)
         else:
             notify.send_telegram(payload.to, f'Test sent by {c.actor}. The COREI bot works.')
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, f'Not sent: {e}') from None
+        # 1.43.2: 422, not 502. Cloudflare replaces every 502 from the origin with its own "Bad gateway" page, so the
+        # reason (wrong password, refused sender, unknown chat) never reached the screen.
+        raise HTTPException(422, f'Not sent: {e}') from None
     with store.transaction() as db:
         store.audit(db, c.actor, 'NOTIFICATION_PROVIDER_TEST', 'notification provider', payload.kind, None, None)
     return {'sent': True}

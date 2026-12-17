@@ -169,3 +169,23 @@ tr.acc-bad td { color: color-mix(in srgb, var(--live, #c62828) 75%, var(--text))
 .ntf-link { display: flex; gap: 8px; align-items: flex-start; }
 .ntf-link a { word-break: break-all; }
 .tb-note.unread b::before { content: '● '; color: var(--accent, #4aa3ff); }
+
+/* 1.43.2 Platform › Notifications: one block per provider, settings on a grid, a labelled test row with its result. */
+.ntf-providers { gap: 6px; }
+.ntf-provider { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 8px; border-bottom: 1px solid var(--line); }
+.ntf-provider h3 { margin: 0; display: flex; align-items: center; gap: 6px; }
+.ntf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 8px; align-items: end; }
+.ntf-grid label small { color: var(--muted); font-weight: normal; }
+.ntf-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
+.ntf-actions label.acc-check { white-space: nowrap; }
+.ntf-test { display: grid; grid-template-columns: 96px minmax(200px, 340px) auto 1fr; gap: 4px 8px; align-items: end;
+  padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; }
+.ntf-test-title { font-weight: 600; align-self: end; padding-bottom: 5px; }
+.ntf-test-to input { border: 1px solid var(--line); background: var(--input); }
+.ntf-test-to input:focus { border-color: var(--accent); }
+.ntf-test button { white-space: nowrap; }
+.ntf-test-res { margin: 0; align-self: end; padding-bottom: 5px; overflow-wrap: anywhere; }
+.ntf-test-hint { grid-column: 2 / -1; margin: 0; }
+@media (max-width: 720px) { .ntf-test { grid-template-columns: 1fr; } .ntf-test-hint { grid-column: auto; } .ntf-test-title, .ntf-test-res { padding-bottom: 0; } }
+.ntf-grid label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ntf-providers input::placeholder { opacity: .55; }

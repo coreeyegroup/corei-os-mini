@@ -103,6 +103,24 @@ class Notifications(tl.PlatformLockdown):
         self.ok(owner.get(f'{N}/platform/log'), 403)
         self.ok(owner.put(f'{N}/platform/providers/TELEGRAM', json={'settings': {'username': 'evil'}}), 403)
 
+    def test_platform_test_send_shows_its_reason(self):
+        """1.43.2: a failed test answers 422 with the reason (a 502 is replaced by Cloudflare's own page)."""
+        self.ok(self.alice.post(f'{N}/platform/test', json={'kind': 'EMAIL', 'to': 'not-an-address'}), 422)
+        def refuse(*_a, **_k):
+            raise RuntimeError('(535, Authentication Failed)')
+        with patch.object(notify, 'send_email', refuse):
+            r = self.alice.post(f'{N}/platform/test', json={'kind': 'EMAIL', 'to': 'ops@example.com'})
+        self.assertEqual(r.status_code, 422)
+        self.assertIn('535', r.json()['detail'])
+        sent = []
+        with patch.object(notify, 'send_email', lambda to, *_: sent.append(to)):
+            self.assertTrue(self.ok(self.alice.post(f'{N}/platform/test', json={'kind': 'EMAIL', 'to': 'ops@example.com'}))['sent'])
+        self.assertEqual(sent, ['ops@example.com'])
+        with patch.object(notify, 'send_telegram', lambda *_a, **_k: None):
+            self.assertTrue(self.ok(self.alice.post(f'{N}/platform/test', json={'kind': 'TELEGRAM', 'to': '12345'}))['sent'])
+        _tid, owner, _uid = self.soma()   # a customer's owner never reaches the platform test
+        self.ok(owner.post(f'{N}/platform/test', json={'kind': 'EMAIL', 'to': 'ops@example.com'}), 403)
+
     def test_step_up_code_and_recovery(self):
         tid, owner, uid = self.soma()
         self.bot()
