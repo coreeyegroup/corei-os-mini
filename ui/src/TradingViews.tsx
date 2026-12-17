@@ -6,7 +6,8 @@
  * Purpose: each stage's Overview / Work / Monitor / Configure sections over /api/trading.
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
-import { ResearchPane as ProofPane, SettingsPane as ProofSettings } from './Cockpit';
+import { SettingsPane as ProofSettings } from './Cockpit';
+import FormulaProof from './FormulaProof';
 import { StrategyCockpit, StrategyIntelSettings, StrategyLeaderboard, StrategyPortfolio } from './StrategyIntel';
 import { LimitOptions, RiskApprovals, RiskAttribution, RiskBrokersLiquidity, RiskCases, RiskCockpit, RiskConcentration, RiskCorrelation, RiskExplain, RiskHealth, RiskModels, RiskPlaybooks, RiskProfileBudgets, RiskReports, RiskSettings, RiskSpan, RiskStates, RiskUtilisation, RiskWhatIf } from './RiskIntel';
 import { PaperAccounts } from './PaperAccounts';
@@ -205,7 +206,7 @@ export function SignalsView() {
     { id: 'graphs', label: 'Signal graphs', group: 'Work', hint: 'Every signal as nodes and wires (n8n-style) with each node’s value on the bar you choose: inspect, copy, change, check, propose, approve, put to use.', render: ctx => <GraphWorkbench ctx={ctx} purposes={['SIGNAL']} intro="Every library signal is drawn here as a graph and is equal to its code on every bar. Copy one to make your own; once approved it can score a signal definition instead of the library formula." /> },
     { id: 'explain', label: 'Explain an instrument', group: 'Work', hint: 'One instrument: each signal’s formula, its inputs on the last bar, the arithmetic, the side, and a chart against price.', render: ctx => <SignalExplain ctx={ctx} /> },
     { id: 'timeframes', label: 'Across timeframes', group: 'Work', hint: 'One instrument: every signal on every timeframe and the composite of each — do the horizons agree?', render: () => <SignalTimeframes /> },
-    { id: 'proof', label: 'Formula proof', group: 'Work', hint: 'The home of research proof (1.41.0): every formula replayed as a trade over the full stored history per instrument × timeframe, validated (t, false-discovery, calibration, years), with its status, evidence and promotion. The cockpit and every formula list show the same status.', render: ctx => <ProofPane ctx={ctx} /> },
+    { id: 'proof', label: 'Formula proof', group: 'Work', hint: 'The home of research proof: 1 pick an instrument, timeframes and formulas; 2 run (progress shown); 3 the result grouped by what to do (approve, in use, close, the rest), each opening its card. Every run and cell stays under "advanced".', render: ctx => <FormulaProof ctx={ctx} /> },
     { id: 'research', label: 'Signal research', group: 'Work', hint: 'Does one signal predict? Information coefficient, t-stat, hit rate, quintiles, turnover and cost over several horizons.', render: () => <SignalResearch /> },
     { id: 'rank', label: 'Rank every signal', group: 'Work', hint: 'Every active signal researched on the same bars and ranked: the candidates for a strategy’s signal blend.', render: ctx => <ResearchAll ctx={ctx} /> },
     { id: 'correlation', label: 'Signal correlation', group: 'Monitor', hint: 'How alike the signals are on one instrument: redundant pairs count twice in a blend.', render: () => <SignalCorrelation /> },

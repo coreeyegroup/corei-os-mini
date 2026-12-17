@@ -53,3 +53,29 @@ button.proof-chip { cursor: pointer; }
 .proof-chip.ok { color: var(--ok, #2e9e5b); border-color: currentColor; }
 .proof-chip.warn { color: var(--warn, #c98a12); border-color: currentColor; }
 .proof-chip.off { color: var(--muted, #888); }
+
+/* 1.43.1: Signals › Formula proof — pick, run, results */
+.proof-page { display: grid; gap: 8px; }
+.proof-step { border: 1px solid var(--line, #3334); border-radius: 6px; padding: 6px 8px; }
+.proof-step h4 { margin: 0 0 6px; font-size: 13px; }
+.proof-tfs { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; }
+.proof-tfs label { display: inline-flex; gap: 4px; align-items: center; }
+.proof-tfs label.thin { opacity: .55; }
+.proof-banner { margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 12px; border: 1px solid var(--line, #3334); }
+.proof-banner.running { border-color: var(--accent, #3b82f6); }
+.proof-banner.done { border-color: var(--ok, #2e9e5b); }
+.proof-banner.failed { border-color: var(--bad, #d64545); }
+.proof-bar { height: 6px; margin: 6px 0 4px; border-radius: 3px; background: var(--line, #3334); overflow: hidden; }
+.proof-bar > span { display: block; height: 100%; background: var(--accent, #3b82f6); transition: width .4s; }
+.proof-group h4 { margin: 6px 0 4px; font-size: 12px; font-weight: 600; }
+.proof-group h4 small { font-weight: 400; color: var(--muted, #888); }
+.proof-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.proof-card { text-align: left; display: grid; gap: 4px; padding: 6px 8px; border: 1px solid var(--line, #3334); border-radius: 6px; background: none; cursor: pointer; font-size: 12px; color: inherit; }
+.proof-card:hover { border-color: var(--accent, #3b82f6); }
+.proof-card-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.proof-tf { font-size: 11px; padding: 0 4px; border-radius: 4px; background: var(--hover, rgba(127, 127, 127, .12)); }
+.proof-nums { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.proof-why { color: var(--muted, #888); }
+.proof-more summary { cursor: pointer; font-size: 12px; }
+.proof-runs { margin: 4px 0 8px; padding-left: 16px; font-size: 12px; }
+.sig-group { margin: 8px 0 4px; font-size: 12px; }

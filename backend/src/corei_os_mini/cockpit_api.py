@@ -14,6 +14,7 @@ Architectural position: HTTP layer.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -30,6 +31,7 @@ command = APIRouter(prefix='/api/command', tags=['command'])
 _ops = require_role('TRADING_OPS')
 _research = require_role('TRADING_OPS', 'RISK_APPROVER')
 _admin = require_role('ADMIN')
+_risk = require_role('RISK_APPROVER')   # 1.43.1: signal library entries, as on Signals › Signal library
 TF = r'^(M1|M5|M15|M30|H1|H4|D1|W1)$'
 
 
@@ -119,6 +121,47 @@ def run_now(payload: RunIn, user: Principal = Depends(_research)):
     if payload.wait:   # small scopes (one instrument, a few formulas) answer at once
         return truth.run('MANUAL', user.username, scope)
     return truth.start_background('MANUAL', user.username, scope)
+
+
+@router.get('/history')
+def history(response: Response, account_id: UUID, symbol: str = Query(max_length=60), _: str = Depends(require_operator)):
+    """Stored broker bars per timeframe of one instrument (1.43.1): Formula proof shows "H1: 8 545 bars since 2022" and
+    greys a timeframe out when there is too little to prove anything."""
+    _ns(response)
+    with store.transaction('read') as db:
+        rows = db.execute("""SELECT timeframe, count(*) AS bars, min(bar_time) AS first, max(bar_time) AS last FROM md_bars
+                             WHERE account_id=%s AND broker_symbol=%s AND timeframe IN ('M15','M30','H1','H4','D1') GROUP BY 1""",
+                          (str(account_id), symbol)).fetchall()
+    return {'items': {r['timeframe']: {'bars': r['bars'], 'first': r['first'].isoformat(), 'last': r['last'].isoformat()} for r in rows},
+            'min_bars': 1000}
+
+
+class ToLibraryIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/truth/cells/{cell_id}/library')
+def to_library(cell_id: UUID, payload: ToLibraryIn, user: Principal = Depends(_risk)):
+    """Add a researched formula to the signal library exactly as it was proven (1.43.1): the registry's default
+    parameters (what research replays) and research's entry threshold, so the live board shows the formula that was
+    measured, not a variant of it."""
+    from .trading import signal_library
+    with store.transaction('read') as db:
+        c = db.execute('SELECT kind, params_hash, status, timeframe FROM truth_cells WHERE id=%s', (str(cell_id),)).fetchone()
+        if not c:
+            raise HTTPException(404, 'No such research cell.')
+        cfg = truth.settings(db)
+        same = json.dumps(signal_library.params_of(c['kind'], {}))
+        if db.execute('SELECT 1 FROM sig_definitions WHERE code=%s OR (kind=%s AND parameters=%s::jsonb)',
+                      (c['kind'], c['kind'], same)).fetchone():
+            raise HTTPException(409, f"{c['kind']} is already in your signal library.")
+    from .trading import strategy_lib
+    e = strategy_lib.get(c['kind'])
+    data = signal_library.DefinitionIn(code=c['kind'], name=e.get('label') or c['kind'], kind=c['kind'], parameters={},
+                                       threshold=float(cfg['threshold']), status='ACTIVE',
+                                       notes=f"Added from Formula proof ({c['status'].lower()} on {c['timeframe']}).", reason=payload.reason)
+    return signal_library.save(user.username, data)
 
 
 @router.get('/truth/status')

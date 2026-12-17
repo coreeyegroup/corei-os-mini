@@ -88,6 +88,7 @@ RULES: list[tuple[frozenset[str], str, str]] = [
     (W, r'^/api/trading/deployments/\{deployment_id\}/pilot', 'strategy.run.activate'),
     # 1.39.0: Instrument cockpit and Command view
     (W, r'^/api/cockpit/settings$', 'org.settings.edit'),
+    (W, r'^/api/cockpit/truth/cells/\{cell_id\}/library$', 'strategy.edit'),   # 1.43.1: adds a signal definition
     (W, r'^/api/cockpit/truth/cells/\{cell_id\}/status$', 'strategy.backtest'),   # Production also needs strategy.version.approve (handler)
     (W, r'^/api/cockpit/truth', 'strategy.backtest'),
     (W, r'^/api/cockpit/decisions/\{decision_id\}/(approve|reject)$', 'trading.order.place'),

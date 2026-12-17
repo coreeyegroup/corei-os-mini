@@ -164,6 +164,14 @@ class Cockpit(tt.Trading):
         self.assertIn(ema['status'], ('CANDIDATE', 'VALIDATED'))
         runs = self.ok(self.alice.get('/api/cockpit/truth/runs'))['items']
         self.assertEqual(runs[0]['status'], 'DONE')
+        # 1.43.1: the run tells what it covered, how far it got and what came out
+        st0 = runs[0]['stats']
+        self.assertEqual((st0['progress']['done'], st0['progress']['total'], st0['progress']['now']), (1, 1, ''))
+        self.assertEqual((st0['targets'], st0['timeframes'], st0['formulas']), (['EURUSD'], ['H1'], 4))
+        self.assertEqual({p['kind'] for p in st0['proven']}, {c['kind'] for c in cells['items'] if c['status'] in ('VALIDATED', 'PRODUCTION')})
+        hist = self.ok(self.alice.get('/api/cockpit/history', params={'account_id': a['id'], 'symbol': 'EURUSD'}))
+        self.assertEqual(hist['items']['H1']['bars'], 1500)
+        self.assertNotIn('D1', hist['items'])
         # --- the cockpit
         v = self.ok(self.alice.get('/api/cockpit/view', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))
         rows = {r['kind']: r for r in v['formulas']}
@@ -201,6 +209,23 @@ class Cockpit(tt.Trading):
         self.assertEqual(self.ok(self.alice.get('/api/cockpit/truth/status', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'D1'}))['items'], {})
         self.ok(olga.get('/api/cockpit/truth/status', params={'account_id': a['id'], 'symbol': 'EURUSD', 'tf': 'H1'}))
         self.ok(olga.post(f"/api/cockpit/truth/cells/{ema['id']}/status", json={'status': 'RETIRED', 'reason': 'observer cannot'}), 403)
+        # 1.43.1: a proven formula outside the library shows in Explain and joins the library as it was proven
+        tma = by['TRIPLE_MA']
+        with self.connect() as db:
+            db.execute("UPDATE truth_cells SET status='VALIDATED' WHERE id=%s", (tma['id'],))
+            db.execute("DELETE FROM sig_definitions WHERE kind='TRIPLE_MA'")
+        ex = self.ok(self.alice.get('/api/trading/signal-library/explain', params={'account_id': a['id'], 'symbol': 'EURUSD', 'timeframe': 'H1'}))['items']
+        m_row = [r for r in ex if r['kind'] == 'TRIPLE_MA']
+        self.assertEqual(len(m_row), 1, 'the proven formula is shown although it is not in the library')
+        self.assertFalse(m_row[0]['in_library'])
+        self.assertEqual(m_row[0]['threshold'], 40.0, 'with the threshold research used')
+        self.assertTrue(all(r['in_library'] for r in ex if r['kind'] != 'TRIPLE_MA'))
+        self.ok(olga.post(f"/api/cockpit/truth/cells/{tma['id']}/library", json={'reason': 'observer cannot'}), 403)
+        made = self.ok(self.alice.post(f"/api/cockpit/truth/cells/{tma['id']}/library", json={'reason': 'proven on EURUSD H1'}))
+        self.assertEqual((made['code'], made['kind'], float(made['threshold']), made['status']), ('TRIPLE_MA', 'TRIPLE_MA', 40.0, 'ACTIVE'))
+        self.ok(self.alice.post(f"/api/cockpit/truth/cells/{tma['id']}/library", json={'reason': 'again please'}), 409)
+        ex2 = self.ok(self.alice.get('/api/trading/signal-library/explain', params={'account_id': a['id'], 'symbol': 'EURUSD', 'timeframe': 'H1'}))['items']
+        self.assertTrue([r for r in ex2 if r['kind'] == 'TRIPLE_MA'][0]['in_library'])
         # --- settings
         s = self.ok(self.alice.get('/api/cockpit/settings'))
         self.assertEqual(s['value']['take_p'], 0.55)

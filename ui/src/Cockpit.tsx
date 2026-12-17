@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CandlestickSeries, LineSeries, createChart, createSeriesMarkers, type IChartApi, type SeriesMarker, type Time } from 'lightweight-charts';
 import { api } from './Configuration';
 import { goto, setUrlParam, urlParam } from './nav';
+import FormulaProof from './FormulaProof';
 import StageShell, { Kpis, Msg, ago, pill, useData, type Ctx, type Row } from './StageShell';
 import { Info } from './Info';
 import './cockpit.css';
@@ -170,10 +171,13 @@ export function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: st
   const [d, , reload] = useData<Row>(`cockpit/formula?${q}&kind=${kind}`, 0, [kind, q]);
   const [feat, setFeat] = useState('session');
   const [reason, setReason] = useState('');
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(''), [added, setAdded] = useState('');
   if (!d) return <div className="sck-card"><p>Loading {kind}…</p></div>;
   const st: Row = d.stats ?? {};
   const move = (status: string) => act(() => api(`cockpit/truth/cells/${d.id}/status`, 'POST', { status, reason }), setErr, () => { setReason(''); reload(); done(); });
+  // 1.43.1: a proven formula joins the signal library exactly as it was measured (defaults, research's threshold)
+  const toLibrary = () => act(() => api(`cockpit/truth/cells/${d.id}/library`, 'POST', { reason }), setErr,
+    (r: Row) => { setReason(''); setAdded(`Added to your signal library as ${r.code} (threshold ${Number(r.threshold)}): the live board and Explain now show it.`); done(); });
   return <div className="sck-card" role="region" aria-label={`${kind} truth`}>
     <div className="sck-card-head"><b>{d.label}</b> <code>{kind}</code> {pill(d.status, STATUS_CLS[d.status])} <span>grade <b>{d.grade}</b> <small>{d.source}</small></span>
       <button type="button" className="link" onClick={close}>close</button></div>
@@ -221,8 +225,9 @@ export function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: st
         {['VALIDATED', 'PRODUCTION'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} onClick={() => void move('WATCH')}>Put on Watch</button>}
         {d.status !== 'RETIRED' && <button type="button" disabled={reason.trim().length < 5} onClick={() => void move('RETIRED')}>Retire</button>}
         {['RETIRED', 'WATCH'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} onClick={() => void move('CANDIDATE')}>Reset to Candidate</button>}
+        {ctx.canRisk && ['VALIDATED', 'PRODUCTION'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} title="Create a signal library entry with the parameters and threshold research measured" onClick={() => void toLibrary()}>Add to my library</button>}
       </div>}
-      <Msg error={err} />
+      <Msg error={err} notice={added} />
     </>}
   </div>;
 }
@@ -490,7 +495,7 @@ export default function Cockpit() {
   return <StageShell view="Cockpit" title="Signal cockpit" single allPanels={false} defaultSection="instrument" sections={[
     { id: 'instrument', label: 'Instrument cockpit', group: 'Work', hint: 'Every formula on one instrument: strength, measured probability, the Brain, the plan and the chart', render: ctx => <InstrumentPane ctx={ctx} /> },
     { id: 'decisions', label: 'Decisions', group: 'Work', hint: 'Plans held for approval, placed, rejected, expired', render: ctx => <DecisionsPane ctx={ctx} /> },
-    { id: 'research', label: 'Research factory', group: 'Monitor', hint: 'Runs and every formula × instrument × timeframe with its status', render: ctx => <ResearchPane ctx={ctx} /> },
+    { id: 'research', label: 'Research factory', group: 'Monitor', hint: 'Runs and every formula × instrument × timeframe with its status', render: ctx => <FormulaProof ctx={ctx} /> },
     { id: 'watches', label: 'Watches', group: 'Configure', hint: 'Which instruments are decided on every bar, and Show / Ask / Auto', render: ctx => <WatchesPane ctx={ctx} /> },
     { id: 'settings', label: 'Research settings', group: 'Configure', hint: 'Barriers, costs, validation bars, the Brain and the plan', render: ctx => <SettingsPane ctx={ctx} /> },
     { id: 'grades', label: 'Evidence grades', group: 'Overview', hint: 'A institutional or peer-reviewed · B practitioner · C unproven', render: () => <GradesPane /> },

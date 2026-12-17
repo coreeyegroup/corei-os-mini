@@ -214,8 +214,22 @@ export function SignalExplain({ ctx }: { ctx?: Ctx } = {}) {
   const [card, setCard] = useState('');
   const [data, error] = useData<Row>(f.src ? `trading/signal-library/explain?account_id=${account}&symbol=${encodeURIComponent(symbol)}&timeframe=${f.tf}` : null, 60_000, [f.src, f.tf]);
   const [big, setBig] = useState('');
+  const [show, setShow] = useState<'ALL' | 'PROVEN' | 'LIBRARY' | 'NOT_MEASURED'>('ALL');   // 1.43.1
   const chosen = (data?.items ?? []).find((r: Row) => r.code === big);
   const cons = data?.consensus;
+  const isProven = (r: Row) => ['PRODUCTION', 'VALIDATED'].includes(proof?.[r.kind]?.status ?? '');
+  const all: Row[] = data?.items ?? [];
+  const provenHere = all.filter(isProven).sort((a, b) => (proof?.[b.kind]?.t ?? 0) - (proof?.[a.kind]?.t ?? 0));
+  const library = all.filter(r => r.in_library !== false && !isProven(r));
+  const keep = (r: Row) => show === 'ALL' || (show === 'PROVEN' && isProven(r)) || (show === 'LIBRARY' && r.in_library !== false)
+    || (show === 'NOT_MEASURED' && !proof?.[r.kind]);
+  const cardOf = (r: Row) => <div key={r.code} className={`sig-card ${big === r.code ? 'sel' : ''}`}>
+      <header><b>{r.code}</b> <small className="cfg-note">{r.family}</small> <ProofChip cell={proof?.[r.kind]} open={ctx && proof?.[r.kind] ? () => setCard(r.kind) : undefined} />{r.in_library === false && <small className="cfg-pill muted" title="Proven here but not in your signal library: open its card to add it">not in my library</small>}<button className="linkish" onClick={() => showGraph(r.graph?.code ?? `SIG_${r.kind}`)} title="Open as a graph with these numbers">{r.graph ? `graph ${r.graph.code}` : 'graph'}</button><span className={`sig-badge ${scoreCls(r.score)}`}>{fmtScore(r.score)}</span>{dirPill(r.direction)}</header>
+      <p className="sig-eqline"><small>Formula</small><code className="sig-eq">{r.equation}</code></p>
+      <p className="sig-eqline"><small>This bar</small><code className="sig-eq">{r.worked}</code></p>
+      <Inputs inputs={r.inputs} />
+      <span className="sig-cardfoot"><MiniSpark values={r.recent ?? []} threshold={Number(r.threshold)} /><button className="link" onClick={() => setBig(r.code)}>chart with price →</button></span>
+    </div>;
   return <section className="intel">
     <FocusBar label="Explain">{data && <small className="cfg-note">{data.bars} bars ({String(data.bar_source).toLowerCase().replace(/_/g, ' ')}) · last close {fmtVal(Number(data.last_close))} at {when(data.last_bar)}</small>}</FocusBar>
     <Msg error={error} />
@@ -224,13 +238,12 @@ export function SignalExplain({ ctx }: { ctx?: Ctx } = {}) {
     {chosen && data && <div className="sig-detail"><h4>{chosen.code} on {data.symbol} {data.timeframe} — last {Math.min(200, data.closes?.length ?? 0)} bars <button className="link" onClick={() => setBig('')}>close</button></h4>
       <ScoreChart series={(data.closes ?? []).map((c: Row, k: number) => ({ close: c.close, score: chosen.history?.[k - ((data.closes?.length ?? 0) - (chosen.history?.length ?? 0))] ?? null }))} threshold={Number(chosen.threshold)} /></div>}
     {card && ctx && <FormulaCard q={`account_id=${account}&symbol=${encodeURIComponent(symbol)}&tf=${f.tf}`} kind={card} close={() => setCard('')} ctx={ctx} done={() => undefined} />}
-    {data && <div className="sig-cards">{(data.items ?? []).map((r: Row) => <div key={r.code} className={`sig-card ${big === r.code ? 'sel' : ''}`}>
-      <header><b>{r.code}</b> <small className="cfg-note">{r.family}</small> <ProofChip cell={proof?.[r.kind]} open={ctx && proof?.[r.kind] ? () => setCard(r.kind) : undefined} /><button className="linkish" onClick={() => showGraph(r.graph?.code ?? `SIG_${r.kind}`)} title="Open as a graph with these numbers">{r.graph ? `graph ${r.graph.code}` : 'graph'}</button><span className={`sig-badge ${scoreCls(r.score)}`}>{fmtScore(r.score)}</span>{dirPill(r.direction)}</header>
-      <p className="sig-eqline"><small>Formula</small><code className="sig-eq">{r.equation}</code></p>
-      <p className="sig-eqline"><small>This bar</small><code className="sig-eq">{r.worked}</code></p>
-      <Inputs inputs={r.inputs} />
-      <span className="sig-cardfoot"><MiniSpark values={r.recent ?? []} threshold={Number(r.threshold)} /><button className="link" onClick={() => setBig(r.code)}>chart with price →</button></span>
-    </div>)}</div>}
+    {data && <div className="intel-bar" role="group" aria-label="Show formulas">{(['ALL', 'PROVEN', 'LIBRARY', 'NOT_MEASURED'] as const).map(k =>
+      <button key={k} type="button" className={show === k ? 'primary' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{({ ALL: 'All', PROVEN: 'Proven here', LIBRARY: 'My library', NOT_MEASURED: 'Not measured' })[k]}</button>)}</div>}
+    {data && provenHere.some(keep) && <><h4 className="sig-group">Proven here <small className="cfg-note">measured over the full history on {data.symbol} {data.timeframe}; open a chip for the evidence, add to your library from the card</small></h4>
+      <div className="sig-cards" aria-label="Proven here">{provenHere.filter(keep).map(cardOf)}</div></>}
+    {data && library.some(keep) && <><h4 className="sig-group">My library</h4>
+      <div className="sig-cards" aria-label="My library">{library.filter(keep).map(cardOf)}</div></>}
   </section>;
 }
 
