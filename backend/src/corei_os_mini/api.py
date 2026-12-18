@@ -154,6 +154,8 @@ app.include_router(strategy_studio_router)
 app.include_router(strategy_scan_runs.router)
 app.include_router(research_campaigns.router)
 app.include_router(config_router)
+from .manual import router as manual_router  # noqa: E402  (1.44.0)
+app.include_router(manual_router)
 
 # Integration gateway (0.65.0): /api/v1/automation for external applications, /api/config/integrations for administrators.
 from fastapi import Request as _Request  # noqa: E402

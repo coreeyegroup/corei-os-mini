@@ -152,6 +152,10 @@ def health() -> dict:
     except HTTPException as exc:
         add('Responsiveness', 'Responsiveness', 'UNKNOWN', str(exc.detail))
 
+    # Documentation (1.44.0): the manual's own health — pages behind the code, items without a page, readers' reports
+    from . import manual
+    manual.checks(add)
+
     # Host
     for path in ('/', '/var/lib/postgresql', '/opt/corei-os-mini'):
         d = _disk(path)

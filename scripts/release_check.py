@@ -121,7 +121,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f'release check: {found[-1]}')
     if not found:
         print(f"release check: OK ({versions(ROOT)['VERSION']}" + (f", base {base['version']})" if base else ')'))
+    docs_report()
     return 1 if found else 0
+
+
+def docs_report() -> None:
+    """1.44.0 (DEC-208): the manual's state, as information only — it never changes the result of the release check.
+    Update the pages it names (or let the nightly documentation run do it): see docs/manual/README.md."""
+    for script, args in (('docs_generate.py', ['--check']), ('docs_status.py', [])):
+        try:
+            out = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), *args], cwd=ROOT, capture_output=True,
+                                 text=True, timeout=300).stdout.strip()
+            print(f'release check (information): {out}' if out else '')
+        except Exception as exc:   # never fatal
+            print(f'release check (information): {script} did not run: {exc}')
 
 
 if __name__ == '__main__':

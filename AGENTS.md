@@ -21,6 +21,7 @@ never narrow a market, provider, feature or setting without the owner's explicit
 | Gaps and work items | `docs/GAP_REGISTER.md` (gap IDs such as C-05, `MW-n` per release) | Each MW defined once **(checked)**; update the status of every gap you close |
 | Database changes | `backend/sql/NNN_words.sql`, applied in order, never edited after merge | Unique numbers, new ones above main's last **(checked)** |
 | Evidence of readiness | Evidence register (Setup › Team & alerts) | Records, never edits |
+| The manual (how every screen works) | `docs/manual/` (shown in the app: Manual, 📖) | Update the page of every screen you change; reference is generated; never blocks a release (information only, see §3 step 4) |
 
 ## 3. How to make a change
 
@@ -37,6 +38,12 @@ never narrow a market, provider, feature or setting without the owner's explicit
 4. **Record the release** in the same pull request:
    - `CHANGELOG.md` entry naming the agent, what changed, gap IDs, and what was not verified;
    - `DEC-n` in `docs/DECISIONS.md` for any decision; `MW-n` line and gap statuses in `docs/GAP_REGISTER.md`.
+   - **the manual** (1.44.0, DEC-208): update `docs/manual/pages/<screen>.md` (and any guide) for every screen,
+     section, setting or workflow you changed — plain words, point by point, steps with the exact button names, a
+     diagram for a flow; then `python3 scripts/docs_generate.py` (reference from the code) and
+     `python3 scripts/docs_status.py` (STATUS.json). Write "Docs:" in the CHANGELOG entry with the pages updated.
+     This never blocks a release: pages left behind are marked "Review pending" in the app and in Health, and the
+     nightly documentation run or the next release brings them up to date. See `docs/manual/guides/maintaining-the-manual.md`.
 5. **Check:** `python scripts/release_check.py --base origin/main` must print `OK`.
 6. **Pull request:** fill in the template (agent, version, gap IDs, evidence, guardrails, verified / not verified).
 7. **Merge only when green and current.** If main moved while CI ran, merge main again, re-take numbers if needed,

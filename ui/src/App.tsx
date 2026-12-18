@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Configuration from "./Configuration";
 import Infrastructure, { Health, SignIn } from "./Infrastructure";
 import AccessView, { OrgSwitcher, useMe } from "./Access";
+import Manual, { openManualFor } from "./Manual";
 import { useAudience } from "./audience";
 import MarketData from "./MarketData";
 import Intelligence from "./Intelligence";
@@ -82,12 +83,13 @@ const descriptions: Record<View, string> = {
   Flow: "Calculation flow: every calculation, formula and equation as nodes and wires (n8n-style), with live values",
   Cockpit: "Signal cockpit: every formula's measured truth on one instrument, the Combination Brain, the trade plan and the chart, watches and decisions",
   Command: "Command view: every account by person, broker, strategy, risk and execution, with what needs attention first",
+  Manual: "Manual: how every screen works — architecture, settings, flows and step-by-step workflows, for your role",
 };
-const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow',Access:'Access',Cockpit:'Cockpit',Command:'Command'};
+const activityLabels:Record<View,string>={Overview:'Home','My Workspaces':'Workspaces','Market data':'Market',Intelligence:'Intel','Option chain':'Options',Signals:'Signals',Strategies:'Strategy','Strategy Studio':'Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Flow',Access:'Access',Cockpit:'Cockpit',Command:'Command',Manual:'Manual'};
 /* The rail: home, then the trading flow in order (1 market data → 8 post-trade), watching, setting up. */
-const RAIL:(View|'-')[]=['Overview','Command','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Cockpit','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Access','Infrastructure'];
-const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow',Access:'Access & organisations',Cockpit:'Signal cockpit',Command:'Command view'};
-const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22,Access:26,Cockpit:27,Command:28};
+const RAIL:(View|'-')[]=['Overview','Command','My Workspaces','-','Market data','Intelligence','Option chain','Signals','Cockpit','Strategies','Strategy Studio','Risk','Portfolio','Execution','Post-trade','Flow','-','Operations','-','Configuration','Access','Infrastructure','-','Manual'];
+const viewTitle:Record<View,string>={Overview:'Home','My Workspaces':'My workspaces','Market data':'Market data',Intelligence:'Market intelligence','Option chain':'Option chain',Signals:'Signals',Strategies:'Strategies','Strategy Studio':'Strategy Studio',Risk:'Risk',Portfolio:'Portfolio',Execution:'Execution','Post-trade':'Post-trade',Configuration:'Setup',Operations:'Monitor',Infrastructure:'System',Settings:'Settings',Flow:'Calculation flow',Access:'Access & organisations',Cockpit:'Signal cockpit',Command:'Command view',Manual:'Manual'};
+const iconIndex:Record<View,number>={Overview:15,'My Workspaces':16,'Market data':1,Intelligence:17,'Option chain':25,Signals:12,Strategies:18,'Strategy Studio':19,Risk:13,Portfolio:20,Execution:21,'Post-trade':14,Configuration:23,Operations:8,Infrastructure:10,Settings:24,Flow:22,Access:26,Cockpit:27,Command:28,Manual:29};
 function stored() {
   try {
     return initialLayout(localStorage.getItem(key));
@@ -402,6 +404,7 @@ export default function App() {
     if (view === "Infrastructure") return aud.sees(view) ? <Infrastructure/>
       : <div className="content"><p className="cfg-note" role="note">System (server, database and history) belongs to the platform team that runs this installation. Your organisation's settings are under <button type="button" className="linkish" onClick={()=>goto('Access','settings')}>Access › Settings</button>.</p></div>;
     if (view === "Access") return <AccessView/>;
+    if (view === "Manual") return <Manual/>;
     if (view === "Market data") return <MarketData/>;
     if (view === "Settings") return <SettingsView appearance={appearance} themes={themes} setAppearance={appearancePatch} resetAppearance={()=>setAppearance({...defaultAppearance})}
       layout={layout} setLayout={p=>patch(p)} resetLayout={()=>{if(!allowLayoutChange())return;patch({...defaults(layout.workspace)});log("Layout reset");}}
@@ -486,6 +489,7 @@ export default function App() {
           <span>Go to anything…</span><kbd>Ctrl K</kbd>
         </button>
         <TopBarStatus overview={overview} signedOut={signedOut} setup={setupState} live={live} platform={aud.platform} open={(v,section)=>{if(section)goto(v,section);go(v);}}/>
+        <button type="button" className="top-manual" aria-label="Manual for this page" title="Manual for this page (how it works, settings, steps)" onClick={()=>openManualFor(active)}>📖</button>
         {!signedOut && <OrgSwitcher/>}
         <TopBarRight overview={overview} layout={layout} patch={p=>patch(p)} open={(v,section)=>{if(section)goto(v,section);go(v);}} onBell={()=>patch({bottom:true})}/>
       </header>

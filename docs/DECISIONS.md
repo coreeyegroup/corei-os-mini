@@ -2566,3 +2566,19 @@ Decisions:
   moves it off the web API. Heavy background work belongs in its own process when pages slow down (COREI_INTEL_SERVICE,
   COREI_RISK_SERVICE); the API keeps a standby that takes over through the lease.
 
+## DEC-208 · The manual lives with the code, is filtered per person, and is kept current without blocking (1.44.0, MW-104)
+Source: the owner, 18 Dec 2026: detailed documents for every left-bar item (architecture, structure, features, options,
+controls, settings, configuration, flows, workflows), each operator seeing what belongs to them, always updated — and
+"none of the existing should block".
+
+Decisions:
+- **One source, in the repository.** Markdown in `docs/manual/`, changed in the same pull request as the code; shown in
+  the app (Manual, 📖). Existing design documents stay and are listed.
+- **Facts of the code are generated, explanations are written.** Screens and sections, permissions and routes, formulas,
+  defaults, jobs and tables come from `scripts/docs_generate.py`; people write purpose, steps, flows and reasons.
+- **Filtered on the server.** Audience and permission per page and per block, the same rules as the screens; a page you
+  may not read is indistinguishable from a missing one.
+- **Never blocking.** No check fails a release because of the manual. Pages behind their code are marked "Review
+  pending" (with the changes since) where readers and the developer see them; the next release or a nightly
+  documentation run brings them up to date. Readers report wrong or missing parts from any page.
+- **Plain and professional.** Point by point, basic first and advanced last, exact button names, a diagram for every flow.
