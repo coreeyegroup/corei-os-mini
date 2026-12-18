@@ -461,12 +461,17 @@ def _render(d: dict) -> tuple[str, str]:
 
 
 def send_pending(transaction=store.transaction, limit: int = 30) -> int:
+    """1.43.3: one delivery per transaction. Sending up to `limit` messages inside one transaction kept it open (idle in
+    transaction) for 20 s and more on the live server while Telegram and e-mail answered; now each message holds only its
+    own row, and only while it is sent."""
     sent = 0
-    with transaction('update') as db:
-        rows = db.execute("SELECT * FROM ntf_deliveries WHERE status='PENDING' AND (not_before IS NULL OR not_before <= now()) "
-                          'ORDER BY (severity = %s) DESC, id LIMIT %s FOR UPDATE SKIP LOCKED', ('CRITICAL', limit)).fetchall()
-        token = None
-        for d in rows:
+    token = None
+    for _ in range(limit):
+        with transaction('update') as db:
+            d = db.execute("SELECT * FROM ntf_deliveries WHERE status='PENDING' AND (not_before IS NULL OR not_before <= now()) "
+                           'ORDER BY (severity = %s) DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED', ('CRITICAL',)).fetchone()
+            if not d:
+                break
             text, mail = _render(d)
             try:
                 if d['channel'] == 'TELEGRAM':

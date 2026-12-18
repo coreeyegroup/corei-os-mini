@@ -147,18 +147,24 @@ _SETUP_PATHS = ('/api/operator/password', '/api/operator/logout', '/api/operator
                 '/api/operator/mfa/status')
 
 
+LAST_SEEN_EVERY = 60   # seconds: how often a session's last_seen_at is refreshed (1.43.3)
+
+
 def session_user(request: Request) -> Principal:
     """Any signed-in user. Users who must change their password can only do that."""
     token = request.cookies.get(COOKIE, '')
     if not token or len(token) > 128:
         raise HTTPException(401, 'Sign in to access operational records')
     with store.transaction('read') as db:
+        # 1.43.3: read the session without locking it. Updating last_seen_at on every request made all of one person's
+        # parallel requests queue on the same row (17 waiting on the live server, 18 Dec 2026); it is now refreshed at most
+        # once a minute, as the last step below, and never waited for (SKIP LOCKED).
         row = db.execute(
-            "UPDATE cfg_sessions s SET last_seen_at=now() FROM cfg_users u, (SELECT last_seen_at AS prev FROM cfg_sessions WHERE token_hash=%s) p "
-            "WHERE s.token_hash=%s AND s.expires_at > now() AND u.id=s.user_id AND u.status='ACTIVE' "
-            "RETURNING u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at, "
-            "u.platform_roles, u.created_at, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id, p.prev",
-            (_token_hash(token), _token_hash(token))).fetchone()
+            "SELECT u.id, u.username, u.display_name, u.roles, u.must_change_password, u.account_scope, u.mfa_enabled_at, "
+            "u.platform_roles, u.created_at, COALESCE(s.tenant_id, u.home_tenant_id) AS tenant_id, s.last_seen_at AS prev "
+            "FROM cfg_sessions s JOIN cfg_users u ON u.id=s.user_id "
+            "WHERE s.token_hash=%s AND s.expires_at > now() AND u.status='ACTIVE'",
+            (_token_hash(token),)).fetchone()
         from . import mfa
         from .access import security
         resolved = _resolve(db, dict(row)) if row else None
@@ -170,6 +176,10 @@ def session_user(request: Request) -> Principal:
         setup = bool(row) and authcodes.must_set_up(db, dict(row), bool(
             mfa.required(db, sorted(resolved['legacy'])) or security.mfa_needed(resolved['tenant'], resolved['permissions'], resolved['legacy'],
                                                                                 (resolved.get('membership') or {}).get('restrictions'))))
+        if row and (row['prev'] is None or row['prev'].timestamp() < time.time() - LAST_SEEN_EVERY):
+            db.execute('UPDATE cfg_sessions SET last_seen_at=now() WHERE token_hash IN (SELECT token_hash FROM cfg_sessions '
+                       "WHERE token_hash=%s AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => %s)) "
+                       'FOR UPDATE SKIP LOCKED)', (_token_hash(token), LAST_SEEN_EVERY))
     if not row:
         raise HTTPException(401, 'Sign in to access operational records')
     if request.method not in ('GET', 'HEAD'):

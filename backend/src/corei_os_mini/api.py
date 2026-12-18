@@ -6,6 +6,7 @@ Consumers: uvicorn (systemd corei-os-mini-workstation).
 """
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
@@ -228,6 +229,22 @@ def health(response: Response) -> dict[str, str | bool]:
         "demo_enabled": settings.enable_demo,
         "observed_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@app.middleware('http')
+async def _timing(request: _Request, call_next):
+    """1.43.3: how long each API request takes (Infrastructure > Health > Responsiveness; slow ones logged). Outermost, so
+    it includes the sign-in look-up; streams are left out (they stay open by design)."""
+    path = request.url.path
+    if not path.startswith('/api') or path.endswith('/stream'):
+        return await call_next(request)
+    from . import responsiveness
+    started = time.perf_counter()
+    response = await call_next(request)
+    ms = (time.perf_counter() - started) * 1000
+    response.headers['Server-Timing'] = f'app;dur={ms:.0f}'
+    responsiveness.record(request.method, path, ms, response.status_code)
+    return response
 
 
 @app.post("/api/demo/paper-runs", response_model=PaperRunResult, status_code=201, dependencies=[Depends(require_operator)])

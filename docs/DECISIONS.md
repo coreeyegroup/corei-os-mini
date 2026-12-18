@@ -2552,3 +2552,17 @@ Decisions:
 - **A refused send is 422 with the reason**, never 502: the public site sits behind Cloudflare, which replaces an
   origin 502/504 with its own page and hides the reason (here, a wrong SMTP password). Other routes that can answer
   502 keep it for now; a sweep is a proposal, not done.
+
+## DEC-207 · A request never waits on its own session; responsiveness is measured and shown (1.43.3, MW-103)
+Source: the owner, 17-18 Dec 2026: pages loading slowly; measured live: 17 queries waiting on one session row, API CPU
+80-120% from background work, a notification transaction open 20 s.
+
+Decisions:
+- **Reading a session takes no lock.** "Last seen" is a convenience: refreshed at most once a minute and skipped when
+  another request is refreshing it. Correctness (expiry, idle time-out, status) is read, not written.
+- **No network call inside a long transaction.** A sender holds one row for one message, then commits.
+- **Measure, then show.** Every API request is timed in memory (never written per request); Infrastructure › Health shows
+  request times, the slowest paths, API CPU, database waits and where each background job runs, with the setting that
+  moves it off the web API. Heavy background work belongs in its own process when pages slow down (COREI_INTEL_SERVICE,
+  COREI_RISK_SERVICE); the API keeps a standby that takes over through the lease.
+

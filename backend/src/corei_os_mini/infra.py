@@ -121,6 +121,10 @@ def health() -> dict:
     for name in ('corei-os-mini-workstation', 'caddy', 'postgresql'):
         s = _service(name)
         add('Services', name, s['status'], s['state'] + (f" since {s['since']}" if s['since'] else ''))
+    for flag, name in (('COREI_INTEL_SERVICE', 'corei-os-mini-intel'), ('COREI_RISK_SERVICE', 'corei-os-mini-risk')):   # 1.43.3
+        if (os.getenv(flag) or 'off').lower() == 'on':
+            s = _service(name)
+            add('Services', name, s['status'], s['state'] + (f" since {s['since']}" if s['since'] else ''))
     add('Services', 'API process', 'OK', f"pid {os.getpid()} · up {int(time.time() - _STARTED)} s")
     beat, failed = alerts.heartbeat.get('at'), alerts.heartbeat.get('failed_at')
     if os.getenv('COREI_ALERTS', '').lower() == 'off':
@@ -139,6 +143,14 @@ def health() -> dict:
         add('Services', 'Market intelligence', 'WARN' if st.get('errors') or age is None or age > 300 else 'OK',
             (f"last run {int(age)} s ago · {st['instruments']} instruments · {st['duration_ms']} ms" if age is not None else 'no run yet (first run 15 s after start)')
             + (f" · {len(st['errors'])} errors: {st['errors'][0]}" if st.get('errors') else ''))
+
+    # Responsiveness (1.43.3): request times, API CPU, database waits, where the background jobs run
+    try:
+        from . import responsiveness
+        with store.transaction('read') as db:
+            responsiveness.checks(add, db)
+    except HTTPException as exc:
+        add('Responsiveness', 'Responsiveness', 'UNKNOWN', str(exc.detail))
 
     # Host
     for path in ('/', '/var/lib/postgresql', '/opt/corei-os-mini'):

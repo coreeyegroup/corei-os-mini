@@ -14,7 +14,7 @@ import StageShell, { useData, type Section } from './StageShell';
 import './access.css';
 import { useAudience } from './audience';
 import { MyNotifications, PlatformNotifications, PlatformSignIn, RecoveryRequests } from './Notifications';
-import { A, Loading, PasswordFields, api, useMe, type Row } from './accessKit';
+import { A, MeWait, PasswordFields, api, useMe, useMeOrError, type Row } from './accessKit';
 import MyAccount, { switchOrganisation } from './AccessMe';
 import Team from './AccessTeam';
 import { Activity, Approvals, Family, OrgSettings, Reviews, Roles } from './AccessOrg';
@@ -50,11 +50,11 @@ export function OrgSwitcher() {
 /* ---------- the view ---------- */
 
 export default function AccessView() {
-  const [me] = useMe();
+  const [me, meError] = useMeOrError();
   const aud = useAudience();   // 1.40.0: Roles is for firms, or with "Show advanced screens"
   const [ap] = useData<Row>(me && (me.permissions ?? []).includes('org.view') ? `${A}/approvals` : null, 60_000);
   // 1.38.1: the shell mounts only once the sections are known, so it opens at the chosen or linked section.
-  if (!me) return <div className="content"><Loading what="Access" /></div>;
+  if (!me) return <div className="content"><MeWait what="Access" error={meError} /></div>;
   const has = (p: string) => (me.permissions ?? []).includes(p);
   const platform = !!me.platform;
   const t = me.tenant ?? {};

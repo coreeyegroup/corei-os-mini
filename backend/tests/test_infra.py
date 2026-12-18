@@ -79,6 +79,58 @@ class Infrastructure(unittest.TestCase):
         self.ok(self.olly.get('/api/infra/database'), 403)
         self.ok(self.olly.get('/api/infra/tables/cfg_users'), 403)
 
+    def test_requests_do_not_queue_on_the_session_and_health_shows_responsiveness(self):
+        """1.43.3: last_seen_at is refreshed at most once a minute (no row lock per request); every API request is timed;
+        Health > Responsiveness reports requests, slowest paths, API CPU, database waits and where background jobs run."""
+        from corei_os_mini import responsiveness
+        responsiveness._requests.clear()
+        with self.connect() as db:
+            db.execute("UPDATE cfg_sessions SET last_seen_at = now() - interval '5 minutes' FROM cfg_users u "
+                       "WHERE u.id = cfg_sessions.user_id AND u.username='olly'")
+            db.commit()
+        r = self.olly.get('/api/operator/session')
+        self.ok(r)
+        self.assertRegex(r.headers['server-timing'], r'^app;dur=\d+$')
+
+        def seen():
+            with self.connect() as db:
+                return db.execute("SELECT s.last_seen_at FROM cfg_sessions s JOIN cfg_users u ON u.id=s.user_id WHERE u.username='olly'").fetchone()['last_seen_at']
+        first = seen()
+        with self.connect() as db:
+            self.assertLess(db.execute('SELECT now() - %s::timestamptz AS age', (first,)).fetchone()['age'].total_seconds(), 30, 'a stale session is refreshed')
+        for _ in range(3):
+            self.ok(self.olly.get('/api/operator/session'))
+        self.assertEqual(seen(), first, 'within a minute the session row is not written again')
+        # An idle time-out still signs the person out (it reads the last refresh).
+        with self.connect() as db:
+            db.execute("UPDATE org_tenants SET settings = settings || '{\"idle_minutes\": 5}'::jsonb")
+            db.execute("UPDATE cfg_sessions SET last_seen_at = now() - interval '10 minutes' FROM cfg_users u WHERE u.id = cfg_sessions.user_id AND u.username='olly'")
+            db.commit()
+        self.ok(self.olly.get('/api/operator/session'), 401)
+        with self.connect() as db:
+            db.execute("UPDATE org_tenants SET settings = settings - 'idle_minutes'")
+            db.commit()
+
+        responsiveness.record('GET', '/api/config/accounts/' + str(uuid4()), 2400, 200)
+        with self.assertLogs('corei_os_mini.responsiveness', 'WARNING') as logs:
+            responsiveness.record('GET', '/api/md/plans', 1200, 200)
+        self.assertIn('Slow request: GET /api/md/plans took 1200 ms', logs.output[0])
+        report = self.ok(self.alice.get('/api/infra/health'))
+        checks = {c['name']: c for c in report['checks'] if c['group'] in ('Responsiveness', 'Background jobs')}
+        self.assertRegex(checks['Web requests (15 min)']['detail'], r'\d+ requests · median \d+ ms · 95% under \d+ ms · slowest 2400 ms · 2 over 1 s')
+        self.assertIn('GET /api/config/accounts/{id} 2400 ms', checks['Slowest requests']['detail'])
+        self.assertEqual(checks['Slowest requests']['status'], 'WARN')
+        self.assertIn('API process CPU', checks)
+        self.assertRegex(checks['Database waits now']['detail'], r'\d+ running · \d+ waiting on a lock · \d+ open transaction')
+        self.assertEqual(checks['Intelligence engine']['detail'], 'not running now (no live lease)')
+        with self.connect() as db:
+            db.execute("INSERT INTO md_leases(name, holder, expires_at) VALUES ('intelligence-engine', %s, now() + interval '1 minute'), "
+                       "('risk-monitor', 'core-node:1', now() + interval '1 minute')", (f'core-node:{os.getpid()}',))
+            db.commit()
+        checks = {c['name']: c for c in self.ok(self.alice.get('/api/infra/health'))['checks'] if c['group'] == 'Background jobs'}
+        self.assertIn('runs in inside the web API — set COREI_INTEL_SERVICE=on', checks['Intelligence engine']['detail'])
+        self.assertEqual(checks['Risk monitor']['detail'], 'runs in its own process (corei-os-mini-risk)')
+
     def test_table_view_hides_secrets_and_filters(self):
         overview = self.ok(self.alice.get('/api/infra/database'))
         modes = {t['name']: t['mode'] for t in overview['tables']}
