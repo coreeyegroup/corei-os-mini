@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[],stagePuts=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];const ocV11=[];const ocEvents=[{id:'ev-1',at:'2026-12-05T04:30:00Z',name:'RBI policy',kind:'CENTRAL_BANK',impact:'HIGH',underlyings:[],source:'manual'}];
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let meSignedOut=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];const ocV11=[];const ocEvents=[{id:'ev-1',at:'2026-12-05T04:30:00Z',name:'RBI policy',kind:'CENTRAL_BANK',impact:'HIGH',underlyings:[],source:'manual'}];
  let campaignCreated=false,campaignReviewed=false,campaignDrafted=false;
  const campaignKey={instrument:'EURUSD',timeframe:'H1',recipe:'EMA_TREND'};
  const campaignMetrics={net_pnl:'100',currency:'USD',trades:40,max_drawdown_pct:'5',return_pct:'1'};
@@ -340,6 +340,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
    if(ocMdPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl-ix',account_id:'acc-up1',broker_symbol:'NSE_INDEX|Nifty 50',instrument_id:'i-n50',status:'ACTIVE',schedule:'ALWAYS'}]});   // 0.97.0 data check
    // 1.33.0 organisations and access
+   if(meSignedOut&&url.endsWith('/api/access/me'))return {ok:false,status:401,json:async()=>({detail:'Sign in to access operational records'})};   // 1.43.3
    if(url.endsWith('/api/access/me'))return ok({username:'alice',tenant:{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',status:'ACTIVE',jurisdiction:'GLOBAL',base_currency:'USD'},
      settings:{self_approval:{mode:'SECOND_PERSON'},grant_approval:'SECOND_PERSON',duty_set:'FULL'},organisations:[{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',membership:'MEMBER'}],
      platform_roles:['PLATFORM_OWNER'],via_platform:false,permissions:['org.view','org.members.manage','org.grants.approve','org.reviews.decide','org.delegations.manage','org.settings.edit','org.roles.manage','org.sod.manage'],
@@ -2510,6 +2511,12 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   sec('Isolation tiers').click();await settle(8);
   assert.match(w.document.body.textContent,/org_p_carol/);
   assert.match(w.document.body.textContent,/preflight → pause → copy → structure → verify → switch → resume/);
+  // 1.43.3: signed out, Access says so (with a Sign in button) instead of "Loading Access…" for ever
+  meSignedOut=true;await go('Overview');await settle(4);w.document.querySelector('[aria-label^="Close Access in group"]').click();await settle(4);await go('Access');await settle(10);
+  const out=w.document.querySelector('.acc-signedout');
+  assert.ok(out,'signed out: a message, not an endless Loading');assert.match(out.textContent,/You are signed out\. Sign in to see Access\./);
+  assert.ok(!/Loading Access/.test(w.document.body.textContent));
+  meSignedOut=false;
   console.log('PASS: access: three groups, one section at a time, My account with QR code and devices, organisations with breadcrumbs, plans and a danger zone, Team with invitations and groups, person page with security and limits, approvals, settings, roles matrix, activity, reviews, logins, permission map, isolation tiers.');}
  await go('Overview');await settle(6);
  assert.deepEqual(errors.filter(e=>!/Not mocked/.test(e)),[]);

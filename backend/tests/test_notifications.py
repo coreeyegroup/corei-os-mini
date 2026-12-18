@@ -80,20 +80,24 @@ class Notifications(tl.PlatformLockdown):
         link = self.ok(owner.post(f'{N}/me/telegram/link'))
         self.assertTrue(link['url'].startswith('https://t.me/CoreiTestBot?start='))
         code = link['url'].split('start=')[1]
-        sent = []
+        sent, committed = [], []
 
         def fake(token, method, payload, timeout=15):
             if method == 'getUpdates':
                 return {'result': [{'update_id': 7, 'message': {'text': f'/start {code}', 'chat': {'id': 4242, 'type': 'private'},
                                                                   'from': {'username': 'soma'}}}]}
             sent.append((method, payload))
+            with store.transaction('read') as db:   # 1.43.3: each message commits before the next is sent
+                committed.append(db.execute("SELECT count(*) AS n FROM ntf_deliveries WHERE channel='TELEGRAM' AND status='SENT'").fetchone()['n'])
             return {'ok': True}
         with patch.object(notify, '_telegram', fake):
             self.assertEqual(notify.poll_telegram(), 1)
             me = self.ok(owner.get(f'{N}/me'))
             self.assertIn('@soma', [c['label'] for c in me['contacts'] if c['kind'] == 'TELEGRAM'])
             self.ok(owner.post(f'{N}/me/test'))
+            self.ok(owner.post(f'{N}/me/test'))
             notify.send_pending()
+        self.assertEqual(committed[-2:], [committed[-2], committed[-2] + 1], 'the first message was committed before the second was sent')
         texts = [p['text'] for m, p in sent if m == 'sendMessage']
         self.assertTrue(any('Test notification' in t for t in texts), texts)
         self.assertTrue(all(p['chat_id'] == '4242' for m, p in sent if m == 'sendMessage'))

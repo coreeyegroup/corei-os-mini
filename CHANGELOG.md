@@ -4,6 +4,30 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.43.3] · 2026-12-18 · Agent: Claude
+Pages slow (7-26 s) although each request alone answers in 0.3-0.6 s (owner, 17-18 Dec 2026: "web page loading slow",
+Access, Notifications). MW-103, DEC-207.
+- **Cause, measured on the live server.** One person's parallel requests queued on their own session row: every
+  signed-in request ran `UPDATE cfg_sessions SET last_seen_at` and held the row while its sign-in checks ran (17 queries
+  waiting on that lock at once). Background work in the same process (intelligence refresh, risk monitor) kept the API at
+  80-120% CPU for about 12 s, so each holder was slow to let go.
+- **Sessions no longer lock per request.** The session is read without a lock; last_seen_at is refreshed at most once a
+  minute, as the last step, and never waited for (SKIP LOCKED). Idle time-out unchanged (it is in minutes).
+- **Notifications send one message per transaction.** The sender kept one transaction open for 20 s and more while
+  Telegram and e-mail answered (seen live); now each message holds only its own row while it is sent.
+- **Every API request is timed.** A `Server-Timing: app;dur=…` header, a log line for any request over 1 s
+  ("Slow request: GET /api/… took N ms"), and an in-memory record of the last 15 minutes (no database write per request).
+- **Infrastructure › Health › Responsiveness:** web requests (count, median, 95th percentile, slowest, number over 1 s),
+  the five slowest paths, API process CPU, database waits now (running, waiting on a lock, idle open transactions and
+  the longest), and **Background jobs**: where the intelligence engine, risk monitor and strategy monitor run (inside the
+  web API or their own process, with the setting to move them out). The intel and risk services are listed under
+  Services when they are switched on.
+- **Signed out, Access says so** ("You are signed out. Sign in to see Access." with a Sign in button) instead of
+  "Loading Access…" for ever.
+- Operations done with the owner on 18 Dec: `COREI_INTEL_SERVICE=on` and `COREI_RISK_SERVICE=on` (API CPU fell from
+  80-120% to 0-40% during page loads).
+- Not verified: the live site after this deploy.
+
 ## [1.43.2] · 2026-12-17 · Agent: Claude
 Notification tests: one test per provider, a visible box, the result beside the button (owner, 17 Dec 2026: "empty box
 not look like input box, give separate test now button for telegram, and email, with its necessary input box with

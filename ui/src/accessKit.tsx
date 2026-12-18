@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { fmtTime } from './userSettings';
 import { useData, type Row } from './StageShell';
+import { goto } from './nav';
 
 export const A = 'access';
 export type { Row };
@@ -83,6 +84,13 @@ export function Empty({ text, children }: { text: string; children?: ReactNode }
 }
 
 /* N11: something is always on screen while a page loads. */
+/* 1.43.3: while /me has not answered — loading, or (signed out / server error) a message with what to do, never an endless "Loading…". */
+export function MeWait({ what, error }: { what: string; error: string }) {
+  if (!error) return <Loading what={what} />;
+  if (/sign in|401/i.test(error)) return <div className="cfg-note acc-signedout" role="alert"><strong>You are signed out.</strong> Sign in to see {what}.{' '}
+    <button type="button" className="primary" onClick={() => goto('Overview')}>Sign in</button></div>;
+  return <p role="alert" className="cfg-error">{what} could not load: {error}. It tries again every minute.</p>;
+}
 export function Loading({ what = '' }: { what?: string }) {
   return <p className="cfg-note acc-loading" role="status">Loading{what ? ` ${what}` : ''}…</p>;
 }
