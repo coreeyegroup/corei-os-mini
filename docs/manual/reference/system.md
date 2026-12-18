@@ -1,0 +1,250 @@
+---
+id: ref-system
+title: Reference · Background jobs and database tables
+group: Reference
+audience: platform
+order: 5
+generated: true
+---
+# Reference · Background jobs and database tables
+
+> Written by `scripts/docs_generate.py` from the code on every release. Do not edit by hand: change the code and run the script.
+
+## Background jobs with a lease
+
+One process at a time holds each lease (Infrastructure › Health › Background jobs shows which).
+
+| Lease | Code |
+|---|---|
+| `intelligence-engine` | `corei_os_mini/intel/engine.py` |
+| `risk-monitor` | `corei_os_mini/riskintel/monitor.py` |
+| `strategy-monitor` | `corei_os_mini/stratintel/live.py` |
+
+## Database tables
+
+The migration that creates each table (`backend/sql`).
+
+| Table | Created in |
+|---|---|
+| `corei_paper_runs` | `001_create_paper_runs.sql` |
+| `corei_market_data_assessments` | `002_create_market_data_assessments.sql` |
+| `corei_providers` | `003_create_registries.sql` |
+| `corei_connections` | `003_create_registries.sql` |
+| `corei_accounts` | `003_create_registries.sql` |
+| `corei_instruments` | `003_create_registries.sql` |
+| `corei_symbol_mappings` | `003_create_registries.sql` |
+| `corei_connector_profiles` | `004_create_connector_profiles.sql` |
+| `corei_mt5_catalogs` | `007_broker_account_onboarding.sql` |
+| `corei_mt5_access_points` | `007_broker_account_onboarding.sql` |
+| `corei_broker_secrets` | `007_broker_account_onboarding.sql` |
+| `corei_broker_account_settings` | `007_broker_account_onboarding.sql` |
+| `cfg_providers` | `009_configuration_foundation.sql` |
+| `cfg_connections` | `009_configuration_foundation.sql` |
+| `cfg_accounts` | `009_configuration_foundation.sql` |
+| `cfg_instruments` | `009_configuration_foundation.sql` |
+| `cfg_symbol_mappings` | `009_configuration_foundation.sql` |
+| `cfg_credentials` | `009_configuration_foundation.sql` |
+| `cfg_execution_controls` | `009_configuration_foundation.sql` |
+| `cfg_audit_log` | `009_configuration_foundation.sql` |
+| `cfg_users` | `010_users_and_roles.sql` |
+| `cfg_sessions` | `010_users_and_roles.sql` |
+| `cfg_strategies` | `011_strategies_and_deployments.sql` |
+| `cfg_strategy_versions` | `011_strategies_and_deployments.sql` |
+| `cfg_deployments` | `011_strategies_and_deployments.sql` |
+| `cfg_latency_checks` | `013_account_routing_and_latency.sql` |
+| `cfg_connection_status` | `014_institutional_controls.sql` |
+| `cfg_account_groups` | `014_institutional_controls.sql` |
+| `cfg_account_group_members` | `014_institutional_controls.sql` |
+| `cfg_symbol_specs` | `014_institutional_controls.sql` |
+| `cfg_credential_use` | `014_institutional_controls.sql` |
+| `cfg_session_tokens` | `014_institutional_controls.sql` |
+| `cfg_oauth_states` | `014_institutional_controls.sql` |
+| `cfg_change_requests` | `014_institutional_controls.sql` |
+| `cfg_policies` | `014_institutional_controls.sql` |
+| `cfg_alert_channels` | `014_institutional_controls.sql` |
+| `cfg_alert_outbox` | `014_institutional_controls.sql` |
+| `cfg_user_prefs` | `014_institutional_controls.sql` |
+| `cfg_broker_reads` | `015_broker_reads_and_infrastructure.sql` |
+| `infra_data_edits` | `015_broker_reads_and_infrastructure.sql` |
+| `md_collection_plans` | `016_market_data.sql` |
+| `md_controls` | `016_market_data.sql` |
+| `md_ticks` | `016_market_data.sql` |
+| `md_bars` | `016_market_data.sql` |
+| `md_latest` | `016_market_data.sql` |
+| `md_quality` | `016_market_data.sql` |
+| `md_events` | `016_market_data.sql` |
+| `md_feed_state` | `016_market_data.sql` |
+| `md_collector_status` | `016_market_data.sql` |
+| `md_jobs` | `016_market_data.sql` |
+| `md_files` | `016_market_data.sql` |
+| `md_backups` | `016_market_data.sql` |
+| `md_symbol_catalog` | `021_symbol_catalog.sql` |
+| `md_catalog_runs` | `021_symbol_catalog.sql` |
+| `md_push_inbox` | `023_terminal_push.sql` |
+| `md_push_outbox` | `023_terminal_push.sql` |
+| `md_push_terminals` | `023_terminal_push.sql` |
+| `cfg_account_routes` | `024_account_routes.sql` |
+| `intel_snapshot` | `027_market_intelligence.sql` |
+| `intel_features` | `027_market_intelligence.sql` |
+| `intel_settings` | `028_intel_settings.sql` |
+| `intel_watchlists` | `029_intel_workspace.sql` |
+| `intel_rules` | `029_intel_workspace.sql` |
+| `intel_rule_fires` | `029_intel_workspace.sql` |
+| `intel_events` | `029_intel_workspace.sql` |
+| `intel_indicators` | `030_intel_indicators.sql` |
+| `cfg_bridge_nodes` | `032_bridge_nodes.sql` |
+| `tr_settings` | `033_trading_core.sql` |
+| `tr_runtime_state` | `033_trading_core.sql` |
+| `tr_signals` | `033_trading_core.sql` |
+| `tr_signal_events` | `033_trading_core.sql` |
+| `tr_intents` | `033_trading_core.sql` |
+| `tr_backtests` | `033_trading_core.sql` |
+| `risk_limits` | `033_trading_core.sql` |
+| `risk_kill_switches` | `033_trading_core.sql` |
+| `risk_decisions` | `033_trading_core.sql` |
+| `oms_orders` | `033_trading_core.sql` |
+| `oms_order_events` | `033_trading_core.sql` |
+| `oms_fills` | `033_trading_core.sql` |
+| `pf_positions` | `033_trading_core.sql` |
+| `pf_accounts` | `033_trading_core.sql` |
+| `pf_equity` | `033_trading_core.sql` |
+| `risk_stress_scenarios` | `034_execution_posttrade.sql` |
+| `tr_optimisations` | `034_execution_posttrade.sql` |
+| `pf_partitions` | `034_execution_posttrade.sql` |
+| `tr_copy_links` | `034_execution_posttrade.sql` |
+| `pt_broker_snapshots` | `034_execution_posttrade.sql` |
+| `pt_broker_deals` | `034_execution_posttrade.sql` |
+| `pt_recon_runs` | `034_execution_posttrade.sql` |
+| `pt_breaks` | `034_execution_posttrade.sql` |
+| `sig_definitions` | `036_signal_library.sql` |
+| `sig_live` | `036_signal_library.sql` |
+| `sig_events` | `037_execution_handoff.sql` |
+| `calc_graphs` | `038_calc_graphs.sql` |
+| `calc_graph_versions` | `038_calc_graphs.sql` |
+| `calc_bindings` | `038_calc_graphs.sql` |
+| `calc_runs` | `038_calc_graphs.sql` |
+| `ex_parent_orders` | `039_execution_algos.sql` |
+| `ex_parent_events` | `039_execution_algos.sql` |
+| `studio_strategy_drafts` | `040_strategy_studio_drafts.sql` |
+| `studio_strategy_draft_versions` | `040_strategy_studio_drafts.sql` |
+| `studio_scan_runs` | `041_studio_scan_runs.sql` |
+| `studio_scan_results` | `041_studio_scan_runs.sql` |
+| `studio_scan_profiles` | `042_studio_scan_profiles.sql` |
+| `pt_verified_intervals` | `044_wave0_financial_integrity.sql` |
+| `cfg_policy_exceptions` | `044_wave0_financial_integrity.sql` |
+| `md_plan_health` | `045_market_data_integrity.sql` |
+| `ws_workspaces` | `048_workspace_control.sql` |
+| `ws_runs` | `048_workspace_control.sql` |
+| `setup_overrides` | `050_setup_gates.sql` |
+| `pf_paper_accounts` | `051_paper_accounts.sql` |
+| `cfg_fx_rates` | `051_paper_accounts.sql` |
+| `int_clients` | `052_integration_gateway.sql` |
+| `int_keys` | `052_integration_gateway.sql` |
+| `int_usage` | `052_integration_gateway.sql` |
+| `int_snapshots` | `052_integration_gateway.sql` |
+| `int_signals` | `052_integration_gateway.sql` |
+| `int_webhooks` | `052_integration_gateway.sql` |
+| `int_webhook_deliveries` | `052_integration_gateway.sql` |
+| `int_job_notices` | `052_integration_gateway.sql` |
+| `ei_profiles` | `058_execution_intelligence.sql` |
+| `tr_decisions` | `059_decision_engine.sql` |
+| `fno_rules` | `060_fno_option_chain.sql` |
+| `fno_contracts` | `060_fno_option_chain.sql` |
+| `oc_snapshots` | `060_fno_option_chain.sql` |
+| `oc_participant_oi` | `060_fno_option_chain.sql` |
+| `ei_evaluations` | `061_order_intent_evidence.sql` |
+| `oms_ticket_requests` | `061_order_intent_evidence.sql` |
+| `studio_scan_inputs` | `063_studio_scan_manifest.sql` |
+| `studio_scan_attempts` | `063_studio_scan_manifest.sql` |
+| `oc_watch` | `066_options_desk.sql` |
+| `oc_plans` | `066_options_desk.sql` |
+| `fno_prep_runs` | `067_fno_daily_prep.sql` |
+| `fno_baskets` | `068_fno_baskets.sql` |
+| `research_campaigns` | `069_research_campaigns.sql` |
+| `research_jobs` | `069_research_campaigns.sql` |
+| `research_results` | `069_research_campaigns.sql` |
+| `research_reviews` | `069_research_campaigns.sql` |
+| `fno_signals` | `070_fno_signals.sql` |
+| `fno_signal_labels` | `070_fno_signals.sql` |
+| `fno_events` | `071_fno_events_exits.sql` |
+| `fno_basket_exits` | `071_fno_events_exits.sql` |
+| `gov_evidence` | `074_trading_entitlements_evidence.sql` |
+| `tr_exchange_sends` | `075_firm_limits_exchange_rate.sql` |
+| `cfg_account_permissions` | `075_firm_limits_exchange_rate.sql` |
+| `ref_instrument_versions` | `076_reference_data_costs.sql` |
+| `ref_holidays` | `076_reference_data_costs.sql` |
+| `ref_corporate_actions` | `076_reference_data_costs.sql` |
+| `ref_fee_schedules` | `076_reference_data_costs.sql` |
+| `md_leases` | `077_md_resilience.sql` |
+| `md_gaps` | `077_md_resilience.sql` |
+| `pt_cash_anchors` | `078_cash_fee_reconciliation.sql` |
+| `pt_cash_movements` | `078_cash_fee_reconciliation.sql` |
+| `ops_restore_drills` | `080_operations.sql` |
+| `intel_validations` | `084_validation_imports.sql` |
+| `intel_stages` | `084_validation_imports.sql` |
+| `md_imports` | `084_validation_imports.sql` |
+| `tr_e2e_runs` | `087_e2e_checks.sql` |
+| `pf_capital_events` | `090_capital_events.sql` |
+| `int_outbound_calls` | `098_outbound_ask.sql` |
+| `risk_states` | `100_risk_intelligence.sql` |
+| `risk_events` | `100_risk_intelligence.sql` |
+| `risk_utilisation` | `100_risk_intelligence.sql` |
+| `risk_playbooks` | `100_risk_intelligence.sql` |
+| `risk_actions` | `100_risk_intelligence.sql` |
+| `risk_profiles` | `100_risk_intelligence.sql` |
+| `risk_budgets` | `100_risk_intelligence.sql` |
+| `risk_cases` | `100_risk_intelligence.sql` |
+| `risk_whatifs` | `100_risk_intelligence.sql` |
+| `risk_model_runs` | `100_risk_intelligence.sql` |
+| `risk_reports` | `100_risk_intelligence.sql` |
+| `risk_monitor_runs` | `100_risk_intelligence.sql` |
+| `md_depth` | `101_risk_depth_span.sql` |
+| `risk_span_params` | `101_risk_depth_span.sql` |
+| `si_cases` | `102_strategy_intelligence.sql` |
+| `si_case_events` | `102_strategy_intelligence.sql` |
+| `si_definitions` | `102_strategy_intelligence.sql` |
+| `si_runs` | `102_strategy_intelligence.sql` |
+| `si_gate_results` | `102_strategy_intelligence.sql` |
+| `si_live_metrics` | `102_strategy_intelligence.sql` |
+| `si_challengers` | `102_strategy_intelligence.sql` |
+| `si_portfolio` | `102_strategy_intelligence.sql` |
+| `si_traces` | `102_strategy_intelligence.sql` |
+| `si_monitor_runs` | `102_strategy_intelligence.sql` |
+| `studio_revisions` | `103_strategy_studio.sql` |
+| `studio_research_jobs` | `103_strategy_studio.sql` |
+| `si_overrides` | `103_strategy_studio.sql` |
+| `si_structure_runs` | `103_strategy_studio.sql` |
+| `org_tenants` | `105_tenants_access.sql` |
+| `org_memberships` | `105_tenants_access.sql` |
+| `org_roles` | `105_tenants_access.sql` |
+| `org_grants` | `105_tenants_access.sql` |
+| `org_sod_rules` | `105_tenants_access.sql` |
+| `org_invites` | `105_tenants_access.sql` |
+| `org_platform_settings` | `105_tenants_access.sql` |
+| `org_jurisdictions` | `105_tenants_access.sql` |
+| `org_access_log` | `105_tenants_access.sql` |
+| `org_consents` | `105_tenants_access.sql` |
+| `org_notices` | `105_tenants_access.sql` |
+| `org_self_approvals` | `105_tenants_access.sql` |
+| `org_tier_moves` | `107_org_tiers.sql` |
+| `cfg_strategy_tombstones` | `110_strategy_lifecycle.sql` |
+| `org_password_resets` | `111_access_complete.sql` |
+| `org_groups` | `111_access_complete.sql` |
+| `org_group_members` | `111_access_complete.sql` |
+| `truth_settings` | `112_signal_truth_cockpit.sql` |
+| `truth_runs` | `112_signal_truth_cockpit.sql` |
+| `truth_cells` | `112_signal_truth_cockpit.sql` |
+| `truth_status_log` | `112_signal_truth_cockpit.sql` |
+| `cockpit_watches` | `112_signal_truth_cockpit.sql` |
+| `cockpit_decisions` | `112_signal_truth_cockpit.sql` |
+| `truth_live` | `112_signal_truth_cockpit.sql` |
+| `ops_saved_views` | `112_signal_truth_cockpit.sql` |
+| `cfg_user_renames` | `113_platform_lockdown.sql` |
+| `ntf_providers` | `119_notifications_signin.sql` |
+| `ntf_contacts` | `119_notifications_signin.sql` |
+| `ntf_link_codes` | `119_notifications_signin.sql` |
+| `ntf_prefs` | `119_notifications_signin.sql` |
+| `ntf_deliveries` | `119_notifications_signin.sql` |
+| `auth_codes` | `119_notifications_signin.sql` |
+| `auth_recovery_requests` | `119_notifications_signin.sql` |
+| `doc_feedback` | `120_manual_feedback.sql` |

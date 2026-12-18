@@ -305,7 +305,9 @@ class Execution(tt.Trading):
         from datetime import date
         connection, a, _b, _ins = self.real_account()
         self.sending()
-        expiry = (NOW + timedelta(days=30)).date()
+        # 1.44.0: 30 days after the later of the test clock and today — a fixed date became expiry day on 18 Dec 2026
+        # (an option cannot be priced on its expiry day), failing on every branch from then on.
+        expiry = (max(NOW, datetime.now(timezone.utc)) + timedelta(days=30)).date()
         with self.connect() as db:
             db.execute("UPDATE tr_settings SET firm_currency='USD'")
             und, opt = uuid4(), uuid4()

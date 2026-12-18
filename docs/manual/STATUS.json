@@ -1,0 +1,163 @@
+{
+ "pages": {
+  "architecture": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "developer-guide": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "formula-to-live": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "maintaining-the-manual": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "operations-runbook": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-access": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-cockpit": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-command": {
+   "code_at": 1796942950,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-configuration": {
+   "code_at": 1797403665,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-execution": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-flow": {
+   "code_at": 1796842077,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-infrastructure": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-intelligence": {
+   "code_at": 1797357194,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-market-data": {
+   "code_at": 1797403665,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-operations": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-option-chain": {
+   "code_at": 1797403665,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-overview": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-portfolio": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-post-trade": {
+   "code_at": 1796845318,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-risk": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-settings": {
+   "code_at": 1796869263,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-signals": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-strategies": {
+   "code_at": 1797493514,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-studio": {
+   "code_at": 1796871903,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "page-workspaces": {
+   "code_at": 1796664868,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "ref-documents": {
+   "status": "generated"
+  },
+  "ref-formulas": {
+   "status": "generated"
+  },
+  "ref-permissions": {
+   "status": "generated"
+  },
+  "ref-screens": {
+   "status": "generated"
+  },
+  "ref-settings": {
+   "status": "generated"
+  },
+  "ref-system": {
+   "status": "generated"
+  },
+  "roles": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "start-here": {
+   "code_at": 1797617588,
+   "doc_at": 1797617588,
+   "status": "current"
+  },
+  "trading-flow": {
+   "code_at": 1797144483,
+   "doc_at": 1797617588,
+   "status": "current"
+  }
+ },
+ "version": "1.44.0"
+}

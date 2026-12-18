@@ -30,5 +30,6 @@ const paths=[
   'M9 11a4 4 0 100-8 4 4 0 000 8z M2 21v-1a6 6 0 0112 0v1 M16 11l2 2 4-4',          // 26 access: a person with a check
   'M3 17a9 9 0 0118 0 M12 17l4-6 M12 17h.01 M6.5 12.5l1 1 M17.5 12.5l-1 1 M12 8v1.5',  // 27 Signal cockpit (gauge with a needle)
   'M12 3l9 4.5-9 4.5-9-4.5z M3 12l9 4.5 9-4.5 M3 16.5L12 21l9-4.5',                  // 28 Command view (every layer at once)
+  'M12 6.5C10 5 7 4.5 3 5v14c4-.5 7 0 9 1.5 2-1.5 5-2 9-1.5V5c-4-.5-7 0-9 1.5z M12 6.5v14',   // 29 Manual (an open book)
 ];
 export default function WorkbenchIcon({index}:{index:number}){return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[index]??paths[0]}/></svg>}

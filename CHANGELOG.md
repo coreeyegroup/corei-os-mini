@@ -4,6 +4,38 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.44.0] · 2026-12-18 · Agent: Claude
+The manual: one source of truth for every operator, inside the app, for each person's role, kept current without ever
+blocking a release (owner, 18 Dec 2026: "in detail documents … every item in left bar … perticular operator sees what
+belongs to him … documents must update without fail … non of the existing should block"). MW-104, DEC-208.
+- **Manual in the left bar** (book icon) and **📖 in the top bar**: opens the page of the screen you are on, at the
+  section you are on. Index grouped Start · Guides · Pages · Reference, search, one page at a time.
+- **Pages drawn clearly** (no new library, never raw HTML): headings, numbered steps, tables, call-outs (note, tip,
+  careful, steps), **flow diagrams** (boxes and arrows), structure trees, links to other pages (`manual:`) and to screens
+  (`app:`). **On screen now**: each page lists its screen's live sections, each ✓ described or not yet.
+- **Content, first edition** (`docs/manual/`): Start here; guides — Architecture, One trade end to end, Roles and what
+  each person sees, From formula to live trade, Operations runbook (platform), Developer guide (platform), Maintaining
+  the manual (platform); **a page for every left-bar item** (20) with At a glance, Who sees what, Structure, every
+  section (from the screen's own hints), Workflows with the exact button names, Settings, How it works, Troubleshooting,
+  Related. Basic first, advanced last.
+- **Reference generated from the code** (`scripts/docs_generate.py`): screens and sections, permissions and every API
+  route, the 81 formulas, default settings and server switches, background jobs and tables, the design documents in
+  `docs/` (all kept, listed).
+- **Each person sees their own** — filtered on the server (`/api/manual`): audience (everyone, platform, firm,
+  individual), permissions, and `:::platform` / `:::firm` / `:::individual` / `:::perm …` blocks inside pages. A page
+  you may not read answers like one that does not exist; search never finds it.
+- **Never blocking, always visible:** each page names the code it describes; `scripts/docs_status.py` marks pages whose
+  code changed after them **Review pending** (with the changes since) on the page, in Manual › Documentation health and
+  Infrastructure › Health › Documentation. `release_check.py` prints both scripts' results as information only.
+- **Report wrong or missing** on every page (table `doc_feedback`, migration 120, audited); the developer closes reports
+  in Documentation health.
+- AGENTS.md: update the manual pages of every screen you change; "Docs:" line in the CHANGELOG entry.
+- Web server: `/api/manual` added to the routes Caddy sends to the API (`deploy/workstation.Caddyfile`).
+- Test fix (all branches): the options-risk test used an expiry of test clock + 30 days = 18 Dec 2026, expiry day, when an
+  option cannot be priced; it now counts from the later of the test clock and today.
+- Docs: all pages new in this release.
+- Not verified: the live site after deploy. Next: the nightly documentation run (a scheduled task) if the owner wants it.
+
 ## [1.43.3] · 2026-12-18 · Agent: Claude
 Pages slow (7-26 s) although each request alone answers in 0.3-0.6 s (owner, 17-18 Dec 2026: "web page loading slow",
 Access, Notifications). MW-103, DEC-207.

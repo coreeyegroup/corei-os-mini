@@ -1,0 +1,121 @@
+---
+id: page-market-data
+title: Market data
+group: Pages
+view: Market data
+audience: everyone
+order: 10
+code: [ui/src/MarketData.tsx, backend/src/corei_os_mini/md/]
+updated: 1.44.0
+summary: Stage 1: collect prices and bars from every broker account, check their quality, fill history, keep archives.
+---
+# Market data
+
+> Stage 1: collect prices and bars from every broker account, check their quality, fill history, keep archives.
+
+## At a glance {#glance}
+
+Market data answers **"what is the market doing, from which source, and can we trust it?"** Every later stage reads the bars stored here.
+
+```flow
+Broker account|MT5, Upstox, … -> Collector|ticks, quality -> Bars|M1 … D1, on the market clock -> Quality checks|gaps, frozen, spikes -> Archive|files with fingerprints
+```
+
+- **Left bar:** Market data · open it: [Market data](app:Market%20data)
+- **📖** in the top bar opens this page at the section you are on.
+
+## Who sees what {#who}
+
+Everyone sees prices. **Collection plans**, **Backfill** and **Gaps** are advanced screens (firms and advanced users); **Archive** is for the platform team.
+
+## Structure {#structure}
+
+The sections of this screen as they are on screen now (✓ described on this page, or not yet):
+
+:::sections
+:::
+
+## Sections {#sections}
+
+### Dashboard {#dashboard}
+Stage 1 · collect and watch: workspaces › sources › instruments. Add instruments per source, pause, backfill, details. Comparing and charting across sources is Stage 2 · Market intelligence.
+
+### Table {#live}
+Latest price per account and symbol, its age and quality, and each collector.
+
+### Collection plans {#plans}
+What is collected, from which account, when, and how long it is kept.
+
+### Backfill {#backfill}
+Fetch bars from the broker’s history. Live bars are never overwritten.
+
+### Quality {#quality}
+Latency, gaps, frozen prices, spreads, spikes and deviation from other sources — compare brokers.
+
+### Gaps & collector {#gaps}
+Nightly scan: minutes the market was open with no stored bar, and their backfill. Which collector holds the lease.
+
+### Events {#events}
+Outages, gaps, feed switches, backfills, archive, fingerprint checks, backups and disk.
+
+### Calculations & formulas {#formulas}
+How bars, latency, the feed quality score, spikes and deviation are calculated.
+
+### Controls {#controls}
+Pause collection for everything or one account. Separate from order sending.
+
+### Archive {#archive}
+History files with fingerprints, and backups. Query history under Infrastructure › History.
+
+## Workflows {#workflows}
+
+### Collect a new instrument {#collect}
+1. Open **Market data › Collection plans**.
+2. Click **New collection plan**, choose the account (source) and the instrument, the schedule and how long to keep it.
+3. Save. Prices appear in **Table** within a minute.
+
+### Load history (backfill) {#load-history}
+1. Open **Market data › Backfill**.
+2. Choose the account, instrument, timeframes and the date range.
+3. Click **Backfill**. Live bars are never overwritten; existing bars are kept.
+4. Check the result on the job row (bars written, errors).
+
+:::tip
+For formula research you need at least 1,000 bars per timeframe. Indian instruments: H1, H4, M15 from 2022-01-01 and D1 from
+2000-01-01. FX: as far back as the broker allows.
+:::
+
+### Pause collection {#pause}
+1. Open **Market data › Controls**.
+2. Pause everything or one account. This is separate from order sending.
+
+## Settings and configuration {#settings-config}
+
+| Setting | Where | Means |
+|---|---|---|
+| Schedule | Collection plans | Always, or market hours only |
+| Keep for | Collection plans | How long bars are kept before the archive |
+| Date range, timeframes | Backfill | What history to fetch |
+
+## How it works {#how}
+
+- Bars are built on the **market clock** (the exchange's grid); off-grid bars are dropped so research is not misled.
+- A **lease** makes sure one collector writes at a time. **Gaps & collector** shows which one holds it.
+- The nightly job (02:30 IST) scans gaps, backfills them and archives older bars to files with fingerprints.
+:::platform
+Code: `md/` (collector, lease, gaps, archive), API `md_api.py`, tables `md_bars`, `md_plans`, `md_leases`. Service
+`corei-os-mini-collector`.
+:::
+
+## Troubleshooting {#troubleshooting}
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| Prices are old | Broker disconnected or collector stopped | Check **Events**; Monitor; the account's connection in Setup |
+| Backfill error UDAPI1148 (Upstox) | The date window was too long for that timeframe | Split into shorter ranges (fixed in 1.40.4) |
+| Gaps every night | The market was closed (holiday) or the source missed bars | Check **Gaps & collector**; holidays are in Setup › Reference data |
+
+## Related {#related}
+
+- [page-intelligence](manual:page-intelligence)
+- [formula-to-live](manual:formula-to-live)

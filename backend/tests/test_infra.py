@@ -131,6 +131,85 @@ class Infrastructure(unittest.TestCase):
         self.assertIn('runs in inside the web API — set COREI_INTEL_SERVICE=on', checks['Intelligence engine']['detail'])
         self.assertEqual(checks['Risk monitor']['detail'], 'runs in its own process (corei-os-mini-risk)')
 
+    def test_manual_shows_each_person_their_own_pages_and_parts(self):
+        """1.44.0 (DEC-208): the manual is filtered on the server — audience (platform, firm, individual), permissions and
+        :::blocks; a page outside someone's reach answers 404 like a missing one; readers report wrong or missing parts;
+        the developer sees documentation health (also in Infrastructure > Health)."""
+        import tempfile
+        from pathlib import Path
+        from corei_os_mini import manual
+        from corei_os_mini.operator_auth import Principal
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'pages').mkdir()
+        (tmp / 'pages' / 'signals.md').write_text(
+            '---\nid: signals\ntitle: Signals\ngroup: Pages\nview: Signals\naudience: everyone\norder: 3\n---\n'
+            '# Signals\n\n## Formula proof {#proof}\nEvery formula is tested.\n\n:::platform\nInternals: truth.py, truth_cells.\n:::\n'
+            ':::perm strategy.version.approve\nApprove a version here.\n:::\n:::firm\nYour firm\'s approvals.\n:::\n'
+            ':::individual\nYour own account.\n:::\n:::note\nA note for everyone.\n:::\n')
+        (tmp / 'pages' / 'infra.md').write_text('---\nid: infra\ntitle: Infrastructure\nview: Infrastructure\naudience: platform\n---\n# Infra\nServers.\n')
+        (tmp / 'pages' / 'risk.md').write_text('---\nid: risk\ntitle: Risk\nview: Risk\npermissions: [risk.approve|risk.limit.edit]\n---\n# Risk\nLimits.\n')
+        (tmp / 'STATUS.json').write_text('{"version": "1.44.0", "pages": {"signals": {"status": "review", "changes": ["1.44.1: proof"]}, "risk": {"status": "current"}}}')
+        old = os.environ.get('COREI_MANUAL_DIR')
+        os.environ['COREI_MANUAL_DIR'] = str(tmp)
+        try:
+            dev = manual.Reader(Principal(username='d', roles=frozenset(), platform_roles=frozenset({'PLATFORM_OWNER'})), 'FIRM')
+            trader = manual.Reader(Principal(username='t', roles=frozenset({'TRADING_OPS'}), permissions=frozenset({'order.place'})), 'FIRM')
+            approver = manual.Reader(Principal(username='a', roles=frozenset(), permissions=frozenset({'strategy.version.approve', 'risk.limit.edit'})), 'FIRM')
+            person = manual.Reader(Principal(username='i', roles=frozenset()), 'INDIVIDUAL')
+            ps = manual.pages()
+            self.assertEqual([p for p in ('signals', 'infra', 'risk') if dev.sees(ps[p])], ['signals', 'infra', 'risk'], 'the developer sees everything')
+            self.assertEqual([p for p in ('signals', 'infra', 'risk') if trader.sees(ps[p])], ['signals'])
+            self.assertEqual([p for p in ('signals', 'infra', 'risk') if approver.sees(ps[p])], ['signals', 'risk'], 'any of the permissions')
+            body = ps['signals']['body']
+            self.assertEqual(ps['signals']['anchors'], ['proof'])
+            for who, inside, outside in ((dev, ['Internals', 'Approve a version', 'Your firm', 'Your own account'], []),
+                                         (trader, ["Your firm"], ['Internals', 'Approve a version', 'Your own account']),
+                                         (approver, ['Approve a version', 'Your firm'], ['Internals', 'Your own account']),
+                                         (person, ['Your own account'], ['Internals', 'Approve a version', 'Your firm'])):
+                text = who.body(body)
+                for x in inside + ['Every formula is tested', ':::note', 'A note for everyone']:
+                    self.assertIn(x, text)
+                for x in outside:
+                    self.assertNotIn(x, text)
+                self.assertNotIn(':::platform', text)
+
+            # Through the API: olly (no platform role) sees Signals only; alice made developer sees everything.
+            idx = self.ok(self.olly.get('/api/manual'))
+            self.assertEqual([i['id'] for i in idx['items']], ['signals'])
+            self.assertEqual(idx['items'][0]['status'], 'review')
+            self.assertEqual(idx['items'][0]['changes'], ['1.44.1: proof'])
+            pg = self.ok(self.olly.get('/api/manual/page/signals'))
+            self.assertNotIn('Internals', pg['body'])
+            self.assertIn('Your firm', pg['body'])
+            self.ok(self.olly.get('/api/manual/page/infra'), 404)
+            self.ok(self.olly.get('/api/manual/page/nothing'), 404)
+            self.assertEqual([h['id'] for h in self.ok(self.olly.get('/api/manual/search?q=formula tested'))['items']], ['signals'])
+            self.assertEqual(self.ok(self.olly.get('/api/manual/search?q=servers'))['items'], [], 'search never finds what you cannot read')
+            self.ok(self.olly.get('/api/manual/health'), 403)
+            self.ok(self.olly.post('/api/manual/feedback', json={'page_id': 'infra', 'kind': 'WRONG', 'body': 'nope'}), 404)
+            fb = self.ok(self.olly.post('/api/manual/feedback', json={'page_id': 'signals', 'section': 'proof', 'kind': 'MISSING',
+                                                                       'body': 'How do I read the t value?'}), 201)
+            with self.connect() as db:
+                db.execute("UPDATE cfg_users SET platform_roles = ARRAY['PLATFORM_OWNER'] WHERE username='alice'")
+                db.commit()
+            self.assertEqual({i['id'] for i in self.ok(self.alice.get('/api/manual'))['items']}, {'signals', 'infra', 'risk'})
+            self.assertIn('Internals', self.ok(self.alice.get('/api/manual/page/signals'))['body'])
+            h = self.ok(self.alice.get('/api/manual/health'))
+            self.assertEqual(h['review'], ['signals'])
+            self.assertIn('Overview', h['missing_views'])
+            self.assertEqual(h['feedback'][0]['body'], 'How do I read the t value?')
+            checks = {c['name']: c for c in self.ok(self.alice.get('/api/infra/health'))['checks'] if c['group'] == 'Documentation'}
+            self.assertRegex(checks['Pages']['detail'], r'^3 pages · 1 up to date · 1 review pending')
+            self.assertEqual(checks['Review pending']['detail'], 'code changed after these pages: signals')
+            self.assertEqual(checks['Reports from readers']['detail'], '1 open')
+            self.ok(self.alice.post(f"/api/manual/feedback/{fb['id']}", json={'status': 'DONE'}))
+            self.assertEqual(self.ok(self.alice.get('/api/manual/health'))['feedback'], [])
+        finally:
+            if old is None:
+                os.environ.pop('COREI_MANUAL_DIR', None)
+            else:
+                os.environ['COREI_MANUAL_DIR'] = old
+
     def test_table_view_hides_secrets_and_filters(self):
         overview = self.ok(self.alice.get('/api/infra/database'))
         modes = {t['name']: t['mode'] for t in overview['tables']}
