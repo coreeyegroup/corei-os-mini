@@ -30,6 +30,9 @@ belongs to him … documents must update without fail … non of the existing sh
 - **Report wrong or missing** on every page (table `doc_feedback`, migration 120, audited); the developer closes reports
   in Documentation health.
 - AGENTS.md: update the manual pages of every screen you change; "Docs:" line in the CHANGELOG entry.
+- Web server: `/api/manual` added to the routes Caddy sends to the API (`deploy/workstation.Caddyfile`).
+- Test fix (all branches): the options-risk test used an expiry of test clock + 30 days = 18 Dec 2026, expiry day, when an
+  option cannot be priced; it now counts from the later of the test clock and today.
 - Docs: all pages new in this release.
 - Not verified: the live site after deploy. Next: the nightly documentation run (a scheduled task) if the owner wants it.
 
