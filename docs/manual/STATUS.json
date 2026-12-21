@@ -1,129 +1,169 @@
 {
  "pages": {
   "architecture": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
    "status": "current"
   },
   "developer-guide": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
    "status": "current"
   },
   "formula-to-live": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
+   "doc_at": 1797886354,
    "status": "current"
   },
   "maintaining-the-manual": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
+   "code_at": 1797886354,
+   "doc_at": 1797886354,
    "status": "current"
   },
   "operations-runbook": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
+   "code_at": 1797617591,
+   "doc_at": 1797886354,
    "status": "current"
   },
   "page-access": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
-   "status": "current"
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
+   "sections": 19,
+   "status": "thin",
+   "thin": 19
   },
   "page-cockpit": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797886354,
+   "sections": 6,
+   "status": "current",
+   "thin": 0
   },
   "page-command": {
    "code_at": 1796942950,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 7,
+   "status": "thin",
+   "thin": 7
   },
   "page-configuration": {
    "code_at": 1797403665,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 27,
+   "status": "thin",
+   "thin": 27
   },
   "page-execution": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 15,
+   "status": "thin",
+   "thin": 15
   },
   "page-flow": {
    "code_at": 1796842077,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 3,
+   "status": "thin",
+   "thin": 3
   },
   "page-infrastructure": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
-   "status": "current"
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
+   "sections": 6,
+   "status": "thin",
+   "thin": 6
   },
   "page-intelligence": {
    "code_at": 1797357194,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 15,
+   "status": "thin",
+   "thin": 15
   },
   "page-market-data": {
    "code_at": 1797403665,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 10,
+   "status": "thin",
+   "thin": 10
   },
   "page-operations": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
-   "status": "current"
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
+   "sections": 2,
+   "status": "thin",
+   "thin": 2
   },
   "page-option-chain": {
    "code_at": 1797403665,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 7,
+   "status": "thin",
+   "thin": 7
   },
   "page-overview": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
-   "status": "current"
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
+   "sections": 6,
+   "status": "thin",
+   "thin": 6
   },
   "page-portfolio": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 12,
+   "status": "thin",
+   "thin": 12
   },
   "page-post-trade": {
    "code_at": 1796845318,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 12,
+   "status": "thin",
+   "thin": 12
   },
   "page-risk": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 32,
+   "status": "thin",
+   "thin": 32
   },
   "page-settings": {
    "code_at": 1796869263,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 12,
+   "status": "thin",
+   "thin": 12
   },
   "page-signals": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797886354,
+   "sections": 13,
+   "status": "current",
+   "thin": 0
   },
   "page-strategies": {
    "code_at": 1797493514,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 25,
+   "status": "thin",
+   "thin": 25
   },
   "page-studio": {
    "code_at": 1796871903,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 7,
+   "status": "thin",
+   "thin": 7
   },
   "page-workspaces": {
    "code_at": 1796664868,
-   "doc_at": 1797617588,
-   "status": "current"
+   "doc_at": 1797615317,
+   "sections": 0,
+   "status": "thin",
+   "thin": 0
   },
   "ref-documents": {
    "status": "generated"
@@ -144,20 +184,20 @@
    "status": "generated"
   },
   "roles": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
+   "code_at": 1797886354,
+   "doc_at": 1797886354,
    "status": "current"
   },
   "start-here": {
-   "code_at": 1797617588,
-   "doc_at": 1797617588,
+   "code_at": 1797615317,
+   "doc_at": 1797615317,
    "status": "current"
   },
   "trading-flow": {
    "code_at": 1797144483,
-   "doc_at": 1797617588,
+   "doc_at": 1797615317,
    "status": "current"
   }
  },
- "version": "1.44.0"
+ "version": "1.45.0"
 }

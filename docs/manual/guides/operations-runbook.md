@@ -5,7 +5,7 @@ group: Guides
 audience: platform
 order: 20
 code: [scripts/deploy-workstation.sh, scripts/deploy-workstation.py, deploy/workstation.Caddyfile, backend/src/corei_os_mini/infra.py, docs/UPDATER.md, docs/BACKUP_RESTORE.md]
-updated: 1.44.0
+updated: 1.45.0
 summary: How the server is laid out, how to update it, check it, speed it up, back it up and recover — command by command.
 ---
 # Operations runbook (server)
@@ -125,4 +125,5 @@ is kept by Market data › Archive.
 | Blank page "Loading…" | Signed out? (top right says Sign in) | Sign in |
 | No new prices | Market data › Table ages; collector service | `sudo systemctl restart corei-os-mini-collector` |
 | Orders stuck in Unknown | Execution › Unknown | The broker is asked by tag; decide there. Never resend |
+| One new screen says "Not found" while the rest work | Is its `/api/…` path in the `@operational` list of the Caddyfile? | Deploy the latest release; the script installs the matching Caddyfile |
 | Disk almost full | `df -h /` | See Free disk space |

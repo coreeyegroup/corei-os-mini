@@ -210,6 +210,25 @@ class Infrastructure(unittest.TestCase):
             else:
                 os.environ['COREI_MANUAL_DIR'] = old
 
+    def test_the_real_signals_and_cockpit_pages_show_actions_only_to_those_who_may(self):
+        """1.45.0: on the repository's own pages — no strategy.view, no page; approving steps only with trading.order.place."""
+        from corei_os_mini import manual
+        from corei_os_mini.operator_auth import Principal
+        ps = manual.pages()
+        who = lambda *perms: manual.Reader(Principal(username='x', roles=frozenset(), permissions=frozenset(perms)), 'FIRM')
+        for pid in ('page-signals', 'page-cockpit'):
+            self.assertFalse(who('account.view').sees(ps[pid]), pid)
+            self.assertTrue(who('strategy.view').sees(ps[pid]), pid)
+        viewer, trader = who('strategy.view'), who('strategy.view', 'trading.order.place')
+        body = ps['page-cockpit']['body']
+        self.assertNotIn('To approve a plan', viewer.body(body))
+        self.assertNotIn('cockpit_watches', viewer.body(body))
+        self.assertIn('To approve a plan', trader.body(body))
+        self.assertIn('Only **Pending** plans expire', viewer.body(body))
+        sig = ps['page-signals']['body']
+        self.assertNotIn('Promote to Production**. **Put on Watch', viewer.body(sig))
+        self.assertIn('Promote to Production**. **Put on Watch', who('strategy.view', 'strategy.version.approve').body(sig))
+
     def test_table_view_hides_secrets_and_filters(self):
         overview = self.ok(self.alice.get('/api/infra/database'))
         modes = {t['name']: t['mode'] for t in overview['tables']}

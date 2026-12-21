@@ -34,6 +34,28 @@ class DocsTools(unittest.TestCase):
         self.assertEqual(st['pages']['ref-formulas']['status'], 'generated')
         self.assertIn(st['pages']['start-here']['status'], ('current', 'review', 'unknown'))
 
+    def test_thin_pages_never_count_as_current_and_the_standard_pages_are_detailed(self):
+        """1.45.0: a page that only repeats the screen's hints is "thin"; Signals and Signal cockpit set the standard."""
+        by_id = {h['id']: p for p, h in docs_status.pages()}
+        for pid in ('page-signals', 'page-cockpit'):
+            sections, thin = docs_status.depth(by_id[pid])
+            self.assertGreater(sections, 5, pid)
+            self.assertEqual(thin, 0, f'{pid}: every section is explained')
+        st = docs_status.status()
+        for pid, path in by_id.items():
+            if st[pid].get('sections') is not None and st[pid]['thin']:
+                self.assertNotEqual(st[pid]['status'], 'current', pid)
+
+    def test_every_on_screen_section_of_the_standard_pages_is_described(self):
+        import re
+        sys.path.insert(0, str(ROOT / 'backend' / 'src'))
+        import docs_generate
+        found, _ = docs_generate.screen_sections()
+        by_id = {h['id']: p.read_text() for p, h in docs_status.pages()}
+        for view, pid in (('Signals', 'page-signals'), ('Cockpit', 'page-cockpit')):
+            anchors = set(re.findall(r'^#{2,4} .*?\{#([\w-]+)\}\s*$', by_id[pid], re.M))
+            self.assertEqual([s[0] for s in found[view] if s[0] not in anchors], [], view)
+
     def test_generate_check_only_reports(self):
         out = subprocess.run([sys.executable, str(ROOT / 'scripts' / 'docs_generate.py'), '--check'], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)

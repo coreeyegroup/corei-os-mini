@@ -5,7 +5,7 @@ group: Guides
 audience: everyone
 order: 13
 code: [backend/src/corei_os_mini/trading/truth.py, backend/src/corei_os_mini/cockpit_api.py, ui/src/FormulaProof.tsx, ui/src/Cockpit.tsx]
-updated: 1.44.0
+updated: 1.45.0
 summary: The proven path — history, proof, promotion, a watch on paper, then real money — with every click.
 ---
 # From formula to live trade
@@ -67,14 +67,15 @@ calibration, number of signals), the chart of results, and the buttons.
 ## Step 4 · Promote {#promote}
 1. On the formula card, read the evidence. A strong result has t ≥ 3, most years positive, a hit rate above the baseline
    and a positive edge.
-2. Type a reason and click **Promote to Production**.
+2. Type a reason and click **Promote to Production**. Proof results are shared by the whole installation, so this is done by the
+   risk approver of the platform's organisation.
 3. Optional: **Add to my library** (risk approver) adds the formula to your signal library exactly as it was proven
    (its default settings and the research threshold 40). Explain an instrument then shows it under "My library".
 
 ## Step 5 · Put it on a watch (paper first) {#watch}
-1. Open [Signal cockpit › Watches](app:Cockpit/watches), or **Watch (ask me)** on the formula card.
+1. Open [Signal cockpit › Watches](app:Cockpit/watches), or click **Watch (ask me)** in the instrument cockpit.
 2. Choose the instrument, timeframe, bid/ask side, the **paper account** and the risk per trade (for example 0.5 %).
-3. Choose the mode, then click **Save watch**:
+3. Choose the mode, type a reason, then click **Add watch**:
    - **Show (alert only)** — decisions are shown, nothing is placed.
    - **Ask (approve each)** — each decision waits for your **Approve**.
    - **Auto (place)** — decisions within the rules are placed by themselves.
