@@ -4,6 +4,8 @@
 Why it exists: the platform changes every day and the manual must follow without stopping anyone. Each manual page
 names the code it describes (`code:` in its header). When that code changed after the page did, the page is marked
 "review pending" with the changes since, the screen shows it, and Infrastructure › Health counts it.
+1.45.0: a page whose sections are too short to work from is "thin" (shown as "Needs detail"), so a page can never count as
+up to date just because it is new.
 Purpose: write docs/manual/STATUS.json; print a short report. Changes on the current branch and in the working tree
 count as "now", so a release that changes code and its page together is current.
 Must never: fail (exit code 0 even when git history is missing: pages are then "unknown"); edit a manual page.
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import time
@@ -21,6 +24,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL = ROOT / 'docs' / 'manual'
+
+
+MIN_WORDS = 60   # a section of a screen page with fewer words only repeats the hint already on the screen
+
+
+def depth(path: Path) -> tuple[int, int]:
+    """(sections, sections under MIN_WORDS) of a screen page's '## Sections' part."""
+    m = re.search(r'^## Sections.*?\n(.*?)(?=^## |\Z)', path.read_text(), re.S | re.M)
+    parts = re.split(r'^### ', m.group(1), flags=re.M)[1:] if m else []
+    return len(parts), sum(len(p.split('\n', 1)[-1].split()) < MIN_WORDS for p in parts)
 
 
 def git(*args: str) -> str:
@@ -78,6 +91,10 @@ def status() -> dict:
         if entry['status'] == 'review':
             subjects = git('log', '--no-merges', f'--since={doc_at + 1}', '--format=%s', '--', *[f':(glob){p}' for p in code]).splitlines()
             entry['changes'] = [s for s in subjects if s][:5]
+        if h.get('group') == 'Pages':
+            entry['sections'], entry['thin'] = depth(path)
+            if entry['status'] == 'current' and (entry['thin'] or not entry['sections']):
+                entry['status'] = 'thin'
         result[h['id']] = entry
     return result
 
@@ -87,7 +104,7 @@ def main() -> int:
     version = (ROOT / 'VERSION').read_text().strip() if (ROOT / 'VERSION').exists() else ''
     (MANUAL / 'STATUS.json').write_text(json.dumps({'version': version, 'pages': st}, indent=1, sort_keys=True) + '\n')
     review = sorted(k for k, v in st.items() if v['status'] == 'review')
-    print(f"docs status: {sum(v['status'] == 'current' for v in st.values())} current, {len(review)} review pending"
+    print(f"docs status: {sum(v['status'] == 'current' for v in st.values())} current, {sum(v['status'] == 'thin' for v in st.values())} need detail, {len(review)} review pending"
           + (f" ({', '.join(review)})" if review else '') + f", {sum(v['status'] == 'generated' for v in st.values())} generated")
     return 0
 

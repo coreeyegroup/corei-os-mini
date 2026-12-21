@@ -262,6 +262,8 @@ def health_summary() -> dict:
         fb = db.execute("SELECT id, page_id, section, kind, body, username, created_at FROM doc_feedback WHERE status='OPEN' "
                         'ORDER BY created_at DESC LIMIT 50').fetchall()
     return {'pages': len(ps), 'counts': counts, 'review': sorted(pid for pid in ps if (st.get(pid) or {}).get('status') == 'review'),
+            'thin': [{'id': pid, 'thin': st[pid].get('thin') or 0, 'sections': st[pid].get('sections') or 0}
+                     for pid in sorted(ps) if (st.get(pid) or {}).get('status') == 'thin'],
             'missing_views': [v for v in RAIL if v not in covered], 'feedback': [dict(f) for f in fb], 'version': status_file().get('version')}
 
 
@@ -274,7 +276,7 @@ def checks(add) -> None:
         return
     c = h['counts']
     add('Documentation', 'Pages', 'OK' if h['pages'] else 'WARN',
-        f"{h['pages']} pages · {c.get('current', 0)} up to date · {c.get('review', 0)} review pending · {c.get('generated', 0)} generated from the code"
+        f"{h['pages']} pages · {c.get('current', 0)} up to date · {c.get('review', 0)} review pending · {c.get('thin', 0)} need detail · {c.get('generated', 0)} generated from the code"
         + (f" (status from {h['version']})" if h['version'] else ''))
     add('Documentation', 'Review pending', 'WARN' if h['review'] else 'OK',
         ('code changed after these pages: ' + ', '.join(h['review'][:10]) + (' …' if len(h['review']) > 10 else '')) if h['review'] else 'none')

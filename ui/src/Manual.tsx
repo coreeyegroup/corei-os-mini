@@ -37,6 +37,7 @@ const GROUP_ORDER = ['Start', 'Guides', 'Pages', 'Reference'];
 const STATUS: Record<string, [string, string]> = {
   current: ['Up to date', 'Checked against the code it describes.'],
   review: ['Review pending', 'The screen changed after this page was last updated; the changes are listed below the title.'],
+  thin: ['Needs detail', 'A first edition: some sections only repeat the hint on the screen. The detailed edition is still to be written.'],
   generated: ['Generated from the code', 'Written by the platform from its own code on every release.'],
 };
 
@@ -148,14 +149,14 @@ function Feedback({ page, section }: { page: string; section?: string }) {
 }
 
 function Health({ open }: { open: (id: string, a?: string) => void }) {
-  const [h, error, reload] = useData<{ pages: number; counts: Record<string, number>; review: string[]; missing_views: string[]; version: string;
+  const [h, error, reload] = useData<{ pages: number; counts: Record<string, number>; review: string[]; thin?: { id: string; thin: number; sections: number }[]; missing_views: string[]; version: string;
     feedback: { id: string; page_id: string; section: string | null; kind: string; body: string; username: string; created_at: string }[] }>('manual/health', 60_000);
   if (error) return <p role="alert" className="cfg-error">{error}</p>;
   if (!h) return <p className="acc-loading">Loading documentation health…</p>;
   const close = (id: string, status: string) => void api(`manual/feedback/${id}`, 'POST', { status }).then(reload);
   return <section aria-label="Documentation health" className="man-healthbox">
     <h2>Documentation health</h2>
-    <p>{h.pages} pages · {h.counts.current ?? 0} up to date · <b>{h.counts.review ?? 0} review pending</b> · {h.counts.generated ?? 0} generated from the code
+    <p>{h.pages} pages · {h.counts.current ?? 0} up to date · <b>{h.counts.thin ?? 0} need detail</b> · <b>{h.counts.review ?? 0} review pending</b> · {h.counts.generated ?? 0} generated from the code
       {h.version ? ` · status from ${h.version}` : ''}.</p>
     <aside className="man-callout man-note" role="note"><b>How the manual stays current</b>
       <p>Nothing blocks a release. Each page names the code it describes; when that code changes, the page is marked
@@ -163,6 +164,8 @@ function Health({ open }: { open: (id: string, a?: string) => void }) {
         Update the pages below (or let the nightly documentation run do it), then run <code>python3 scripts/docs_status.py</code>.</p></aside>
     <h3>Review pending</h3>
     {h.review.length ? <ul className="man-list">{h.review.map(r => <li key={r}><button type="button" className="linkish" onClick={() => open(r)}>{r}</button></li>)}</ul> : <p>None.</p>}
+    <h3>Needs detail</h3>
+    {h.thin?.length ? <ul className="man-list">{h.thin.map(r => <li key={r.id}><button type="button" className="linkish" onClick={() => open(r.id)}>{r.id}</button> — {r.thin} of {r.sections} sections are too short</li>)}</ul> : <p>None.</p>}
     <h3>Left-bar items without a page</h3><p>{h.missing_views.join(', ') || 'None.'}</p>
     <h3>Reports from readers</h3>
     {h.feedback.length ? <table className="man-table" aria-label="Reports from readers"><thead><tr><th>Page</th><th>Kind</th><th>Report</th><th>From</th><th /></tr></thead>

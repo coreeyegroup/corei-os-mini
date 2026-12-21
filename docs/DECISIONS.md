@@ -2582,3 +2582,13 @@ Decisions:
   pending" (with the changes since) where readers and the developer see them; the next release or a nightly
   documentation run brings them up to date. Readers report wrong or missing parts from any page.
 - **Plain and professional.** Point by point, basic first and advanced last, exact button names, a diagram for every flow.
+
+## DEC-209 · What "detailed" means, and thin pages say so (1.45.0, MW-105)
+Source: the owner, 22 Dec 2026: the manual is still incomplete; build it in detail.
+
+Decisions:
+- **Signals and Signal cockpit are the standard.** Every section: use, controls, meaning of each result, calculation with a
+  worked example, steps, common errors. Written from the screen and the code; examples calculated with the platform's code.
+- **Depth is measured.** A screen page with a section under 60 words is "Needs detail", never "Up to date". Information
+  only: it never blocks a release (DEC-208). Length is a floor, not proof of quality; people still review the text.
+- **Limits of the platform are written down** where the operator meets them, not hidden.

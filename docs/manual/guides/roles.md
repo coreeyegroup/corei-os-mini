@@ -5,7 +5,7 @@ group: Guides
 audience: everyone
 order: 12
 code: [backend/src/corei_os_mini/access/catalogue.py, backend/src/corei_os_mini/access/routes.py, ui/src/audience.ts, backend/src/corei_os_mini/manual.py]
-updated: 1.44.0
+updated: 1.45.0
 summary: Organisations, roles, permissions and scope — and how they decide what you see, in the screens and in this manual.
 ---
 # Roles and what each person sees
@@ -90,6 +90,9 @@ The manual follows the same rules, **on the server**, before anything reaches yo
 | firm | people of a firm |
 | individual | people of an individual organisation |
 | a permission (e.g. `risk.limit.edit`) | people who hold it |
+
+For example, *Signals* and *Signal cockpit* are for people who may see strategies (`strategy.view`); a family viewer or delegate trader does
+not get them. Inside them, the steps for approving a plan appear only for people who may place orders.
 
 A page you may not read answers exactly like a page that does not exist. Search never finds what you cannot read.
 

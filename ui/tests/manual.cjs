@@ -20,6 +20,7 @@ const pages={};
   if(!head.id)continue;const body=t.slice(end+4).replace(/^\n+/,'');
   pages[head.id]={id:head.id,title:head.title,group:head.group||'Pages',view:head.view||null,order:+head.order||100,status:head.generated==='true'?'generated':'current',
     changes:[],generated:head.generated==='true',anchors:[...body.matchAll(/^#{2,4} .*?\{#([\w-]+)\}\s*$/gm)].map(m=>m[1]),summary:head.summary||'',updated:head.updated||null,body};}}})(path.join(root,'docs/manual'));
+pages['page-risk'].status='thin';
 pages['page-signals'].status='review';pages['page-signals'].changes=['1.44.1: Formula proof shows costs'];
 
 (async()=>{
@@ -43,7 +44,7 @@ pages['page-signals'].status='review';pages['page-signals'].changes=['1.44.1: Fo
    if(url.includes('/api/manual/search?')){const q=new URL('https://x'+url.slice(4)).searchParams.get('q').toLowerCase();
      return ok({items:Object.values(pages).filter(p=>(p.title+p.body).toLowerCase().includes(q)).slice(0,5).map(p=>({id:p.id,title:p.title,snippet:p.summary,anchor:null}))});}
    if(url.endsWith('/api/manual/feedback')&&method==='POST'){reports.push(body);return ok({id:'f1',message:'Thank you. The developer sees your report in the documentation backlog.'},201);}
-   if(url.endsWith('/api/manual/health'))return ok({pages:Object.keys(pages).length,counts:{current:30,review:1,generated:7},review:['page-signals'],missing_views:[],version:'1.44.0',
+   if(url.endsWith('/api/manual/health'))return ok({pages:Object.keys(pages).length,counts:{current:30,review:1,generated:7},review:['page-signals'],thin:[{id:'page-risk',thin:31,sections:32}],missing_views:[],version:'1.44.0',
      feedback:closed.length?[]:[{id:'f0',page_id:'page-risk',section:'limits',kind:'UNCLEAR',body:'Which limit wins?',username:'olga',created_at:'2026-12-18T10:00:00Z'}]});
    if(url.includes('/api/manual/feedback/')&&method==='POST'){closed.push(url);return ok({status:body.status});}
    return fail(404,'Not mocked: '+url);
@@ -83,6 +84,9 @@ pages['page-signals'].status='review';pages['page-signals'].changes=['1.44.1: Fo
    for(const bad of ['**',':::','{#','```'])assert.ok(!raw.includes(bad),`unrendered ${bad} in ${p.id}: `+raw.split('\n').find(l=>l.includes(bad)));
    if(p.body.includes('```flow'))assert.ok(a.querySelector('.man-flow .man-box'),'flow drawn: '+p.id);
    if(p.body.includes('```tree'))assert.ok(a.querySelector('.man-tree li'),'tree drawn: '+p.id);
+   if(p.body.includes('```chart'))assert.ok(a.querySelector('.man-chart .man-bar i'),'chart drawn: '+p.id);
+   if(p.body.includes('```levels'))assert.ok(a.querySelectorAll('.man-level').length>=4,'price ladder drawn: '+p.id);
+   if(p.id==='page-risk')assert.match(a.querySelector('.man-status').textContent,/Needs detail/);
    if(/^\|.*\|\s*$/m.test(p.body))assert.ok(a.querySelector('.man-table td'),'table drawn: '+p.id);
    rendered++;
  }
@@ -105,7 +109,7 @@ pages['page-signals'].status='review';pages['page-signals'].changes=['1.44.1: Fo
  // Documentation health for the developer.
  button('Documentation health').click();await settle(8);
  const hb=$('[aria-label="Documentation health"]');
- assert.match(hb.textContent,/review pending.*page-signals/s);assert.match(hb.textContent,/Which limit wins\?/);
+ assert.match(hb.textContent,/review pending.*page-signals/s);assert.match(hb.textContent,/Which limit wins\?/);assert.match(hb.textContent,/page-risk — 31 of 32 sections are too short/);
  hb.querySelector('[aria-label="Reports from readers"] button[type=button]:not(.linkish)')||0;
  [...hb.querySelectorAll('button')].find(b=>b.textContent==='Done').click();await settle(8);
  assert.equal(closed.length,1);assert.match(closed[0],/\/api\/manual\/feedback\/f0$/);

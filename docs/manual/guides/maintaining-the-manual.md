@@ -5,7 +5,7 @@ group: Guides
 audience: platform
 order: 22
 code: [backend/src/corei_os_mini/manual.py, ui/src/Manual.tsx, ui/src/ManualText.tsx, scripts/docs_generate.py, scripts/docs_status.py]
-updated: 1.44.0
+updated: 1.45.0
 summary: How the manual is written, who sees which part, and how it stays current without ever blocking a release.
 ---
 # Maintaining the manual
@@ -31,6 +31,15 @@ Readers|Report wrong or missing -> Documentation backlog|Manual › Documentatio
 | Readers' reports | Manual › Documentation health (close with Done / Decline) | No |
 
 `release_check.py` prints both scripts' results as **information** at the end of every check.
+
+## What "detailed" means {#standard}
+
+[Signals](manual:page-signals) and [Signal cockpit](manual:page-cockpit) are the standard for every screen page. Each section has: what to
+use it for, every control or field, what each result or status means, a worked example with real numbers where something is
+calculated, and what to do next. Check each statement against the code, and calculate examples with the platform's own functions.
+
+A section under 60 words counts as too short. A page with one or more of them is marked **Needs detail**, never *Up to date*, on the page
+and in Documentation health.
 
 ## In every release {#release}
 1. Update the page of each screen you changed (sections, settings, steps).
@@ -65,6 +74,8 @@ steps numbered; a table for anything compared; a diagram for any flow. Basic fir
 | `## Formula proof {#proof}` | A heading; `proof` is the section id, so 📖 jumps here and "On screen now" marks it described |
 | A code block marked `flow`, lines like `A\|small text -> B -> C` | A flow diagram, one row per line |
 | A code block marked `tree`, indented lines | A structure drawing |
+| A code block marked `chart`, lines like `Label \| 0.5 \| note` (`title:` and `unit:` first) | A bar chart; negative values go left |
+| A code block marked `levels`, lines like `TP1 \| 1.1010 \| note` | A price ladder |
 | `:::note` / `:::tip` / `:::warn` / `:::steps` … `:::` | Coloured call-outs |
 | `:::sections` … `:::` | The screen's sections as they are now, each ✓ described or not yet |
 | `:::platform` / `:::firm` / `:::individual` / `:::perm risk.limit.edit` … `:::` | A part only those readers receive (filtered on the server) |

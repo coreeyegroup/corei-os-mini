@@ -7,6 +7,8 @@
  * rules) and inline Markdown (bold, italic, code, links); additions:
  *   ```flow   one row of boxes per line, "A -> B -> C"; "Title|small text" puts a second line in a box
  *   ```tree   an indented structure, drawn with guide lines
+ *   ```chart  a bar chart, one "label | value | note" per line (values may be negative); "title:" and "unit:" lines first
+ *   ```levels a price ladder, highest first: "label | price | note"; label Entry, SL and TP… are coloured
  *   :::note / :::tip / :::warn / :::steps … :::   coloured call-outs
  *   :::sections   the sections of the page's screen as they are now, each marked described / not yet described
  *   links: manual:page-id#anchor (another page of the manual), app:View/section (opens the screen), https:// (new tab).
@@ -77,6 +79,35 @@ function Tree({ src }: { src: string }) {
   })}</ul>;
 }
 
+const head = (src: string) => {
+  const o: Record<string, string> = {}; const rows: string[] = [];
+  for (const l of src.split('\n').map(x => x.trim()).filter(Boolean)) {
+    const m = l.match(/^(title|unit):\s*(.*)$/);
+    if (m) o[m[1]] = m[2]; else rows.push(l);
+  }
+  return { ...o, rows: rows.map(r => r.split('|').map(c => c.trim())) } as { title?: string; unit?: string; rows: string[][] };
+};
+
+function Chart({ src }: { src: string }) {
+  const { title, unit: u, rows } = head(src);
+  const unit = u ? ` ${u}` : '';
+  const vals = rows.map(r => Number(r[1]));
+  const max = Math.max(...vals.map(Math.abs), 1e-9), signed = vals.some(v => v < 0);
+  return <figure className="man-chart" role="img" aria-label={`${title || 'Chart'}: ${rows.map((r, i) => `${r[0]} ${vals[i]}${unit}`).join(', ')}`}>
+    {title && <figcaption>{title}</figcaption>}
+    {rows.map((r, i) => { const w = `${(Math.abs(vals[i]) / max) * (signed ? 50 : 100)}%`;
+      return <div className="man-bar" key={i}><span>{r[0]}</span>
+        <span className="man-track"><i className={vals[i] < 0 ? 'neg' : 'pos'} style={{ width: w, marginLeft: signed ? (vals[i] < 0 ? `calc(50% - ${w})` : '50%') : 0 }} /></span>
+        <b>{r[1]}{unit}</b>{r[2] && <small>{r[2]}</small>}</div>; })}
+  </figure>;
+}
+
+function Levels({ src }: { src: string }) {
+  const { title, rows } = head(src);
+  return <figure className="man-levels" aria-label={title || 'Price levels'}>{title && <figcaption>{title}</figcaption>}
+    {rows.map((r, i) => <div key={i} className={`man-level ${/^TP/i.test(r[0]) ? 'tp' : /^SL/i.test(r[0]) ? 'sl' : /^Entry/i.test(r[0]) ? 'entry' : ''}`}><b>{r[0]}</b><span>{r[1]}</span><small>{r[2]}</small></div>)}</figure>;
+}
+
 function Sections({ ctx }: { ctx: Ctx }) {
   const list = ctx.view ? stageSections[ctx.view] : undefined;
   if (!list?.length) return <p className="cfg-note">Open <button type="button" className="linkish" onClick={() => ctx.view && goto(ctx.view)}>{ctx.view} ↗</button> once to list its sections here as they are on screen now.</p>;
@@ -124,7 +155,7 @@ export function blocks(src: string, ctx: Ctx): ReactNode[] {
       while (i < lines.length && !lines[i].trim().startsWith('```')) body.push(lines[i++]);
       i++;
       const text = body.join('\n');
-      out.push(lang === 'flow' ? <Flow key={key()} src={text} /> : lang === 'tree' ? <Tree key={key()} src={text} /> : <pre key={key()} className="man-code"><code>{text}</code></pre>);
+      out.push(lang === 'flow' ? <Flow key={key()} src={text} /> : lang === 'tree' ? <Tree key={key()} src={text} /> : lang === 'chart' ? <Chart key={key()} src={text} /> : lang === 'levels' ? <Levels key={key()} src={text} /> : <pre key={key()} className="man-code"><code>{text}</code></pre>);
       continue;
     }
     if (t.startsWith(':::')) {

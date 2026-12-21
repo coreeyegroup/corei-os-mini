@@ -4,6 +4,25 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.45.0] · 2026-12-22 · Agent: Claude
+The detailed edition of the manual starts with Signals and Signal cockpit (owner, 22 Dec 2026: "still it's incomplete …
+proceed to build in detail"). Measured before: 230 of 236 sections of the screen pages had 30 words or less. MW-105, DEC-209.
+- **Signals (13 sections) and Signal cockpit (6 sections) rewritten from the screens and the code**: what each section is
+  for, every control and field, every status and result, the calculation, worked examples, steps, common errors. Numbers in
+  the examples were calculated with the platform's own functions.
+- **New drawings for every page:** bar charts (```` ```chart ````) and price ladders (```` ```levels ````).
+- **"Needs detail"**: a screen page with a section under 60 words can no longer show "Up to date". Shown on the page, in
+  Manual › Documentation health (with the number of short sections) and in Infrastructure › Health. 18 pages have it now.
+- **By role:** both pages need `strategy.view`; steps for approving plans, promoting, editing and settings appear only for
+  people with that permission.
+- **Corrected** in the first edition: table names of the cockpit, where "Watch (ask me)" is, "Add watch" (not "Save watch"),
+  who can promote (proof is shared, so the platform's organisation).
+- Manual screen: the page list stays in view on long pages; links and charts fixed on phones.
+- Found while documenting, **not changed** (documented as warnings; owner to decide): a Shown plan never expires and can
+  still be approved at an old bar; the setting "kelly fraction" has no effect on size.
+- Docs: signals, cockpit, formula-to-live, roles, maintaining-the-manual, operations-runbook.
+- Not verified: the live site after deploy. Next: the other 18 pages, in trading order.
+
 ## [1.44.0] · 2026-12-18 · Agent: Claude
 The manual: one source of truth for every operator, inside the app, for each person's role, kept current without ever
 blocking a release (owner, 18 Dec 2026: "in detail documents … every item in left bar … perticular operator sees what
