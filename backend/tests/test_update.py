@@ -181,7 +181,7 @@ class Updater(unittest.TestCase):
         self.outbox.mkdir()
         self.calls = []
 
-    def runner(self, fail=None):
+    def runner(self, fail=None, dump='{"database": {"path": "/b/x.dump"}}'):
         def run(cmd, **kw):
             args = cmd[cmd.index('--') + 3:] if cmd[0] == 'runuser' else cmd   # runuser -u USER -- env HOME=… <command>
             if args[0] == 'git':
@@ -189,11 +189,11 @@ class Updater(unittest.TestCase):
             self.calls.append(' '.join(args[:2]))
             if fail and fail in ' '.join(args):
                 return subprocess.CompletedProcess(args, 1, '', f'{fail} broke')
-            return subprocess.CompletedProcess(args, 0, '{"database": {"path": "/b/x.dump"}}' if 'jobs' in ' '.join(args) else '', '')
+            return subprocess.CompletedProcess(args, 0, dump if 'jobs' in ' '.join(args) else '', '')
         return run
 
-    def make(self, fail=None):
-        u = updater.Updater(self.repo, os.environ.get('USER') or 'root', self.inbox, self.outbox, runner=self.runner(fail))
+    def make(self, fail=None, **kw):
+        u = updater.Updater(self.repo, os.environ.get('USER') or 'root', self.inbox, self.outbox, runner=self.runner(fail, **kw))
         u.ci_status = lambda sha: 'SUCCESS'
         u.running_commit = lambda: git(self.repo, 'rev-parse', '--short=12', 'HEAD')
         u.env = lambda: {'PATH': os.environ['PATH'], 'COREI_BACKUP_DIR': '/b'}
@@ -268,6 +268,15 @@ class Updater(unittest.TestCase):
         u.handle()
         self.assertIn('confirm "update without a passing check"', self.status()['error'])
         self.assertEqual(self.calls, [], 'no build, migration or deployment ran')
+
+    def test_a_dump_that_reports_its_own_error_is_a_failed_backup(self):
+        """1.46.0: the backup job printed {"database": {"error": …}} and the step was shown DONE; an update that changes
+        the database then went ahead with no backup."""
+        self.request()
+        self.make(dump='{"database": {"error": "pg_dump: No space left on device"}, "files": null}').handle()
+        self.assertIn('database backup failed', self.status()['error'])
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD'), self.previous, 'nothing was changed')
+        self.assertNotIn('python3 scripts/configure-workstation-database.py', self.calls)
 
     def test_symlinked_request_is_refused(self):
         target = Path(self.tmp.name) / 'elsewhere.json'

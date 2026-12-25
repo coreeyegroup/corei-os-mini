@@ -2592,3 +2592,46 @@ Decisions:
 - **Depth is measured.** A screen page with a section under 60 words is "Needs detail", never "Up to date". Information
   only: it never blocks a release (DEC-208). Length is a floor, not proof of quality; people still review the text.
 - **Limits of the platform are written down** where the operator meets them, not hidden.
+
+## DEC-210 · Recoverability is proved, not assumed; nothing is removed without a separate approval (1.46.0, MW-106)
+Source: the 20 Dec 2026 outage (disk full from the WAL archive, PostgreSQL stopped, no alert); the reconciled 1.45.0 flow
+audit (OPS-01, OPS-02, OPS-03, L-06); the owner's hand-over rules of 25 Dec 2026; "ok proceed to part 1".
+
+Benchmark (read 25–26 Dec 2026; "documented" = stated in the project's own documentation, not tested by us):
+
+| Reference | What it does exceptionally well | How it achieves that | Evidence | Adopt, adapt or leave out, and why |
+|---|---|---|---|---|
+| PostgreSQL manual, "Continuous Archiving and Point-in-Time Recovery" | Defines the contract every archive and restore step must keep | Zero exit only on success; refuse to overwrite a stored file; an identical repeat may succeed once the stored copy is safely on disk, a different one must fail; a restore step answers non-zero for a file that is not there; an exit above 125 from the archive step restarts the archiver and is not counted as a failure | Documented (postgresql.org/docs/current/continuous-archiving.html). The abort of a restore on an exit above 125 is observed in our real-cluster test, not stated on that page | **Adopt** exactly. Our writer answers 1 on a refusal so the failure is counted and alerts; our reader answers 150 on damage so the replay stops instead of ending early |
+| pgBackRest | Retention worked out from the backup chain; a dry run of expiry; a repository check | Archive older than the oldest kept full backup may expire; `expire --dry-run` shows what would go; `verify` checks the repository | Documented (user guide, Retention; command reference) | **Adopt** the rules: chain-based plan, dry run first, verified backups only. **Leave out** the tool itself for now: a new repository format and restore path on one live host, and it cannot read the mixed plain and compressed archive that exists today |
+| Barman | A recovery-window policy with a floor on the number of backups | `retention_policy = RECOVERY WINDOW OF n DAYS`; `minimum_redundancy` refuses to go below a count | Documented (docs.pgbarman.org, Retention policies) | **Adopt** as `WINDOW_DAYS` and `MIN_BACKUPS`, both blockers of the plan |
+| WAL-G | A compressed archive pushed file by file | Compresses each file on push | Our reading of its documentation; not re-read this week — to verify before relying on it | **Adapt**: compress per file with the standard library; no cloud dependency |
+| healthchecks-style dead-man checks | An alarm that does not depend on the thing watched | The watched side pings; silence or `/fail` raises the alarm | Already used here since 1.14.0 (`COREI_DEADMAN_URL`) | **Adopt** a second check for the host, so the alarm works while PostgreSQL is down |
+
+What none of them gives us, and this release does: Health in the trading application states the **reachable window and the
+last proved restore** beside the backups, in plain words, and keeps "archiving is on" apart from "a restore is possible".
+
+Decisions:
+- **One small tool, standard library only** (`scripts/corei_recovery.py`), installed where PostgreSQL can read it. It must
+  work when the database, the application and the virtual environment are all down. Moving to pgBackRest or Barman later
+  stays possible: the archive is ordinary WAL files, plain or gzip, and base backups are ordinary `pg_basebackup` output.
+- **Both forms stay readable for good.** The December rescue left `.gz` and plain files side by side; the reader takes
+  either, requires two forms of one file to agree, and stops on damage instead of handing back a bad file.
+- **Health may say "a restore is possible" only from evidence**: a verified base backup, an unbroken archive after it, a
+  report not older than 20 minutes. The archiver counter has its own row and proves only that files leave the database.
+- **Two drills, two rows.** The dump restore (1.14.0) proves the nightly dump loads. The restore to a chosen time proves
+  the chain. Latest attempt and last good result are always shown apart.
+- **Expiry is a report in this release. No delete code exists.** Switching removal on is a separate owner approval after
+  a good drill and a reviewed report. Until then the archive only grows — the plan says how fast and when the disk fills.
+- **A platform update never changes a PostgreSQL setting.** The owner runs `recovery-setup.sh` step by step. The archive
+  switch is `ALTER SYSTEM` + reload, never a restart; the earlier step is saved first and put back if the proof fails.
+- **Base backups by the daily job are off until the owner turns them on** (they load the disk and need room).
+- **A step that reports its own error has failed.** The nightly run exits non-zero; "not set up" is its own state.
+- **Problems are told once** (start, worse, reminder, recovered), from one table, by a stable key.
+- **One backup at a time across processes**: a PostgreSQL session lock, released if the holder dies. No lock file to go stale.
+- **Catch-up covers the backup and its off-site copy only.** The market-data archive step already catches up by itself
+  on the next night; running the whole nightly job during market hours was left out.
+- **Disk levels 80 % / 90 %, window 7 days, 2 backups, late after 26 hours** are planning values in settings, the owner's to change.
+
+Not decided here (owner): switching expiry on; base backups and the archive off-site; collection-plan resume (L-01);
+whether the collector's own hourly disk warning should join the "once" rule.
+

@@ -6,7 +6,7 @@ view: Market data
 audience: everyone
 order: 10
 code: [ui/src/MarketData.tsx, backend/src/corei_os_mini/md/]
-updated: 1.44.0
+updated: 1.46.0
 summary: Stage 1: collect prices and bars from every broker account, check their quality, fill history, keep archives.
 ---
 # Market data
@@ -66,6 +66,11 @@ Pause collection for everything or one account. Separate from order sending.
 
 ### Archive {#archive}
 History files with fingerprints, and backups. Query history under Infrastructure › History.
+
+- **Run backup now** starts one database and files backup. Only one runs at a time: while the nightly job or a catch-up backup is running, a second one is not started and the screen says so.
+- A backup is **deferred** (shown as failed with the reason "Deferred: …") when the backup volume has too little room for the dump plus the room kept free (`md_backup_min_free_gb`, Controls › Policies). Nothing is written.
+- When the last good database backup is older than `md_backup_late_hours` (26), one catch-up backup is tried by itself, hourly, and you get one **Data integrity** alert.
+- Whether the database can be restored to a chosen time is shown in [System › Health](manual:page-infrastructure#recovery-steps), not here.
 
 ## Workflows {#workflows}
 

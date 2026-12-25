@@ -182,6 +182,8 @@ RETAIN = (
     ('int_webhook_deliveries', 'next_at', "AND status IN ('SENT', 'FAILED')"),
     ('cfg_latency_checks', 'measured_at', ''),
     ('md_quality', 'minute', ''),
+    ('ops_job_runs', 'started_at', ''),                              # 1.46.0: nightly step results
+    ('ops_conditions', 'cleared_at', ''),                            # 1.46.0: problems that ended (an open one has no cleared_at)
 )
 
 

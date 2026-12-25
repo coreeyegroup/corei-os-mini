@@ -249,6 +249,9 @@ def run_backup(response: Response, user: Principal = Depends(_ops)):
     import threading
 
     from .md import jobs as _jobs
+    with _jobs.exclusive('backup') as free:   # 1.46.0: the nightly job or a catch-up backup may be running in another process
+        if not free:
+            return {'started': False, 'message': 'A backup is already running (the nightly job or a catch-up): watch the list below.'}
 
     def work():
         _backup_running['on'] = True
