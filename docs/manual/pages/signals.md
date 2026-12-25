@@ -7,7 +7,7 @@ audience: everyone
 permissions: [strategy.view]
 order: 13
 code: [ui/src/SignalLibrary.tsx, ui/src/FormulaProof.tsx, ui/src/Proof.tsx, ui/src/calc/GraphWorkbench.tsx, backend/src/corei_os_mini/trading/signal_library.py, backend/src/corei_os_mini/trading/truth.py, backend/src/corei_os_mini/trading/truth_events.py, backend/src/corei_os_mini/trading/truth_stats.py]
-updated: 1.45.0
+updated: 1.47.0
 summary: Stage 3 — is there a trade? Every formula's score on every instrument, the proof that it works, and your signal library.
 ---
 # Signals
@@ -422,6 +422,9 @@ With the exit threshold the long lasts three bars instead of one: fewer entries,
 result at the next run. Each save needs a reason, makes a new version and is audited.
 
 The groups **Combination Brain**, **Plan** and **Live truth** are explained in [Signal cockpit › Research settings](manual:page-cockpit#settings).
+From 1.47.0 the **Plan** group has two more settings that change no test result: `max bar age` (a plan on a bar older than this is never
+placed) and `order lifetime` (whether a plan's orders end with the plan). A value outside its allowed range is refused with the name of
+the field.
 
 | Setting | Default | Allowed | Meaning, and what happens if you raise it |
 |---|---|---|---|

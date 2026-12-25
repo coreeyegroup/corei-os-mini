@@ -134,9 +134,10 @@ Run each line alone, in `/home/coreeye/corei-os-mini`, and read what it prints b
 | 2 | `sudo bash scripts/recovery-setup.sh check-reader` | `plain: … OK` and `gz: … OK` | Stop here and send the line that failed |
 | 3 | `sudo bash scripts/recovery-setup.sh switch-archive` | `Switched: the safe archive step stored …` | It puts the old step back by itself and says so |
 | 4 | `sudo bash scripts/recovery-setup.sh base` | `Base backup … COMPLETE · checked: FILES` | "Deferred": not enough room; nothing was written |
-| 5 | `sudo bash scripts/recovery-setup.sh drill` | `Restore drill: OK · … reached …` | The reason is printed and kept in Health |
+| 5 | `sudo bash scripts/recovery-setup.sh drill` | `Restore drill: OK · … reached …` | The reason is printed and kept in Health. "the archive ended before the chosen time" on a healthy archive usually means the database was quiet: a restore reaches a time only once a later change is in the archive. Run it again 15 minutes later, with no time given |
 | 6 | `sudo bash scripts/recovery-setup.sh status` | `Expiry plan (report only, nothing is removed)` | — |
 
+- First run on the server (25 Dec 2026, PostgreSQL 18.7): all six steps passed; new archive files are about 1.2 MB instead of 16 MB.
 - Go back to the earlier archive step: `sudo bash scripts/recovery-setup.sh rollback-archive`.
 - Let the daily job take base backups when due: `sudo bash scripts/recovery-setup.sh base-schedule on`.
 - An alarm while PostgreSQL is down: `sudo bash scripts/recovery-setup.sh outside-check` (asks for a ping address).
