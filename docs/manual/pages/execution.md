@@ -5,8 +5,8 @@ group: Pages
 view: Execution
 audience: everyone
 order: 19
-code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/oms.py, backend/src/corei_os_mini/execution.py, backend/src/corei_os_mini/brokers.py, backend/src/corei_os_mini/venues.py]
-updated: 1.44.0
+code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/oms.py, backend/src/corei_os_mini/trading/execution.py, backend/src/corei_os_mini/trading/brokers.py, backend/src/corei_os_mini/trading/venues.py]
+updated: 1.47.0
 summary: Stage 7: how an order reaches the broker and what happened — decision queue, orders, fills, unknown, routing, policy.
 ---
 # Execution
@@ -58,6 +58,25 @@ Place a paper or real order by hand, on one account or routed; same risk check.
 ### Waiting {#waiting}
 Real orders waiting for a second person (four-eyes) or for the dispatcher.
 
+**Checked again before it is sent (1.47.0).** An order can wait: for a second person, for the broker's rate limit, or
+through a restart. Just before it is sent, COREI checks it again against things as they are now:
+
+| Checked again | Refused when |
+|---|---|
+| Every risk limit, against the book now | A limit was lowered, or other orders and fills used the room. The order's own reserved quantity is not counted twice |
+| Kill switches and trading state | One was engaged after approval |
+| Permission | The person who placed it (or the person an Auto plan acts for) may no longer trade this account or market |
+| The order's lifetime | Its end time has passed |
+| Price and market hours | The price is stale or the market closed (orders that only reduce a position are still sent) |
+| Deployment | The strategy run was paused or stopped |
+
+A refused order becomes **Rejected** with the reason, an alert is sent, and nothing leaves COREI. An order that only
+reduces a position passes these checks as it does when it is first placed.
+
+**An order's own end.** An order placed by a cockpit plan ends with the plan (see [Signal cockpit](manual:page-cockpit#decisions)).
+One not yet sent is rejected at its end. One working at the broker is cancelled there and the final state comes from the
+broker: a fill that arrives first still counts.
+
 ### Unknown {#unknown}
 Orders sent with no answer: looked up at the broker, never sent again.
 
@@ -102,6 +121,10 @@ Never re-send an Unknown order. It may already be filled.
 - Paper orders fill at once; real orders stop at APPROVED and the **dispatcher** sends them (MT5 bridge, Upstox, FIX,
   Binance, Bybit, IBKR), recording every answer as an append-only order event.
 - Routing chooses the route in priority order; the execution policy sets what may be sent automatically.
+- Before a real order is marked SUBMITTED it is locked and checked again (limits, kill switches, permission, lifetime,
+  price, market hours). The result is stored with the order's risk decisions, stage "dispatch".
+- The same price, spread, market-hours and event checks apply to a strategy signal and to a cockpit plan (one shared
+  set); each route keeps its own extra checks.
 
 ## Related {#related}
 

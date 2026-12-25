@@ -4,8 +4,8 @@ title: One trade, end to end
 group: Guides
 audience: everyone
 order: 11
-code: [backend/src/corei_os_mini/trading/oms.py, backend/src/corei_os_mini/trading/risk.py, backend/src/corei_os_mini/execution.py, backend/src/corei_os_mini/trading/posttrade.py]
-updated: 1.44.0
+code: [backend/src/corei_os_mini/trading/oms.py, backend/src/corei_os_mini/trading/risk.py, backend/src/corei_os_mini/trading/execution.py, backend/src/corei_os_mini/trading/checks.py, backend/src/corei_os_mini/trading/posttrade.py]
+updated: 1.47.0
 summary: Follow one trade from a price tick to the reconciled report, with every check on the way.
 ---
 # One trade, end to end
@@ -34,6 +34,9 @@ strength, reasons and the features behind it. → [Signals](manual:page-signals)
 ## 4 · Validation {#validation}
 Before anything else: is the price fresh, is the spread acceptable against volatility (ATR), is the market open, is an
 event due, is it a duplicate, is it strong enough? A failed check stops the signal and says which check failed.
+The first four (price age, spread, market hours, event) are one shared set: a cockpit plan passes the same four when a
+person approves it and when Auto places it (1.47.0). Duplicate and strength belong to strategy signals; validity, bar
+age and the watch's state belong to cockpit plans.
 
 ## 5 · Decision {#decision}
 The target (the latest signal, or N agreeing) is compared with the position held → the order needed (buy, sell, close
@@ -59,7 +62,9 @@ APPROVED -> REJECTED / CANCELLED / EXPIRED
 - The **client order ID** comes from the intent, so a repeat is the same order, never a second one.
 - **Paper** orders fill at the live bid/ask plus slippage, at once.
 - **Real (demo or live)** orders stop at APPROVED. On LIVE with four-eyes, a second person approves. The **dispatcher**
-  re-checks kill switches and order sending, pre-checks at the broker, records SUBMITTED, then sends and records the answer.
+  re-checks kill switches and order sending, pre-checks at the broker, then — with the order locked — runs every risk
+  limit again against the book as it is now, the placer's permission and the order's lifetime (1.47.0), records
+  SUBMITTED, then sends and records the answer. An order that fails any of these is REJECTED and never sent.
 
 :::warn
 An order in **UNKNOWN** is never sent again. COREI asks the broker by its tag; if that cannot answer, a person decides.

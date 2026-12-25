@@ -156,6 +156,8 @@ The value each setting has until someone changes it. The page of the manual for 
 | `grade_overrides` | `{}` |
 | `sl_mode` | `LEARNED` |
 | `min_plan_r` | `0.0` |
+| `max_bar_age` | `2` |
+| `order_lifetime` | `PLAN` |
 
 ## Server switches (/etc/corei-os-mini/workstation.env)
 

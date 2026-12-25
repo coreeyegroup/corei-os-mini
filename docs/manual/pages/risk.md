@@ -6,7 +6,7 @@ view: Risk
 audience: everyone
 order: 17
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/risk.py, backend/src/corei_os_mini/riskintel/]
-updated: 1.44.0
+updated: 1.47.0
 summary: Stage 5: allowed? how big? what could we lose? — limits, kill switches, trading states, VaR, stress and refusals explained.
 ---
 # Risk
@@ -155,6 +155,13 @@ A kill switch stops **new** orders. Open positions stay; close them from Executi
 ## How it works {#how}
 
 - Checks are layered: firm → portfolio → strategy → account → instrument → order; nothing downstream can bypass a refusal.
+- **A real order is checked twice (1.47.0):** when it is placed, and again just before it is sent. The second check
+  uses today's limits and the book as it is at that moment, without counting the order's own reserved quantity. Only two
+  pacing limits are not repeated, because the order already used them when it was placed: orders per minute and
+  seconds between trades. A limit lowered while an order waits therefore refuses it; see
+  [Execution › Waiting](manual:page-execution#waiting). Both results are in **Risk › Decisions**; the second has stage "dispatch".
+- **Size per book:** a cockpit plan is sized from the paper or the broker book of its account, each with its own equity
+  and open positions.
 - The risk monitor watches utilisation and trading states continuously; it should run as its own service
   (`COREI_RISK_SERVICE=on`).
 :::platform

@@ -24,7 +24,19 @@ Purpose:
                                 expire held decisions; resolve live predictions and run the drift check; a TP1 reached on a
                                 placed plan raises an alert to move the second leg's stop to entry (the order engine has no
                                 amend for a filled order's protective stop yet: said, not done silently).
-Must never: place an order outside oms.place (risk and kill switches always decide), execute a research-only decision
+1.47.0 (DEC-211, Part 2 · Decision safety and dispatch):
+  plan identity                 every decision stores what it was made for: the watch revision, the source account and
+                                symbol, the timeframe, the instrument, the account and the Paper or Broker book its
+                                orders go to, the risk % and the pick. A material edit of the watch supersedes its
+                                open plans, with the reason.
+  admit(db, d, w, now)          the ONE check before any plan is placed — a person's approval and AUTO alike, under the
+                                watch and decision locks: state, validity, bar age, watch state and revision, account
+                                and book, and the common pre-trade checks every route shares (checks.common).
+  manual buttons                "Decide now" and "Run the loop now" evaluate only; they never place.
+  size                          from the equity, positions and limits of the exact account AND book, with the time of
+                                the valuation; no size when a holding of that book cannot be valued.
+  history                       cockpit_decision_events: every change of a plan appended with actor, reason and orders.
+Must never: place a plan that admit() refuses, or from a manual evaluation; place an order outside oms.place (risk and kill switches always decide), execute a research-only decision
 (candidates or a manual pick), turn AUTO on without the conditions above, use the machine clock for a trading decision
 (decisions are made on closed bars; `now` only expires held decisions and throttles the loop), or build prices from
 floats (plan prices and quantities are exact decimals at the instrument's tick and step).
@@ -125,11 +137,14 @@ def _cells(db, account_id, symbol: str, tf: str) -> dict[str, dict]:
     return {r['kind']: dict(r) for r in rows}
 
 
-def open_positions(db, account_id) -> list[dict]:
+def open_positions(db, account_id, book: str | None = None) -> list[dict]:
+    """Open positions of the account; of one book (PAPER or BROKER) when given — a Paper book's positions are not the
+    Broker book's risk (1.47.0, RK-01)."""
     if not account_id:
         return []
     rows = db.execute("""SELECT p.quantity, i.symbol, i.base_currency, i.quote_currency, i.asset_class FROM pf_positions p
-                         JOIN cfg_instruments i ON i.id=p.instrument_id WHERE p.account_id=%s AND p.quantity <> 0""", (str(account_id),)).fetchall()
+                         JOIN cfg_instruments i ON i.id=p.instrument_id WHERE p.account_id=%s AND p.quantity <> 0
+                          AND (%s::text IS NULL OR p.mode=%s)""", (str(account_id), book, book)).fetchall()
     return [{**dict(r), 'side': 'BUY' if Decimal(r['quantity']) > 0 else 'SELL'} for r in rows]
 
 
@@ -283,7 +298,9 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
         out['size'] = {'note': 'choose the account the orders go to (Watch › trade account) to size the trade'}
         return out
     from . import common, portfolio as pf
-    eq = pf.equity(db, account['id'])
+    book = account.get('book') or 'PAPER'
+    eq = pf.equity(db, account['id'], book)      # 1.47.0 (RK-01): this book's equity, not the whole account's
+    valued_at = db.execute('SELECT now() AS t').fetchone()['t']
     equity = Decimal(str(eq.get('equity') or '0'))
     ccy = account.get('base_currency') or eq.get('currency')
     size_ccy = instrument.get('quote_currency') or ccy
@@ -294,7 +311,13 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
     risk_money = equity * Decimal(str(risk_pct)) / Decimal(100) * Decimal(str(round(multiplier, 4)))
     per_unit = abs(entry_p - sl_p) * contract * (rate or Decimal(0))
     notes = []
-    if rate is None:
+    if not eq.get('complete', True):
+        # A holding of this book that cannot be valued makes its equity unknown: no size on a guess.
+        missing = ', '.join(eq.get('missing_fx') or []) or 'a price'
+        notes.append(f"{len(eq.get('unvalued') or []) or 'some'} holding(s) of the {book.lower()} book cannot be valued (missing {missing}): "
+                     'size not computed — Portfolio › Positions shows which')
+        qty = Decimal(0)
+    elif rate is None:
         notes.append(f'no {size_ccy}→{ccy} rate: size not computed')
         qty = Decimal(0)
     elif per_unit <= 0:
@@ -319,7 +342,8 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
     if qty and (leg1 < min_q or leg2 < min_q):
         leg1, leg2 = Decimal(0), qty
         notes.append('too small to split: one order with TP2')
-    out['size'] = {'account': account['code'], 'currency': ccy, 'equity': str(equity), 'risk_pct': risk_pct, 'multiplier': round(multiplier, 3),
+    out['size'] = {'account': account['code'], 'account_id': str(account['id']), 'book': book, 'valued_at': valued_at.isoformat(),
+                   'currency': ccy, 'equity': str(equity), 'risk_pct': risk_pct, 'multiplier': round(multiplier, 3),
                    'risk_money': str(risk_money.quantize(Decimal('0.01'))), 'quantity': str(qty.normalize()) if qty else '0',
                    'legs': [{'quantity': str(leg1.normalize()), 'take_profit': out['tp1']}] * bool(leg1) +
                            [{'quantity': str(leg2.normalize()), 'take_profit': out['tp2']}] * bool(leg2),
@@ -328,8 +352,9 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
 
 
 def view(db, *, account_id, symbol: str, tf: str, include_candidates: bool = False, manual: list[str] | None = None,
-         trade_account_id=None, risk_pct: float | None = None, chart_bars: int = 300) -> dict:
+         trade_account_id=None, risk_pct: float | None = None, chart_bars: int = 300, order_mode: str | None = None) -> dict:
     cfg = truth.settings(db)
+    book = order_mode if order_mode in ('PAPER', 'BROKER') else 'PAPER'   # the book the orders would go to (a watch's order mode)
     bars, feats, market = truth.load(db, account_id, symbol, tf)
     instrument = instrument_of(db, account_id, symbol)
     if len(bars) < 50:
@@ -383,9 +408,9 @@ def view(db, *, account_id, symbol: str, tf: str, include_candidates: bool = Fal
     trade_account = None
     if trade_account_id:
         ta = db.execute('SELECT id, code, base_currency FROM cfg_accounts WHERE id=%s', (str(trade_account_id),)).fetchone()
-        trade_account = dict(ta) if ta else None
+        trade_account = {**dict(ta), 'book': book} if ta else None
     dec = brain.decide(views_all=views_all, series=series, bar_index=bar_index, ctx_now=ctx_now, cfg=cfg, instrument=instrument,
-                       open_positions=open_positions(db, trade_account_id), include_candidates=include_candidates, manual=manual)
+                       open_positions=open_positions(db, trade_account_id, book), include_candidates=include_candidates, manual=manual)
     the_plan = None
     if dec.get('side'):
         on = [v for v in dec['views'] if v.get('active') and v['side'] == dec['side']]
@@ -521,6 +546,14 @@ def save_watch(actor: str, data: WatchIn, watch_id: UUID | None = None) -> dict:
                                   include_candidates=%s, risk_pct=%s, order_mode=%s, status=%s, mode_reason=%s, version=version+1, updated_by=%s, updated_at=now()
                                   WHERE id=%s RETURNING *""", (*vals, data.reason, actor, watch_id)).fetchone()
             store.audit(db, actor, 'UPDATE', 'cockpit watch', watch_id, store.clean(before), store.clean(after), data.reason)
+            # 1.47.0 (SG-02): the open plans of this watch were made for the watch as it was. A change of what they were
+            # made for (account, book, symbol, timeframe, risk %, pick) closes them, with the reason, in this transaction.
+            diff = [k for k in MATERIAL if before[k] != after[k]]
+            if diff:
+                why = f"WATCH_CHANGED: {actor} changed the watch ({', '.join(diff).replace('_', ' ')}): {data.reason}"
+                for d in db.execute("UPDATE cockpit_decisions SET state='SUPERSEDED', state_reason=%s WHERE watch_id=%s AND state IN ('SHOWN', 'PENDING') "
+                                    'RETURNING *', (why[:2000], watch_id)).fetchall():
+                    event(db, dict(d), 'SUPERSEDED', actor, why, state='SUPERSEDED', detail={'watch_version': after['version'], 'changed': diff})
         else:
             if db.execute('SELECT 1 FROM cockpit_watches WHERE account_id=%s AND broker_symbol=%s AND timeframe=%s',
                           (data.account_id, data.broker_symbol, data.timeframe)).fetchone():
@@ -559,57 +592,189 @@ def watches(db) -> list[dict]:
 
 # ---------- decisions ----------
 
+OPEN_STATES = ('SHOWN', 'PENDING')
+# What a plan was made for. A change of any of these on the watch makes its open plans describe something else.
+MATERIAL = ('account_id', 'broker_symbol', 'timeframe', 'trade_account_id', 'order_mode', 'risk_pct', 'pick', 'kinds', 'include_candidates')
+MANUAL_HOLD = 'evaluated by hand: evaluating never places — approve the plan to place it'
+PAUSED_HOLD = 'the trading runtime is paused: AUTO waits, the plan is held for approval'
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
 def decisions(db, state: str | None = None, limit: int = 200) -> list[dict]:
-    rows = db.execute("""SELECT d.*, w.broker_symbol, w.timeframe, w.mode, w.trade_account_id, a.code AS trade_account_code
-                         FROM cockpit_decisions d JOIN cockpit_watches w ON w.id=d.watch_id LEFT JOIN cfg_accounts a ON a.id=w.trade_account_id
+    rows = db.execute("""SELECT d.*, COALESCE(d.broker_symbol, w.broker_symbol) AS broker_symbol, COALESCE(d.timeframe, w.timeframe) AS timeframe,
+                                w.mode, w.status AS watch_status, w.version AS watch_version_now,
+                                COALESCE(d.trade_account_id, w.trade_account_id) AS trade_account_id, a.code AS trade_account_code
+                         FROM cockpit_decisions d JOIN cockpit_watches w ON w.id=d.watch_id
+                         LEFT JOIN cfg_accounts a ON a.id=COALESCE(d.trade_account_id, w.trade_account_id)
                          WHERE (%s::text IS NULL OR d.state=%s) ORDER BY d.created_at DESC LIMIT %s""", (state, state, limit)).fetchall()
     return [store.clean(r) for r in rows]
 
 
-def _place(db, actor: str, d: dict, w: dict) -> list[dict]:
+def event(db, d: dict, name: str, actor: str, reason: str = '', *, state: str | None = None, detail: dict | None = None,
+          orders: list | None = None) -> None:
+    """One line of a plan's history, in the caller's transaction (EX-09). Never updated."""
+    db.execute('INSERT INTO cockpit_decision_events(decision_id, event, state, actor, reason, detail, orders, tenant_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
+               (d['id'], name, state or d.get('state'), actor, (reason or '')[:2000], Jsonb(detail or {}),
+                [UUID(str(o)) for o in orders or []], d.get('tenant_id')))
+
+
+def history(db, decision_id) -> list[dict]:
+    rows = db.execute('SELECT id, at, event, state, actor, reason, detail, orders FROM cockpit_decision_events WHERE decision_id=%s ORDER BY id',
+                      (str(decision_id),)).fetchall()
+    return [store.clean(r) for r in rows]
+
+
+def _identity(db, w: dict) -> dict:
+    ins = db.execute("""SELECT p.instrument_id FROM md_collection_plans p WHERE p.account_id=%s AND p.broker_symbol=%s AND p.instrument_id IS NOT NULL
+                        ORDER BY p.created_at LIMIT 1""", (str(w['account_id']), w['broker_symbol'])).fetchone()
+    return {'watch_version': w['version'], 'source_account_id': w['account_id'], 'broker_symbol': w['broker_symbol'], 'timeframe': w['timeframe'],
+            'instrument_id': ins['instrument_id'] if ins else None, 'trade_account_id': w['trade_account_id'], 'order_mode': w['order_mode'],
+            'risk_pct': w['risk_pct'], 'pick': {'pick': w['pick'], 'kinds': list(w['kinds'] or []), 'include_candidates': bool(w['include_candidates'])}}
+
+
+def changed_since(d: dict, w: dict) -> list[str]:
+    """What the watch is now that the plan was not made for, in plain words. Empty: the plan still describes it."""
+    if d.get('watch_version') is None:
+        return ['it was made before plan identity was recorded']
+    out = [label for dk, wk, label in (('source_account_id', 'account_id', 'data source account'), ('broker_symbol', 'broker_symbol', 'symbol'),
+                                       ('timeframe', 'timeframe', 'timeframe'), ('trade_account_id', 'trade_account_id', 'account the orders go to'),
+                                       ('order_mode', 'order_mode', 'Paper or Broker book'))
+           if str(d.get(dk) or '') != str(w.get(wk) or '')]
+    if d.get('risk_pct') is not None and Decimal(str(d['risk_pct'])) != Decimal(str(w['risk_pct'])):
+        out.append('risk %')
+    pk = d.get('pick') or {}
+    if (pk.get('pick'), list(pk.get('kinds') or []), bool(pk.get('include_candidates'))) != (w['pick'], list(w['kinds'] or []), bool(w['include_candidates'])):
+        out.append('pick of formulas')
+    return out
+
+
+def bar_age(bar_time: datetime, tf: str, now: datetime) -> float:
+    """How many bars of this timeframe have passed since the plan's bar closed (0 = it has just closed)."""
+    step = timedelta(minutes=TF_MINUTES.get(tf, 60))
+    return (now - (bar_time + step)) / step
+
+
+def admit(db, d: dict, w: dict | None, now: datetime, cfg: dict) -> list[str]:
+    """Every reason this plan may not be placed now; empty means place. The ONE check for a person's approval and for
+    AUTO (SG-01, SG-02, D11), called with the watch row and the decision row locked. Each reason starts with a code:
+    EXPIRED, OLD_BAR (final: the plan is out of date), WATCH_CHANGED, SIZE_BASIS, NO_WATCH (final: superseded),
+    WATCH_PAUSED, NO_TRADE_ACCOUNT, NO_INSTRUMENT and the shared pre-trade checks (not final: it may pass later)."""
+    if d['decision'] != 'TAKE':
+        return [f"NOT_A_TRADE: the Brain said {d['decision']}: nothing to place"]
+    if d['state'] not in OPEN_STATES:
+        return [f"NOT_OPEN: this decision is {d['state'].lower()}"]
+    if (d['why'] or {}).get('research_only'):
+        return ['RESEARCH_ONLY: a research-only decision (candidates or a manual pick) is never executed']
+    if not w:
+        return ['NO_WATCH: its watch no longer exists']
+    why: list[str] = []
+    tf = d.get('timeframe') or w['timeframe']
+    if d['expires_at'] and d['expires_at'] <= now:
+        why.append(f"EXPIRED: the plan was valid until {d['expires_at']:%d %b %H:%M} UTC")
+    age, limit = bar_age(d['bar_time'], tf, now), int(cfg.get('max_bar_age', 2))
+    if age > limit:
+        why.append(f"OLD_BAR: the plan was made on the {tf} bar that closed {d['bar_time'] + timedelta(minutes=TF_MINUTES.get(tf, 60)):%d %b %H:%M} UTC, "
+                   f'{age:.1f} bars ago (limit {limit}; Cockpit › Settings › Plan)')
+    diff = changed_since(d, w)
+    if diff:
+        why.append('WATCH_CHANGED: the watch was changed after this plan was made (' + ', '.join(diff) + '); the plan no longer describes it')
+    size = (d['plan'] or {}).get('size') or {}
+    if not diff and size.get('account_id') and (str(size['account_id']) != str(w['trade_account_id'] or '') or size.get('book') != w['order_mode']):
+        why.append('SIZE_BASIS: the size was computed for another account or book than the orders would go to')
+    if w['status'] != 'ACTIVE':
+        why.append('WATCH_PAUSED: the watch is paused; nothing is placed from a paused watch — resume it and let it decide again')
+    if not w['trade_account_id']:
+        why.append('NO_TRADE_ACCOUNT: choose the account the orders go to on this watch first')
+    if why:
+        return why   # an out-of-date plan needs no price check
+    from . import checks, common as cm
+    ins = cm.instrument(db, d['instrument_id']) if d.get('instrument_id') else None
+    if not ins:
+        return ['NO_INSTRUMENT: the collection plan of this symbol has no instrument: map it in Market data first']
+    q = cm.quote(db, w['trade_account_id'], d['instrument_id'], (w['account_id'], w['broker_symbol']))
+    platform = (db.execute('SELECT c.platform FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
+                           (str(w['trade_account_id']),)).fetchone() or {}).get('platform') or ''
+    return checks.common(db, q=q, now=now, cfg=cm.settings(db), market=ins.get('market'), platform=platform, asset_class=ins.get('asset_class') or '',
+                         instrument_id=d['instrument_id'], symbol=ins.get('symbol') or w['broker_symbol'], base_currency=ins.get('base_currency'),
+                         quote_currency=ins.get('quote_currency'), atr=(d['plan'] or {}).get('atr'))
+
+
+def _refuse(db, d: dict, actor: str, reasons: list[str]) -> str | None:
+    """Record why a plan was not placed. A plan that can never be placed again is closed: EXPIRED (out of date) or
+    SUPERSEDED (the watch is no longer what it was made for). Returns the new state, or None when it stays open."""
+    text = '; '.join(reasons)[:2000]
+    final = 'EXPIRED' if any(r.startswith(('EXPIRED:', 'OLD_BAR:')) for r in reasons) else \
+        'SUPERSEDED' if any(r.startswith(('WATCH_CHANGED:', 'SIZE_BASIS:', 'NO_WATCH:')) for r in reasons) else None
+    if final:
+        db.execute('UPDATE cockpit_decisions SET state=%s, state_reason=%s WHERE id=%s', (final, text, d['id']))
+    event(db, d, final or 'REFUSED', actor, text, state=final or d['state'])
+    return final
+
+
+def _place(db, actor: str, d: dict) -> list[dict]:
+    """The plan's legs through the order engine, for the account, book and instrument the plan was made for. All legs or
+    none: a leg that raises takes the earlier legs back with it (savepoint)."""
     from . import oms, risk as rk
     p = d['plan'] or {}
     size = p.get('size') or {}
     legs = size.get('legs') or []
     if not legs:
         raise HTTPException(409, 'The plan has no size: ' + '; '.join(size.get('notes') or [size.get('note') or 'quantity 0']))
-    ins = db.execute("""SELECT p.instrument_id FROM md_collection_plans p WHERE p.account_id=%s AND p.broker_symbol=%s AND p.instrument_id IS NOT NULL
-                        ORDER BY p.created_at LIMIT 1""", (str(w['account_id']), w['broker_symbol'])).fetchone()
-    if not ins:
-        raise HTTPException(409, 'The collection plan of this symbol has no instrument: map it in Market data first.')
-    rk.lock_book(db, str(w['trade_account_id']), w['order_mode'])
     out = []
-    for n, leg in enumerate(legs, start=1):
-        o = oms.place(db, account_id=w['trade_account_id'], instrument_id=ins['instrument_id'], side=p['side'], quantity=Decimal(leg['quantity']),
-                      order_type=p.get('order_type') or 'MARKET', limit_price=Decimal(p['entry']) if p.get('order_type') == 'LIMIT' else None,
-                      stop_loss=Decimal(p['sl']), take_profit=Decimal(leg['take_profit']), mode=w['order_mode'], seed=f"cockpit:{d['id']}:{n}",
-                      actor=actor, source='COCKPIT', ticket_origin={'kind': 'COCKPIT', 'decision_id': str(d['id']), 'leg': n})
-        store.audit(db, actor, 'PLACE_ORDER', 'order', o['id'], None, o, f"cockpit decision {d['id']} leg {n}")
-        out.append(o)
+    with db.transaction():
+        rk.lock_book(db, str(d['trade_account_id']), d['order_mode'])
+        for n, leg in enumerate(legs, start=1):
+            o = oms.place(db, account_id=d['trade_account_id'], instrument_id=d['instrument_id'], side=p['side'], quantity=Decimal(leg['quantity']),
+                          order_type=p.get('order_type') or 'MARKET', limit_price=Decimal(p['entry']) if p.get('order_type') == 'LIMIT' else None,
+                          stop_loss=Decimal(p['sl']), take_profit=Decimal(leg['take_profit']), mode=d['order_mode'], seed=f"cockpit:{d['id']}:{n}",
+                          actor=actor, source='COCKPIT', ticket_origin={'kind': 'COCKPIT', 'decision_id': str(d['id']), 'leg': n},
+                          good_till=d.get('order_expires_at'))   # EX-07: the order ends with its plan unless the setting says otherwise
+            store.audit(db, actor, 'PLACE_ORDER', 'order', o['id'], None, o, f"cockpit decision {d['id']} leg {n}")
+            out.append(o)
     return out
 
 
+def _record_placed(db, d: dict, orders: list[dict], actor: str, reason: str) -> dict:
+    """The decision after its legs went to the order engine: PLACED (all accepted), PLACED with a PARTIAL event (some
+    refused by risk), or FAILED (every leg refused). The orders are linked either way."""
+    refused = [o for o in orders if o['state'] == 'REJECTED']
+    state = 'FAILED' if len(refused) == len(orders) else 'PLACED'
+    said = lambda r: r if isinstance(r, str) else '; '.join(str(x) for x in r or [])   # noqa: E731 - stored as JSON text or a list
+    why = '; '.join(f"leg {n}: {said(o.get('reasons')) or 'refused'}" for n, o in enumerate(orders, start=1) if o['state'] == 'REJECTED')[:1800]
+    text = reason if not refused else (f'{len(refused)} of {len(orders)} leg(s) refused — ' + why)
+    ids = [UUID(str(o['id'])) for o in orders]
+    row = db.execute('UPDATE cockpit_decisions SET state=%s, state_reason=%s, orders=%s, decided_by=%s, decided_at=now() WHERE id=%s RETURNING *',
+                     (state, text[:2000], ids, actor, d['id'])).fetchone()
+    event(db, d, 'FAILED' if state == 'FAILED' else 'PARTIAL' if refused else 'PLACED', actor, text, state=state, orders=ids,
+          detail={'legs': [{'order_id': str(o['id']), 'state': o['state'], 'quantity': str(o['quantity'])} for o in orders]})
+    return dict(row)
+
+
 def approve(actor: str, decision_id: UUID, reason: str) -> dict:
+    refused: list[str] = []
     with store.transaction('write') as db:
-        d = db.execute('SELECT * FROM cockpit_decisions WHERE id=%s FOR UPDATE', (decision_id,)).fetchone()
-        if not d:
+        head = db.execute('SELECT watch_id FROM cockpit_decisions WHERE id=%s', (decision_id,)).fetchone()
+        if not head:
             raise HTTPException(404, 'Decision not found.')
-        if d['decision'] != 'TAKE':
-            raise HTTPException(409, f"The Brain said {d['decision']}: nothing to place.")
-        if d['state'] not in ('PENDING', 'SHOWN'):
-            raise HTTPException(409, f"This decision is {d['state'].lower()}.")
-        if (d['why'] or {}).get('research_only'):
-            raise HTTPException(409, 'A research-only decision (candidates or a manual pick) is never executed.')
-        w = db.execute('SELECT * FROM cockpit_watches WHERE id=%s', (d['watch_id'],)).fetchone()
-        if not w['trade_account_id']:
-            raise HTTPException(409, 'Choose the account the orders go to on this watch first.')
-        orders = _place(db, actor, dict(d), dict(w))
-        state = 'PLACED' if any(o['state'] not in ('REJECTED',) for o in orders) else 'FAILED'
-        row = db.execute('UPDATE cockpit_decisions SET state=%s, state_reason=%s, orders=%s, decided_by=%s, decided_at=now() WHERE id=%s RETURNING *',
-                         (state, reason if state == 'PLACED' else '; '.join(str(o.get('reasons')) for o in orders)[:2000],
-                          [UUID(str(o['id'])) for o in orders], actor, decision_id)).fetchone()
-        store.audit(db, actor, 'APPROVE', 'cockpit decision', decision_id, {'state': d['state']}, {'state': state}, reason)
-    if w['order_mode'] == 'BROKER':
+        # Lock order everywhere: the watch, then the decision. An edit of the watch and an approval cannot interleave.
+        w = db.execute('SELECT * FROM cockpit_watches WHERE id=%s FOR UPDATE', (head['watch_id'],)).fetchone()
+        d = dict(db.execute('SELECT * FROM cockpit_decisions WHERE id=%s FOR UPDATE', (decision_id,)).fetchone())
+        refused = admit(db, d, dict(w) if w else None, _now(), truth.settings(db))
+        if refused and refused[0].startswith(('NOT_A_TRADE:', 'NOT_OPEN:', 'RESEARCH_ONLY:')):
+            raise HTTPException(409, refused[0].split(': ', 1)[1][:1].upper() + refused[0].split(': ', 1)[1][1:] + '.')
+        if refused:
+            _refuse(db, d, actor, refused)
+        else:
+            event(db, d, 'ATTEMPTED', actor, reason)
+            orders = _place(db, actor, d)
+            row = _record_placed(db, d, orders, actor, reason)
+            store.audit(db, actor, 'APPROVE', 'cockpit decision', decision_id, {'state': d['state']}, {'state': row['state']}, reason)
+    if refused:   # raised after the refusal is on record (a raise inside would undo it)
+        raise HTTPException(409, 'Not placed: ' + '; '.join(refused))
+    if d['order_mode'] == 'BROKER':
         from . import execution
         execution.dispatch_soon()
     return {**store.clean(row), 'placed': [store.clean(o) for o in orders]}
@@ -620,10 +785,11 @@ def reject(actor: str, decision_id: UUID, reason: str) -> dict:
         d = db.execute('SELECT * FROM cockpit_decisions WHERE id=%s FOR UPDATE', (decision_id,)).fetchone()
         if not d:
             raise HTTPException(404, 'Decision not found.')
-        if d['state'] not in ('PENDING', 'SHOWN'):
+        if d['state'] not in OPEN_STATES:
             raise HTTPException(409, f"This decision is {d['state'].lower()}.")
         row = db.execute("UPDATE cockpit_decisions SET state='REJECTED', state_reason=%s, decided_by=%s, decided_at=now() WHERE id=%s RETURNING *",
                          (reason, actor, decision_id)).fetchone()
+        event(db, dict(d), 'REJECTED', actor, reason, state='REJECTED')
         store.audit(db, actor, 'REJECT', 'cockpit decision', decision_id, {'state': d['state']}, {'state': 'REJECTED'}, reason)
     return store.clean(row)
 
@@ -654,12 +820,24 @@ def _no_new_bar(db, w: dict) -> bool:
     return latest is None or latest < w['last_bar'] + timedelta(minutes=TF_MINUTES.get(w['timeframe'], 60))
 
 
-def decide_watch(db, w: dict, cfg: dict, auto: bool = True) -> dict | None:
-    """The Brain on the watch's last closed bar; recorded once per bar. Returns the decision row or None (no new bar)."""
+def decide_watch(db, w: dict, cfg: dict, auto: bool = True, *, now: datetime | None = None, hold: str | None = None,
+                 manual: bool = False) -> dict | None:
+    """The Brain on the watch's last closed bar; recorded once per bar. Returns the decision row or None (no new bar).
+    1.47.0: the watch is read again under its lock, so the decision is made for the watch as it is now and an edit
+    cannot slip between; the plan stores what it was made for; a decision on a bar older than max_bar_age bars is
+    recorded as out of date and never placed (SG-01); AUTO places only through admit(); `auto=False` (the runtime is
+    paused, or a person pressed a button: `hold` says which) evaluates and holds the plan — it never places (SG-03).
+    `now` is used only for age and expiry; the decision itself is made on the closed bar."""
+    now = now or _now()
+    row_w = db.execute('SELECT * FROM cockpit_watches WHERE id=%s FOR UPDATE', (w['id'],)).fetchone()
+    if not row_w or (row_w['status'] != 'ACTIVE' and not manual):
+        return None   # removed or paused since the loop read it
+    w = dict(row_w)
     if _no_new_bar(db, w):
         return None
     v = view(db, account_id=w['account_id'], symbol=w['broker_symbol'], tf=w['timeframe'], include_candidates=w['include_candidates'],
-             manual=w['kinds'] if w['pick'] == 'MANUAL' else None, trade_account_id=w['trade_account_id'], risk_pct=float(w['risk_pct']))
+             manual=w['kinds'] if w['pick'] == 'MANUAL' else None, trade_account_id=w['trade_account_id'], risk_pct=float(w['risk_pct']),
+             order_mode=w['order_mode'])
     if 'last_bar' not in v:
         return None
     bar_time = datetime.fromisoformat(v['last_bar'])
@@ -671,8 +849,16 @@ def decide_watch(db, w: dict, cfg: dict, auto: bool = True) -> dict | None:
     why['views'] = [{k: x.get(k) for k in ('kind', 'side', 'p', 'weight', 'active', 'mute', 'status')} for x in b.get('views', [])]
     state = 'SKIPPED'
     reason = '; '.join(b.get('why') or [])
+    age, limit = bar_age(bar_time, w['timeframe'], now), int(cfg.get('max_bar_age', 2))
     if b['decision'] == 'TAKE':
-        if w['mode'] == 'SHOW' or b.get('research_only'):
+        if age > limit:
+            # The newest stored bar is old (a quiet feed, a restart, a slow loop): the decision is kept for the record
+            # and for live truth, but it is not a plan anyone may place.
+            state = 'EXPIRED'
+            reason = f"OLD_BAR: decided on a {w['timeframe']} bar that closed {age:.1f} bars ago (limit {limit}): recorded, not offered"
+        elif w['status'] != 'ACTIVE':
+            state, reason = 'SHOWN', 'WATCH_PAUSED: the watch is paused: shown only'
+        elif w['mode'] == 'SHOW' or b.get('research_only'):
             state = 'SHOWN'
         elif w['mode'] == 'ASK':
             state = 'PENDING'
@@ -682,35 +868,57 @@ def decide_watch(db, w: dict, cfg: dict, auto: bool = True) -> dict | None:
             if any(x['status'] != 'PRODUCTION' for x in active):
                 blockers.append('a view on this decision is not in Production')
             if not auto:
-                blockers.append('the trading runtime is paused: AUTO waits, the plan is held for approval')
+                blockers.append(hold or PAUSED_HOLD)
             state = 'PENDING' if blockers else 'AUTO'
             reason = '; '.join(blockers) if blockers else 'AUTO'
     plan_ = v.get('plan') or {}
     expires = datetime.fromisoformat(plan_['valid_until']) if plan_.get('valid_until') else None
-    row = db.execute("""INSERT INTO cockpit_decisions(id, watch_id, bar_time, decision, side, p_final, edge_r, plan, why, state, state_reason, expires_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (watch_id, bar_time) DO NOTHING RETURNING *""",
+    ident = _identity(db, w)
+    # EX-07: the orders of a plan end when the plan's validity ends, unless Settings › Plan › order lifetime says GTC.
+    order_ends = expires if cfg.get('order_lifetime', 'PLAN') == 'PLAN' else None
+    row = db.execute("""INSERT INTO cockpit_decisions(id, watch_id, bar_time, decision, side, p_final, edge_r, plan, why, state, state_reason, expires_at,
+                                                      watch_version, source_account_id, broker_symbol, timeframe, instrument_id, trade_account_id, order_mode,
+                                                      risk_pct, pick, order_expires_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (watch_id, bar_time) DO NOTHING RETURNING *""",
                      (uuid4(), w['id'], bar_time, b['decision'], b.get('side'), b.get('p'), plan_.get('expected_r'), Jsonb(plan_),
-                      Jsonb(why), 'PENDING' if state == 'AUTO' else state, reason[:2000], expires)).fetchone()
+                      Jsonb(why), 'PENDING' if state == 'AUTO' else state, reason[:2000], expires, ident['watch_version'], ident['source_account_id'],
+                      ident['broker_symbol'], ident['timeframe'], ident['instrument_id'], ident['trade_account_id'], ident['order_mode'],
+                      ident['risk_pct'], Jsonb(ident['pick']), order_ends)).fetchone()
     db.execute('UPDATE cockpit_watches SET last_bar=%s WHERE id=%s', (bar_time, w['id']))
     if not row:
         return None
+    row = dict(row)
+    actor = f"auto ({w['updated_by']})" if state == 'AUTO' else ('cockpit loop' if not manual else 'manual evaluation')
+    event(db, row, 'GENERATED', actor, reason, detail={'decision': b['decision'], 'side': b.get('side'), 'mode': w['mode'],
+                                                       'bar_age_bars': round(age, 2), 'manual': manual, 'auto_allowed': auto})
     sym = f"{w['broker_symbol']} {w['timeframe']}"
     if b['decision'] == 'TAKE':
         truth.record_live(db, account_id=w['account_id'], symbol=w['broker_symbol'], tf=w['timeframe'], bar_time=bar_time, side=b['side'],
                           p=float(b['p']), cfg=cfg, watch_id=w['id'], sl_atr=plan_.get('sl_atr'), tp1_atr=plan_.get('tp1_atr'), tp2_atr=plan_.get('tp2_atr'))
         if state == 'AUTO':
-            try:
-                orders = _place(db, w['updated_by'], dict(row), dict(w))
-                db.execute("UPDATE cockpit_decisions SET state='PLACED', state_reason='AUTO', orders=%s, decided_by=%s, decided_at=now() WHERE id=%s",
-                           ([UUID(str(o['id'])) for o in orders], f"auto ({w['updated_by']})", row['id']))
-                _alert(db, 'INFO', f"Cockpit AUTO placed {b['side']} {sym}", f"p {b['p']} · plan {plan_.get('entry')} SL {plan_.get('sl')} "
-                       f"TP1 {plan_.get('tp1')} TP2 {plan_.get('tp2')}", {'symbol': w['broker_symbol']})
-            except HTTPException as exc:
-                db.execute("UPDATE cockpit_decisions SET state='FAILED', state_reason=%s WHERE id=%s", (str(exc.detail)[:2000], row['id']))
+            refused = admit(db, row, w, now, cfg)   # the same check a person's approval passes
+            if refused:
+                final = _refuse(db, row, actor, refused)
+                if not final:
+                    db.execute('UPDATE cockpit_decisions SET state_reason=%s WHERE id=%s', (('AUTO did not place: ' + '; '.join(refused))[:2000], row['id']))
+                    _alert(db, 'WARNING', f"Cockpit AUTO did not place {b['side']} {sym}", '; '.join(refused)[:1500], {'symbol': w['broker_symbol']})
+            else:
+                try:
+                    event(db, row, 'ATTEMPTED', actor, 'AUTO')
+                    orders = _place(db, w['updated_by'], row)
+                    done = _record_placed(db, row, orders, f"auto ({w['updated_by']})", 'AUTO')
+                    if done['state'] == 'PLACED':
+                        _alert(db, 'INFO', f"Cockpit AUTO placed {b['side']} {sym}", f"p {b['p']} · plan {plan_.get('entry')} SL {plan_.get('sl')} "
+                               f"TP1 {plan_.get('tp1')} TP2 {plan_.get('tp2')}", {'symbol': w['broker_symbol']})
+                    else:
+                        _alert(db, 'WARNING', f"Cockpit AUTO: every leg refused, {b['side']} {sym}", done['state_reason'][:1500], {'symbol': w['broker_symbol']})
+                except HTTPException as exc:
+                    db.execute("UPDATE cockpit_decisions SET state='FAILED', state_reason=%s WHERE id=%s", (str(exc.detail)[:2000], row['id']))
+                    event(db, row, 'FAILED', actor, str(exc.detail), state='FAILED')
         elif state == 'PENDING':
             _alert(db, 'WARNING', f"Cockpit: approve {b['side']} {sym}?", f"p {b['p']} · entry {plan_.get('entry')} SL {plan_.get('sl')} "
                    f"TP1 {plan_.get('tp1')} TP2 {plan_.get('tp2')} · {reason}", {'symbol': w['broker_symbol']})
-        else:
+        elif state == 'SHOWN':
             _alert(db, 'INFO', f"Cockpit signal {b['side']} {sym}", f"p {b['p']} · entry {plan_.get('entry')} SL {plan_.get('sl')} TP1 {plan_.get('tp1')}",
                    {'symbol': w['broker_symbol']})
     # formula-level live truth: every proven view that acted on this bar
@@ -718,7 +926,7 @@ def decide_watch(db, w: dict, cfg: dict, auto: bool = True) -> dict | None:
         if x.get('side') and x.get('cell_id') and x.get('status') in truth.EXECUTABLE and x.get('p') is not None:
             truth.record_live(db, account_id=w['account_id'], symbol=w['broker_symbol'], tf=w['timeframe'], bar_time=bar_time, side=x['side'],
                               p=float(x['p']), cfg=cfg, cell_id=x['cell_id'])
-    return dict(row)
+    return dict(db.execute('SELECT * FROM cockpit_decisions WHERE id=%s', (row['id'],)).fetchone())
 
 
 def _tp1_alerts(db) -> int:
@@ -735,9 +943,11 @@ def _tp1_alerts(db) -> int:
             hi, lo = Decimal(str(r['high'])), Decimal(str(r['low']))
             if (p['side'] == 'BUY' and lo <= sl) or (p['side'] == 'SELL' and hi >= sl):
                 db.execute('UPDATE cockpit_decisions SET outcome=%s WHERE id=%s', (Jsonb({'tp1_at': None, 'sl_at': r['bar_time'].isoformat()}), d['id']))
+                event(db, dict(d), 'STOP', 'cockpit loop', f"the price reached the stop {p['sl']} on the bar of {r['bar_time']:%d %b %H:%M} UTC before TP1")
                 break
             if (p['side'] == 'BUY' and hi >= tp1) or (p['side'] == 'SELL' and lo <= tp1):
                 db.execute('UPDATE cockpit_decisions SET outcome=%s WHERE id=%s', (Jsonb({'tp1_at': r['bar_time'].isoformat()}), d['id']))
+                event(db, dict(d), 'TP1', 'cockpit loop', f"the price reached TP1 {p['tp1']} on the bar of {r['bar_time']:%d %b %H:%M} UTC")
                 if p.get('partial') and len((p.get('size') or {}).get('legs') or []) > 1:
                     _alert(db, 'WARNING', f"TP1 reached on {d['broker_symbol']} {d['timeframe']}: move the second leg's stop to entry",
                            f"Entry {p['entry']} · the order engine does not amend a filled order's protective stop yet: do it in Execution › Orders.",
@@ -747,8 +957,9 @@ def _tp1_alerts(db) -> int:
     return n
 
 
-def tick(now: datetime, *, force: bool = False, auto: bool = True) -> dict:
-    """The cockpit's loop step (called by the runtime cycle). Throttled: watches once a minute, live truth every 5 minutes."""
+def tick(now: datetime, *, force: bool = False, auto: bool = True, hold: str | None = None, manual: bool = False) -> dict:
+    """The cockpit's loop step (called by the runtime cycle). Throttled: watches once a minute, live truth every 5 minutes.
+    auto=False evaluates and holds; nothing is placed (the runtime is paused, or a person ran the loop by hand)."""
     out = {'decisions': 0, 'expired': 0, 'resolved': 0, 'drift': 0, 'tp1': 0, 'errors': []}
     mono = _time.monotonic()
     if not force and mono - _LAST['tick'] < 60:
@@ -760,14 +971,20 @@ def tick(now: datetime, *, force: bool = False, auto: bool = True) -> dict:
     for w in ws:
         try:
             with store.transaction('write') as db:
-                if decide_watch(db, w, cfg, auto=auto):
+                if decide_watch(db, w, cfg, auto=auto, now=now, hold=hold, manual=manual):
                     out['decisions'] += 1
         except Exception as exc:  # noqa: BLE001 - one watch never stops the others
             log.exception('Cockpit watch %s failed', w['id'])
             out['errors'].append(f"{w['broker_symbol']} {w['timeframe']}: {type(exc).__name__}: {exc}"[:300])
     with store.transaction('write') as db:
-        out['expired'] = len(db.execute("UPDATE cockpit_decisions SET state='EXPIRED', state_reason='not approved in time' "
-                                        "WHERE state='PENDING' AND expires_at IS NOT NULL AND expires_at < %s RETURNING id", (now,)).fetchall())
+        # 1.47.0: a Shown plan ends with its validity too (it could be approved at any later bar), and each expiry is
+        # a line in the plan's history.
+        gone = db.execute("UPDATE cockpit_decisions SET state='EXPIRED', state_reason=CASE state WHEN 'PENDING' THEN 'not approved in time' "
+                          "ELSE 'its validity ended' END WHERE state IN ('PENDING', 'SHOWN') AND decision='TAKE' AND expires_at IS NOT NULL "
+                          'AND expires_at < %s RETURNING *', (now,)).fetchall()
+        for d in gone:
+            event(db, dict(d), 'EXPIRED', 'cockpit loop', d['state_reason'], state='EXPIRED')
+        out['expired'] = len(gone)
     if force or mono - _LAST['live'] >= 300:
         _LAST['live'] = mono
         try:

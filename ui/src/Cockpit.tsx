@@ -7,7 +7,7 @@
  * together, the exact trade, and lets the person show, ask or automate it.
  * Must never: place an order itself (approve goes through the API and the order engine), hide a warning (research-only,
  * LIVE, muted views, blocked AUTO), or show a probability without its count. Consumers: App.tsx (view "Cockpit"). */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CandlestickSeries, LineSeries, createChart, createSeriesMarkers, type IChartApi, type SeriesMarker, type Time } from 'lightweight-charts';
 import { api } from './Configuration';
 import { goto, setUrlParam, urlParam } from './nav';
@@ -161,7 +161,7 @@ function Plan({ p }: { p: Row }) {
       <tr><td><b>TP2</b></td><td className="up">{p.tp2}</td><td>{p.tp2_atr} ATR · {p.r_tp2} R</td><td>reached {pct(p.odds?.p_tp2)}</td><td><small>{p.tp2_basis}</small></td></tr>
       <tr><td>Invalidation</td><td>{p.invalidation}</td><td colSpan={3}><small>A close beyond the stop cancels the idea · valid {p.valid_bars} bars (until {p.valid_until?.slice(0, 16).replace('T', ' ')}) · expected {f(p.expected_r, 3)} R per trade</small></td></tr>
     </tbody></table>
-    {s.note ? <p className="cfg-note">{s.note}</p> : <p><small>Size: <b>{s.quantity}</b> on {s.account} ({s.legs?.map((l: Row) => `${l.quantity} → ${l.take_profit}`).join(' + ') || 'no legs'}) · risk {s.risk_pct} % × {s.multiplier} = {s.risk_money} {s.currency} of {s.equity} · notional {s.notional} {s.currency}</small>{!!s.notes?.length && <span className="sck-warn" role="note"> {s.notes.join('; ')}</span>}</p>}
+    {s.note ? <p className="cfg-note">{s.note}</p> : <p><small>Size: <b>{s.quantity}</b> on {s.account} ({s.legs?.map((l: Row) => `${l.quantity} → ${l.take_profit}`).join(' + ') || 'no legs'}) · risk {s.risk_pct} % × {s.multiplier} = {s.risk_money} {s.currency} of {s.equity}{s.book ? ` (${String(s.book).toLowerCase()} book, valued ${String(s.valued_at ?? '').slice(11, 16)} UTC)` : ''} · notional {s.notional} {s.currency}</small>{!!s.notes?.length && <span className="sck-warn" role="note"> {s.notes.join('; ')}</span>}</p>}
   </div>;
 }
 
@@ -271,18 +271,18 @@ function Formulas({ rows, open, setOpen }: { rows: Row[]; open: string; setOpen:
 
 function InstrumentPane({ ctx }: { ctx: Ctx }) {
   const [target, setTarget] = useState(''), [tf, setTf] = useState('H1');
-  const [cands, setCands] = useState(false), [manual, setManual] = useState(''), [trade, setTrade] = useState(''), [risk, setRisk] = useState('0.5');
+  const [cands, setCands] = useState(false), [manual, setManual] = useState(''), [trade, setTrade] = useState(''), [risk, setRisk] = useState('0.5'), [book, setBook] = useState('PAPER');
   const [err, setErr] = useState(''), [msg, setMsg] = useState(''), [open, setOpenRaw] = useState('');
   const cardRef = useRef<HTMLDivElement>(null);
   const setOpen = (k: string) => { setOpenRaw(k); if (k) window.setTimeout(() => cardRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0); };
   const [acc, sym] = target.split('|');
   const accounts: Row[] = useData<Row>('config/accounts', 300_000)[0]?.items ?? [];
   const q = acc ? `account_id=${acc}&symbol=${encodeURIComponent(sym)}&tf=${tf}` : '';
-  const [v, vErr, reload] = useData<Row>(q ? `cockpit/view?${q}&include_candidates=${cands}&manual=${encodeURIComponent(manual)}${trade ? `&trade_account_id=${trade}` : ''}&risk_pct=${risk}` : null, 60_000,
-    [q, cands, manual, trade, risk]);
+  const [v, vErr, reload] = useData<Row>(q ? `cockpit/view?${q}&include_candidates=${cands}&manual=${encodeURIComponent(manual)}${trade ? `&trade_account_id=${trade}` : ''}&risk_pct=${risk}&order_mode=${book}` : null, 60_000,
+    [q, cands, manual, trade, risk, book]);
   const research = () => act(() => api('cockpit/truth/run', 'POST', { instruments: [`${acc}|${sym}`], timeframes: [tf] }), setErr, () => setMsg('Research started for this instrument; results appear here when it finishes.'));
   const watch = () => act(() => api('cockpit/watches', 'POST', { account_id: acc, broker_symbol: sym, timeframe: tf, trade_account_id: trade || null, mode: 'ASK',
-    risk_pct: risk, reason: 'watch from the cockpit' }), setErr, () => { setMsg('Watching: each new closed bar is decided and held for your approval (Decisions).'); reload(); });
+    risk_pct: risk, order_mode: book, reason: 'watch from the cockpit' }), setErr, () => { setMsg('Watching: each new closed bar is decided and held for your approval (Decisions).'); reload(); });
   const b: Row | undefined = v?.brain;
   return <div className="sck" aria-label="Instrument cockpit">
     <Info intro="Every signal formula on this instrument and timeframe: what it says now (strength) and how often that has worked here in conditions like now (probability, with its number of cases). The Brain lets only proven views speak, decides, and builds the plan." >
@@ -294,6 +294,7 @@ function InstrumentPane({ ctx }: { ctx: Ctx }) {
       <label>Manual pick <input aria-label="Manual formulas" placeholder="e.g. EMA_TREND,SUPERTREND" value={manual} onChange={e => setManual(e.target.value.toUpperCase().replace(/\s/g, ''))} /></label>
       <label>Orders to <select aria-label="Trade account" value={trade} onChange={e => setTrade(e.target.value)}><option value="">— choose to size —</option>
         {accounts.map(a => <option key={a.id} value={a.id}>{a.code}</option>)}</select></label>
+      <label>Book <select aria-label="Order book" title="The size is computed from this book's equity and open positions" value={book} onChange={e => setBook(e.target.value)}><option value="PAPER">paper</option><option value="BROKER">broker</option></select></label>
       <label>Risk % <input aria-label="Risk percent" inputMode="decimal" value={risk} onChange={e => setRisk(e.target.value)} /></label>
       <button type="button" onClick={reload}>Refresh</button>
       {(ctx.canOps || ctx.canRisk) && acc && <button type="button" onClick={() => void research()}>Research this instrument</button>}
@@ -329,24 +330,32 @@ function DecisionsPane({ ctx }: { ctx: Ctx }) {
   const [d, err, reload] = useData<Row>(`cockpit/decisions${state ? `?state=${state}` : ''}`, 20_000, [state]);
   const [reason, setReason] = useState<Record<string, string>>({});
   const [e2, setE2] = useState(''), [msg, setMsg] = useState('');
+  const [hist, setHist] = useState<{ id: string; items: Row[] } | null>(null);
+  const history = (id: string) => hist?.id === id ? setHist(null) : void act(() => api(`cockpit/decisions/${id}/history`), setE2, r => setHist({ id, items: r.items ?? [] }));
   const go = (id: string, what: 'approve' | 'reject') => act(() => api(`cockpit/decisions/${id}/${what}`, 'POST', { reason: reason[id] || (what === 'approve' ? 'plan approved' : 'not taken') }),
     setE2, r => { setMsg(what === 'approve' ? `Placed ${(r.placed ?? []).length} order(s): ${(r.placed ?? []).map((o: Row) => o.state.toLowerCase()).join(', ')}` : 'Rejected.'); reload(); });
   return <div>
     <div className="intel-bar"><label>State <select aria-label="Decision state" value={state} onChange={e => setState(e.target.value)}><option value="">all</option>
-      {['PENDING', 'SHOWN', 'PLACED', 'REJECTED', 'EXPIRED', 'FAILED', 'SKIPPED'].map(s => <option key={s} value={s}>{sp(s)}</option>)}</select></label>
+      {['PENDING', 'SHOWN', 'PLACED', 'REJECTED', 'EXPIRED', 'SUPERSEDED', 'FAILED', 'SKIPPED'].map(s => <option key={s} value={s}>{sp(s)}</option>)}</select></label>
       <button type="button" onClick={reload}>Refresh</button>
-      {ctx.canOps && <button type="button" onClick={() => void act(() => api('cockpit/tick', 'POST'), setE2, r => { setMsg(`Loop ran: ${r.decisions} new decision(s), ${r.expired} expired, ${r.resolved} live predictions resolved.`); reload(); })}>Run the loop now</button>}</div>
+      {ctx.canOps && <button type="button" onClick={() => void act(() => api('cockpit/tick', 'POST'), setE2, r => { setMsg(`Loop ran: ${r.decisions} new decision(s), ${r.expired} expired, ${r.resolved} live predictions resolved. ${(r.why_not_placed ?? []).join('; ')}`); reload(); })}>Run the loop now</button>}</div>
     <Msg error={err || e2} notice={msg} />
     <table className="cfg-table compact" aria-label="Cockpit decisions"><thead><tr><th>Bar</th><th>Instrument</th><th>Decision</th><th>Side</th><th>P</th><th>Entry</th><th>SL</th><th>TP1</th><th>TP2</th>
       <th>Size</th><th>State</th><th>Why</th><th /></tr></thead>
-      <tbody>{(d?.items ?? []).map((x: Row) => { const p = x.plan ?? {}; return <tr key={x.id}><td>{x.bar_time?.slice(0, 16).replace('T', ' ')}</td><td>{x.broker_symbol} {x.timeframe}</td>
+      <tbody>{(d?.items ?? []).map((x: Row) => { const p = x.plan ?? {}; return <Fragment key={x.id}><tr><td>{x.bar_time?.slice(0, 16).replace('T', ' ')}</td><td>{x.broker_symbol} {x.timeframe}</td>
         <td>{pill(x.decision, DEC_CLS[x.decision])}</td><td>{x.side ?? '–'}</td><td>{pct(x.p_final, 1)}</td><td>{p.entry ?? '–'}</td><td>{p.sl ?? '–'}</td><td>{p.tp1 ?? '–'}</td><td>{p.tp2 ?? '–'}</td>
-        <td>{p.size?.quantity ?? '–'} <small>{x.trade_account_code}</small></td><td>{pill(x.state)}{x.why?.research_only && <span className="sck-warn"> research</span>}</td>
+        <td>{p.size?.quantity ?? '–'} <small>{x.trade_account_code}{x.order_mode ? ` · ${String(x.order_mode).toLowerCase()}` : ''}</small></td><td>{pill(x.state)}{x.why?.research_only && <span className="sck-warn"> research</span>}</td>
         <td><small>{x.state_reason || (x.why?.why ?? []).join('; ')}</small></td>
         <td>{ctx.canOps && ['PENDING', 'SHOWN'].includes(x.state) && x.decision === 'TAKE' && <span className="sck-act">
           <input aria-label={`Reason ${x.id}`} placeholder="reason" value={reason[x.id] ?? ''} onChange={e => setReason({ ...reason, [x.id]: e.target.value })} />
           <button type="button" className="primary" disabled={!!x.why?.research_only} onClick={() => void go(x.id, 'approve')}>Approve</button>
-          <button type="button" onClick={() => void go(x.id, 'reject')}>Reject</button></span>}</td></tr>; })}
+          <button type="button" onClick={() => void go(x.id, 'reject')}>Reject</button></span>}
+          <button type="button" aria-label={`History ${x.id}`} aria-expanded={hist?.id === x.id} onClick={() => history(x.id)}>History</button></td></tr>
+        {hist?.id === x.id && <tr><td colSpan={13}><table className="cfg-table compact" aria-label="Plan history"><thead><tr><th>When (UTC)</th><th>What</th><th>State</th><th>By</th><th>Why</th><th>Orders</th></tr></thead>
+          <tbody>{hist!.items.map((h: Row) => <tr key={h.id}><td>{String(h.at).slice(0, 19).replace('T', ' ')}</td><td>{sp(h.event)}</td><td>{h.state ? sp(h.state) : '–'}</td><td>{h.actor}</td>
+            <td><small>{h.reason}</small></td><td><small>{(h.orders ?? []).map((o: string) => o.slice(0, 8)).join(', ') || '–'}</small></td></tr>)}
+            {!hist!.items.length && <tr><td colSpan={6} className="cfg-note">No history: this plan was made before 1.47.0.</td></tr>}</tbody></table>
+          <small>Valid until {x.expires_at ? String(x.expires_at).slice(0, 16).replace('T', ' ') : '–'} UTC · its orders end {x.order_expires_at ? String(x.order_expires_at).slice(0, 16).replace('T', ' ') + ' UTC' : 'by their own time in force'} · made for watch revision {x.watch_version ?? '–'}{x.watch_version_now && x.watch_version && x.watch_version_now !== x.watch_version ? ` (the watch is now revision ${x.watch_version_now})` : ''}</small></td></tr>}</Fragment>; })}
         {!(d?.items ?? []).length && <tr><td colSpan={13} className="cfg-note">No decisions in this state.</td></tr>}</tbody></table>
   </div>;
 }
@@ -375,7 +384,7 @@ function WatchesPane({ ctx }: { ctx: Ctx }) {
         <td>{w.order_mode === 'BROKER' ? <b className="down">broker</b> : 'paper'}</td><td>{pill(w.status)}</td>
         <td>{w.live?.n ? `${w.live.hits}/${w.live.n} vs ${w.live.expected} (z ${w.live.z ?? '–'})` : '–'}</td><td>{w.pending || ''}</td><td><small>{w.mode_reason}</small></td>
         <td>{ctx.canOps && <span className="sck-act"><button type="button" onClick={() => open(w)}>Edit</button>
-          <button type="button" onClick={() => void act(() => api(`cockpit/watches/${w.id}/evaluate`, 'POST'), setE2, r => { setMsg(r.decision ? `Decided: ${r.decision.decision}` : r.note); reload(); })}>Decide now</button></span>}</td></tr>)}
+          <button type="button" onClick={() => void act(() => api(`cockpit/watches/${w.id}/evaluate`, 'POST'), setE2, r => { setMsg((r.decision ? `Decided: ${r.decision.decision} (${sp(r.decision.state)}). ` : `${r.note}. `) + `Nothing was placed: ${(r.why_not_placed ?? []).join('; ')}`); reload(); })}>Decide now</button></span>}</td></tr>)}
         {!(d?.items ?? []).length && <tr><td colSpan={11} className="cfg-note">No watches yet: add one below, or use "Watch" in the instrument cockpit.</td></tr>}</tbody></table>
     {ctx.canOps && <div className="cfg-form sck-form" role="form" aria-label="Watch form"><h4>{edit ? `Change ${edit.broker_symbol} ${edit.timeframe}` : 'New watch'}</h4>
       <TargetPick value={form.target} change={v => setForm({ ...form, target: v })} tf={form.timeframe} setTf={v => setForm({ ...form, timeframe: v })} />
@@ -455,7 +464,7 @@ const GROUPS: [string, string[]][] = [
   ['Live truth', ['live_min', 'live_z_alarm']],
   ['Combination Brain', ['brain_statuses', 'cluster_corr', 'cluster_window', 'min_regime_cases', 'conflict_min_p', 'conflict_margin', 'weight_cap', 'weight_halflife',
     'weight_shrink', 'take_p', 'kelly_fraction', 'size_cap', 'currency_budget', 'top_k', 'meta_l2', 'meta_min_events']],
-  ['Plan', ['entry', 'sl_mode', 'min_plan_r', 'valid_bars', 'structure_bars', 'sl_min_atr', 'sl_max_atr']],
+  ['Plan', ['entry', 'sl_mode', 'min_plan_r', 'valid_bars', 'max_bar_age', 'order_lifetime', 'structure_bars', 'sl_min_atr', 'sl_max_atr']],
   ['Evidence grades', ['grade_overrides']],
 ];
 

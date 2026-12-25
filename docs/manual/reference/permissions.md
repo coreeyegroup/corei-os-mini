@@ -238,6 +238,7 @@ Every permission a role can hold, then every API route with the permission it ne
 | POST | `/api/calc/validate` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/cockpit/decisions` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/cockpit/decisions/{decision_id}/approve` | `trading.order.place` | TRADING_OPS |
+| GET | `/api/cockpit/decisions/{decision_id}/history` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/cockpit/decisions/{decision_id}/reject` | `trading.order.place` | TRADING_OPS |
 | GET | `/api/cockpit/formula` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/cockpit/grades` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |

@@ -71,12 +71,14 @@ def targets(response: Response, _: str = Depends(require_operator)):
 @router.get('/view')
 def view(response: Response, account_id: UUID, symbol: str = Query(min_length=1, max_length=40), tf: str = Query('H1', pattern=TF),
          include_candidates: bool = False, manual: str = Query('', max_length=2000), trade_account_id: UUID | None = None,
-         risk_pct: float = Query(0.5, gt=0, le=5), _: str = Depends(require_operator)):
+         risk_pct: float = Query(0.5, gt=0, le=5), order_mode: str = Query('PAPER', pattern=r'^(PAPER|BROKER)$'),
+         _: str = Depends(require_operator)):
+    """order_mode (1.47.0): the book the orders would go to — the size comes from that book's equity and positions."""
     _ns(response)
     picks = [k for k in manual.split(',') if k] or None
     with store.transaction('read') as db:
         return cockpit.view(db, account_id=account_id, symbol=symbol, tf=tf, include_candidates=include_candidates, manual=picks,
-                            trade_account_id=trade_account_id, risk_pct=risk_pct)
+                            trade_account_id=trade_account_id, risk_pct=risk_pct, order_mode=order_mode)
 
 
 @router.get('/formula')
@@ -237,21 +239,42 @@ def remove_watch(watch_id: UUID, payload: ReasonIn, user: Principal = Depends(_o
 
 @router.post('/watches/{watch_id}/evaluate')
 def evaluate_watch(watch_id: UUID, user: Principal = Depends(_ops)):
-    """Run the watch's decision now on its last closed bar (the loop does this once a minute)."""
+    """"Decide now": run the watch's decision on its last closed bar (the loop does this once a minute). 1.47.0 (SG-03):
+    this evaluates only. It never places an order, on any mode: a plan that AUTO would have placed is held for approval,
+    and the answer says why nothing was placed. Two clicks give one decision (one per closed bar)."""
     with store.transaction('write') as db:
         w = db.execute('SELECT * FROM cockpit_watches WHERE id=%s', (watch_id,)).fetchone()
         if not w:
             raise HTTPException(404, 'Watch not found.')
-        row = cockpit.decide_watch(db, dict(w), truth.settings(db))
-    return {'decision': store.clean(row) if row else None, 'note': None if row else 'no new closed bar since the last decision'}
+        row = cockpit.decide_watch(db, dict(w), truth.settings(db), auto=False, hold=cockpit.MANUAL_HOLD, manual=True)
+        from .trading.common import settings as runtime_settings
+        why = ['"Decide now" evaluates only: it never places an order']
+        if w['status'] != 'ACTIVE':
+            why.append('the watch is paused: its plans are shown only and cannot be approved until it is resumed')
+        if not runtime_settings(db).get('runtime_enabled'):
+            why.append('the trading runtime is paused: AUTO waits')
+        if row and row['decision'] == 'TAKE' and row['state'] == 'PENDING':
+            why.append('to place this plan: Decisions › Approve')
+    return {'decision': store.clean(row) if row else None, 'note': None if row else 'no new closed bar since the last decision',
+            'placed': False, 'why_not_placed': why}
 
 
 @router.get('/decisions')
-def list_decisions(response: Response, state: str | None = Query(None, pattern=r'^(SHOWN|PENDING|PLACED|REJECTED|EXPIRED|FAILED|SKIPPED)$'),
+def list_decisions(response: Response, state: str | None = Query(None, pattern=r'^(SHOWN|PENDING|PLACED|REJECTED|EXPIRED|FAILED|SKIPPED|SUPERSEDED)$'),
                    limit: int = Query(200, ge=1, le=2000), _: str = Depends(require_operator)):
     _ns(response)
     with store.transaction('read') as db:
         return {'items': cockpit.decisions(db, state, limit)}
+
+
+@router.get('/decisions/{decision_id}/history')
+def decision_history(decision_id: UUID, response: Response, _: str = Depends(require_operator)):
+    """1.47.0 (EX-09): every change of one plan, oldest first — who or what, why, and the orders."""
+    _ns(response)
+    with store.transaction('read') as db:
+        if not db.execute('SELECT 1 FROM cockpit_decisions WHERE id=%s', (decision_id,)).fetchone():
+            raise HTTPException(404, 'Decision not found.')
+        return {'items': cockpit.history(db, decision_id)}
 
 
 @router.post('/decisions/{decision_id}/approve')
@@ -266,8 +289,11 @@ def reject(decision_id: UUID, payload: ReasonIn, user: Principal = Depends(_ops)
 
 @router.post('/tick')
 def tick_now(user: Principal = Depends(_ops)):
-    """Run the cockpit loop once now (watches, expiry, live truth); the runtime runs it every minute."""
-    return cockpit.tick(datetime.now(timezone.utc), force=True)
+    """"Run the loop now": the cockpit loop once (watches, expiry, live truth); the runtime runs it every minute.
+    1.47.0 (SG-03): run by hand it evaluates only — it never places, whatever the watch mode and whether the runtime is
+    paused or not. Plans AUTO would have placed are held for approval."""
+    out = cockpit.tick(datetime.now(timezone.utc), force=True, auto=False, hold=cockpit.MANUAL_HOLD)
+    return {**out, 'placed': False, 'why_not_placed': ['"Run the loop now" evaluates only: it never places an order; AUTO plans are held for approval']}
 
 
 # ---------- command view ----------

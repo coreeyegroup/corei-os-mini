@@ -250,3 +250,4 @@ The migration that creates each table (`backend/sql`).
 | `doc_feedback` | `120_manual_feedback.sql` |
 | `ops_job_runs` | `121_recovery_and_jobs.sql` |
 | `ops_conditions` | `121_recovery_and_jobs.sql` |
+| `cockpit_decision_events` | `122_plan_identity_and_events.sql` |

@@ -53,6 +53,28 @@ class Cockpit(tt.Trading):
                        (uuid4(), name, name.title(), hash_password(tmd.PASSWORD), roles))
         return self.sign_in(name)
 
+    def held(self, w, hours_back=1, state='PENDING', plan=None, valid_hours=1, slot=0, **over):
+        """A held plan as the loop records it from 1.47.0: with what it was made for (the watch as it is now) and a fresh
+        H1 bar (`hours_back` 1 = the bar that closed at the top of this hour; `slot` makes further fresh plans distinct —
+        one plan per watch and bar time). `over` changes single columns."""
+        now = datetime.now(UTC)
+        bar = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=hours_back) + timedelta(seconds=slot)
+        plan = plan or {'side': 'BUY', 'entry': '1.08010', 'sl': '1.07800', 'tp1': '1.08220', 'tp2': '1.08430', 'order_type': 'MARKET', 'partial': 0.5,
+                        'size': {'legs': [{'quantity': '0.05', 'take_profit': '1.08220'}, {'quantity': '0.05', 'take_profit': '1.08430'}]}}
+        did = uuid4()
+        with self.connect() as db:
+            wr = db.execute('SELECT * FROM cockpit_watches WHERE id=%s', (w['id'],)).fetchone()
+            ins = db.execute('SELECT instrument_id FROM md_collection_plans WHERE account_id=%s AND broker_symbol=%s AND instrument_id IS NOT NULL LIMIT 1',
+                             (wr['account_id'], wr['broker_symbol'])).fetchone()
+            row = {'id': did, 'watch_id': wr['id'], 'bar_time': bar, 'decision': 'TAKE', 'side': plan['side'], 'p_final': Decimal('0.61'),
+                   'plan': Jsonb(plan), 'why': Jsonb({'research_only': False}), 'state': state, 'expires_at': now + timedelta(hours=valid_hours),
+                   'watch_version': wr['version'], 'source_account_id': wr['account_id'], 'broker_symbol': wr['broker_symbol'], 'timeframe': wr['timeframe'],
+                   'instrument_id': ins['instrument_id'], 'trade_account_id': wr['trade_account_id'], 'order_mode': wr['order_mode'],
+                   'risk_pct': wr['risk_pct'], 'pick': Jsonb({'pick': wr['pick'], 'kinds': list(wr['kinds']), 'include_candidates': wr['include_candidates']}),
+                   **over}
+            db.execute(f"INSERT INTO cockpit_decisions({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})", list(row.values()))
+        return did
+
     def seed(self):
         connection, (a, b, _c), ins = self.setup_accounts()
         self.plan(a, ins, 'EU_CK')
@@ -250,14 +272,8 @@ class Cockpit(tt.Trading):
         self.assertIsNone(again['decision'], 'one decision per closed bar')
         # --- a held plan, approved: two COCKPIT orders through the order engine
         self.quote(a['id'], 1.08000, 1.08010)
-        plan = {'side': 'BUY', 'entry': '1.08010', 'sl': '1.07800', 'tp1': '1.08220', 'tp2': '1.08430', 'order_type': 'MARKET', 'partial': 0.5,
-                'size': {'legs': [{'quantity': '0.05', 'take_profit': '1.08220'}, {'quantity': '0.05', 'take_profit': '1.08430'}]}}
-        dec_id, rej_id = uuid4(), uuid4()
-        with self.connect() as db:
-            for did, t in ((dec_id, datetime(2026, 1, 1, tzinfo=UTC)), (rej_id, datetime(2026, 1, 2, tzinfo=UTC))):
-                db.execute("""INSERT INTO cockpit_decisions(id, watch_id, bar_time, decision, side, p_final, plan, why, state, expires_at)
-                              VALUES (%s,%s,%s,'TAKE','BUY',0.61,%s,%s,'PENDING',%s)""",
-                           (did, w['id'], t, Jsonb(plan), Jsonb({'research_only': False}), datetime.now(UTC) + timedelta(hours=1)))
+        self.quote(a['id'], 1.08000, 1.08010, datetime.now(UTC))   # 1.47.0: a plan is placed only on a live price
+        dec_id, rej_id = self.held(w, 1), self.held(w, 2)
         att = self.ok(self.alice.get('/api/command/attention'))['items']
         self.assertTrue(any(x['area'] == 'Cockpit' for x in att), att)
         self.ok(olga.post(f'/api/cockpit/decisions/{dec_id}/approve', json={'reason': 'observer cannot'}), 403)

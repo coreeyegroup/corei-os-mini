@@ -114,6 +114,11 @@ class Execution(tt.Trading):
     def setUp(self):
         super().setUp()
         self.broker = FakeBroker()
+        # 1.47.0: an approved order is checked again against the clock, the price and the book just before it is sent.
+        # This fixture's orders and prices are dated NOW, so that recheck's clock reads NOW too. (Kept before the broker
+        # patch: subclasses replace the last patch.)
+        self.patches.append(patch('corei_os_mini.trading.execution._recheck_clock', return_value=NOW))
+        self.patches[-1].start()
         self.patches.append(patch('corei_os_mini.trading.brokers.mt5_call', self.broker.call))
         self.patches[-1].start()
 

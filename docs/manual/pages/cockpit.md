@@ -6,8 +6,8 @@ view: Cockpit
 audience: everyone
 permissions: [strategy.view]
 order: 14
-code: [ui/src/Cockpit.tsx, ui/src/FormulaProof.tsx, backend/src/corei_os_mini/cockpit_api.py, backend/src/corei_os_mini/trading/cockpit.py, backend/src/corei_os_mini/trading/brain.py, backend/src/corei_os_mini/trading/truth.py]
-updated: 1.45.0
+code: [ui/src/Cockpit.tsx, ui/src/FormulaProof.tsx, backend/src/corei_os_mini/cockpit_api.py, backend/src/corei_os_mini/trading/cockpit.py, backend/src/corei_os_mini/trading/brain.py, backend/src/corei_os_mini/trading/truth.py, backend/src/corei_os_mini/trading/checks.py]
+updated: 1.47.0
 summary: One instrument, one decision — take it or skip it, why, and the exact plan; then watch it and approve it.
 ---
 # Signal cockpit
@@ -79,6 +79,7 @@ Risk checks and kill switches apply to everyone, whatever their role.
 | include candidates | Lets unproven formulas speak too | For study only: the result becomes research-only |
 | Manual pick | Uses only the formulas you type | Also research-only |
 | Orders to | The account used to calculate size | Choose a paper account first |
+| Book | **paper** or **broker**: the size uses that book's own equity and open positions, never the whole account's | The book your watch will use |
 | Risk % | Share of equity lost if the stop is hit (up to 5) | 0.5 is the default |
 | Research this instrument | Runs Formula proof here | When nothing is proven yet |
 | Watch (ask me) | Creates a watch in Ask mode with these choices | After you agree with a few decisions |
@@ -167,11 +168,12 @@ The size is then cut to your quantity limits. If the result is below the smalles
 | State | Meaning | Your move |
 |---|---|---|
 | Pending | A TAKE waiting for you | **Approve** or **Reject** before it expires |
-| Shown | A TAKE from a Show watch, or research-only | Information. A Show plan can still be approved by hand |
+| Shown | A TAKE from a Show watch, a paused watch, or research-only | Information. A Show plan can be approved by hand while it is valid |
 | Placed | Orders were sent to the order engine | Follow it in Execution › Orders |
 | Rejected | A person said no | — |
-| Expired | Not approved in time | Nothing. The chance has passed |
-| Failed | The order engine or risk refused it | Read the reason; see Risk › Explain a refusal |
+| Expired | Its validity ended, or its bar was too old | Nothing. The chance has passed |
+| Superseded | The watch was changed after the plan was made | Nothing. The watch decides again on the next bar |
+| Failed | The order engine or risk refused every order | Read the reason; see Risk › Explain a refusal |
 | Skipped | The Brain said SKIP or ABSTAIN | Read *Why* to learn what was missing |
 
 :::perm trading.order.place
@@ -187,11 +189,48 @@ The size is then cut to your quantity limits. If the result is below the smalles
 :::
 
 **How long is a plan valid?** Three bars after the signal bar by default: an H1 plan from the 10:00 bar expires at 14:00.
+Pending and Shown plans both expire then.
 
-:::warn
-Only **Pending** plans expire. A **Shown** plan keeps its Approve button, and approving an old one sends a market order at today's price
-with the old stop and target. Always check the bar time, and never approve a Shown plan that is past its valid time.
-:::
+#### What is checked when a plan is placed (1.47.0)
+
+The same check runs when you click **Approve** and when an Auto watch places by itself. If one line fails, nothing is
+placed and the reason is shown and kept in the plan's history.
+
+| Check | Refused when | What happens to the plan |
+|---|---|---|
+| Validity | The plan's valid time has passed | Becomes **Expired** |
+| Bar age | Its bar closed more than `max bar age` bars ago (default 2) | Becomes **Expired** |
+| Watch unchanged | The account, the paper or broker book, the symbol, the timeframe, the risk % or the pick was changed after the plan was made | Becomes **Superseded** |
+| Watch active | The watch is paused | Stays open; resume the watch to place it |
+| Live price | No price, or older than the limit in Trading settings | Stays open; it can pass later |
+| Spread | Wider than the limit in Trading settings | Stays open |
+| Market hours | The market is closed | Stays open |
+| Event window | "Block on event" is on and an event is near | Stays open |
+
+After this check the order engine still runs every risk limit and kill switch, as for any order.
+
+**A plan remembers what it was made for.** Each plan stores the watch revision, the account, the paper or broker book,
+the instrument and the risk %. When you save a watch with one of these changed, its open plans become **Superseded**
+at once, with your name and reason. A pause does not supersede: the plan waits.
+
+**Example.** An H1 plan from the 10:00 bar on account VTM_A, paper book. At 11:20 you edit the watch to the broker
+book. The plan becomes Superseded "order mode changed". The 11:00 bar's decision at 12:00 is made for the broker book.
+
+#### History of one plan
+
+Click **History** on any row. It lists every change, oldest first: generated, attempted, refused (with the reason),
+placed or partial (with the order numbers), expired, superseded, rejected, TP1 or stop reached. Each line names who or
+what did it: a person, `cockpit loop`, or `auto (name)`. Under the list: the valid time, when its orders end, and the
+watch revision it was made for.
+
+**Partial:** one order of the plan was accepted and the other was refused by risk. The plan shows Placed, the reason
+names the refused order, and both orders are linked in the history.
+
+#### When do the orders of a plan end?
+
+By default with the plan: an order still working when the plan's valid time passes is cancelled (paper: expired;
+broker: cancelled at the broker and confirmed there). Setting `order lifetime` = GTC keeps the old behaviour: the order
+follows its own time in force. This matters for `entry` = LIMIT_LINE, where the order can wait at a price.
 
 :::warn
 **After TP1 you must act.** The stop of the second order is not moved for you yet. An alert "TP1 reached … move the second leg's stop
@@ -199,6 +238,8 @@ to entry" is sent; do it at once, or the second half still carries its full risk
 :::
 
 **Run the loop now** makes all watches decide at once and expires old plans; normally this happens every minute by itself.
+Run by hand it **evaluates only**: it never places an order, even for an Auto watch and even when the runtime is on.
+A plan Auto would have placed is held as Pending for your approval, and the message says so.
 
 ### Research factory {#research}
 
@@ -250,8 +291,13 @@ and timeframe.
 
 :::perm strategy.run.activate|trading.order.place
 **To add a watch:** fill in the form under the table, type a reason of at least 5 characters and click **Add watch**. **Edit** opens an
-existing one; save it with **Save watch**. **Decide now** judges the last closed bar at once. A watch that has already placed orders
-cannot be deleted, only paused, so its history stays complete.
+existing one; save it with **Save watch**. **Decide now** judges the last closed bar at once and **evaluates only**: it never places an
+order. The message tells you the decision and why nothing was placed. On a paused watch the plan is Shown and cannot be approved until
+you resume the watch. Two quick clicks give one decision. A watch that has already placed orders cannot be deleted, only paused, so its
+history stays complete.
+
+**Changing a watch closes its open plans** when you change the account, the book (paper or broker), the symbol, the timeframe, the
+risk % or the pick. They become Superseded with your reason. Changing only the mode or pausing does not.
 :::
 
 #### When Auto is allowed
@@ -317,6 +363,8 @@ apply. Move one step at a time: paper + Ask → paper + Auto → demo + Ask → 
 | sl mode | LEARNED | The stop research measured. STRUCTURE uses the recent swing high or low |
 | min plan r | 0.0 | A TAKE needs an expected R above this. 0.05 is stricter |
 | valid bars | 3 | How long a plan can be approved |
+| max bar age | 2 | A plan whose bar closed more than this many bars ago is never placed. A decision made on such a bar is recorded as Expired |
+| order lifetime | PLAN | PLAN: the orders end when the plan's valid time ends. GTC: they follow their own time in force |
 | structure bars | 20 | Bars used to find the recent swing |
 | sl min atr / sl max atr | 0.5 / 3.0 | Tightest and widest stop allowed |
 
@@ -412,6 +460,14 @@ bar can have closed. Settings, cell status and the manual loop are limited to th
 | "AUTO is not allowed yet: …" | A condition is missing | The message lists each one |
 | Approve is refused: "research-only" | Candidates or a manual pick were used | Remove them from the watch |
 | Watch does nothing | No new closed bar, or it is PAUSED | Check its status and Market data |
+| "Not placed: OLD_BAR …" or a decision born Expired | The newest stored bar is old: the feed was quiet or the loop was down | Check Market data; the next fresh bar decides again |
+| "Not placed: EXPIRED …" | The plan's valid time passed | Nothing; wait for the next decision |
+| "Not placed: WATCH_CHANGED …" / state Superseded | The watch was edited after the plan was made | Nothing; the watch decides again on the next bar |
+| "Not placed: WATCH_PAUSED …" | The watch is paused | Resume it (Edit › Status ACTIVE), then approve |
+| "Not placed: STALE_PRICE / NO_PRICE / MARKET_CLOSED / SPREAD_TOO_WIDE / EVENT_RISK" | The shared pre-trade checks | The plan stays open; approve again when the condition is gone and the plan is still valid |
+| Decide now placed nothing on an Auto watch | Manual buttons evaluate only | Approve the Pending plan in Decisions |
+| Size differs between paper and broker | Each book has its own equity and positions | Correct. The size line names the book and the valuation time |
+| "… holding(s) of the paper book cannot be valued … size not computed" | A position of that book has no price or exchange rate | Portfolio › Positions shows which; fix the price source or the rate |
 | "this instrument and timeframe is already watched" | One watch per pair | Edit the existing one |
 
 ## Related {#related}
