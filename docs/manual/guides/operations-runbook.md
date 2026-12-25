@@ -4,8 +4,8 @@ title: Operations runbook (server)
 group: Guides
 audience: platform
 order: 20
-code: [scripts/deploy-workstation.sh, scripts/deploy-workstation.py, deploy/workstation.Caddyfile, backend/src/corei_os_mini/infra.py, docs/UPDATER.md, docs/BACKUP_RESTORE.md]
-updated: 1.45.0
+code: [scripts/deploy-workstation.sh, scripts/deploy-workstation.py, deploy/workstation.Caddyfile, backend/src/corei_os_mini/infra.py, docs/UPDATER.md, docs/BACKUP_RESTORE.md, scripts/recovery-setup.sh, scripts/corei_recovery.py]
+updated: 1.46.0
 summary: How the server is laid out, how to update it, check it, speed it up, back it up and recover — command by command.
 ---
 # Operations runbook (server)
@@ -103,14 +103,44 @@ Never delete files in PostgreSQL's `pg_wal` folder by hand. Never `DELETE` or `U
 :::
 
 ## Free disk space {#disk}
-`df -h /` — keep at least 15 % free. Safe places to look: old journal logs (`sudo journalctl --vacuum-time=14d`), old
-backups beyond the retention you need in `/var/backups/corei-os-mini`, the npm and pip caches. The archive of market data
-is kept by Market data › Archive.
+`df -h /` and `df -i /` (inodes). Health › Host shows the same, with the levels that alert (80 % warning, 90 % critical).
+Safe places to look: old journal logs (`sudo journalctl --vacuum-time=14d`), the npm and pip caches. The archive of
+market data is kept by Market data › Archive.
+
+:::warn
+Never remove files from `/var/backups/corei-os-mini/wal` or `/var/backups/corei-os-mini/base` by hand. One missing file
+breaks every restore after it. What could go is worked out for you: `sudo bash scripts/recovery-setup.sh status`
+prints the expiry plan (a report; removal is a separate, later decision).
+:::
 
 ## Backups and restore {#backups}
 - Nightly at 02:30 IST, with the market-data archive. Files in `/var/backups/corei-os-mini`.
 - Check the last backup in [Market data › Archive](app:Market%20data/archive) and Infrastructure › Health.
+- A failed nightly step: `systemctl status corei-os-mini-md-nightly` shows the run as failed; Health › Nightly job names the step.
 - Restore: follow `docs/BACKUP_RESTORE.md` step by step on a copy first.
+
+## Recovery chain: restore to a chosen time {#recovery}
+
+```flow
+title: After the platform update, one step at a time
+install|tool, settings, timers -> check-reader|old and new files read back -> switch-archive|the only PostgreSQL change, no restart -> base|one verified base backup -> drill|restore on a scratch cluster -> status|expiry plan, report only
+```
+
+Run each line alone, in `/home/coreeye/corei-os-mini`, and read what it prints before the next. None restarts PostgreSQL.
+
+| # | Command | Expect | If not |
+|---|---|---|---|
+| 1 | `sudo bash scripts/recovery-setup.sh install` | `Installed. PostgreSQL … was not changed.` | It says what is missing (archive folder, backup folder) |
+| 2 | `sudo bash scripts/recovery-setup.sh check-reader` | `plain: … OK` and `gz: … OK` | Stop here and send the line that failed |
+| 3 | `sudo bash scripts/recovery-setup.sh switch-archive` | `Switched: the safe archive step stored …` | It puts the old step back by itself and says so |
+| 4 | `sudo bash scripts/recovery-setup.sh base` | `Base backup … COMPLETE · checked: FILES` | "Deferred": not enough room; nothing was written |
+| 5 | `sudo bash scripts/recovery-setup.sh drill` | `Restore drill: OK · … reached …` | The reason is printed and kept in Health |
+| 6 | `sudo bash scripts/recovery-setup.sh status` | `Expiry plan (report only, nothing is removed)` | — |
+
+- Go back to the earlier archive step: `sudo bash scripts/recovery-setup.sh rollback-archive`.
+- Let the daily job take base backups when due: `sudo bash scripts/recovery-setup.sh base-schedule on`.
+- An alarm while PostgreSQL is down: `sudo bash scripts/recovery-setup.sh outside-check` (asks for a ping address).
+- Settings: `/etc/corei-os-mini/recovery.conf` (window, number of backups, disk levels). Details: `docs/BACKUP_RESTORE.md` section 3.
 
 ## Sign-in and notifications {#signin}
 - The COREI Telegram bot and the e-mail service: [Access › Notifications](app:Access/platform-notify) (platform).
@@ -121,6 +151,10 @@ is kept by Market data › Archive.
 
 | Symptom | First check | Then |
 |---|---|---|
+| Alert "volume … is 80 % full" or more | Health › Host and Backups › WAL archive folder (growth, days until full) | `sudo bash scripts/recovery-setup.sh status`; never remove archive or backup files by hand |
+| "Database unreachable" and the disk is full | `df -h /` | Do not touch `pg_wal`. Free space from the safe places in [Free disk space](manual:operations-runbook#disk), then PostgreSQL starts again by itself or with `sudo systemctl start postgresql` |
+| Alert "Archiving is failing" | Health › Backups › WAL archiving | `sudo bash scripts/recovery-setup.sh status` names the file and the reason (no room, a conflicting file) |
+| Alert "Nightly step … failed" | Health › Nightly job | Fix the named cause; the next run reports "Recovered" |
 | Site does not open | `systemctl is-active caddy cloudflared corei-os-mini-workstation` | `sudo systemctl restart corei-os-mini-workstation` |
 | Blank page "Loading…" | Signed out? (top right says Sign in) | Sign in |
 | No new prices | Market data › Table ages; collector service | `sudo systemctl restart corei-os-mini-collector` |

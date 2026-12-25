@@ -47,7 +47,12 @@ install -d -o postgres -g postgres -m 700 "$WAL" "$BACKUP_DIR/base"
 need_base=$moved
 if [[ -z $(ls -A "$BACKUP_DIR/base") ]]; then need_base=1; fi
 if [[ $(psqlp "$PORT" -c "SHOW archive_mode") != on || $(psqlp "$PORT" -c "SHOW archive_command") != *"$WAL"* ]]; then
-  psqlp "$PORT" -c "ALTER SYSTEM SET archive_mode = 'on'" -c "ALTER SYSTEM SET archive_command = 'test ! -f $WAL/%f && cp %p $WAL/%f'" \
+  # 1.46.0: where the recovery tool is installed (scripts/recovery-setup.sh install) a new set-up starts with the safe
+  # archive step (temporary name, checked, flushed, never overwritten); elsewhere the plain copy, switched later.
+  TOOL=/usr/local/lib/corei-os-mini/corei_recovery.py
+  STEP="test ! -f $WAL/%f && cp %p $WAL/%f"
+  [[ -f $TOOL ]] && STEP="python3 -I $TOOL archive %p %f --dir $WAL --cluster-dir ."
+  psqlp "$PORT" -c "ALTER SYSTEM SET archive_mode = 'on'" -c "ALTER SYSTEM SET archive_command = '$STEP'" \
         -c "ALTER SYSTEM SET archive_timeout = '300'" -c "ALTER SYSTEM SET wal_level = 'replica'"
   echo "Restarting only COREI's cluster (postgresql@$VER-$NAME, a few seconds)…"
   systemctl restart "postgresql@$VER-$NAME"
@@ -66,4 +71,6 @@ else
 fi
 sleep 2
 echo "Archiver: $(psqlp "$PORT" -c "SELECT archived_count || ' archived, ' || failed_count || ' failed' FROM pg_stat_archiver")"
-echo "Restore to a moment: restore the base backup, set restore_command = 'cp $WAL/%f %p' and recovery_target_time, start PostgreSQL."
+# 1.46.0: the archive holds plain and compressed files; a plain "cp" cannot read the compressed ones.
+echo "Next: sudo bash scripts/recovery-setup.sh install   (checks base backups, the archive and the disk every 5 minutes)"
+echo "Restore to a moment: docs/BACKUP_RESTORE.md section 3 (the reader is: python3 -I /usr/local/lib/corei-os-mini/corei_recovery.py restore %f %p --dir $WAL)."

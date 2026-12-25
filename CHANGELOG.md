@@ -4,6 +4,54 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.46.0] · 2026-12-26 · Agent: Claude
+Part 1 · Recovery and disk (owner, 25 Dec 2026: "ok proceed to part 1"). Audit IDs OPS-01, OPS-02, OPS-03, L-06 from the
+reconciled 1.45.0 flow audit. On 20 Dec 2026 the disk filled (WAL archive 61 GB, never compressed or expired, one base
+backup), PostgreSQL stopped, and no alert arrived. MW-106, DEC-210, migration 121 (additive).
+- **Archive writer and reader** (`scripts/corei_recovery.py`, standard library only): each archive file is written under a
+  temporary name, compressed, read back and compared, flushed, and only then named; a repeat succeeds, a different file
+  under a stored name is refused and both are kept; another cluster or too little room is refused. The reader returns
+  plain and compressed files (the archive holds both since the outage) and stops a restore on a damaged, cut or
+  conflicting file.
+- **Base backups** are taken into `<time>.incoming`, checked file by file against their own list, then published with a
+  record; a failed one is `<time>.failed` and never counts. The daily job takes one only after the owner allows it
+  (`recovery-setup.sh base-schedule on`).
+- **Expiry plan — a report only.** Keep, could expire, held, each with the reason and size. Blocked by: fewer verified
+  backups than agreed, a gap, a damaged, conflicting or unclassified file, another cluster, a missing timeline history.
+  **No code in this release removes an archive file or a base backup.**
+- **Restore-to-a-time drill** on a scratch cluster (own folder and socket, no network port, archiving off, no COREI
+  service): proves the moment reached, records the time taken and row counts, removes the scratch folder. The latest
+  attempt and the last good drill are kept apart.
+- **Health** no longer calls point-in-time recovery OK from the archiver counter. Separate rows: WAL archiving, Recovery
+  checks, Base backups, Point-in-time recovery (the window a restore can reach now), WAL archive folder (size, growth,
+  days until full), Restore-to-a-time drill, Expiry plan; each volume once with bytes **and inodes**; the older drill
+  is labelled "Dump restore".
+- **Nightly steps** each store their result (`ops_job_runs`); a step that raised **or returned an error** is FAILED, the
+  later steps still run, and the run exits non-zero. "Not set up" is not a failure. One nightly run at a time.
+- **Alerts once.** Open problems (disk at 80 % / 90 %, archiving failing, no verified base backup, gap or damaged file,
+  late backup, failed nightly step, silent host check) are kept in `ops_conditions`: told when they start, at once when
+  they get worse, again after `ops_alert_repeat_hours`, and "Recovered" when over. A 5-minute host check also pings an
+  optional outside address, so an alarm works while PostgreSQL is down.
+- **Catch-up backup** (L-06): when the last good database backup is older than `md_backup_late_hours` (26), one is tried
+  by itself. One backup at a time across the nightly job, "Run backup now" and the catch-up (PostgreSQL session lock);
+  deferred with a reason when the backup volume lacks room (`md_backup_min_free_gb`); a failed try waits 6 hours.
+- **Owner's set-up script** `scripts/recovery-setup.sh`: install, check-reader, switch-archive (the only PostgreSQL
+  change: `ALTER SYSTEM` + reload, **no restart**, the old step saved and put back by itself if the proof fails),
+  rollback-archive, base, base-schedule, drill, status, outside-check. The platform update changes no PostgreSQL setting.
+- **Also fixed, found on the same path:** Settings › Update showed "Back up database: DONE" when the dump had failed
+  (the job printed its error inside the result), so an update that changes the database could go ahead without a backup.
+- **Correction to the audit:** "no disk alert reaches a person" was too strong. The collector already raised an hourly
+  DISK warning for the market-data volume at `md_disk_warn_pct` (85) to Data integrity subscribers. Missing were: a
+  critical level, the backup and database volumes, inodes, any alarm while the database or collector was down, and
+  "once, then recovered". That hourly warning is unchanged.
+- Not in this release, by the owner's rule: switching expiry on (separate approval after a good drill and a reviewed
+  report); collection-plan resume after a disk pause (L-01); off-site copy of base backups and the archive (decision).
+- Docs: BACKUP_RESTORE (section 3 rewritten), infrastructure, operations-runbook, market-data; reference regenerated.
+- Not verified: PostgreSQL 18 (the server's version; the real-cluster tests and the full set-up rehearsal ran on
+  PostgreSQL 16); the live server (no evidence output received yet: archive size, database size and free room decide
+  whether a second base backup and a drill fit); delivery of alerts to real channels; the live site after deploy.
+  Next: the owner runs the update, then the six set-up steps one at a time.
+
 ## [1.45.0] · 2026-12-22 · Agent: Claude
 The detailed edition of the manual starts with Signals and Signal cockpit (owner, 22 Dec 2026: "still it's incomplete …
 proceed to build in detail"). Measured before: 230 of 236 sections of the screen pages had 30 words or less. MW-105, DEC-209.

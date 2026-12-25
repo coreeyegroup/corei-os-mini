@@ -157,9 +157,13 @@ def health() -> dict:
     manual.checks(add)
 
     # Host
+    # 1.46.0: a volume the host recovery check reports (bytes, inodes, the agreed levels) is shown once, by that row.
+    from . import recovery
+    host, host_age = recovery.read_status()
+    reported = {round(v['total_bytes'] / 1e9, 1) for v in (host or {}).get('volumes') or []} if host_age is not None and host_age <= recovery.STALE_SECONDS else set()
     for path in ('/', '/var/lib/postgresql', '/opt/corei-os-mini'):
         d = _disk(path)
-        if d and not any(c.get('device') == (d['total_gb'], d['free_gb']) for c in checks):
+        if d and d['total_gb'] not in reported and not any(c.get('device') == (d['total_gb'], d['free_gb']) for c in checks):
             add('Host', f'Disk {path}', d['status'], f"{d['free_gb']} GB free of {d['total_gb']} GB ({d['used_pct']}% used)",
                 device=(d['total_gb'], d['free_gb']))
     m = _memory()
@@ -579,7 +583,7 @@ def _market_data_health(add) -> None:
 
 
 def _operations_checks(add, backups: dict) -> None:
-    """1.14.0: off-site copy, restore drill (RPO/RTO evidence) and point-in-time recovery (WAL archiving)."""
+    """1.14.0: off-site copy and the dump restore drill (RPO/RTO evidence); 1.46.0: the recovery chain (recovery.checks)."""
     b = backups.get('OFFSITE')
     if not b:
         add('Backups', 'Off-site copy', 'WARN', 'Not set up: COREI_OFFSITE_COMMAND and a backup key (scripts/backup-crypt.py new-key)')
@@ -590,24 +594,23 @@ def _operations_checks(add, backups: dict) -> None:
     with store.transaction('read') as db:
         drill = db.execute('SELECT * FROM ops_restore_drills ORDER BY at DESC LIMIT 1').fetchone()
         good = db.execute('SELECT * FROM ops_restore_drills WHERE ok ORDER BY at DESC LIMIT 1').fetchone()
-        mode = db.execute("SELECT current_setting('archive_mode') AS m").fetchone()['m']
-        archiver = db.execute('SELECT archived_count, last_archived_time, failed_count, last_failed_time FROM pg_stat_archiver').fetchone()
+    # 1.46.0: this drill restores the nightly dump into a scratch database (no chosen time). The restore to a chosen
+    # time has its own row, "Restore-to-a-time drill".
     if not good:
-        add('Backups', 'Restore drill', 'WARN', 'No successful restore drill recorded: run bash scripts/restore-rehearsal.sh'
+        add('Backups', 'Restore drill', 'WARN', 'Dump restore: no successful drill recorded: run bash scripts/restore-rehearsal.sh'
             + (f" (last attempt failed: {drill['error'] or 'see the rehearsal log'})" if drill else ''))
     else:
         days = _age(good['at']) / 86400
         add('Backups', 'Restore drill', 'WARN' if days > 35 else 'OK',
-            f"{int(days)} days ago · restore {good['restore_seconds']} s (RTO), backup {good['backup_age_minutes']} min old (RPO)"
-            + (' — due again (monthly): bash scripts/restore-rehearsal.sh' if days > 35 else ''))
-    if mode != 'on':
-        add('Backups', 'Point-in-time recovery', 'WARN', 'Off: a restore returns to the last nightly dump. Turn on with sudo bash scripts/enable-wal-archiving.sh')
-    else:
-        failed_last = archiver['last_failed_time'] and (not archiver['last_archived_time'] or archiver['last_failed_time'] > archiver['last_archived_time'])
-        age = _age(archiver['last_archived_time']) if archiver['last_archived_time'] else None
-        add('Backups', 'Point-in-time recovery', 'FAIL' if failed_last else 'OK',
-            f"WAL archiving on · {archiver['archived_count']} segments" + (f", last {int(age // 60)} min ago" if age is not None else '')
-            + (f" · archiving is failing ({archiver['failed_count']} failures)" if failed_last else ''))
+            f"Dump restore {int(days)} days ago · restore {good['restore_seconds']} s (RTO), backup {good['backup_age_minutes']} min old (RPO)"
+            + (' — due again (monthly): bash scripts/restore-rehearsal.sh' if days > 35 else '')
+            + (f" · latest attempt {int(_age(drill['at']) / 86400)} days ago FAILED: {drill['error'] or 'see the rehearsal log'}" if drill and not drill['ok'] and drill['at'] > good['at'] else ''))
+    # 1.46.0 (OPS-02, OPS-03): archiving, base backups, the reachable window, the restore-to-a-time drill, the expiry
+    # report, disks with inodes, and every nightly step — from the host tool's evidence, never from the archiver counter.
+    from . import recovery
+    with store.transaction('read') as db:
+        recovery.checks(add, db)
+        recovery.job_checks(add, db)
 
 
 # ---------- history (Parquet) ----------

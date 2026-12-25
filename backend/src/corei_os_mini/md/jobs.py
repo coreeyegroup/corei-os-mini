@@ -13,23 +13,32 @@ backup   pg_dump of the database (custom format) and a copy of the archive and j
 offsite  (nightly, 1.14.0) the newest dump encrypted and handed to COREI_OFFSITE_COMMAND (ops.offsite).
 retention (nightly, 1.14.0) operational noise older than ops_retention_days removed (ops.retention).
 
+1.46.0 (DEC-210): every nightly step stores its own result (ops_job_runs); a step that raised or returned an error
+is FAILED, the steps after it still run, and the run exits non-zero. One nightly run and one backup at a time, across
+every process (PostgreSQL session locks). A backup is deferred, with a reason, when the disk has no room for it.
+
 Run: python -m corei_os_mini.md.jobs nightly|archive|journals|verify|backup
-Must never: delete market data outside the declared retention, or run two nightly jobs at once.
+Must never: delete market data outside the declared retention, run two nightly jobs or two backups at once, or end a
+run as success when one of its steps failed.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from psycopg import sql
+from psycopg.types.json import Jsonb
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from .. import config_store as cfg
@@ -282,16 +291,54 @@ def _backup_done(row_id: int, ok: bool, path: str | None = None, size: int | Non
                    (ok, path, size, files, (error or None) and error[:500], row_id))
 
 
+@contextmanager
+def exclusive(name: str):
+    """Yields True to the one holder of `name` across every process (the nightly timer, "Run backup now" in the API,
+    the catch-up): a PostgreSQL session lock on its own connection, released when the block ends or the process dies."""
+    conn = cfg._connect(get_settings().database_url)
+    try:
+        got = conn.execute('SELECT pg_try_advisory_lock(hashtext(%s)) AS got', ('corei:' + name,)).fetchone()['got']
+        conn.commit()
+        yield bool(got)
+    finally:
+        conn.close()
+
+
+def _no_room(dest: Path) -> str | None:
+    """Why a new dump must wait, or None: the backup volume must hold the dump and keep md_backup_min_free_gb free."""
+    with cfg.transaction('read') as db:
+        last = db.execute("SELECT bytes FROM md_backups WHERE kind='DATABASE' AND ok AND bytes IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+        size = db.execute('SELECT pg_database_size(current_database()) AS n').fetchone()['n']
+    floor = int(store.policy('md_backup_min_free_gb', 5)) << 30
+    need = int((last['bytes'] if last else size // 4) * 1.2) + floor     # the last dump's size plus a fifth; no dump yet: a quarter of the database
+    probe = next(p for p in (dest, *dest.parents) if p.exists())
+    free = shutil.disk_usage(probe).free
+    if free >= need:
+        return None
+    return (f'Deferred: {free / (1 << 30):.1f} GB free on the backup volume, {need / (1 << 30):.1f} GB needed '
+            f'(the dump plus {floor >> 30} GB kept free). Free space, then Market data › Archive › Run backup now')
+
+
 def backup(root: Path | None = None) -> dict:
-    root = root or md_root()
-    target = os.getenv('COREI_BACKUP_DIR', '').strip()
-    summary: dict = {'database': None, 'files': None}
-    if not target:
+    """One database dump and one files copy. Never two at once: a second caller gets {'skipped': why}."""
+    if not os.getenv('COREI_BACKUP_DIR', '').strip():
         for kind in ('DATABASE', 'FILES'):
             _backup_done(_backup_row(kind), False, error='Backups are not configured: set COREI_BACKUP_DIR in /etc/corei-os-mini/workstation.env')
         store.event('BACKUP', 'WARNING', detail={'error': 'COREI_BACKUP_DIR is not set'})
-        return summary
-    dest = Path(target)
+        return {'database': None, 'files': None, 'error': 'Backups are not configured: COREI_BACKUP_DIR is not set'}
+    with exclusive('backup') as mine:
+        if not mine:
+            return {'database': None, 'files': None, 'skipped': 'A backup is already running; this one was not started'}
+        return _backup(root or md_root(), Path(os.environ['COREI_BACKUP_DIR'].strip()))
+
+
+def _backup(root: Path, dest: Path) -> dict:
+    summary: dict = {'database': None, 'files': None}
+    wait = _no_room(dest)
+    if wait:
+        _backup_done(_backup_row('DATABASE'), False, error=wait)
+        store.event('BACKUP', 'WARNING', detail={'kind': 'DATABASE', 'deferred': wait})
+        return {'database': {'error': wait}, 'files': None, 'deferred': wait}
     # Database
     row = _backup_row('DATABASE')
     try:
@@ -398,17 +445,74 @@ def _retention() -> dict:
     return ops.retention()
 
 
+STEPS = (('archive', 'archive'), ('journals', 'journals'), ('verify', 'verify'), ('backup', 'backup'), ('catalogues', 'catalogues'),
+         ('option_chain_rows', '_oc_prune'), ('gaps', '_gap_scan'), ('offsite', '_offsite'), ('retention', '_retention'))
+
+
+def outcome(result) -> tuple[str, str | None]:
+    """How a job ended, from what it returned: OK, FAILED, NOT_SET_UP (the feature is not configured: no alarm) or
+    SKIPPED (another run holds the lock). A job that reports its own error in the result is FAILED, not OK."""
+    if not isinstance(result, dict):
+        return 'OK', None
+    if result.get('skipped'):
+        return 'SKIPPED', str(result['skipped'])
+    errors = ([str(result['error'])] if result.get('error') else []) + \
+        [f"{k}: {v['error']}" for k, v in result.items() if isinstance(v, dict) and v.get('error')]
+    if not errors:
+        return ('FAILED', 'the job reported that it did not succeed') if result.get('ok') is False else ('OK', None)
+    text = '; '.join(errors)[:500]
+    return ('NOT_SET_UP' if re.search(r'not configured|is not set\b', text) else 'FAILED'), text
+
+
+def _step_start(run_id, job: str, step: str) -> int | None:
+    try:
+        with cfg.transaction('write') as db:
+            return db.execute('INSERT INTO ops_job_runs(run_id, job, step) VALUES (%s,%s,%s) RETURNING id', (run_id, job, step)).fetchone()['id']
+    except Exception:  # noqa: BLE001 - the step still runs; its failure is logged and exits non-zero
+        log.exception('could not record the start of %s', step)
+        return None
+
+
+def _step_done(row_id: int | None, status: str, error: str | None, result) -> None:
+    if row_id is None:
+        return
+    try:
+        brief = {k: v for k, v in result.items() if isinstance(v, (int, float, str, bool)) or v is None} if isinstance(result, dict) else {}
+        with cfg.transaction('write') as db:
+            db.execute('UPDATE ops_job_runs SET finished_at=now(), status=%s, error=%s, detail=%s WHERE id=%s',
+                       (status, error and error[:500], Jsonb(json.loads(json.dumps(brief, default=str))), row_id))
+    except Exception:  # noqa: BLE001
+        log.exception('could not record the result of a nightly step')
+
+
 def nightly() -> dict:
-    out = {}
-    for name, job in (('archive', archive), ('journals', journals), ('verify', verify), ('backup', backup), ('catalogues', catalogues),
-                      ('option_chain_rows', _oc_prune), ('gaps', _gap_scan), ('offsite', _offsite), ('retention', _retention)):
-        try:
-            out[name] = job()
-        except Exception as exc:  # noqa: BLE001 - later jobs still run
-            log.exception('%s failed', name)
-            out[name] = {'error': str(exc)}
-            store.event('ERROR', 'CRITICAL', detail={'job': name, 'error': str(exc)[:300]})
-    return out
+    """Every step in order; each stores its own result. out['failed_steps'] names the steps that failed."""
+    from uuid import uuid4
+    with exclusive('nightly') as mine:
+        if not mine:
+            return {'skipped': 'Another nightly run is already running; this one was not started', 'failed_steps': []}
+        out: dict = {}
+        failed: list[str] = []
+        run_id = uuid4()
+        for name, function in STEPS:
+            row = _step_start(run_id, 'nightly', name)
+            try:
+                out[name] = globals()[function]()
+                status, error = outcome(out[name])
+            except Exception as exc:  # noqa: BLE001 - later jobs still run
+                log.exception('%s failed', name)
+                out[name] = {'error': str(exc)}
+                status, error = 'FAILED', str(exc)
+                try:
+                    store.event('ERROR', 'CRITICAL', detail={'job': name, 'error': str(exc)[:300]})
+                except Exception:  # noqa: BLE001 - the database may be the thing that failed
+                    log.exception('could not record the failure of %s', name)
+            if status == 'FAILED':
+                failed.append(name)
+                log.error('nightly step %s FAILED: %s', name, error)
+            _step_done(row, status, error, out[name])
+        out['failed_steps'] = failed
+        return out
 
 
 def main() -> None:
@@ -416,9 +520,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description='COREI market-data jobs')
     parser.add_argument('job', choices=['nightly', 'archive', 'journals', 'verify', 'backup', 'catalogues'])
     job = parser.parse_args().job
-    result = {'nightly': nightly, 'archive': archive, 'journals': journals, 'verify': verify, 'backup': backup, 'catalogues': catalogues}[job]()
-    import json
+    try:
+        result = {'nightly': nightly, 'archive': archive, 'journals': journals, 'verify': verify, 'backup': backup, 'catalogues': catalogues}[job]()
+    except Exception as exc:  # noqa: BLE001 - the database is down, or the job broke outright: say so and fail
+        log.exception('%s could not run', job)
+        print(json.dumps({'error': str(exc)[:500]}))
+        sys.exit(1)
     print(json.dumps(result, default=str, indent=2))
+    failed = result.get('failed_steps') if job == 'nightly' else [job] if outcome(result)[0] == 'FAILED' else []
+    if failed:   # systemd marks the unit failed; "systemctl --failed" and Health show it
+        log.error('%s ended with failed step(s): %s', job, ', '.join(failed))
+        sys.exit(1)
 
 
 if __name__ == '__main__':

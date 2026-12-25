@@ -17,7 +17,7 @@ The detailed design and audit documents kept in `docs/` (in the repository). The
 | `docs/ARCHITECTURE.md` | COREI-OS-MINI · How the system is built | 87 |
 | `docs/AUDIT_2026-11-14.md` | Audit — 14 Nov 2026 (release 0.26.0) | 85 |
 | `docs/AUDIT_2026-11-19.md` | End-to-end audit, 19 Nov 2026 — market data to execution | 43 |
-| `docs/BACKUP_RESTORE.md` | Backups and restore (release 1.14.0) | 70 |
+| `docs/BACKUP_RESTORE.md` | Backups and restore (release 1.14.0; recovery chain 1.46.0) | 155 |
 | `docs/CALCULATION_GRAPHS.md` | Calculation Graphs | 124 |
 | `docs/CALCULATION_INVENTORY.md` | Calculation inventory | 186 |
 | `docs/CONFIGURATION_GUIDE.md` | Configuration naming guide | 69 |
@@ -26,8 +26,8 @@ The detailed design and audit documents kept in `docs/` (in the repository). The
 | `docs/COREI_OS_MINI_FINAL_DOCUMENT_INDEX_v1.1.md` | COREI-OS-MINI — Final Document Index | 53 |
 | `docs/COREI_OS_MINI_MASTER_WORK_PROMPT_v1.1.md` | COREI-OS-MINI — Project Work Prompt | 59 |
 | `docs/COREI_OS_MINI_TECHNOLOGY_TOOL_INVENTORY_v1.3.md` | COREI-OS-MINI — Simple Technology and Tool Options | 99 |
-| `docs/DECISIONS.md` | COREI-OS-MINI — Owner Decisions after Document Index v1.1 | 2594 |
-| `docs/GAP_REGISTER.md` | COREI-OS-MINI — Gap Register | 833 |
+| `docs/DECISIONS.md` | COREI-OS-MINI — Owner Decisions after Document Index v1.1 | 2637 |
+| `docs/GAP_REGISTER.md` | COREI-OS-MINI — Gap Register | 834 |
 | `docs/INTEGRATION_GATEWAY.md` | COREI Integration Gateway (`/api/v1/automation`) | 330 |
 | `docs/MARKET_DASHBOARD.md` | Market data dashboards — features, options and controls | 48 |
 | `docs/MARKET_DATA_FLOW.md` | Market data: collected once, stored, analysed; executed on many accounts | 48 |

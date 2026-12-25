@@ -38,6 +38,9 @@ POLICIES = {
     'md_disk_pause_pct': ('int', 'Disk use (%) at which research and monitoring plans are paused; trading feeds continue (50–99).'),
     'md_journal_days': ('int', 'Days the raw journal files are kept after their day is archived and verified (1–3650).'),
     'md_backup_keep': ('int', 'Database backups kept (1–365).'),
+    'md_backup_late_hours': ('int', 'Hours after which the last good database backup is late: an alert is raised and one catch-up backup is tried (6–168).'),
+    'md_backup_min_free_gb': ('int', 'GB that must stay free on the backup volume after a database dump; below it the backup is deferred with a reason (1–1000).'),
+    'ops_alert_repeat_hours': ('int', 'Hours after which an operating problem that is still open (disk, archive, backup, nightly step) is repeated (1–168).'),
     'md_bars_archive_max_minutes': ('int', 'Bars of this many minutes or fewer are moved to archive files after a plan\'s bars_hot_days; '
                                     'larger bars (default: M15, M30, H1, H4, D1) stay in the database for research (0–1440; 0 = no bar is archived).'),
     'ops_retention_days': ('int', 'Days operational noise is kept (market-data events, delivered alerts, API usage, webhook deliveries, '
@@ -52,7 +55,7 @@ POLICIES = {
                               'password leave the server). If the check service cannot be reached, the password is accepted.'),
 }
 LIMITS = {'reauth_minutes': (1, 60), 'reauth_minutes_development': (0, 480), 'expiry_warning_days': (1, 90), 'md_max_symbols_per_account': (1, 5000), 'md_deviation_bp': (1, 1000),
-          'ops_retention_days': (30, 3650), 'md_disk_warn_pct': (50, 99), 'md_disk_pause_pct': (50, 99), 'md_journal_days': (1, 3650), 'md_backup_keep': (1, 365), 'md_bars_archive_max_minutes': (0, 1440)}
+          'ops_retention_days': (30, 3650), 'md_disk_warn_pct': (50, 99), 'md_disk_pause_pct': (50, 99), 'md_journal_days': (1, 3650), 'md_backup_keep': (1, 365), 'md_backup_late_hours': (6, 168), 'md_backup_min_free_gb': (1, 1000), 'ops_alert_repeat_hours': (1, 168), 'md_bars_archive_max_minutes': (0, 1440)}
 
 
 # ---------- policies ----------

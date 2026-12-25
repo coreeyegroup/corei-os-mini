@@ -266,8 +266,10 @@ def escalate(db) -> int:
 
 
 async def run_forever(transaction, interval: float = 15.0) -> None:
-    last_daily, last_ping = 0.0, -DEADMAN_SECONDS
     loop = asyncio.get_running_loop()
+    last_daily, last_ping = 0.0, -DEADMAN_SECONDS
+    last_watch, last_catch_up = loop.time() - 300, loop.time() - 3000   # watch at once; catch-up 10 minutes after start, then hourly
+    from . import recovery   # 1.46.0: open operating problems (disk, archive, backups, nightly steps) and the catch-up backup
     while True:
         ok = True
         try:
@@ -282,6 +284,15 @@ async def run_forever(transaction, interval: float = 15.0) -> None:
             if loop.time() - last_daily > 3600:
                 await loop.run_in_executor(None, daily_checks, transaction)
                 last_daily = loop.time()
+            if loop.time() - last_watch >= 300:
+                last_watch = loop.time()
+                try:
+                    await loop.run_in_executor(None, recovery.watch, transaction)
+                except Exception:  # noqa: BLE001 - never stops alert delivery
+                    log.warning('Recovery watch failed', exc_info=True)
+            if loop.time() - last_catch_up >= 3600:   # not awaited: a dump takes minutes and alerts must keep going
+                last_catch_up = loop.time()
+                loop.run_in_executor(None, _catch_up)
             heartbeat['at'] = time.time()
         except Exception:  # noqa: BLE001 - the loop must survive a database restart
             ok = False
@@ -291,6 +302,16 @@ async def run_forever(transaction, interval: float = 15.0) -> None:
             await loop.run_in_executor(None, deadman, ok)
             last_ping = loop.time()
         await asyncio.sleep(interval)
+
+
+def _catch_up() -> None:
+    from . import recovery
+    try:
+        done = recovery.catch_up()
+        if done.get('ran'):
+            log.info('Catch-up backup: %s', done)
+    except Exception:  # noqa: BLE001 - tried again next hour
+        log.warning('Catch-up backup failed', exc_info=True)
 
 
 def queue_test(db, channel_id: UUID, actor: str) -> None:

@@ -248,3 +248,5 @@ The migration that creates each table (`backend/sql`).
 | `auth_codes` | `119_notifications_signin.sql` |
 | `auth_recovery_requests` | `119_notifications_signin.sql` |
 | `doc_feedback` | `120_manual_feedback.sql` |
+| `ops_job_runs` | `121_recovery_and_jobs.sql` |
+| `ops_conditions` | `121_recovery_and_jobs.sql` |

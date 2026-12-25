@@ -12,17 +12,17 @@
   },
   "formula-to-live": {
    "code_at": 1797493514,
-   "doc_at": 1797886354,
+   "doc_at": 1797886367,
    "status": "current"
   },
   "maintaining-the-manual": {
-   "code_at": 1797886354,
-   "doc_at": 1797886354,
+   "code_at": 1797886367,
+   "doc_at": 1797886367,
    "status": "current"
   },
   "operations-runbook": {
-   "code_at": 1797617591,
-   "doc_at": 1797886354,
+   "code_at": 1798224649,
+   "doc_at": 1798224649,
    "status": "current"
   },
   "page-access": {
@@ -34,7 +34,7 @@
   },
   "page-cockpit": {
    "code_at": 1797493514,
-   "doc_at": 1797886354,
+   "doc_at": 1797886367,
    "sections": 6,
    "status": "current",
    "thin": 0
@@ -68,11 +68,11 @@
    "thin": 3
   },
   "page-infrastructure": {
-   "code_at": 1797615317,
-   "doc_at": 1797615317,
+   "code_at": 1798224649,
+   "doc_at": 1798224649,
    "sections": 6,
    "status": "thin",
-   "thin": 6
+   "thin": 5
   },
   "page-intelligence": {
    "code_at": 1797357194,
@@ -82,11 +82,11 @@
    "thin": 15
   },
   "page-market-data": {
-   "code_at": 1797403665,
-   "doc_at": 1797615317,
+   "code_at": 1798224649,
+   "doc_at": 1798224649,
    "sections": 10,
    "status": "thin",
-   "thin": 10
+   "thin": 9
   },
   "page-operations": {
    "code_at": 1797615317,
@@ -139,7 +139,7 @@
   },
   "page-signals": {
    "code_at": 1797493514,
-   "doc_at": 1797886354,
+   "doc_at": 1797886367,
    "sections": 13,
    "status": "current",
    "thin": 0
@@ -184,8 +184,8 @@
    "status": "generated"
   },
   "roles": {
-   "code_at": 1797886354,
-   "doc_at": 1797886354,
+   "code_at": 1797886367,
+   "doc_at": 1797886367,
    "status": "current"
   },
   "start-here": {
@@ -199,5 +199,5 @@
    "status": "current"
   }
  },
- "version": "1.45.0"
+ "version": "1.46.0"
 }

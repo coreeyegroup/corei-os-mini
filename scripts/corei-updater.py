@@ -231,7 +231,7 @@ class Updater:
             done = json.loads(out[out.index('{'):]).get('database')
         except ValueError:
             done = None
-        if not done:
+        if not done or done.get('error'):   # 1.46.0: a dump that reports its own error is a failed backup, not a done one
             if info.get('migrations') and not request.get('allow_without_backup'):
                 raise Refused('The database backup failed; nothing was changed. See the log.')
             self.step('Back up database', 'FAILED', 'continuing: no database change in this update')
