@@ -36,7 +36,10 @@ WAL=$BACKUP_DIR/wal
 q() { (cd / && sudo -u postgres "$BIN/psql" -p "$PORT" -X -At -v ON_ERROR_STOP=1 -c "$1" </dev/null); }
 tool() { python3 -I "$TOOL" "$@"; }
 as_pg() { (cd / && sudo -u postgres python3 -I "$TOOL" "$@"); }
-conf_own() { chown root:postgres "$CONF"; chmod 640 "$CONF"; }   # the drill runs as postgres and must read it
+conf_own() { chown root:root "$CONF"; chmod 600 "$CONF"; }
+# The drill runs as postgres, which may not enter /etc/corei-os-mini: it gets its own copy, without the outside-check address.
+PG_CONF=$BACKUP_DIR/recovery/drill.conf
+pg_conf() { grep -v '^HOST_CHECK_URL=' "$CONF" | install -o postgres -g postgres -m 600 /dev/stdin "$PG_CONF"; }
 conf_set() { if [[ -n ${2:-} ]]; then E set "$CONF" "$1" "$2"; else E unset "$CONF" "$1"; fi; conf_own; }
 NEW="python3 -I $TOOL archive %p %f --dir $WAL --cluster-dir ."
 need_tool() { [[ -f $TOOL ]] || { echo 'Run first: sudo bash scripts/recovery-setup.sh install' >&2; exit 1; }; }
@@ -90,6 +93,8 @@ Description=COREI recovery chain: $unit
 Type=oneshot
 ExecStart=/usr/bin/python3 -I $TOOL $unit
 Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 UNIT
     cat >"/etc/systemd/system/corei-os-mini-recovery-$unit.timer" <<UNIT
 [Unit]
@@ -103,7 +108,10 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now corei-os-mini-recovery-watch.timer corei-os-mini-recovery-maintain.timer >/dev/null
   tool watch || true
-  echo "Installed. PostgreSQL $VER/$NAME on port $PORT was not changed. Next: sudo bash scripts/recovery-setup.sh check-reader"
+  # The first walk of the archive and the base backups, in the background (minutes on a large archive; it takes no backup).
+  systemctl start --no-block corei-os-mini-recovery-maintain.service || true
+  echo "Installed. PostgreSQL $VER/$NAME on port $PORT was not changed. The archive is being walked in the background."
+  echo "Next: sudo bash scripts/recovery-setup.sh check-reader"
   ;;
 check-reader)
   need_tool
@@ -165,7 +173,8 @@ base-schedule)
   ;;
 drill)
   need_tool
-  out=$(as_pg drill ${2:+--target "$2"}) || true
+  pg_conf
+  out=$(as_pg drill --conf "$PG_CONF" ${2:+--target "$2"}) || true
   [[ -n $out ]] || exit 1
   python3 -c "
 import json,sys
