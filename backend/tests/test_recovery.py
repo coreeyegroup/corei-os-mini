@@ -28,11 +28,12 @@ from corei_os_mini.api import app
 from corei_os_mini.operator_auth import hash_password
 
 PASSWORD = 'Strong-pass-5521'
-NOW = datetime.now(timezone.utc)
 
 
 def iso(**ago) -> str:
-    return (NOW - timedelta(**ago)).isoformat()
+    """A moment that long before now. Taken when called, not when the file is loaded: in the full suite these tests run
+    many minutes after collection, and a report "2 minutes old" must still be 2 minutes old."""
+    return (datetime.now(timezone.utc) - timedelta(**ago)).isoformat()
 
 
 def host_status(**over) -> dict:
