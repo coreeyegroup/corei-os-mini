@@ -11,12 +11,9 @@
    "status": "current"
   },
   "formula-to-live": {
-   "changes": [
-    "1.47.0: Part 2 \u00b7 Decision safety and dispatch \u2014 one check before any plan becomes an order"
-   ],
-   "code_at": 1798241829,
-   "doc_at": 1797886367,
-   "status": "review"
+   "code_at": 1798241885,
+   "doc_at": 1798241885,
+   "status": "current"
   },
   "maintaining-the-manual": {
    "code_at": 1797886367,
@@ -24,12 +21,9 @@
    "status": "current"
   },
   "operations-runbook": {
-   "changes": [
-    "1.46.0: the reader fails closed; the drill reads its own settings copy; first archive walk at install"
-   ],
    "code_at": 1798225345,
-   "doc_at": 1798224645,
-   "status": "review"
+   "doc_at": 1798241885,
+   "status": "current"
   },
   "page-access": {
    "code_at": 1797615317,
@@ -39,8 +33,8 @@
    "thin": 19
   },
   "page-cockpit": {
-   "code_at": 1798241829,
-   "doc_at": 1798241829,
+   "code_at": 1798241885,
+   "doc_at": 1798241885,
    "sections": 6,
    "status": "current",
    "thin": 0
@@ -60,8 +54,8 @@
    "thin": 27
   },
   "page-execution": {
-   "code_at": 1798241829,
-   "doc_at": 1798241829,
+   "code_at": 1798241885,
+   "doc_at": 1798241885,
    "sections": 15,
    "status": "thin",
    "thin": 14
@@ -130,8 +124,8 @@
    "thin": 12
   },
   "page-risk": {
-   "code_at": 1798241829,
-   "doc_at": 1798241829,
+   "code_at": 1798241885,
+   "doc_at": 1798241885,
    "sections": 32,
    "status": "thin",
    "thin": 32
@@ -144,13 +138,10 @@
    "thin": 12
   },
   "page-signals": {
-   "changes": [
-    "1.47.0: Part 2 \u00b7 Decision safety and dispatch \u2014 one check before any plan becomes an order"
-   ],
-   "code_at": 1798241829,
-   "doc_at": 1797886367,
+   "code_at": 1798241885,
+   "doc_at": 1798241885,
    "sections": 13,
-   "status": "review",
+   "status": "current",
    "thin": 0
   },
   "page-strategies": {
@@ -203,8 +194,8 @@
    "status": "current"
   },
   "trading-flow": {
-   "code_at": 1798241829,
-   "doc_at": 1798241829,
+   "code_at": 1798241885,
+   "doc_at": 1798241885,
    "status": "current"
   }
  },
