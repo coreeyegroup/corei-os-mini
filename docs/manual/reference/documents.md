@@ -26,8 +26,8 @@ The detailed design and audit documents kept in `docs/` (in the repository). The
 | `docs/COREI_OS_MINI_FINAL_DOCUMENT_INDEX_v1.1.md` | COREI-OS-MINI — Final Document Index | 53 |
 | `docs/COREI_OS_MINI_MASTER_WORK_PROMPT_v1.1.md` | COREI-OS-MINI — Project Work Prompt | 59 |
 | `docs/COREI_OS_MINI_TECHNOLOGY_TOOL_INVENTORY_v1.3.md` | COREI-OS-MINI — Simple Technology and Tool Options | 99 |
-| `docs/DECISIONS.md` | COREI-OS-MINI — Owner Decisions after Document Index v1.1 | 2637 |
-| `docs/GAP_REGISTER.md` | COREI-OS-MINI — Gap Register | 834 |
+| `docs/DECISIONS.md` | COREI-OS-MINI — Owner Decisions after Document Index v1.1 | 2680 |
+| `docs/GAP_REGISTER.md` | COREI-OS-MINI — Gap Register | 835 |
 | `docs/INTEGRATION_GATEWAY.md` | COREI Integration Gateway (`/api/v1/automation`) | 330 |
 | `docs/MARKET_DASHBOARD.md` | Market data dashboards — features, options and controls | 48 |
 | `docs/MARKET_DATA_FLOW.md` | Market data: collected once, stored, analysed; executed on many accounts | 48 |

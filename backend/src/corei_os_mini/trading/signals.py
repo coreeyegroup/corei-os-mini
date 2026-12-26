@@ -10,7 +10,7 @@ fell in, and the same net of the spread paid at the decision.
 Responsibilities: tr_signals, tr_signal_events, tr_intents. Signal states: NEW → VALID → ACTED, or REJECTED / EXPIRED
 / CANCELLED.
 Must never: size or send an order itself (risk sizes, execution sends), or skip validation for a manual signal.
-Dependencies: trading.common, trading.risk, trading.oms, trading.portfolio, md.markets, intel.workspace.
+Dependencies: trading.common, trading.risk, trading.oms, trading.portfolio, trading.checks (shared pre-trade checks).
 Consumers: trading.runtime, trading_api.
 Architectural position: the output side of Stage 4 (a running strategy's signal and its decision), before risk (Stage
 5) and execution (Stage 7). How the decision reaches execution is the deployment's execution policy (trading.handoff):
@@ -36,7 +36,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config_store as store
-from ..md import markets
+from ..md import markets  # noqa: F401 - reached through this module by tests and callers (the checks themselves moved to trading.checks)
 from . import handoff, ideas, oms, portfolio, risk
 from .common import D, TIMEFRAME_SECONDS, ZERO, data_source, deployments, instrument, quote, settings
 
@@ -89,34 +89,12 @@ def validate(db, sig: dict, dep: dict, now: datetime, cfg: dict, q: dict | None)
         reasons.append(f"DEPLOYMENT_NOT_ACTIVE: the deployment is {dep['status'].lower()}")
     if sig['expires_at'] <= now:
         reasons.append('EXPIRED_ON_ARRIVAL: the signal expired before it was checked')
-    if q is None:
-        reasons.append('NO_PRICE: no live price for this instrument')
-    else:
-        age = (now - q['received_at']).total_seconds()
-        if age > int(cfg['max_quote_age_seconds']):
-            reasons.append(f"STALE_PRICE: the last price is {age:.0f} s old (limit {cfg['max_quote_age_seconds']} s)")
-        atr = D((sig.get('features') or {}).get('atr14'))
-        if atr is not None and atr.is_finite() and atr > 0:
-            spread = (D(q['ask']) - D(q['bid'])) * 100
-            limit = D(cfg['max_spread_atr_pct'])
-            if spread > atr * limit:
-                reasons.append(f"SPREAD_TOO_WIDE: spread is {spread / atr:.4g}% of ATR (limit {limit.normalize()}%)")
-    market = markets.market_for(dep.get('instrument_market'), q['broker_symbol'] if q else '', dep.get('platform') or '', dep.get('asset_class') or '')
-    from . import reference   # 1.26.0 (CR-21): an exchange holiday is a closed market for a signal too
-    if not reference.is_open(db, market, now, dep.get('instrument_id')):
-        reasons.append(f'MARKET_CLOSED: {market} is closed')
-    if cfg.get('block_on_event'):
-        from ..intel import engine as intel_engine, workspace
-        try:
-            window = int(intel_engine.settings().get('event_window_minutes') or 30)   # Market intelligence › Engine settings
-            near = workspace.event_risk(dep['instrument_symbol'], dep.get('base_currency'), dep.get('quote_currency'), now, window,
-                                        workspace.events(now - timedelta(minutes=window), now + timedelta(minutes=window)), market)
-        except Exception as exc:  # noqa: BLE001 - 0.76.0: an unreadable calendar is unknown evidence, not "no events"
-            near = None
-            reasons.append(f'EVENT_CHECK_UNAVAILABLE: the economic calendar could not be read ({type(exc).__name__}); '
-                           'block-on-event cannot be confirmed')
-        if near:
-            reasons.append('EVENT_RISK: ' + ', '.join(f"{e['currency']} {e['title']}" for e in near)[:200])
+    # 1.47.0 (D11): the checks every route shares — price age, spread, market hours, event window — live in one place.
+    from . import checks
+    reasons += checks.common(db, q=q, now=now, cfg=cfg, market=dep.get('instrument_market'), platform=dep.get('platform') or '',
+                             asset_class=dep.get('asset_class') or '', instrument_id=dep.get('instrument_id'), symbol=dep['instrument_symbol'],
+                             base_currency=dep.get('base_currency'), quote_currency=dep.get('quote_currency'),
+                             atr=(sig.get('features') or {}).get('atr14'))
     if sig['strength'] < int(cfg.get('min_strength') or 0):
         reasons.append(f"WEAK_SIGNAL: strength {sig['strength']} below the minimum {cfg['min_strength']}")
     dup = db.execute("SELECT 1 FROM tr_signals WHERE deployment_id=%s AND id<>%s AND side=%s AND state='VALID' AND expires_at > %s",

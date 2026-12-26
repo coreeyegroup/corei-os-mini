@@ -73,7 +73,8 @@ def _live_blocked(db) -> bool:
 
 def gate(db, o: dict) -> tuple[str | None, list[str]]:
     """(adapter, reasons): what still stops this approved order now (a kill switch engaged after approval, order
-    sending turned off, no adapter). Risk's own limits were checked at approval."""
+    sending turned off, no adapter). Cheap, so it runs before the broker pre-check; the full risk recheck against the
+    book as it is now runs under the order lock just before SUBMITTED (recheck, 1.47.0)."""
     reasons: list[str] = []
     dep = db.execute('SELECT strategy_id FROM cfg_deployments WHERE id=%s', (str(o['deployment_id']),)).fetchone() if o.get('deployment_id') else None
     scopes = {'ACCOUNT': str(o['account_id']), 'INSTRUMENT': str(o['instrument_id']), 'DEPLOYMENT': str(o['deployment_id']) if o.get('deployment_id') else None,
@@ -111,6 +112,51 @@ def gate(db, o: dict) -> tuple[str | None, list[str]]:
     if not o.get('broker_symbol'):
         reasons.append('NO_BROKER_SYMBOL: map the instrument to this account\'s broker symbol (Setup › Instruments › mapping)')
     return cap.get('adapter'), reasons
+
+
+def _plan_note(db, o: dict, name: str, reason: str) -> None:
+    """An order that came from a cockpit plan: tell the plan's history what became of it (EX-09)."""
+    if o.get('source') == 'COCKPIT':
+        from . import cockpit
+        cockpit.order_note(db, o, name, reason[:1500])
+
+
+def _recheck_clock() -> datetime:
+    """The clock the pre-send recheck reads. Its own function so a test whose orders and prices carry a fixed date can
+    set it without moving the dispatcher's other timers."""
+    return _now()
+
+
+def recheck(db, o: dict, now: datetime | None = None) -> list[str]:
+    """1.47.0 (EX-01): the reasons an approved broker order may no longer be sent — checked under the order lock, at the
+    moment before SUBMITTED. An order can wait between approval and sending (a second person's release, the rate
+    limit, a restart, a busy dispatcher); a limit lowered, a grant revoked or a lifetime ended meanwhile must count.
+    Runs every admission check again (risk.check, phase DISPATCH) against the book as it is now, without this order's
+    own reservation. An order that only reduces a position passes as it does at admission. The decision is recorded
+    (risk_decisions) whether it passes or not."""
+    now = now or _recheck_clock()
+    reasons: list[str] = []
+    if o.get('expires_at') and o['expires_at'] <= now:
+        return [f"ORDER_EXPIRED: its lifetime ended at {o['expires_at']:%Y-%m-%d %H:%M} UTC before it could be sent"]
+    flatten = bool(o.get('reduce_only'))
+    if not flatten and o.get('created_by'):
+        # The person (or the person an automatic plan acts for) must still be allowed to trade this account and market.
+        from ..access import people as _people
+        try:
+            oms.require_trading_account(db, o['created_by'], o['account_id'])
+            _people.org_may_place(db, o['account_id'])
+            _people.person_may_place(db, o['created_by'], o['account_id'], o['instrument_id'], quantity=D(o['quantity']),
+                                     price=o.get('limit_price') or o.get('stop_price'), at=now)
+        except HTTPException as exc:
+            reasons.append(f'PERMISSION_CHANGED: {exc.detail}')
+    dep = next(iter(oms.deployments(db, None, o['deployment_id'])), None) if o.get('deployment_id') else None
+    if dep and dep['status'] != 'ACTIVE' and not flatten:
+        reasons.append('DEPLOYMENT_NOT_ACTIVE: the deployment was paused or stopped after the order was approved')
+    pin = oms._decision_quote(db, o)
+    q = oms.pinned_quote(db, o['account_id'], o['instrument_id'], pin, dep) if pin else None
+    q = q or oms.quote(db, o['account_id'], o['instrument_id'])
+    verdict = risk.check(db, o, dep, now, q, flatten=flatten, phase='DISPATCH')
+    return reasons + [r for r in verdict['reasons'] if r not in reasons]
 
 
 # ---------- dispatch ----------
@@ -172,7 +218,10 @@ def send_one(order_id) -> dict | None:
         checked_adapter, blockers = gate(db, locked)
         if checked_adapter != adapter and not blockers:
             blockers.append('ADAPTER_CHANGED: the route changed during broker pre-check')
+        if not blockers:
+            blockers = recheck(db, dict(locked))
         if blockers:
+            _plan_note(db, dict(locked), 'ORDER_REFUSED', 'refused when it was to be sent: ' + '; '.join(blockers))
             return _reject_locked(db, dict(locked), blockers, sent=False)
         o = oms._move(db, dict(locked), 'SUBMITTED', 'execution', {'adapter': adapter, 'tag': o['broker_tag'], 'symbol': o['broker_symbol']},
                       submitted_at=_now(), adapter=adapter)
@@ -398,7 +447,40 @@ def sync(now: datetime | None = None, limit: int = 50) -> dict:
         except Exception:  # noqa: BLE001
             log.exception('look-up failed for order %s', r['id'])
     STATUS['last_sync_at'] = now.isoformat()
-    return {'checked': n}
+    return {'checked': n, 'ended': end_of_life(now)}
+
+
+def end_of_life(now: datetime | None = None, limit: int = 50) -> int:
+    """1.47.0 (EX-07): broker orders whose own end (expires_at) has passed. One not sent yet (waiting for a second
+    person, or for the rate limit) is refused and never sent. One working at the broker is cancelled there through the
+    normal cancel path: CANCEL_PENDING is committed first, then the broker is asked, then the order is looked up — the
+    final state comes from the broker, never from the clock alone. A fill that arrives first still counts."""
+    now = now or _now()
+    with store.transaction('read') as db:
+        rows = db.execute("""SELECT id, state FROM oms_orders WHERE mode='BROKER' AND expires_at IS NOT NULL AND expires_at <= %s
+                               AND state IN ('APPROVED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED') ORDER BY expires_at LIMIT %s""", (now, limit)).fetchall()
+    n = 0
+    for r in rows:
+        try:
+            with store.transaction('write') as db:
+                o = _lock(db, r['id'])
+                if not o or not o['expires_at'] or o['expires_at'] > now:
+                    continue
+                why = f"ORDER_EXPIRED: its lifetime ended at {o['expires_at']:%Y-%m-%d %H:%M} UTC"
+                if o['state'] == 'APPROVED':
+                    _plan_note(db, o, 'ORDER_ENDED', why + ' before it was sent; it was never sent')
+                    _reject_locked(db, o, [why + ' before it was sent'], sent=False)
+                    n += 1
+                    continue
+                if o['state'] not in ('ACKNOWLEDGED', 'PARTIALLY_FILLED'):
+                    continue
+                _plan_note(db, o, 'ORDER_ENDED', why + ': cancel asked at the broker (a fill that arrives first still counts)')
+                oms._move(db, o, 'CANCEL_PENDING', 'lifetime', {'reason': why})
+            cancel_at_broker('lifetime', r['id'])
+            n += 1
+        except Exception:  # noqa: BLE001 - one order never stops the others; it is tried again on the next pass
+            log.exception('end of lifetime failed for order %s', r['id'])
+    return n
 
 
 def cancel_at_broker(actor: str, order_id) -> dict:

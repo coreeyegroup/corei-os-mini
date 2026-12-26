@@ -45,7 +45,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .. import config_store as store
 from . import strategy_lib, truth_context as tc, truth_events as te, truth_stats as ts
@@ -82,6 +82,12 @@ DEFAULTS: dict = {
     # plan (Step 4)
     'entry': 'MARKET', 'valid_bars': 3, 'structure_bars': 20, 'sl_min_atr': 0.5, 'sl_max_atr': 3.0, 'grade_overrides': {},
     'sl_mode': 'LEARNED', 'min_plan_r': 0.0,
+    # 1.47.0 (Part 2): a plan made on a bar that closed more than max_bar_age bars ago is never placed; the orders of a
+    # plan end with the plan's validity (PLAN) or follow their own time in force (GTC).
+    'max_bar_age': 2, 'order_lifetime': 'PLAN',
+    # The size of a plan uses the book's equity. When the oldest price behind that equity is older than this many
+    # minutes (0 = never asked) the size line says so (WARN) or no size is computed (REFUSE).
+    'valuation_max_age_min': 60, 'valuation_stale': 'WARN',
 }
 
 
@@ -140,6 +146,10 @@ class SettingsIn(BaseModel):
     sl_mode: str = Field('LEARNED', pattern=r'^(LEARNED|STRUCTURE)$')   # 1.40.9: LEARNED = the stop research measured
     min_plan_r: float = Field(0.0, ge=-1, le=5)                        # 1.40.9: a TAKE needs the plan's expected R above this
     valid_bars: int = Field(3, ge=1, le=100)
+    max_bar_age: int = Field(2, ge=0, le=100)
+    order_lifetime: str = Field('PLAN', pattern=r'^(PLAN|GTC)$')
+    valuation_max_age_min: int = Field(60, ge=0, le=100000)
+    valuation_stale: str = Field('WARN', pattern=r'^(WARN|REFUSE)$')
     structure_bars: int = Field(20, ge=3, le=500)
     sl_min_atr: float = Field(0.5, ge=0.1, le=10)
     sl_max_atr: float = Field(3.0, ge=0.2, le=20)
@@ -171,7 +181,11 @@ def settings(db) -> dict:
 
 def save_settings(actor: str, data: SaveSettingsIn) -> dict:
     merged = _merge(data.value)
-    checked = SettingsIn(**merged).model_dump()
+    try:
+        checked = SettingsIn(**merged).model_dump()
+    except ValidationError as exc:   # 1.47.0: a value outside its range is the person's mistake (422), not a server fault
+        first = exc.errors()[0]
+        raise HTTPException(422, f"{'.'.join(str(x) for x in first['loc'])}: {first['msg']}") from None
     bad = [s for s in checked['brain_statuses'] if s not in STATUSES]
     if bad:
         raise HTTPException(422, f'Unknown status: {", ".join(bad)}.')

@@ -72,6 +72,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   if(url.includes('/cockpit/truth/runs'))return ok({items:[...proofRuns,{id:'r1',trigger:'NIGHTLY',started_by:'factory',status:'DONE',started_at:now,stats:{cells:78,validated:4,needs_data:19,errors:[]}}]});
   if(url.includes('/cockpit/truth/run')&&method==='POST'){proofRuns=[{id:'r2',trigger:'MANUAL',started_by:'ops',status:'RUNNING',started_at:now,scope:{instruments:body.instruments,timeframes:body.timeframes},
     stats:{targets:['EURUSD'],timeframes:body.timeframes,formulas:81,progress:{done:1,total:2,now:'EURUSD H1'}}}];return ok({id:'r2',status:'RUNNING'},202);}
+  if(url.includes('/cockpit/decisions/d1/history'))return ok({items:[{id:1,at:now,event:'GENERATED',state:'PENDING',actor:'cockpit loop',reason:'two proven views agree',orders:[]},{id:2,at:now,event:'REFUSED',state:'PENDING',actor:'ops',reason:'MARKET_CLOSED: FX is closed',orders:[]}]});
+  if(url.includes('/cockpit/tick')&&method==='POST')return ok({decisions:1,expired:0,resolved:0,placed:false,why_not_placed:['"Run the loop now" evaluates only: it never places an order; AUTO plans are held for approval']});
   if(url.includes('/cockpit/decisions/d1/approve')){decisions=decisions.map(d=>({...d,state:'PLACED'}));return ok({id:'d1',state:'PLACED',placed:[{state:'FILLED'},{state:'FILLED'}]});}
   if(url.includes('/cockpit/decisions'))return ok({items:decisions.filter(d=>!url.includes('state=')||url.includes('state='+d.state))});
   if(url.includes('/cockpit/watches')&&method==='POST'){const x={id:'w1',account_id:'a1',broker_symbol:body.broker_symbol,timeframe:body.timeframe,mode:body.mode,pick:body.pick??'AUTO',kinds:[],status:'ACTIVE',order_mode:'PAPER',risk_pct:body.risk_pct,version:1,account_code:'VTM_A',live:{n:0}};watches=[x];return ok(x,201);}
@@ -141,10 +143,18 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  nav('Decisions').click();await settle(10);
  assert.ok($('[aria-label="Cockpit decisions"]'));
  assert.match($('[aria-label="Cockpit decisions"]').textContent,/1\.08420/);
+ // 1.47.0: the plan's history, and a loop run by hand that says it placed nothing
+ $('[aria-label="History d1"]').click();await settle(8);
+ assert.match($('[aria-label="Plan history"]').textContent,/Generated[\s\S]*cockpit loop[\s\S]*Refused[\s\S]*MARKET_CLOSED/i);
+ assert.match(text(),/its orders end/);
+ button('Run the loop now').click();await settle(8);
+ assert.match(text(),/evaluates only: it never places an order/);
+ assert.ok([...$('select[aria-label="Decision state"]').options].some(o=>o.value==='SUPERSEDED'),'superseded plans can be listed');
  button('Approve').click();await settle(8);
  assert.ok(calls.some(c=>c.url.includes('/cockpit/decisions/d1/approve')&&c.method==='POST'));
  assert.match(text(),/Placed 2 order\(s\)/);
- console.log('PASS: cockpit decisions: a held plan approved, two orders placed.');
+ assert.ok(calls.some(c=>c.url.includes('/cockpit/view?')&&c.url.includes('order_mode=PAPER')),'the size is asked for one book');
+ console.log('PASS: cockpit decisions: plan history, a hand-run loop places nothing, a held plan approved, two orders placed; size asked per book.');
 
  // --- research, watches, settings, grades
  nav('Research factory').click();await settle(10);

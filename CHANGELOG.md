@@ -4,6 +4,51 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.47.0] · 2026-12-26 · Agent: Claude
+Part 2 · Decision safety and dispatch (owner, 26 Dec 2026: "lets proceed to part 2"). Audit IDs SG-01, SG-02, SG-03,
+RK-01, EX-01, EX-07, EX-09 and the common part of D11 from the reconciled 1.45.0 flow audit. MW-107, DEC-211,
+migration 122 (additive). Live stays off; no real order was placed, approved or changed.
+- **One check before any cockpit plan is placed** (`cockpit.admit`), for a person's approval and for Auto alike, with the
+  watch and the plan locked: validity, bar age (`max_bar_age`, default 2 bars), the watch unchanged and active, the
+  account and book, and the shared pre-trade checks. A refusal names its reason, is kept in the plan's history, and
+  creates no order. Expired and old-bar plans become Expired; a Shown plan now expires like a Pending one (SG-01).
+- **A plan stores what it was made for**: watch revision, source account and symbol, timeframe, instrument, the account
+  and the paper or broker book, risk % and pick. Saving a watch with one of these changed supersedes its open plans in
+  the same transaction, with the person and the reason (new state Superseded). A paused watch places nothing (SG-02).
+- **"Decide now" and "Run the loop now" evaluate only.** They never place an order, whatever the watch mode and the
+  runtime state; the answer says why nothing was placed. Two fast clicks give one decision (SG-03).
+- **Size from the exact book.** Equity and open positions of the paper or the broker book of the account, never the
+  whole account; the size line names the book and the valuation time; a book with a holding that cannot be valued gives
+  no size and says why. The cockpit view has a Book choice (RK-01).
+- **Recheck before a real order is sent** (`execution.recheck`, risk phase DISPATCH), under the order lock: every risk
+  limit against the book now (without the order's own reservation), kill switches and states, the placer's permission,
+  the deployment, price and market hours, and the order's lifetime. A lowered limit, a revoked grant or an ended
+  lifetime rejects the order and nothing is sent; an order that only reduces a position still passes (EX-01).
+- **Order lifetime is its own field.** `oms.place(good_till=…)`; a cockpit order ends with its plan unless
+  `order_lifetime` is GTC. Paper: expired. Broker: not sent after its end; a working one is cancelled at the broker
+  through the normal cancel path and confirmed there (EX-07).
+- **Plan history** (`cockpit_decision_events`, append-only; Decisions › History): generated, attempted, refused, placed,
+  partial, failed, rejected, expired, superseded, TP1, stop — with actor, reason and order links (EX-09). A plan with
+  one refused leg is recorded as Partial with both orders linked; legs are placed all-or-none when one raises.
+- **Shared pre-trade checks** (`trading/checks.py`): price age, spread, market hours and event window are one function
+  used by strategy signals and cockpit plans; reasons and wording unchanged for signals (D11, common part).
+- **Completeness pass before merge (owner: "make sure nothing is missing in part 2"):** permission is part of the one
+  check (the approver, or the person an Auto watch acts for; a refusal is on the plan's record and the plan stays open
+  for a permitted person); the size respects the room left under a position limit **in that book** and says how old the
+  book's valuation prices are (`valuation_max_age_min` 60, `valuation_stale` WARN or REFUSE); the plan's history also
+  records what became of its orders (`order refused` at sending, `order ended` with the lifetime); Orders and Waiting
+  show an order's end time. Further fixtures: restart (a bar is decided and placed once), an old screen (stale watch
+  revision, second click), reduce-only at sending, and the recheck on the Upstox, Binance, Bybit, IBKR and FIX routes.
+- Settings: Cockpit › Settings › Plan gains `max_bar_age`, `order_lifetime`, `valuation_max_age_min` and
+  `valuation_stale`; an out-of-range research setting now answers 422 with the field instead of a server error.
+- Changed behaviour to know: a manual click no longer places on an Auto watch (approve the held plan); open plans made
+  before this release take their identity from their watch once, at the update (recorded in their history); two risk
+  pacing limits (orders per minute, seconds between trades) are not repeated at sending.
+- Docs: cockpit, execution, risk, trading-flow; reference regenerated.
+- Not verified: the live site after deploy; a real broker (every dispatch fixture uses a scripted venue on DEMO: MT5,
+  Upstox, Binance, Bybit, IBKR, FIX).
+  Next: the owner's update; Part 3 on approval.
+
 ## [1.46.0] · 2026-12-26 · Agent: Claude
 Part 1 · Recovery and disk (owner, 25 Dec 2026: "ok proceed to part 1"). Audit IDs OPS-01, OPS-02, OPS-03, L-06 from the
 reconciled 1.45.0 flow audit. On 20 Dec 2026 the disk filled (WAL archive 61 GB, never compressed or expired, one base

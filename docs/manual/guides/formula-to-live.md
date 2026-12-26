@@ -5,7 +5,7 @@ group: Guides
 audience: everyone
 order: 13
 code: [backend/src/corei_os_mini/trading/truth.py, backend/src/corei_os_mini/cockpit_api.py, ui/src/FormulaProof.tsx, ui/src/Cockpit.tsx]
-updated: 1.45.0
+updated: 1.47.0
 summary: The proven path — history, proof, promotion, a watch on paper, then real money — with every click.
 ---
 # From formula to live trade
@@ -79,6 +79,10 @@ calibration, number of signals), the chart of results, and the buttons.
    - **Show (alert only)** — decisions are shown, nothing is placed.
    - **Ask (approve each)** — each decision waits for your **Approve**.
    - **Auto (place)** — decisions within the rules are placed by themselves.
+
+   Whatever the mode, a plan is placed only if it passes one check at that moment (1.47.0): still valid, made on a recent
+   bar, the watch unchanged and active, a live price, an open market. **Decide now** and **Run the loop now** only
+   evaluate; they never place. See [Signal cockpit › Decisions](manual:page-cockpit#decisions).
 4. On every new closed bar the cockpit decides: **TAKE** (with a plan: entry, stop, targets, expected R) or **SKIP**
    (with the reason, for example "the plan's expected R was −0.45").
 

@@ -2635,3 +2635,46 @@ Decisions:
 Not decided here (owner): switching expiry on; base backups and the archive off-site; collection-plan resume (L-01);
 whether the collector's own hourly disk warning should join the "once" rule.
 
+## DEC-211 · One admission contract for every way a plan becomes an order (1.47.0, MW-107)
+Source: the reconciled 1.45.0 flow audit (SG-01, SG-02, SG-03, RK-01, EX-01, EX-07, EX-09, D11 common part); the owner's
+hand-over, Part 2; "lets proceed to part 2" (26 Dec 2026).
+
+Benchmark (practice read from published rules and documentation; "documented" = stated there, not tested by us):
+
+| Reference | What it does exceptionally well | How it achieves that | Evidence | Adopt, adapt or leave out, and why |
+|---|---|---|---|---|
+| SEC Rule 15c3-5 (market access) | Pre-trade controls sit at the last point before the market | Risk controls applied on a pre-trade basis, under the direct and exclusive control of the broker-dealer with market access | Documented (17 CFR 240.15c3-5 and the SEC's and FINRA's guidance on it, read 26 Dec 2026); a US rule for broker-dealers, used here as a design reference, not as a claim that it applies to us | **Adopt** the principle: the limit is read again at the moment of sending, not only at approval |
+| FIX protocol order state model | One life per order, with pending states and explicit time in force | ExpireTime / TimeInForce are fields of the order; an uncertain order is queried, never resent | Documented (FIX Trading Community specification) | **Adopt**: lifetime is an order field (`good_till`) separate from the plan's validity; UNKNOWN stays a look-up |
+| Exchange and broker OMS practice ("staged" orders, four-eyes release) | A released order is re-validated at release | Staged orders carry their terms; release runs the pre-trade checks again | Our inference from vendor documentation; to verify against one named OMS before relying on it | **Adopt** as `execution.recheck` under the order lock |
+| TradingView / broker alert-to-order tools | Simple "signal → order" flow | The alert carries the order terms at the time it fires | Observed in public product documentation | **Leave out** their weakness: an alert that fires late is sent as it is. Here age, validity and the watch revision are checked |
+
+Decisions:
+- **One function admits a plan** (`cockpit.admit`) for manual approval and for Auto. A second path with fewer checks is a defect.
+- **Lock order: the watch, then the decision.** An edit of the watch and an approval cannot interleave.
+- **A plan is made for a named account, book, instrument and watch revision.** It is placed for those or not at all. A
+  material edit supersedes; a pause holds. Mode changes are not material.
+- **Final and not final refusals differ.** Validity and bar age close the plan (Expired); a changed watch closes it
+  (Superseded); price, spread, market hours, events and a paused watch leave it open — it may pass later inside its validity.
+- **A person's button evaluates; it never places.** Placing by a person is the Approve action, with a reason.
+- **Bar age uses the clock only to measure age.** The decision itself is made on the closed bar (unchanged).
+- **The dispatch recheck is the admission check with phase DISPATCH**, not a second rule set. The order's own reservation
+  is excluded; only orders-per-minute and seconds-between-trades are not repeated (the order used them at admission).
+- **Rejected, not held, at dispatch.** An order that fails the recheck is REJECTED with the reason; it is not parked to
+  try again later with stale terms. The plan or the person can place a new one.
+- **A working broker order past its end is cancelled at the broker; the final state comes from the broker.** A fill that
+  arrives first still counts.
+- **History is append-only and in the same transaction as the change.**
+- **Planning values are settings**: `max_bar_age` 2, `order_lifetime` PLAN, `valuation_max_age_min` 60, `valuation_stale` WARN.
+- **Permission is part of the one check**, for the approver and for the person an Auto watch acts for (its last editor).
+  A permission refusal leaves the plan open: another permitted person may approve. The order engine asks again per leg.
+- **An old valuation is said, and refused only by choice.** The error from a stale price behind a book's equity is the
+  drift of its open P&L, small against equity; refusing by default would stop a multi-market book whenever one of its
+  markets is closed. The owner can set REFUSE.
+- **A position limit offers the room left in that book**, not the whole limit. The order engine's risk check remains the authority.
+- **The plan's history follows its orders** after placing: refused at sending, ended with the lifetime.
+
+Kept as they were: every watch mode, both order modes, the Shown/Pending/Placed states and lists, saved decisions, the
+strategy runtime's own checks and wording, four-eyes on LIVE, kill switches, the UNKNOWN look-up.
+
+Not decided here (owner): a gate before Paper; tying the two Retail/Professional/Institutional policies together; any
+change to what votes in the composite (DEC-205).

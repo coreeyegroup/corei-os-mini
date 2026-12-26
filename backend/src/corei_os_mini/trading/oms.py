@@ -152,9 +152,12 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
           time_in_force: str = 'GTC', mode: str = 'PAPER', deployment: dict | None = None, intent_id=None, seed: str, actor: str,
           source: str = 'MANUAL', flatten: bool = False, at: datetime | None = None, data_source: tuple | None = None,
           stop_price: Decimal | None = None, stop_loss: Decimal | None = None, take_profit: Decimal | None = None,
-          routing: dict | None = None, copy_of=None, ticket_origin: dict | None = None, paper_quote: dict | None = None) -> dict:
+          routing: dict | None = None, copy_of=None, ticket_origin: dict | None = None, paper_quote: dict | None = None,
+          good_till: datetime | None = None) -> dict:
     """Create the order, run the risk check, and (paper) execute — all in the caller's transaction. A BROKER order stops
-    at APPROVED: the dispatcher sends it after this transaction commits."""
+    at APPROVED: the dispatcher sends it after this transaction commits.
+    good_till (1.47.0, EX-07): the order's own end, separate from its time in force — the earlier of the two applies.
+    A paper order expires then; a broker order is not sent after it and a working one is cancelled at the broker."""
     at = at or datetime.now(timezone.utc)
     require_trading_account(db, actor, account_id)
     from ..access import people as _people   # 1.35.0: what this person's page allows (live accounts, markets)
@@ -181,7 +184,7 @@ def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_
                             (uuid4(), cid, str(intent_id) if intent_id else None, str(deployment['id']) if deployment else None, str(account_id),
                              str(instrument_id), trading_symbol(db, account_id, instrument_id), side, order_type, time_in_force, quantity,
                              terms['limit_price'], mode, flatten, q and q['bid'], q and q['ask'],
-                             _expiry(db, ins, time_in_force, at, q), source, actor, terms['stop_price'],
+                             min((t for t in (_expiry(db, ins, time_in_force, at, q), good_till) if t), default=None), source, actor, terms['stop_price'],
                              terms['stop_loss'], terms['take_profit'],
                              json.dumps(routing, default=str) if routing else None, str(copy_of) if copy_of else None,
                              'PAPER' if mode == 'PAPER' else None, None if mode == 'PAPER' else cid[:20],
@@ -309,6 +312,9 @@ def match(db, now: datetime) -> dict:
         o = dict(o)
         if o['expires_at'] and o['expires_at'] <= now:
             _move(db, o, 'EXPIRED', 'paper', {'reason': 'time in force ended'})
+            if o.get('source') == 'COCKPIT':   # 1.47.0 (EX-09): the plan's history says what became of its order
+                from . import cockpit
+                cockpit.order_note(db, o, 'ORDER_ENDED', f"the paper order ended at {o['expires_at']:%d %b %H:%M} UTC without filling")
             expired += 1
             continue
         if o['order_type'] not in ('LIMIT', 'STOP'):

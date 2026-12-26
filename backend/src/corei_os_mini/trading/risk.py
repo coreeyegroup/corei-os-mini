@@ -518,8 +518,12 @@ def paper_quote_problem(db, quote: dict, now: datetime, max_age: int) -> str | N
 
 def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict | None, flatten: bool = False,
           *, phase: str = 'ADMIT') -> dict:
-    """Every check, in order; returns {approved, quantity, reasons, inputs}. A check that cannot be made refuses."""
+    """Every check, in order; returns {approved, quantity, reasons, inputs}. A check that cannot be made refuses.
+    phase: ADMIT (a new order), DISPATCH (1.47.0: an approved broker order just before it is sent — everything an
+    admission checks, against the book as it is now and without this order's own reservation; only the two pacing
+    counts that the order already used at admission are left out), MATCH and PROTECT (paper matching and protection)."""
     reasons: list[str] = []
+    admit = phase in ('ADMIT', 'DISPATCH')
     ins = instrument(db, order['instrument_id'])
     scopes = {'ACCOUNT': str(order['account_id']), 'INSTRUMENT': str(order['instrument_id']),
               'STRATEGY': str(deployment['strategy_id']) if deployment else None, 'DEPLOYMENT': str(deployment['id']) if deployment else None}
@@ -573,13 +577,13 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
             why = '; '.join(f"{r['scope'].lower()}: {r['reason']}" for r in st['rows'] if r['state'] == st['state'])[:300]
             reasons.append(f"STATE_{st['state']}: {why}")
     # 1b''. A stale risk monitor (1.28.0, owner default): new risk is refused while the monitor is behind.
-    if not flatten and phase == 'ADMIT':
+    if not flatten and admit:
         from ..riskintel import monitor as _monitor
         deg = _monitor.degraded(db)
         if deg and (not reducing or deg[0] == 'HALTED'):
             reasons.append(f'RISK_SYSTEM_DEGRADED: {deg[1]}')
     # 1c. Time controls (1.28.0): no-trade windows, event windows, after the square-off time — new risk only.
-    if not reducing and not flatten and phase == 'ADMIT':
+    if not reducing and not flatten and admit:
         from ..riskintel import timecontrols
         reasons += timecontrols.problems(db, scopes, ins, now)
     # 1a. 0.88.0 Indian F&O: whole lots, the freeze quantity, the expiry-day cut-off for new short options (with the 2% ELM
@@ -652,7 +656,7 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
             reasons.append(f'STALE_PRICE: the last price is {int(age)} s old (limit {limit_s} s; Trading settings)')
         # Stage 1 feed health: a price from a feed that is offline, rejected, unlisted or scoring badly is not one to add
         # risk on (signals reach the market only through this check). Reducing orders still pass.
-        if not reducing and phase == 'ADMIT':
+        if not reducing and admit:
             from ..md.health import gate as feed_gate
             unfit = feed_gate(db, quote.get('account_id'), quote.get('broker_symbol'), now, store.policy)
             if unfit:
@@ -713,26 +717,26 @@ def check(db, order: dict, deployment: dict | None, now: datetime, quote: dict |
         over('MAX_PRICE_DEVIATION_PCT', abs(D(level) - quote['mid']) / quote['mid'] * 100, 'price away from the market %')
     open_orders = db.execute('SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND mode=%s AND state = ANY(%s) AND id IS DISTINCT FROM %s',
                              (str(order['account_id']), mode, list(WORKING_STATES), str(order['id']) if order.get('id') else None)).fetchone()['n']
-    if phase == 'ADMIT':
+    if admit:
         over('MAX_OPEN_ORDERS', Decimal(open_orders + 1), 'working orders')
     per_min = db.execute('SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND created_at > %s AND created_at <= %s',
                          (str(order['account_id']), now - timedelta(minutes=1), now)).fetchone()['n']
     if phase == 'ADMIT':
         over('MAX_ORDERS_PER_MINUTE', Decimal(per_min + 1), 'orders this minute')
-    if phase == 'ADMIT' and not reducing and not flatten:   # 1.29.0: the owner's approved risk-check graphs (G-13), enforced
+    if admit and not reducing and not flatten:   # 1.29.0: the owner's approved risk-check graphs (G-13), enforced
         from ..riskintel import graphs as _graphs
         g_refuse, g_warn, g_trace = _graphs.evaluate(db, order, deployment, ins, quote, current)
         reasons += g_refuse
         soft_warn += g_warn
         if g_trace:
             inputs['risk_graphs'] = g_trace
-    if phase == 'ADMIT' and not reducing and not flatten:   # 1.28.0 behaviour, breadth and spread limits
+    if admit and not reducing and not flatten:   # 1.28.0 behaviour, breadth and spread limits
         if 'MAX_TRADES_PER_DAY' in need:
             n = db.execute("SELECT count(*) AS n FROM oms_orders WHERE account_id=%s AND mode=%s AND created_at >= %s AND source <> 'FLATTEN' "
                            'AND id IS DISTINCT FROM %s', (str(order['account_id']), mode, portfolio.trading_day_start(db, now),
                                                           str(order['id']) if order.get('id') else None)).fetchone()['n']
             over('MAX_TRADES_PER_DAY', Decimal(n + 1), 'orders today')
-        if 'MIN_SECONDS_BETWEEN_TRADES' in need:
+        if 'MIN_SECONDS_BETWEEN_TRADES' in need and phase == 'ADMIT':   # pacing between new orders, not between sends
             last = db.execute("SELECT max(created_at) AS t FROM oms_orders WHERE account_id=%s AND mode=%s AND source <> 'FLATTEN' "
                               'AND id IS DISTINCT FROM %s AND created_at <= %s',
                               (str(order['account_id']), mode, str(order['id']) if order.get('id') else None, now)).fetchone()['t']

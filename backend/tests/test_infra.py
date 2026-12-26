@@ -224,7 +224,9 @@ class Infrastructure(unittest.TestCase):
         self.assertNotIn('To approve a plan', viewer.body(body))
         self.assertNotIn('cockpit_watches', viewer.body(body))
         self.assertIn('To approve a plan', trader.body(body))
-        self.assertIn('Only **Pending** plans expire', viewer.body(body))
+        # 1.47.0: the warning "only Pending plans expire" is gone with the defect; what replaced it is shown to everyone
+        self.assertIn('Pending and Shown plans both expire', viewer.body(body))
+        self.assertIn('What is checked when a plan is placed', viewer.body(body))
         sig = ps['page-signals']['body']
         self.assertNotIn('Promote to Production**. **Put on Watch', viewer.body(sig))
         self.assertIn('Promote to Production**. **Put on Watch', who('strategy.view', 'strategy.version.approve').body(sig))
