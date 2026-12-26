@@ -26,7 +26,7 @@ def _load(name):
     return importlib.import_module(name) if importlib.util.find_spec(name) else importlib.import_module('tests.' + name)
 
 
-tc, te = _load('test_cockpit'), _load('test_execution')
+tc, te, tv = _load('test_cockpit'), _load('test_execution'), _load('test_venues')
 from corei_os_mini import config_store as store  # noqa: E402
 from corei_os_mini.trading import cockpit, execution, oms, truth  # noqa: E402
 
@@ -262,6 +262,7 @@ class Plans(tc.Cockpit):
             oms.match(db, ends + timedelta(minutes=1))
         by = {UUID(str(o['ticket_origin']['decision_id'])): o for o in self.orders()}
         self.assertEqual(by[did]['state'], 'EXPIRED', 'the working order did not outlive its plan')
+        self.assertEqual([(e['event'], e['actor']) for e in self.history(did)][-1], ('ORDER_ENDED', 'order engine'))
         self.assertEqual(by[keep]['state'], 'ACKNOWLEDGED', 'a deliberately longer order stays, and is visible as such')
         s = self.ok(self.alice.get('/api/cockpit/settings'))
         self.assertEqual((s['value']['order_lifetime'], s['value']['max_bar_age']), ('PLAN', 2))
@@ -298,10 +299,75 @@ class Plans(tc.Cockpit):
         self.assertEqual(len(self.orders()), 2, 'one plan, two legs, once')
         self.assertEqual([e['event'] for e in self.history(did)].count('PLACED'), 1)
 
+    # ---------- permission, restart, an old screen ----------
+
+    @OPEN
+    def test_a_person_without_the_account_cannot_place_and_auto_stops_when_its_person_loses_it(self, _open):
+        a, b, _ins, body, w = self.watch()
+        tom = self.person('tom', ['TRADING_OPS'])
+        with self.connect() as db:
+            db.execute("UPDATE cfg_users SET trade_account_scope=%s WHERE username='tom'", ([UUID(b['id'])],))
+        did = self.held(w, 1)
+        out = self.approve(did, 403, who=tom)
+        self.assertIn('PERMISSION: tom may not place this plan now', out['detail'])
+        self.assertEqual(self.state(did)['state'], 'PENDING', 'another person who may trade the account can still approve it')
+        self.assertEqual([(e['event'], e['actor']) for e in self.history(did)], [('REFUSED', 'tom')])
+        self.assertEqual(self.orders(), [])
+        self.assertEqual(self.approve(did)['state'], 'PLACED')
+        # AUTO acts for the person who last saved the watch. When that person loses the account, AUTO places nothing.
+        self.production(a, 'H4')
+        w4 = self.ok(self.alice.post('/api/cockpit/watches', json={**body, 'timeframe': 'H4', 'mode': 'AUTO', 'reason': 'paper auto H4'}), 201)
+        with self.connect() as db:
+            db.execute("UPDATE cfg_users SET trade_account_scope=%s WHERE username='alice'", ([UUID(b['id'])],))
+        before = len(self.orders())
+        with patch.object(cockpit, 'view', lambda db, **kw: self.canned(a, tf=kw['tf'])):
+            cockpit.tick(datetime.now(UTC), force=True, auto=True)
+        with self.connect() as db:
+            d = db.execute('SELECT * FROM cockpit_decisions WHERE watch_id=%s', (w4['id'],)).fetchone()
+        self.assertEqual(d['state'], 'PENDING')
+        self.assertIn('AUTO did not place: PERMISSION: alice may not place', d['state_reason'])
+        self.assertEqual(len(self.orders()), before)
+
+    @OPEN
+    def test_a_restart_decides_and_places_a_bar_once(self, _open):
+        a, _b, _ins, body, w = self.watch('SHOW')
+        self.production(a, 'H1')
+        w = self.ok(self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'mode': 'AUTO', 'reason': 'paper auto', 'version': w['version']}))
+        with patch.object(cockpit, 'view', lambda db, **kw: self.canned(a)):
+            cockpit.tick(datetime.now(UTC), force=True, auto=True)
+            first = len(self.orders())
+            cockpit._LAST.clear()                       # the process restarted: nothing in memory
+            with self.connect() as db:                  # and even the watch's "last decided bar" was lost
+                db.execute('UPDATE cockpit_watches SET last_bar=NULL WHERE id=%s', (w['id'],))
+            again = cockpit.tick(datetime.now(UTC), force=True, auto=True)
+        self.assertEqual(first, 2)
+        self.assertEqual(again['errors'], [])
+        self.assertEqual(len(self.orders()), 2, 'the same bar is decided once and its orders exist once')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM cockpit_decisions').fetchone()['n'], 1)
+
+    @OPEN
+    def test_an_old_screen_cannot_act_on_what_has_changed(self, _open):
+        a, _b, _ins, body, w = self.watch()
+        did = self.held(w, 1)
+        newer = self.ok(self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'risk_pct': '1.0', 'reason': 'more risk', 'version': w['version']}))
+        # the old screen still shows the plan with an Approve button, and the watch at its old revision
+        self.assertEqual(self.approve(did, 409)['detail'], 'This decision is superseded.')
+        stale = self.alice.put(f"/api/cockpit/watches/{w['id']}", json={**body, 'mode': 'AUTO', 'reason': 'from the old screen', 'version': w['version']})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        fresh = self.held(newer, 1, slot=3)
+        self.assertEqual(self.approve(fresh)['state'], 'PLACED')
+        self.assertEqual(self.approve(fresh, 409)['detail'], 'This decision is placed.')   # a second click on the old screen
+        self.assertEqual(len(self.orders()), 2)
+        listed = {x['id']: x for x in self.ok(self.alice.get('/api/cockpit/decisions'))['items']}
+        self.assertEqual((listed[str(did)]['state'], listed[str(did)]['watch_version'], listed[str(did)]['watch_version_now']), ('SUPERSEDED', w['version'], newer['version']))
+        self.assertTrue(self.ok(self.alice.get('/api/cockpit/decisions?state=SUPERSEDED'))['items'])
+
     # ---------- RK-01 ----------
 
     def test_size_comes_from_the_exact_book_with_its_valuation_time(self):
         connection, (a, _b, _c), ins = self.setup_accounts()
+        self.plan(a, ins, 'EU_CK')
         with self.connect() as db:
             db.execute("""INSERT INTO pf_positions(id, account_id, instrument_id, mode, quantity, avg_price, realised_pnl, currency)
                           VALUES (gen_random_uuid(), %s, %s, 'PAPER', 0, 0, -4000, 'USD')""", (a['id'], ins['id']))
@@ -329,6 +395,26 @@ class Plans(tc.Cockpit):
         self.assertEqual(none['quantity'], '0')
         self.assertIn('cannot be valued (missing JPY)', none['notes'][0])
         self.assertEqual(none['legs'], [])
+        # a position limit: the room left in THIS book, exact to the lot step
+        self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'kind': 'MAX_POSITION_QTY', 'value': '0.30',
+                                                                  'reason': 'small book'}), 201)
+        with self.connect() as db:
+            db.execute("UPDATE pf_positions SET quantity=0.25, avg_price=1.08 WHERE account_id=%s AND mode='PAPER'", (a['id'],))
+        self.quote(a['id'], 1.08000, 1.08010, datetime.now(UTC) - timedelta(hours=3))
+        cut, free = size('PAPER'), size('BROKER')
+        self.assertEqual((cut['quantity'], Decimal(cut['held'])), ('0.05', Decimal('0.25')), cut['notes'])
+        self.assertIn('the paper book already holds 0.25 of the 0.3 max position qty', ' '.join(cut['notes']))
+        self.assertEqual(free['quantity'], '0.3', 'the broker book holds nothing: the whole limit is its room')
+        # the price behind the book's valuation is 3 hours old: said by default, refused when the setting says so
+        self.assertTrue(cut['valuation']['stale'])
+        self.assertIn('180 min old (limit 60', ' '.join(cut['notes']))
+        self.assertFalse(free['valuation']['stale'], 'a book with no holdings has no price to be stale')
+        s0 = self.ok(self.alice.get('/api/cockpit/settings'))
+        self.ok(self.alice.put('/api/cockpit/settings', json={'value': {**s0['value'], 'valuation_stale': 'REFUSE'}, 'version': s0['version'],
+                                                              'reason': 'no size on old prices'}))
+        refused = size('PAPER')
+        self.assertEqual((refused['quantity'], refused['legs']), ('0', []))
+        self.assertIn('size not computed', ' '.join(refused['notes']))
 
 
 @only_own_tests
@@ -406,6 +492,59 @@ class Dispatch(te.Execution):
         self.assertIn('ORDER_EXPIRED', never['reasons'][0])
         self.assertEqual(self.broker.sends, 1)
 
+    def test_an_order_that_only_reduces_is_still_sent_when_new_risk_is_stopped(self):
+        a, _b, ins = self.ready()
+        opened = self.place(a, ins, 'open-1', qty='0.10')
+        execution.send_one(opened['id'])
+        self.assertEqual(self.order(opened['id'])['state'], 'FILLED')
+        closing = self.place(a, ins, 'close-1', side='SELL', qty='0.10', flatten=True, source='FLATTEN')
+        self.assertEqual(closing['state'], 'APPROVED')
+        self.limit(a, 'MAX_POSITION_QTY', '0.01')          # tightened while it waited
+        self.ok(self.alice.post('/api/trading/risk/kill-switches', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'reason': 'stop new risk'}), 201)
+        blocked = self.place(a, ins, 'more-1', qty='0.10')
+        self.assertEqual(blocked['state'], 'REJECTED', 'new risk is refused')
+        out = execution.send_one(closing['id'])
+        self.assertNotEqual(out['state'], 'REJECTED', out.get('reasons'))
+        self.assertEqual(self.broker.sends, 2, 'the closing order left; nothing else did')
+
+    def test_a_plans_order_refused_at_sending_is_written_into_the_plans_history(self):
+        a, _b, ins = self.ready()
+        with self.connect() as db:
+            wid, did = uuid4(), uuid4()
+            db.execute("""INSERT INTO cockpit_watches(id, account_id, broker_symbol, timeframe, trade_account_id, order_mode, mode, created_by, updated_by)
+                          VALUES (%s,%s,'EURUSD','H1',%s,'BROKER','ASK','alice','alice')""", (wid, a['id'], a['id']))
+            db.execute("""INSERT INTO cockpit_decisions(id, watch_id, bar_time, decision, side, state, plan, why)
+                          VALUES (%s,%s,%s,'TAKE','BUY','PLACED','{}','{}')""", (did, wid, NOW))
+        o = self.place(a, ins, 'plan-leg-1', qty='0.10', source='COCKPIT', ticket_origin={'kind': 'COCKPIT', 'decision_id': str(did), 'leg': 1})
+        self.limit(a, 'MAX_ORDER_QTY', '0.05')
+        self.assertEqual(execution.send_one(o['id'])['state'], 'REJECTED')
+        with self.connect() as db:
+            ev = db.execute('SELECT event, actor, reason, orders FROM cockpit_decision_events WHERE decision_id=%s', (did,)).fetchall()
+        self.assertEqual([(e['event'], e['actor']) for e in ev], [('ORDER_REFUSED', 'order engine')])
+        self.assertIn('MAX_ORDER_QTY', ev[0]['reason'])
+        self.assertEqual(ev[0]['orders'], [UUID(o['id'])])
+
+    def test_the_upstox_route_is_refused_before_upstox_is_called(self):
+        from corei_os_mini.trading import brokers as brokers_mod
+        a, _b, ins = self.ready()
+        made = []
+
+        class Upstox:
+            def __init__(self, *_a, **_k):
+                made.append('client')
+
+            def place(self, *_a, **_k):
+                made.append('place')
+                return {'order_id': 'U-1'}
+        with patch.object(execution, 'gate', return_value=('UPSTOX', [])), patch.object(brokers_mod, 'Upstox', Upstox):
+            o = self.place(a, ins, 'up-held-1', qty='0.10')
+            self.limit(a, 'MAX_ORDER_QTY', '0.05')
+            execution.dispatch()
+        d = self.order(o['id'])
+        self.assertEqual(d['state'], 'REJECTED', d.get('reasons'))
+        self.assertIn('MAX_ORDER_QTY', d['reasons'][0])
+        self.assertNotIn('place', made, 'nothing was sent to Upstox')
+
     def test_a_lost_reply_is_looked_up_and_never_sent_again(self):
         a, _b, ins = self.ready()
         self.broker.behaviour = 'lost'
@@ -415,6 +554,46 @@ class Dispatch(te.Execution):
         self.assertIsNone(execution.send_one(o['id']), 'an order whose outcome is unknown is not ours to send')
         execution.dispatch()
         self.assertEqual(self.broker.sends, 1, 'one accepted action, one order life, one send')
+
+
+@only_own_tests
+class Routes(tv.VenueLifecycle):
+    """EX-01 on every other broker route: the recheck sits before any adapter, so a lowered limit stops the send on each."""
+
+    def refused_before_the_venue(self, venue):
+        from contextlib import ExitStack
+        _c, a, _b, ins = self.real_account()
+        self.sending()
+        server = tv.ScriptedVenue(venue) if venue != 'FIX_ORDERS' else None
+        tv.ScriptedFix.reports, tv.ScriptedFix.sent, tv.ScriptedFix.mode = {}, [], None
+        acct = tv.account(venue)
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(execution, 'gate', return_value=(venue, [])))
+            stack.enter_context(patch.object(tv.venues, '_account', lambda _id: dict(acct, id=a['id'])))
+            stack.enter_context(patch.object(tv.venues.store, 'use_credential', lambda *x, **k: dict(tv.KEYS)))
+            stack.enter_context(patch.object(tv.venues, 'http', server) if server else patch('corei_os_mini.md.fix_reader.Session', tv.ScriptedFix))
+            o = self.place(a, ins, f'{venue}-held', qty='0.5', order_type='LIMIT', limit_price=Decimal('1.07000'))
+            self.assertEqual(o['state'], 'APPROVED')
+            self.ok(self.alice.post('/api/trading/risk/limits', json={'scope': 'ACCOUNT', 'target_id': a['id'], 'kind': 'MAX_ORDER_QTY', 'value': '0.1',
+                                                                      'reason': 'tightened while an order waited'}), 201)
+            execution.dispatch()
+            d = self.order(o['id'])
+            self.assertEqual(d['state'], 'REJECTED', d.get('reasons'))
+            self.assertIn('MAX_ORDER_QTY', d['reasons'][0])
+            written = [c for c in server.calls if c[0] != 'GET' and not c[1].endswith('/auth/status')] if server else tv.ScriptedFix.sent
+            self.assertEqual(written, [], f'nothing was written to {venue}')
+
+    def test_binance_route(self):
+        self.refused_before_the_venue('BINANCE')
+
+    def test_bybit_route(self):
+        self.refused_before_the_venue('BYBIT')
+
+    def test_ibkr_route(self):
+        self.refused_before_the_venue('IBKR')
+
+    def test_fix_route(self):
+        self.refused_before_the_venue('FIX_ORDERS')
 
 
 if __name__ == '__main__':

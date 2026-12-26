@@ -8,7 +8,9 @@
 --                      and pick it was sized and decided with, and the time its orders end (order_expires_at; NULL =
 --                      the order's own time in force decides). New state SUPERSEDED: the watch changed materially.
 --   cockpit_decision_events  append-only: one row per change of a plan (GENERATED, ATTEMPTED, REFUSED, PLACED, PARTIAL,
---                      FAILED, REJECTED, EXPIRED, SUPERSEDED, TP1, STOP) with actor, reason, detail and order ids.
+--                      FAILED, REJECTED, EXPIRED, SUPERSEDED, TP1, STOP, and from the order engine ORDER_REFUSED (an order of
+--                      the plan was refused when it was to be sent) and ORDER_ENDED (its lifetime ended)) with actor, reason,
+--                      detail and order ids.
 --   Open plans (SHOWN, PENDING) made before this release take their identity from their watch as it is now, once, and
 --   say so in their history; a plan without identity can never be placed.
 -- Must never: be updated (events; they go only with their plan when a watch without placed plans is removed); hold secrets.
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS cockpit_decision_events (
     decision_id uuid NOT NULL REFERENCES cockpit_decisions(id) ON DELETE CASCADE,
     at          timestamptz NOT NULL DEFAULT now(),
     event       text NOT NULL CHECK (event IN ('GENERATED', 'ATTEMPTED', 'REFUSED', 'PLACED', 'PARTIAL', 'FAILED', 'REJECTED',
-                                               'EXPIRED', 'SUPERSEDED', 'TP1', 'STOP', 'IDENTITY')),
+                                               'EXPIRED', 'SUPERSEDED', 'TP1', 'STOP', 'IDENTITY', 'ORDER_REFUSED', 'ORDER_ENDED')),
     state       text,
     actor       text NOT NULL,
     reason      text NOT NULL DEFAULT '',

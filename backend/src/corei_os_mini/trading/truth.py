@@ -85,6 +85,9 @@ DEFAULTS: dict = {
     # 1.47.0 (Part 2): a plan made on a bar that closed more than max_bar_age bars ago is never placed; the orders of a
     # plan end with the plan's validity (PLAN) or follow their own time in force (GTC).
     'max_bar_age': 2, 'order_lifetime': 'PLAN',
+    # The size of a plan uses the book's equity. When the oldest price behind that equity is older than this many
+    # minutes (0 = never asked) the size line says so (WARN) or no size is computed (REFUSE).
+    'valuation_max_age_min': 60, 'valuation_stale': 'WARN',
 }
 
 
@@ -145,6 +148,8 @@ class SettingsIn(BaseModel):
     valid_bars: int = Field(3, ge=1, le=100)
     max_bar_age: int = Field(2, ge=0, le=100)
     order_lifetime: str = Field('PLAN', pattern=r'^(PLAN|GTC)$')
+    valuation_max_age_min: int = Field(60, ge=0, le=100000)
+    valuation_stale: str = Field('WARN', pattern=r'^(WARN|REFUSE)$')
     structure_bars: int = Field(20, ge=3, le=500)
     sl_min_atr: float = Field(0.5, ge=0.1, le=10)
     sl_max_atr: float = Field(3.0, ge=0.2, le=20)

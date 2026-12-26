@@ -114,6 +114,13 @@ def gate(db, o: dict) -> tuple[str | None, list[str]]:
     return cap.get('adapter'), reasons
 
 
+def _plan_note(db, o: dict, name: str, reason: str) -> None:
+    """An order that came from a cockpit plan: tell the plan's history what became of it (EX-09)."""
+    if o.get('source') == 'COCKPIT':
+        from . import cockpit
+        cockpit.order_note(db, o, name, reason[:1500])
+
+
 def _recheck_clock() -> datetime:
     """The clock the pre-send recheck reads. Its own function so a test whose orders and prices carry a fixed date can
     set it without moving the dispatcher's other timers."""
@@ -214,6 +221,7 @@ def send_one(order_id) -> dict | None:
         if not blockers:
             blockers = recheck(db, dict(locked))
         if blockers:
+            _plan_note(db, dict(locked), 'ORDER_REFUSED', 'refused when it was to be sent: ' + '; '.join(blockers))
             return _reject_locked(db, dict(locked), blockers, sent=False)
         o = oms._move(db, dict(locked), 'SUBMITTED', 'execution', {'adapter': adapter, 'tag': o['broker_tag'], 'symbol': o['broker_symbol']},
                       submitted_at=_now(), adapter=adapter)
@@ -460,11 +468,13 @@ def end_of_life(now: datetime | None = None, limit: int = 50) -> int:
                     continue
                 why = f"ORDER_EXPIRED: its lifetime ended at {o['expires_at']:%Y-%m-%d %H:%M} UTC"
                 if o['state'] == 'APPROVED':
+                    _plan_note(db, o, 'ORDER_ENDED', why + ' before it was sent; it was never sent')
                     _reject_locked(db, o, [why + ' before it was sent'], sent=False)
                     n += 1
                     continue
                 if o['state'] not in ('ACKNOWLEDGED', 'PARTIALLY_FILLED'):
                     continue
+                _plan_note(db, o, 'ORDER_ENDED', why + ': cancel asked at the broker (a fill that arrives first still counts)')
                 oms._move(db, o, 'CANCEL_PENDING', 'lifetime', {'reason': why})
             cancel_at_broker('lifetime', r['id'])
             n += 1

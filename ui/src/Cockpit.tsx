@@ -464,7 +464,7 @@ const GROUPS: [string, string[]][] = [
   ['Live truth', ['live_min', 'live_z_alarm']],
   ['Combination Brain', ['brain_statuses', 'cluster_corr', 'cluster_window', 'min_regime_cases', 'conflict_min_p', 'conflict_margin', 'weight_cap', 'weight_halflife',
     'weight_shrink', 'take_p', 'kelly_fraction', 'size_cap', 'currency_budget', 'top_k', 'meta_l2', 'meta_min_events']],
-  ['Plan', ['entry', 'sl_mode', 'min_plan_r', 'valid_bars', 'max_bar_age', 'order_lifetime', 'structure_bars', 'sl_min_atr', 'sl_max_atr']],
+  ['Plan', ['entry', 'sl_mode', 'min_plan_r', 'valid_bars', 'max_bar_age', 'order_lifetime', 'valuation_max_age_min', 'valuation_stale', 'structure_bars', 'sl_min_atr', 'sl_max_atr']],
   ['Evidence grades', ['grade_overrides']],
 ];
 

@@ -311,7 +311,21 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
     risk_money = equity * Decimal(str(risk_pct)) / Decimal(100) * Decimal(str(round(multiplier, 4)))
     per_unit = abs(entry_p - sl_p) * contract * (rate or Decimal(0))
     notes = []
-    if not eq.get('complete', True):
+    # The prices the book's holdings are valued at: how old is the oldest (a stale valuation is said, and by the setting
+    # "stale valuation" either only warned about or refused).
+    marks = [p['mark_at'] for p in pf.positions(db, account['id'], mode=book) if p.get('mark_at')]
+    oldest = min(marks) if marks else None
+    age_min = (valued_at - oldest).total_seconds() / 60 if oldest else None
+    max_age = int(cfg.get('valuation_max_age_min', 60))
+    stale = bool(max_age and age_min is not None and age_min > max_age)
+    refuse_stale = stale and cfg.get('valuation_stale', 'WARN') == 'REFUSE'
+    if stale:
+        notes.append(f"the {book.lower()} book's valuation uses a price {age_min:.0f} min old (limit {max_age}; oldest {oldest:%d %b %H:%M} UTC): "
+                     + ('size not computed — check Market data › Feeds, or Cockpit › Settings › Plan › stale valuation' if refuse_stale
+                        else 'the size may be slightly off — check Market data › Feeds'))
+    if refuse_stale:
+        qty = Decimal(0)
+    elif not eq.get('complete', True):
         # A holding of this book that cannot be valued makes its equity unknown: no size on a guess.
         missing = ', '.join(eq.get('missing_fx') or []) or 'a price'
         notes.append(f"{len(eq.get('unvalued') or []) or 'some'} holding(s) of the {book.lower()} book cannot be valued (missing {missing}): "
@@ -325,12 +339,24 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
     else:
         qty = _q(risk_money / per_unit, step)
     from . import risk as rk
+    # 1.47.0 (RK-01): what this book already holds in this instrument counts against a position limit — the room left,
+    # not the whole limit. (The order engine's risk check stays the authority when the orders are placed.)
+    held_row = db.execute('SELECT quantity FROM pf_positions WHERE account_id=%s AND instrument_id=%s AND mode=%s',
+                          (str(account['id']), str(instrument['id']), book)).fetchone() if instrument.get('id') else None
+    held_qty = Decimal(str(held_row['quantity'])) if held_row else Decimal(0)
     for lim in rk.limits(db):
         if not lim.get('enabled', True) or lim['kind'] not in ('MAX_ORDER_QTY', 'MAX_POSITION_QTY'):
             continue
         if lim['scope'] == 'FIRM' or (lim['scope'] == 'ACCOUNT' and str(lim['target_id']) == str(account['id'])) or \
                 (lim['scope'] == 'INSTRUMENT' and instrument.get('id') and str(lim['target_id']) == str(instrument['id'])):
             cap = Decimal(str(lim['value']))
+            if lim['kind'] == 'MAX_POSITION_QTY' and lim['scope'] != 'FIRM' and held_qty:
+                room = max(cap - (held_qty if side == 'BUY' else -held_qty), Decimal(0))
+                if qty > room:
+                    qty = _q(room, step)
+                    notes.append(f"cut to {room.normalize()}: the {book.lower()} book already holds {held_qty.normalize()} of the "
+                                 f"{cap.normalize()} max position qty ({lim['scope'].lower()})")
+                continue
             if qty > cap:
                 qty = _q(cap, step)
                 notes.append(f"cut to {cap.normalize()} by {lim['kind'].replace('_', ' ').lower()} ({lim['scope'].lower()})")
@@ -343,6 +369,8 @@ def plan(db, *, bars: list[dict], atrs: list, side: str, views: list[dict], bar_
         leg1, leg2 = Decimal(0), qty
         notes.append('too small to split: one order with TP2')
     out['size'] = {'account': account['code'], 'account_id': str(account['id']), 'book': book, 'valued_at': valued_at.isoformat(),
+                   'valuation': {'complete': bool(eq.get('complete', True)), 'holdings': len(marks), 'oldest_price_at': oldest.isoformat() if oldest else None,
+                                 'stale': stale}, 'held': str(held_qty.normalize()),
                    'currency': ccy, 'equity': str(equity), 'risk_pct': risk_pct, 'multiplier': round(multiplier, 3),
                    'risk_money': str(risk_money.quantize(Decimal('0.01'))), 'quantity': str(qty.normalize()) if qty else '0',
                    'legs': [{'quantity': str(leg1.normalize()), 'take_profit': out['tp1']}] * bool(leg1) +
@@ -621,6 +649,20 @@ def event(db, d: dict, name: str, actor: str, reason: str = '', *, state: str | 
                 [UUID(str(o)) for o in orders or []], d.get('tenant_id')))
 
 
+def order_note(db, order: dict, name: str, reason: str) -> None:
+    """Called by the order engine when an order that came from a plan is refused at sending (ORDER_REFUSED) or ends with
+    its lifetime (ORDER_ENDED): the plan's history then tells what became of its orders, not only that they were placed."""
+    origin = order.get('ticket_origin') or {}
+    if isinstance(origin, str):
+        import json
+        origin = json.loads(origin or '{}')
+    if origin.get('kind') != 'COCKPIT' or not origin.get('decision_id'):
+        return
+    d = db.execute('SELECT id, state, tenant_id FROM cockpit_decisions WHERE id=%s', (origin['decision_id'],)).fetchone()
+    if d:
+        event(db, dict(d), name, 'order engine', reason, orders=[order['id']], detail={'leg': origin.get('leg'), 'order_state': order.get('state')})
+
+
 def history(db, decision_id) -> list[dict]:
     rows = db.execute('SELECT id, at, event, state, actor, reason, detail, orders FROM cockpit_decision_events WHERE decision_id=%s ORDER BY id',
                       (str(decision_id),)).fetchall()
@@ -657,11 +699,13 @@ def bar_age(bar_time: datetime, tf: str, now: datetime) -> float:
     return (now - (bar_time + step)) / step
 
 
-def admit(db, d: dict, w: dict | None, now: datetime, cfg: dict) -> list[str]:
+def admit(db, d: dict, w: dict | None, now: datetime, cfg: dict, actor: str | None = None) -> list[str]:
     """Every reason this plan may not be placed now; empty means place. The ONE check for a person's approval and for
     AUTO (SG-01, SG-02, D11), called with the watch row and the decision row locked. Each reason starts with a code:
     EXPIRED, OLD_BAR (final: the plan is out of date), WATCH_CHANGED, SIZE_BASIS, NO_WATCH (final: superseded),
-    WATCH_PAUSED, NO_TRADE_ACCOUNT, NO_INSTRUMENT and the shared pre-trade checks (not final: it may pass later)."""
+    WATCH_PAUSED, NO_TRADE_ACCOUNT, NO_INSTRUMENT, PERMISSION (`actor` — the approver, or the person an AUTO watch acts
+    for — may not trade this account, market or size now) and the shared pre-trade checks (not final: it may pass later,
+    or for another person)."""
     if d['decision'] != 'TAKE':
         return [f"NOT_A_TRADE: the Brain said {d['decision']}: nothing to place"]
     if d['state'] not in OPEN_STATES:
@@ -694,6 +738,19 @@ def admit(db, d: dict, w: dict | None, now: datetime, cfg: dict) -> list[str]:
     ins = cm.instrument(db, d['instrument_id']) if d.get('instrument_id') else None
     if not ins:
         return ['NO_INSTRUMENT: the collection plan of this symbol has no instrument: map it in Market data first']
+    if actor:
+        # Asked here, with the reason on the plan's record, instead of surfacing as an error from the order engine. The
+        # order engine asks again for every leg.
+        from ..access import people as _people
+        from . import oms
+        legs = ((d['plan'] or {}).get('size') or {}).get('legs') or []
+        try:
+            oms.require_trading_account(db, actor, w['trade_account_id'])
+            _people.org_may_place(db, w['trade_account_id'])
+            _people.person_may_place(db, actor, w['trade_account_id'], d['instrument_id'], quantity=sum((Decimal(str(x['quantity'])) for x in legs), Decimal(0)),
+                                     price=None, at=now)
+        except HTTPException as exc:
+            return [f'PERMISSION: {actor} may not place this plan now — {exc.detail}']
     q = cm.quote(db, w['trade_account_id'], d['instrument_id'], (w['account_id'], w['broker_symbol']))
     platform = (db.execute('SELECT c.platform FROM cfg_accounts a JOIN cfg_connections c ON c.id=a.connection_id WHERE a.id=%s',
                            (str(w['trade_account_id']),)).fetchone() or {}).get('platform') or ''
@@ -762,7 +819,7 @@ def approve(actor: str, decision_id: UUID, reason: str) -> dict:
         # Lock order everywhere: the watch, then the decision. An edit of the watch and an approval cannot interleave.
         w = db.execute('SELECT * FROM cockpit_watches WHERE id=%s FOR UPDATE', (head['watch_id'],)).fetchone()
         d = dict(db.execute('SELECT * FROM cockpit_decisions WHERE id=%s FOR UPDATE', (decision_id,)).fetchone())
-        refused = admit(db, d, dict(w) if w else None, _now(), truth.settings(db))
+        refused = admit(db, d, dict(w) if w else None, _now(), truth.settings(db), actor)
         if refused and refused[0].startswith(('NOT_A_TRADE:', 'NOT_OPEN:', 'RESEARCH_ONLY:')):
             raise HTTPException(409, refused[0].split(': ', 1)[1][:1].upper() + refused[0].split(': ', 1)[1][1:] + '.')
         if refused:
@@ -773,7 +830,7 @@ def approve(actor: str, decision_id: UUID, reason: str) -> dict:
             row = _record_placed(db, d, orders, actor, reason)
             store.audit(db, actor, 'APPROVE', 'cockpit decision', decision_id, {'state': d['state']}, {'state': row['state']}, reason)
     if refused:   # raised after the refusal is on record (a raise inside would undo it)
-        raise HTTPException(409, 'Not placed: ' + '; '.join(refused))
+        raise HTTPException(403 if refused[0].startswith('PERMISSION:') else 409, 'Not placed: ' + '; '.join(refused))
     if d['order_mode'] == 'BROKER':
         from . import execution
         execution.dispatch_soon()
@@ -896,7 +953,7 @@ def decide_watch(db, w: dict, cfg: dict, auto: bool = True, *, now: datetime | N
         truth.record_live(db, account_id=w['account_id'], symbol=w['broker_symbol'], tf=w['timeframe'], bar_time=bar_time, side=b['side'],
                           p=float(b['p']), cfg=cfg, watch_id=w['id'], sl_atr=plan_.get('sl_atr'), tp1_atr=plan_.get('tp1_atr'), tp2_atr=plan_.get('tp2_atr'))
         if state == 'AUTO':
-            refused = admit(db, row, w, now, cfg)   # the same check a person's approval passes
+            refused = admit(db, row, w, now, cfg, w['updated_by'])   # the same check a person's approval passes; AUTO acts for the watch's last editor
             if refused:
                 final = _refuse(db, row, actor, refused)
                 if not final:

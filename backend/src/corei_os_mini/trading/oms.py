@@ -312,6 +312,9 @@ def match(db, now: datetime) -> dict:
         o = dict(o)
         if o['expires_at'] and o['expires_at'] <= now:
             _move(db, o, 'EXPIRED', 'paper', {'reason': 'time in force ended'})
+            if o.get('source') == 'COCKPIT':   # 1.47.0 (EX-09): the plan's history says what became of its order
+                from . import cockpit
+                cockpit.order_note(db, o, 'ORDER_ENDED', f"the paper order ended at {o['expires_at']:%d %b %H:%M} UTC without filling")
             expired += 1
             continue
         if o['order_type'] not in ('LIMIT', 'STOP'):

@@ -70,12 +70,14 @@ through a restart. Just before it is sent, COREI checks it again against things 
 | Price and market hours | The price is stale or the market closed (orders that only reduce a position are still sent) |
 | Deployment | The strategy run was paused or stopped |
 
-A refused order becomes **Rejected** with the reason, an alert is sent, and nothing leaves COREI. An order that only
+A refused order becomes **Rejected** with the reason, an alert is sent, and nothing leaves COREI. When the order came
+from a cockpit plan, the plan's History gets a line "order refused" too. The check is the same on every broker route
+(MT5, Upstox, FIX, Binance, Bybit, IBKR): it runs before any of them is called. An order that only
 reduces a position passes these checks as it does when it is first placed.
 
 **An order's own end.** An order placed by a cockpit plan ends with the plan (see [Signal cockpit](manual:page-cockpit#decisions)).
 One not yet sent is rejected at its end. One working at the broker is cancelled there and the final state comes from the
-broker: a fill that arrives first still counts.
+broker: a fill that arrives first still counts. Orders and Waiting show the end time beside the order's terms ("ends …").
 
 ### Unknown {#unknown}
 Orders sent with no answer: looked up at the broker, never sent again.

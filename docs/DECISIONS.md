@@ -2664,7 +2664,14 @@ Decisions:
 - **A working broker order past its end is cancelled at the broker; the final state comes from the broker.** A fill that
   arrives first still counts.
 - **History is append-only and in the same transaction as the change.**
-- **Planning values are settings**: `max_bar_age` 2, `order_lifetime` PLAN.
+- **Planning values are settings**: `max_bar_age` 2, `order_lifetime` PLAN, `valuation_max_age_min` 60, `valuation_stale` WARN.
+- **Permission is part of the one check**, for the approver and for the person an Auto watch acts for (its last editor).
+  A permission refusal leaves the plan open: another permitted person may approve. The order engine asks again per leg.
+- **An old valuation is said, and refused only by choice.** The error from a stale price behind a book's equity is the
+  drift of its open P&L, small against equity; refusing by default would stop a multi-market book whenever one of its
+  markets is closed. The owner can set REFUSE.
+- **A position limit offers the room left in that book**, not the whole limit. The order engine's risk check remains the authority.
+- **The plan's history follows its orders** after placing: refused at sending, ended with the lifetime.
 
 Kept as they were: every watch mode, both order modes, the Shown/Pending/Placed states and lists, saved decisions, the
 strategy runtime's own checks and wording, four-eyes on LIVE, kill switches, the UNKNOWN look-up.

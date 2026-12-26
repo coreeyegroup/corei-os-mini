@@ -158,6 +158,8 @@ The value each setting has until someone changes it. The page of the manual for 
 | `min_plan_r` | `0.0` |
 | `max_bar_age` | `2` |
 | `order_lifetime` | `PLAN` |
+| `valuation_max_age_min` | `60` |
+| `valuation_stale` | `WARN` |
 
 ## Server switches (/etc/corei-os-mini/workstation.env)
 

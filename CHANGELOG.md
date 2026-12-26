@@ -32,14 +32,21 @@ migration 122 (additive). Live stays off; no real order was placed, approved or 
   one refused leg is recorded as Partial with both orders linked; legs are placed all-or-none when one raises.
 - **Shared pre-trade checks** (`trading/checks.py`): price age, spread, market hours and event window are one function
   used by strategy signals and cockpit plans; reasons and wording unchanged for signals (D11, common part).
-- Settings: Cockpit › Settings › Plan gains `max_bar_age` and `order_lifetime`; an out-of-range research setting now
-  answers 422 with the field instead of a server error.
+- **Completeness pass before merge (owner: "make sure nothing is missing in part 2"):** permission is part of the one
+  check (the approver, or the person an Auto watch acts for; a refusal is on the plan's record and the plan stays open
+  for a permitted person); the size respects the room left under a position limit **in that book** and says how old the
+  book's valuation prices are (`valuation_max_age_min` 60, `valuation_stale` WARN or REFUSE); the plan's history also
+  records what became of its orders (`order refused` at sending, `order ended` with the lifetime); Orders and Waiting
+  show an order's end time. Further fixtures: restart (a bar is decided and placed once), an old screen (stale watch
+  revision, second click), reduce-only at sending, and the recheck on the Upstox, Binance, Bybit, IBKR and FIX routes.
+- Settings: Cockpit › Settings › Plan gains `max_bar_age`, `order_lifetime`, `valuation_max_age_min` and
+  `valuation_stale`; an out-of-range research setting now answers 422 with the field instead of a server error.
 - Changed behaviour to know: a manual click no longer places on an Auto watch (approve the held plan); open plans made
   before this release take their identity from their watch once, at the update (recorded in their history); two risk
   pacing limits (orders per minute, seconds between trades) are not repeated at sending.
 - Docs: cockpit, execution, risk, trading-flow; reference regenerated.
-- Not verified: the live site after deploy; a real broker (the dispatch fixtures use a scripted MT5 bridge on DEMO); the
-  Upstox, FIX, Binance, Bybit and IBKR routes share the same recheck but have no fixture of their own for it.
+- Not verified: the live site after deploy; a real broker (every dispatch fixture uses a scripted venue on DEMO: MT5,
+  Upstox, Binance, Bybit, IBKR, FIX).
   Next: the owner's update; Part 3 on approval.
 
 ## [1.46.0] · 2026-12-26 · Agent: Claude

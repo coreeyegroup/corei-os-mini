@@ -23,7 +23,7 @@ const HANDOFF: Record<string, [string, string]> = { AUTO: ['Automatic', 'The ord
 const outcome = (o: string) => <span className={`cfg-pill ${OUT_CLS[o] ?? ''}`}>{OUT_LABEL[o] ?? o.toLowerCase()}</span>;
 const sideB = (s?: string) => s ? <b className={s === 'BUY' ? 'up' : 'down'}>{s}</b> : <>—</>;
 const left = (t?: string) => { if (!t) return '—'; const s = (new Date(t).getTime() - Date.now()) / 1000; return s <= 0 ? 'due' : s < 120 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`; };
-const terms = (r: Row) => `${(r.order_type ?? 'MARKET').toLowerCase()}${r.limit_price ? ` @ ${num(r.limit_price, 5)}` : ''}${r.time_in_force && r.time_in_force !== 'GTC' ? ` · ${r.time_in_force}` : ''}`;
+const terms = (r: Row) => `${(r.order_type ?? 'MARKET').toLowerCase()}${r.limit_price ? ` @ ${num(r.limit_price, 5)}` : ''}${r.time_in_force && r.time_in_force !== 'GTC' ? ` · ${r.time_in_force}` : ''}${r.expires_at ? ` · ends ${String(r.expires_at).slice(5, 16).replace('T', ' ')} UTC` : ''}`;
 
 /* The chain of one decision, as steps. */
 function Chain({ r }: { r: Row }) {

@@ -202,6 +202,7 @@ placed and the reason is shown and kept in the plan's history.
 | Bar age | Its bar closed more than `max bar age` bars ago (default 2) | Becomes **Expired** |
 | Watch unchanged | The account, the paper or broker book, the symbol, the timeframe, the risk % or the pick was changed after the plan was made | Becomes **Superseded** |
 | Watch active | The watch is paused | Stays open; resume the watch to place it |
+| Permission | The person approving — or, for Auto, the person who last saved the watch — may not trade this account, market or size now | Stays open; a person who may trade it can approve |
 | Live price | No price, or older than the limit in Trading settings | Stays open; it can pass later |
 | Spread | Wider than the limit in Trading settings | Stays open |
 | Market hours | The market is closed | Stays open |
@@ -219,8 +220,9 @@ book. The plan becomes Superseded "order mode changed". The 11:00 bar's decision
 #### History of one plan
 
 Click **History** on any row. It lists every change, oldest first: generated, attempted, refused (with the reason),
-placed or partial (with the order numbers), expired, superseded, rejected, TP1 or stop reached. Each line names who or
-what did it: a person, `cockpit loop`, or `auto (name)`. Under the list: the valid time, when its orders end, and the
+placed or partial (with the order numbers), expired, superseded, rejected, TP1 or stop reached, and what became of its
+orders afterwards: **order refused** (refused when it was to be sent) and **order ended** (its lifetime ended). Each
+line names who or what did it: a person, `cockpit loop`, `auto (name)` or `order engine`. Under the list: the valid time, when its orders end, and the
 watch revision it was made for.
 
 **Partial:** one order of the plan was accepted and the other was refused by risk. The plan shows Placed, the reason
@@ -365,6 +367,8 @@ apply. Move one step at a time: paper + Ask → paper + Auto → demo + Ask → 
 | valid bars | 3 | How long a plan can be approved |
 | max bar age | 2 | A plan whose bar closed more than this many bars ago is never placed. A decision made on such a bar is recorded as Expired |
 | order lifetime | PLAN | PLAN: the orders end when the plan's valid time ends. GTC: they follow their own time in force |
+| valuation max age min | 60 | The size uses the book's equity. When the oldest price behind it is older than this many minutes, the size line says so. 0 = never asked |
+| valuation stale | WARN | WARN: the size is still computed, with the note. REFUSE: no size until the prices are fresh |
 | structure bars | 20 | Bars used to find the recent swing |
 | sl min atr / sl max atr | 0.5 / 3.0 | Tightest and widest stop allowed |
 
@@ -467,6 +471,9 @@ bar can have closed. Settings, cell status and the manual loop are limited to th
 | "Not placed: STALE_PRICE / NO_PRICE / MARKET_CLOSED / SPREAD_TOO_WIDE / EVENT_RISK" | The shared pre-trade checks | The plan stays open; approve again when the condition is gone and the plan is still valid |
 | Decide now placed nothing on an Auto watch | Manual buttons evaluate only | Approve the Pending plan in Decisions |
 | Size differs between paper and broker | Each book has its own equity and positions | Correct. The size line names the book and the valuation time |
+| "cut to … the paper book already holds …" | A max position limit: only the room left in that book is offered | Correct. Close part of the position or raise the limit in Risk › Limits |
+| "… valuation uses a price N min old" | A holding of that book has an old price | Check Market data › Feeds. To get no size on old prices: Settings › Plan › valuation stale = REFUSE |
+| "Not placed: PERMISSION …" (or Auto did not place: PERMISSION) | The approver, or the person an Auto watch acts for, lost access to the account or market | Access › People. Another permitted person can approve; for Auto, a permitted person saves the watch again |
 | "… holding(s) of the paper book cannot be valued … size not computed" | A position of that book has no price or exchange rate | Portfolio › Positions shows which; fix the price source or the rate |
 | "this instrument and timeframe is already watched" | One watch per pair | Edit the existing one |
 
