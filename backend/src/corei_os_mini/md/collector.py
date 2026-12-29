@@ -58,6 +58,11 @@ from .quality import Limits, SymbolQuality, consensus_deviation, server_offset
 
 log = logging.getLogger('corei.md.collector')
 MAX_BACKLOG = 500_000
+MAX_PENDING_EVENTS = 5_000      # 1.47.1: what waits for the database is bounded for every kind of row, not only prices
+MAX_PENDING_QUALITY = 50_000
+RETRY_MAX_WAIT = 60.0           # seconds: the longest pause between two tries while the database cannot be written
+PARTS = ('ticks', 'latest', 'depth', 'bars', 'quality', 'events', 'health', 'status')   # the order store.write saves them in
+REFUSED_FILE_MAX = 50 << 20     # bytes of refused rows kept per file; beyond it only the count is recorded
 RECONNECT_STEPS = (1, 2, 5, 10, 30, 60)
 
 
@@ -139,6 +144,7 @@ class Sink:
         self.status: dict[str, dict] = {}
         self.health: dict[str, dict] = {}
         self.dropped = 0
+        self.dropped_rows: dict[str, int] = {}   # 1.47.1: events and quality rows dropped because the database stayed away
 
     def take(self) -> dict:
         with self.lock:
@@ -164,6 +170,11 @@ class Sink:
                 self.bars.setdefault((b['account_id'], b['broker_symbol'], b['timeframe'], b['bar_time']), b)
             self.quality = batch['quality'] + self.quality
             self.events = batch['events'] + self.events
+            for name, limit in (('events', MAX_PENDING_EVENTS), ('quality', MAX_PENDING_QUALITY)):
+                rows = getattr(self, name)
+                if len(rows) > limit:   # the oldest go; the count is reported with the next BACKLOG event
+                    self.dropped_rows[name] = self.dropped_rows.get(name, 0) + len(rows) - limit
+                    setattr(self, name, rows[len(rows) - limit:])
             for k, v in batch['status'].items():
                 self.status.setdefault(k, v)
             for k, v in batch.get('health', {}).items():
@@ -959,37 +970,162 @@ class Collector:
         self.last_symbol_check = 0.0
         self.idle_written: dict[str, tuple] = {}
         self.invalid: dict[str, dict[str, list[str]]] = {}   # account -> {symbol: suggestions}
+        self.write_fails = 0        # tries in a row that could not reach or use the database
+        self.retry_at = 0.0         # monotonic time of the next try while it cannot
+        self.set_aside = 0          # rows the database refused for good since this collector started
+        self.last_fail_log = 0.0
+        self.refused_told: dict[str, list] = {}   # part -> [monotonic time of the last event, rows since]
         self.writer = threading.Thread(target=self._write_loop, name='md-writer', daemon=True)
 
     # ----- writer -----
     def _write_loop(self) -> None:
+        # 1.47.1: nothing may end this thread. On 28 Dec 2026 an error inside the error path ended it: the process stayed
+        # "active" and saved nothing until it was restarted.
         while not self.stop_event.is_set():
-            self.flush()
+            self._flush_safely()
             self.stop_event.wait(1.0)
-        self.flush()
+        self.retry_at = 0.0
+        self._flush_safely()
+
+    def _flush_safely(self) -> None:
+        try:
+            self.flush()
+        except Exception:  # noqa: BLE001 - the writer goes on whatever happens
+            log.exception('Market-data writer: unexpected error; it goes on')
 
     def flush(self) -> None:
         # Take the batch first: every price in it was added to its worker's journal buffer
         # before it reached the sink, so syncing the journals now guarantees the journal
         # holds everything the database is about to receive.
-        batch = self.sink.take()
+        # 1.47.1: while the database cannot be written the journals are still synced every second; only the database
+        # try waits (retry_at), and what waits stays in the sink.
+        waiting = time.monotonic() < self.retry_at
+        batch = None if waiting else self.sink.take()
         for w in list(self.workers.values()):
             try:
                 w.flush_journal()
             except OSError as exc:
                 log.error('Journal write failed: %s', exc)
-                self.sink.put_back(batch)
-                store.event('ERROR', 'CRITICAL', detail={'message': f'Journal write failed: {exc}; database writes held back'}, account_id=w.account_id)
+                if batch is not None:
+                    self.sink.put_back(batch)
+                try:
+                    store.event('ERROR', 'CRITICAL', detail={'message': f'Journal write failed: {exc}; database writes held back'}, account_id=w.account_id)
+                except Exception:  # noqa: BLE001 - a full disk usually stops the database too; the log line above stands
+                    log.warning('The journal failure could not be recorded in the database either')
                 return
-        if self.sink.dropped:
+        if batch is None:
+            return
+        if self.sink.dropped or self.sink.dropped_rows:
             batch['events'].append({'kind': 'BACKLOG', 'severity': 'CRITICAL',
-                                    'detail': {'ticks_not_written_to_database': self.sink.dropped, 'note': 'They are in the journal.'}})
-            self.sink.dropped = 0
+                                    'detail': {'ticks_not_written_to_database': self.sink.dropped, 'note': 'They are in the journal.',
+                                               **{f'{k}_dropped': v for k, v in self.sink.dropped_rows.items()}}})
+            self.sink.dropped, self.sink.dropped_rows = 0, {}
         try:
             store.write(batch)
-        except Exception as exc:  # noqa: BLE001 - keep the batch and retry
-            log.warning('Database write failed; retrying with the next batch: %s', exc)
-            self.sink.put_back(batch)
+        except Exception as exc:  # noqa: BLE001 - sorted out below: wait and retry, or set the refused rows aside
+            self._write_failed(batch, exc)
+            return
+        if self.write_fails:
+            log.info('Database writes resumed after %d failed tries', self.write_fails)
+        self.write_fails = 0
+
+    @staticmethod
+    def _refused(exc: Exception) -> bool:
+        """True when the database took the write and refused its content (a value outside a rule, a missing record).
+        Trying the same rows again can never work; everything else (unreachable, restarting, out of date) can."""
+        return getattr(exc, 'status_code', None) in (409, 422)
+
+    def _write_failed(self, batch: dict, exc: Exception) -> None:
+        """1.47.1. Before, every failure put the whole batch back and tried again a second later, for ever: one row the
+        database refused meant the growing backlog was written and undone once a second (27 Dec 2026: 22 GB of recovery
+        archive in 3.5 hours, a full disk, a stopped database). Now a refused write is saved part by part and row by
+        row, the refused rows are set aside and reported, and a database that cannot be reached is tried again after
+        2, 4, 8 … 60 seconds."""
+        left = None
+        if self._refused(exc):
+            for i, name in enumerate(PARTS):
+                if not batch.get(name):
+                    continue
+                try:
+                    self._save_part(name, batch[name])
+                except Exception as later:  # noqa: BLE001 - the database went away in between: keep the rest
+                    left, exc = {k: batch[k] for k in PARTS[i:] if batch.get(k)}, later
+                    break
+            if left is None:
+                self.write_fails = 0
+                return
+        else:
+            left = batch
+        self.sink.put_back({'ticks': [], 'latest': {}, 'bars': [], 'quality': [], 'events': [], 'status': {}, **left})
+        self.write_fails += 1
+        wait = min(RETRY_MAX_WAIT, 2.0 ** min(self.write_fails, 6))
+        self.retry_at = time.monotonic() + wait
+        if self.write_fails == 1 or time.monotonic() - self.last_fail_log >= 60:
+            self.last_fail_log = time.monotonic()
+            log.warning('Database write failed (%d in a row); next try in %d s; prices stay in the journal: %s', self.write_fails, wait, exc)
+
+    def _save_part(self, name: str, rows) -> None:
+        """Save one part of a batch on its own. A refused part is tried row by row (prices as one block: they are in the
+        journal); what is still refused is set aside. Raises only when the database cannot be reached."""
+        try:
+            store.write({name: rows})
+            return
+        except Exception as exc:  # noqa: BLE001
+            if not self._refused(exc):
+                raise
+            reason = exc
+        items = list(rows.items()) if isinstance(rows, dict) else list(rows)
+        if name == 'ticks' or len(items) == 1:
+            self._set_aside(name, items, reason)
+            return
+        bad, why = [], reason
+        for n, item in enumerate(items):
+            try:
+                store.write({name: dict([item]) if isinstance(rows, dict) else [item]})
+            except Exception as exc:  # noqa: BLE001
+                if not self._refused(exc):   # unreachable now: what was not tried yet goes back with the caller's rest
+                    rest = items[n:]
+                    self.sink.put_back({'ticks': [], 'latest': {}, 'bars': [], 'quality': [], 'events': [], 'status': {},
+                                        name: dict(rest) if isinstance(rows, dict) else rest})
+                    if bad:
+                        self._set_aside(name, bad, why)
+                    raise
+                bad.append(item)
+                why = exc
+        if bad:
+            self._set_aside(name, bad, why)
+
+    def _set_aside(self, name: str, items: list, exc: Exception) -> None:
+        """Rows the database refused for good: kept in a file under <market-data folder>/rejected (prices are not copied,
+        the journal has them), counted, logged, and told once per part every five minutes as a CRITICAL ERROR event."""
+        self.set_aside += len(items)
+        reason = str(getattr(exc, 'detail', exc))[:300]
+        path = None
+        if name != 'ticks':
+            try:
+                folder = self.root / 'rejected'
+                folder.mkdir(parents=True, exist_ok=True, mode=0o750)
+                path = folder / f"{datetime.now(timezone.utc):%Y%m%d}-{name}.jsonl"
+                if not path.exists() or path.stat().st_size < REFUSED_FILE_MAX:
+                    with open(path, 'a', encoding='utf-8') as f:
+                        for item in items:
+                            f.write(json.dumps({'refused_at': datetime.now(timezone.utc).isoformat(), 'reason': reason, 'row': item}, default=str) + '\n')
+            except OSError as file_exc:
+                log.error('Refused %s rows could not be written to %s: %s', name, path, file_exc)
+                path = None
+        log.error('The database refused %d %s row(s); set aside%s: %s', len(items), name, f' in {path}' if path else '', reason)
+        told = self.refused_told.setdefault(name, [0.0, 0])
+        told[1] += len(items)
+        if told[0] and time.monotonic() - told[0] < 300:
+            return
+        detail = {'message': f'{told[1]} {name} row(s) could not be saved and were set aside; everything else was saved', 'part': name,
+                  'items': told[1], 'reason': reason, 'file': str(path) if path else None,
+                  'note': 'The prices are in the journal.' if name == 'ticks' else 'The rows are in the file.'}
+        try:
+            store.event('ERROR', 'CRITICAL', detail=detail)
+            told[0], told[1] = time.monotonic(), 0
+        except Exception:  # noqa: BLE001 - told with the next refused rows
+            log.warning('The refused rows could not be reported as an event yet')
 
     # ----- supervisor -----
     def sync(self) -> None:

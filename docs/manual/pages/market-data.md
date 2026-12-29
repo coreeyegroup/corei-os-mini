@@ -58,6 +58,10 @@ Nightly scan: minutes the market was open with no stored bar, and their backfill
 ### Events {#events}
 Outages, gaps, feed switches, backfills, archive, fingerprint checks, backups and disk.
 
+- The **Kind** filter lists every kind the collector writes, including `CLOCK_UNSURE` (a broker clock measured from old prices was not trusted; the clock in use was kept), `FEED_FROZEN`, `FEED_DISPUTE`, `GAP_SCAN` and `LEASE`.
+- **An event or row the database refuses never stops the prices beside it.** A refused event is recorded as an `ERROR` event that names the refused kind, its details and the reason. Other refused rows are set aside into `<market-data folder>/rejected/<date>-<part>.jsonl`, counted, and reported as one Critical `ERROR` event per part every five minutes ("… row(s) could not be saved and were set aside; everything else was saved"). Prices are never copied there: the journal has them.
+- **When the database cannot be reached**, the collector tries again after 2, 4, 8 … up to 60 seconds and keeps what waits (prices up to 500,000, quality rows up to 50,000, events up to 5,000; the oldest beyond that are dropped and counted in the next `BACKLOG` event). Journals are still written every second.
+
 ### Calculations & formulas {#formulas}
 How bars, latency, the feed quality score, spikes and deviation are calculated.
 

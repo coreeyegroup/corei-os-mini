@@ -12,13 +12,17 @@ Must never: use binary floating point for order values (prices are stored as rec
 from __future__ import annotations
 
 
+import logging
 from datetime import date, datetime, timezone
 from typing import Any, Iterable
 from uuid import UUID
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from .. import config_store as store
+
+log = logging.getLogger('corei.md.store')
 
 ALERT_KINDS = {'DISCONNECTED', 'FEED_SWITCH', 'FEED_RESTORED', 'STALE', 'GAP', 'DEVIATION', 'BACKLOG', 'ERROR', 'CLOCK_SKEW', 'SYMBOL_INVALID',
                'BACKFILL_HELD'}
@@ -124,7 +128,7 @@ def write(batch: dict) -> None:
                     ON CONFLICT (account_id, broker_symbol, minute) DO UPDATE SET ticks=md_quality.ticks + EXCLUDED.ticks,
                         latency_p95_ms=GREATEST(md_quality.latency_p95_ms, EXCLUDED.latency_p95_ms), score=LEAST(md_quality.score, EXCLUDED.score)''', quality)
         for e in events or []:
-            record_event(db, **e)
+            save_event(db, e)
         if health:
             save_health(db, list(health.values()))
         for account_id, s in (status or {}).items():
@@ -195,6 +199,28 @@ def record_event(db, kind: str, severity: str = 'INFO', detail: dict | None = No
         enqueue(db, 'DATA_INTEGRITY' if kind in INTEGRITY_KINDS else 'MARKET_DATA', severity,
                 f'Market data{where}: {kind.replace("_", " ").lower()}', ', '.join(f'{k}: {v}' for k, v in (detail or {}).items())[:1500],
                 {'plan_id': plan_id, 'account_id': account_id, 'symbol': broker_symbol})
+
+
+def save_event(db, e: dict) -> None:
+    """One queued event inside a batch, in its own savepoint (1.47.1). An event the database refuses (a kind it does not
+    know, a missing record) must not undo the prices beside it: on 27 Dec 2026 one such event stopped every write for
+    3.5 hours. It is recorded as an ERROR that names what was refused and why, so nothing disappears silently."""
+    try:
+        with db.transaction():
+            record_event(db, **e)
+        return
+    except (psycopg.errors.IntegrityError, psycopg.errors.DataError) as exc:
+        reason = (getattr(exc.diag, 'message_primary', None) or str(exc))[:300]
+    log.error('Market-data event %s could not be saved (%s); recorded as an ERROR event instead', e.get('kind'), reason)
+    told = {'message': 'An event could not be saved and is recorded here instead', 'refused_kind': e.get('kind'),
+            'refused_severity': e.get('severity'), 'reason': reason, 'refused_detail': e.get('detail') or {}}
+    for ids in ({k: e.get(k) for k in ('account_id', 'broker_symbol', 'plan_id')}, {'broker_symbol': e.get('broker_symbol')}):
+        try:
+            with db.transaction():
+                record_event(db, 'ERROR', 'WARNING', told, **ids)
+            return
+        except (psycopg.errors.IntegrityError, psycopg.errors.DataError):
+            continue   # the refused part was the account or plan it named: say it without them
 
 
 def event(kind: str, severity: str = 'INFO', **kwargs) -> None:
