@@ -420,7 +420,7 @@ export function eventSummary(e: Row): string {
   return typeof first === 'string' ? first : d.state ? String(d.state) : '';
 }
 
-const KINDS = ['', 'CONNECTED', 'DISCONNECTED', 'GAP', 'STALE', 'FROZEN', 'SPIKE', 'LATENCY', 'SPREAD', 'DEVIATION', 'FEED_SWITCH', 'FEED_RESTORED', 'BACKFILL', 'ARCHIVE', 'VERIFY', 'BACKUP', 'DISK', 'BACKLOG', 'ERROR', 'SYMBOL_INVALID', 'BACKFILL_HELD', 'CLOCK_MEASURED', 'CLOCK_SKEW', 'CONFIG_CHANGED'];
+const KINDS = ['', 'CONNECTED', 'DISCONNECTED', 'GAP', 'STALE', 'FROZEN', 'SPIKE', 'LATENCY', 'SPREAD', 'DEVIATION', 'FEED_SWITCH', 'FEED_RESTORED', 'BACKFILL', 'ARCHIVE', 'VERIFY', 'BACKUP', 'DISK', 'BACKLOG', 'ERROR', 'SYMBOL_INVALID', 'BACKFILL_HELD', 'CLOCK_MEASURED', 'CLOCK_SKEW', 'CLOCK_UNSURE', 'CONFIG_CHANGED', 'FEED_FROZEN', 'FEED_DISPUTE', 'GAP_SCAN', 'LEASE'];
 
 function Events() {
   const [kind, setKind] = useState('');

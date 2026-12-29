@@ -2678,3 +2678,32 @@ strategy runtime's own checks and wording, four-eyes on LIVE, kill switches, the
 
 Not decided here (owner): a gate before Paper; tying the two Retail/Professional/Institutional policies together; any
 change to what votes in the composite (DEC-205).
+
+## DEC-212 · A row the database refuses is set aside, never retried for ever (1.47.1, MW-108)
+
+Context: the collector saved one second of prices, bars, quality, events and status as one write and, on any failure,
+kept everything and tried again a second later. That is right for a database that is away and wrong for a row the
+database will never take: on 27 Dec 2026 one event of an unlisted kind turned it into a loop that wrote and undid a
+growing backlog 12,641 times, filled the disk through the recovery archive and stopped the database.
+
+Decided:
+- **Two kinds of failure.** "Refused" (the database took the write and rejected its content: HTTP 409/422 from
+  `config_store.transaction`) and "away" (everything else). Away is retried with pauses of 2 to 60 seconds and loses
+  nothing. Refused is isolated: part by part, then row by row; the refused rows are set aside in a file, counted and
+  reported; everything else is saved in the same second.
+- **Events are isolated inside the write** with a savepoint each, and a refused event is itself recorded as an ERROR
+  event, so the common case costs no second try.
+- **Prices are not copied when set aside**: the journal is their record (DEC for the journal stands).
+- **The list of event kinds is checked against the code by a fixture**, because the database rule and the code live in
+  two places and drifted once.
+- **The writer thread survives any error.**
+
+Comparable practice: stream consumers that separate transient from permanent failures and park permanent ones in a
+dead-letter store instead of blocking the stream (Kafka Connect error tolerance with a dead-letter queue; AWS SQS
+redrive after a maximum receive count), and capped exponential backoff for transient failures. Adopted: the two classes,
+the parked rows with their reason, the capped backoff. Left out: a queue product (out of scope for the mini platform; a
+file per day under the market-data folder gives the same evidence).
+
+Not decided here (owner): removing the archive files the burst left (about 22 GB), which needs a new verified base
+backup first and a release that can remove archive files.
+

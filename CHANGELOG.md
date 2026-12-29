@@ -4,6 +4,35 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.47.1] · 2026-12-29 · Agent: Claude
+Fix after the outage of 28 Dec 2026 (owner, 29 Dec: "check the result of step 5, fix the necessary"). MW-108, DEC-212,
+migration 123 (additive). Not part of the 8-part plan. Live stays off; no order path is touched.
+- **What happened.** 1.40.7 added the market-data event `CLOCK_UNSURE` without adding it to the database's list of
+  event kinds. It is written when a broker clock is measured from old prices, which first happened at the market
+  opening of 27 Dec 22:01 UTC after the Christmas closure. The database refused the event; the collector saves a
+  second's prices, bars, quality, events and status as one write, kept everything, and tried again every second with a
+  growing backlog: 12,641 tries, nothing saved, about 22 GB in the recovery archive in 3.5 hours, a full disk, the
+  database stopped 02:30–03:32 UTC on 28 Dec. At the full disk an error inside the error path ended the writer thread:
+  the collector stayed "active" and saved nothing until its next restart.
+- **`CLOCK_UNSURE` is an allowed kind** (migration 123). A fixture reads the database's list and every kind in the
+  code and fails on any difference. Market data › Events: the Kind filter lists it, and four kinds it lacked
+  (`FEED_FROZEN`, `FEED_DISPUTE`, `GAP_SCAN`, `LEASE`).
+- **One refused event never undoes the prices beside it** (`md/store.save_event`): each queued event has its own
+  savepoint; a refused one is recorded as an `ERROR` event with the refused kind, details and reason.
+- **A refused write is never tried again as it is** (`Collector._write_failed`): it is saved part by part and row by
+  row; refused rows go to `<market-data folder>/rejected/<date>-<part>.jsonl` (prices are not copied: the journal has
+  them), are counted and reported as one Critical `ERROR` event per part every five minutes.
+- **An unreachable database is retried after 2, 4, 8 … 60 seconds**, one log line a minute; journals are still synced
+  every second. Waiting quality rows (50,000) and events (5,000) are bounded like prices (500,000); what is dropped
+  is counted in the next `BACKLOG` event.
+- **Nothing can end the writer thread**, and a failed journal write no longer raises when the database is down too.
+- Fixtures: `backend/tests/test_collector_write_safety.py` (8; all failed on 1.47.0).
+- Docs: `docs/manual/pages/market-data.md` (Events), `docs/manual/guides/operations-runbook.md` (When something breaks).
+- Not verified: on the server (the owner runs the update); a real broker feed. The 22 GB the burst left in the archive
+  folder is not removed by this release: no code deletes archive files, and that needs the owner's separate approval.
+- Not changed: the collector's one write per second, the journal, the backlog limit for prices, every event kind.
+- Next: Part 3 · Protection, order evidence and access (approved 29 Dec).
+
 ## [1.47.0] · 2026-12-26 · Agent: Claude
 Part 2 · Decision safety and dispatch (owner, 26 Dec 2026: "lets proceed to part 2"). Audit IDs SG-01, SG-02, SG-03,
 RK-01, EX-01, EX-07, EX-09 and the common part of D11 from the reconciled 1.45.0 flow audit. MW-107, DEC-211,

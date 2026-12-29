@@ -11,9 +11,12 @@
    "status": "current"
   },
   "formula-to-live": {
+   "changes": [
+    "1.47.0: Part 2 completeness pass \u2014 permission in the one check, position room and valuation age in the size, order notes on the plan history"
+   ],
    "code_at": 1798254640,
-   "doc_at": 1798254640,
-   "status": "current"
+   "doc_at": 1798241885,
+   "status": "review"
   },
   "maintaining-the-manual": {
    "code_at": 1797886367,
@@ -22,7 +25,7 @@
   },
   "operations-runbook": {
    "code_at": 1798225345,
-   "doc_at": 1798254640,
+   "doc_at": 1798568582,
    "status": "current"
   },
   "page-access": {
@@ -82,11 +85,11 @@
    "thin": 15
   },
   "page-market-data": {
-   "code_at": 1798224645,
-   "doc_at": 1798224645,
+   "code_at": 1798568582,
+   "doc_at": 1798568582,
    "sections": 10,
    "status": "thin",
-   "thin": 9
+   "thin": 8
   },
   "page-operations": {
    "code_at": 1797615317,
@@ -124,8 +127,8 @@
    "thin": 12
   },
   "page-risk": {
-   "code_at": 1798254640,
-   "doc_at": 1798254640,
+   "code_at": 1798241820,
+   "doc_at": 1798241820,
    "sections": 32,
    "status": "thin",
    "thin": 32
@@ -138,10 +141,13 @@
    "thin": 12
   },
   "page-signals": {
+   "changes": [
+    "1.47.0: Part 2 completeness pass \u2014 permission in the one check, position room and valuation age in the size, order notes on the plan history"
+   ],
    "code_at": 1798254640,
-   "doc_at": 1798254640,
+   "doc_at": 1798241885,
    "sections": 13,
-   "status": "current",
+   "status": "review",
    "thin": 0
   },
   "page-strategies": {
@@ -194,10 +200,13 @@
    "status": "current"
   },
   "trading-flow": {
+   "changes": [
+    "1.47.0: Part 2 completeness pass \u2014 permission in the one check, position room and valuation age in the size, order notes on the plan history"
+   ],
    "code_at": 1798254640,
-   "doc_at": 1798254640,
-   "status": "current"
+   "doc_at": 1798241820,
+   "status": "review"
   }
  },
- "version": "1.47.0"
+ "version": "1.47.1"
 }

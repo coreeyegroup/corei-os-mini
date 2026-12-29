@@ -150,6 +150,12 @@ Run each line alone, in `/home/coreeye/corei-os-mini`, and read what it prints b
 
 ## When something breaks {#incidents}
 
+**The collector says "The database refused … row(s); set aside"** (log) or Market data › Events shows a Critical `ERROR` "could not be saved and were set aside". Prices are being saved; only the named rows were not. The rows are in `<market-data folder>/rejected/`. Report the event's **reason** text: it names the rule the row broke, and the fix is a release. Do not delete the file before that.
+
+**The collector says "Database write failed (N in a row); next try in … s"**. The database cannot be reached or is restarting. Nothing is lost: prices stay in the journal and the collector retries by itself with pauses up to one minute. Check `pg_lsclusters` and free disk space (`df -h /`).
+
+**What happened on 27–28 Dec 2026 (fixed in 1.47.1).** One event of a kind the database did not allow made the collector rewrite its whole waiting backlog once a second. About 22 GB went into the recovery archive in 3.5 hours, the disk filled and the database stopped for 62 minutes. Since 1.47.1 a refused row is set aside instead, a fixture compares the database's list of event kinds with the code, and no error can end the collector's writer.
+
 | Symptom | First check | Then |
 |---|---|---|
 | Alert "volume … is 80 % full" or more | Health › Host and Backups › WAL archive folder (growth, days until full) | `sudo bash scripts/recovery-setup.sh status`; never remove archive or backup files by hand |
