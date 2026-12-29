@@ -87,6 +87,9 @@ class Desk(to.Baskets):
             r = fcal.resolve(db, 'NIFTYNXT50', 'NEXT_WEEK', today)
             self.assertEqual(r['expiry'], date(2026, 12, 29), 'no weekly: the first expiry at least 7 days away, not the far monthly')
             self.assertEqual(fcal.resolve(db, 'NIFTYNXT50', 'NEXT_WEEK', date(2026, 12, 24))['expiry'], date(2027, 1, 25))
+            # 1.47.1: the two fixed expiries above have served their assertions. Left in place, the one dated 29 Dec 2026
+            # was "this month's expiry" when the suite ran on that very day, and the coverage below read the wrong contract.
+            db.execute("DELETE FROM fno_contracts WHERE underlying='NIFTYNXT50'")
             real = date.today()   # the coverage endpoint resolves on the day the suite runs: a monthly-only index listed from then
             for e in (real + timedelta(days=20), real + timedelta(days=48)):
                 db.execute("""INSERT INTO fno_contracts(instrument_key, source, underlying, underlying_key, exchange, segment, instrument_type, expiry, strike, lot_size, seen_on)

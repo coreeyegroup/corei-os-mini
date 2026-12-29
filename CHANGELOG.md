@@ -27,6 +27,10 @@ migration 123 (additive). Not part of the 8-part plan. Live stays off; no order 
   is counted in the next `BACKLOG` event.
 - **Nothing can end the writer thread**, and a failed journal write no longer raises when the database is down too.
 - Fixtures: `backend/tests/test_collector_write_safety.py` (8; all failed on 1.47.0).
+- Test fixture corrected (no product change): `test_options_intel_v11` kept a contract expiring on 29 Dec 2026 while
+  resolving "this month's expiry" for the day the suite runs; on that day, after 18:30 UTC, the server's Indian date and
+  the runner's UTC date picked different contracts and the check failed. The fixed-date rows are now removed once
+  their own assertions are done.
 - Docs: `docs/manual/pages/market-data.md` (Events), `docs/manual/guides/operations-runbook.md` (When something breaks).
 - Not verified: on the server (the owner runs the update); a real broker feed. The 22 GB the burst left in the archive
   folder is not removed by this release: no code deletes archive files, and that needs the owner's separate approval.
