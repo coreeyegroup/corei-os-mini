@@ -4,6 +4,58 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.48.0] · 2026-12-30 · Agent: Claude
+Part 3 · Protection, order evidence and access (owner, 29 Dec 2026: "proceed to part 3 build/test - merge - push …
+build everything from part 3 in detail"). Audit IDs EX-02, EX-04, EX-05, EX-06, AC-01, AC-03 and the route checks of
+D11 from the reconciled 1.45.0 flow audit. MW-109, DEC-213, migration 124 (additive). Live stays off; no real order
+was placed, approved, amended or resolved.
+- **Entries of a position are tracked as legs (EX-04)** (`trading/legs.py`, `oms_protection_legs`,
+  `oms_protection_leg_fills`): one per order that opens or adds while a stop or target is in play, with what is left
+  of it, its own levels and every fill that opened or reduced it (reason: take-profit, stop-loss, the broker, a
+  close; linked or oldest-first). The paper protective worker closes leg by leg, each at its own level and quantity,
+  the stop first when one price meets both, never more than the position holds. Positions without legs close whole,
+  as before. Broker exits name the entry they closed. Portfolio › Positions › Entries shows them.
+- **The stop after TP1 follows fills, once (EX-02)** (`trading/protection.py`, `cockpit_protection_steps`): a bar at
+  TP1 is an observation; when exit fills have closed the first entry by take-profit, the stop of each open entry goes
+  to the entry price or entry plus costs (`tp1_stop_basis`). Where COREI holds the stop it is written; a working
+  broker order is amended through `oms.modify`; otherwise the step is a visible manual task. States: APPLIED,
+  MANUAL_REQUIRED, REJECTED, UNKNOWN (never asked twice; read again after the look-up), MANUAL_DONE, LEFT_AS_IS,
+  NOT_NEEDED. A person with the right to the account confirms or leaves a step, with the stop seen at the broker.
+  `tp1_stop` = `ALERT` keeps the old alert-only behaviour. The old alert remains only for plans without legs.
+- **One word per order at every entry (EX-05)** (`oms.outcome`, `oms.outcomes`): refused, held, accepted, sent, partly
+  filled, filled, unknown, ended. Cockpit Approve and Auto answer per order and in one line; an all-refused batch is
+  an error, never "placed". Decision queue: a refused decision keeps its window open with the reasons; Execute all
+  counts by outcome.
+- **Closing an uncertain order by hand needs evidence (EX-06)** (`oms.resolve`, `oms.resolve_replace`, Studio leg):
+  where it was seen and what was seen, a deal number for a fill, or the stated reason none could be obtained.
+  Kept append-only in `oms_order_resolutions` with COREI's own last look-up. **A late fill is booked on the same
+  order** (`oms.late_fill`, `posttrade.book_late_fills`): once, never a new order or a resend; the earlier conclusion
+  stays, the correction is added, a critical alert is raised.
+- **Named-account grants narrow every read and write (AC-01)**: a RESTRICTIVE row rule `corei_account` beside the
+  organisation rule on every table with an account (51 tables), fed per request from the member's active grants
+  (`access.context.session_scope`). Platform roles, classic roles in the first organisation and organisation-wide
+  grants are not narrowed. The order engine lifts the limit for its own work after `require_trading_account`
+  (`context.engine`), so risk limits still add up the organisation. Organisations in their own schema get the rule too.
+- **Buttons follow the server's own check (AC-03)**: `POST /api/access/may` answers for a list of actions with the
+  same `routes.check` the request goes through; Signal cockpit, Decision queue and the order window use it
+  (`ctx.may`). New rule: confirming a protection step needs `trading.order.place`.
+- **D11 route checks**: fixtures read the source: only the order engine writes an order, the ten callers of
+  `oms.place` are named, `place` runs the risk check before approval, the send path reads it again, and every manual
+  resolution goes through the evidence rule.
+- Fixtures: `test_protection.py` (9 and 4 sub-cases), `test_order_evidence.py` (10), `test_account_scope.py` (4, under
+  row-level security as a non-superuser); screen tests for the evidence fields and the refused decision.
+- Docs: `docs/manual/pages/cockpit.md` (Protection after TP1, history, approve message), `execution.md` (Decision
+  queue, Unknown, steps), `portfolio.md` (Entries), `access.md` (named accounts, buttons).
+- Changed on purpose: a manual resolution without evidence is refused (422); callers of the API must send it.
+- Limit: a late fill is recognised from the broker's deal list (the MT5 book). On other venues it still shows as a
+  reconciliation break, as before.
+- Not verified: a real broker (all broker cases use scripted answers); the server (the owner runs the update); a
+  second human reviewer; MT5's own stop change for a filled position (the bridge has no such action yet, so MT5 gets
+  the manual step).
+- Not built, proposals: an MT5 bridge action to change a filled position's stop (the platform has one), which would
+  turn MT5's manual step into "moved"; exact per-button permissions on the remaining screens (Part 7).
+- Next: Part 3C · Strategy readiness and promotion evidence (not approved).
+
 ## [1.47.1] · 2026-12-29 · Agent: Claude
 Fix after the outage of 28 Dec 2026 (owner, 29 Dec: "check the result of step 5, fix the necessary"). MW-108, DEC-212,
 migration 123 (additive). Not part of the 8-part plan. Live stays off; no order path is touched.

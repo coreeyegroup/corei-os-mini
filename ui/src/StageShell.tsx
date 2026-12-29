@@ -24,7 +24,18 @@ import { Info } from './Info';
 
 export type Row = Record<string, any>;
 export type Section = { id: string; label: string; group: 'Overview' | 'Work' | 'Monitor' | 'Configure'; hint: string; render: (ctx: Ctx) => ReactNode };
-export type Ctx = { user: Row; canOps: boolean; canRisk: boolean; open: (section: string) => void };
+/* 1.48.0 (AC-03): may(method, route) is the server's own answer for one action (POST /api/access/may), so a button is
+ * shown exactly when the click would be accepted. While it is not known (loading, an older server) the broad role flag
+ * given as fallback decides, as before. */
+export type Ctx = { user: Row; canOps: boolean; canRisk: boolean; open: (section: string) => void; may: (method: string, route: string, fallback: boolean) => boolean };
+export const ACTIONS: [string, string][] = [
+  ['POST', '/api/cockpit/decisions/{decision_id}/approve'], ['POST', '/api/cockpit/decisions/{decision_id}/reject'],
+  ['POST', '/api/cockpit/protection/{step_id}/resolve'], ['POST', '/api/cockpit/tick'], ['POST', '/api/cockpit/watches'],
+  ['POST', '/api/trading/execution/decisions/{intent_id}/execute'], ['POST', '/api/trading/execution/decisions/{intent_id}/decline'],
+  ['POST', '/api/trading/orders'], ['POST', '/api/trading/orders/{order_id}/cancel'], ['POST', '/api/trading/orders/{order_id}/modify'],
+  ['POST', '/api/trading/orders/{order_id}/resolve'], ['POST', '/api/trading/orders/{order_id}/resolve-replace'],
+  ['POST', '/api/trading/orders/{order_id}/release'], ['POST', '/api/trading/orders/{order_id}/check-broker'],
+];
 const GROUPS = ['Overview', 'Work', 'Monitor', 'Configure'] as const;
 
 /* "All panels": every item of the domain on one page, each a panel that opens and closes (remembered per viewer), with
@@ -91,6 +102,12 @@ export default function StageShell({ view, sections, title, allPanels = true, de
     const check = () => void api('operator/session').then(s => setUser(s?.username ? s : null)).catch(() => setUser(null));
     check(); window.addEventListener('corei-session', check); return () => window.removeEventListener('corei-session', check);
   }, []);
+  const [allowed, setAllowed] = useState<Record<string, boolean | null>>({});
+  useEffect(() => {
+    if (!user) { setAllowed({}); return; }
+    void api('access/may', 'POST', { items: ACTIONS }).then(r => setAllowed(Object.fromEntries((r?.items ?? []).map((x: Row) => [`${x.method} ${x.path}`, x.allowed]))))
+      .catch(() => setAllowed({}));   // an older server: the role flags decide, as before
+  }, [user?.username, user?.tenant_id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const stage = stageOf(view) ?? { title: title ?? String(view) };
   const current = all.find(s => s.id === tab) ?? all[0];
   const nav = <nav className="cfg-nav" aria-label={`${stage.title} sections`}>
@@ -103,7 +120,8 @@ export default function StageShell({ view, sections, title, allPanels = true, de
   if (user === undefined) return <div className="cfg md">{nav}<div className="content"><p>Checking sign-in…</p></div></div>;
   if (user === null) return <div className="cfg md">{nav}<SignIn title={stage.title.toUpperCase()} done={s => setUser(s)} /></div>;
   const roles: string[] = user.roles ?? [];
-  const ctx: Ctx = { user, canOps: roles.includes('TRADING_OPS') || roles.includes('ADMIN'), canRisk: roles.includes('RISK_APPROVER') || roles.includes('ADMIN'), open: setTab };
+  const ctx: Ctx = { user, canOps: roles.includes('TRADING_OPS') || roles.includes('ADMIN'), canRisk: roles.includes('RISK_APPROVER') || roles.includes('ADMIN'), open: setTab,
+    may: (method, route, fallback) => { const v = allowed[`${method} ${route}`]; return v === undefined || v === null ? fallback : v; } };
   return <div className="cfg md">
     {nav}
     <section className="cfg-main">

@@ -145,6 +145,8 @@ Account 1,000 USD, risk 0.5 %, probability 60 %, average win equal to average lo
 | Quantity | 3.75 ÷ 120 = 0.031, rounded **down** to the lot step | 0.03 lots |
 | Two orders | half to TP1, rounded down; the rest to TP2 | 0.01 + 0.02 |
 
+On paper each of the two orders is closed at its own target and for its own quantity (Portfolio › Positions › Entries). Before 1.48.0 the whole paper position closed at TP1.
+
 ```chart
 title: Size multiplier for different probabilities (win = loss)
 57 %, confidence 75 % | 0.525
@@ -220,7 +222,8 @@ book. The plan becomes Superseded "order mode changed". The 11:00 bar's decision
 #### History of one plan
 
 Click **History** on any row. It lists every change, oldest first: generated, attempted, refused (with the reason),
-placed or partial (with the order numbers), expired, superseded, rejected, TP1 or stop reached, and what became of its
+placed or partial (with the order numbers), expired, superseded, rejected, TP1 or stop seen on a bar, **TP1 filled** (with
+the exit fills), the stop **moved**, **to do by hand**, **refused**, **not answered**, **confirmed** or **left**, and what became of its
 orders afterwards: **order refused** (refused when it was to be sent) and **order ended** (its lifetime ended). Each
 line names who or what did it: a person, `cockpit loop`, `auto (name)` or `order engine`. Under the list: the valid time, when its orders end, and the
 watch revision it was made for.
@@ -234,10 +237,29 @@ By default with the plan: an order still working when the plan's valid time pass
 broker: cancelled at the broker and confirmed there). Setting `order lifetime` = GTC keeps the old behaviour: the order
 follows its own time in force. This matters for `entry` = LIMIT_LINE, where the order can wait at a price.
 
+#### Protection after TP1
+
+When the first target of a two-order plan is reached, the stop of the order still open is moved for you, once.
+
+- **Only fills count.** A bar touching TP1 is written into the history as "seen on the bar; not an exit until a fill confirms it". Nothing is moved for it. The step is taken when the first order is completely closed by take-profit fills.
+- **Where the stop goes.** To the open order's own entry price (`tp1_stop_basis` = `ENTRY`, the default), or to that price plus the entry's cost counted twice (`ENTRY_PLUS_COSTS`). Rounded to the instrument's tick, never on the losing side. A stop that is already at or beyond that price is left alone.
+- **How it is done, and what you see.** The panel **Protection after TP1** above the decisions lists the steps that need you; **Show all steps** lists every step with the fills it rests on.
+
+| Outcome | When | What you do |
+|---|---|---|
+| **Stop moved** | Paper, or a broker whose stops COREI watches itself; or the broker accepted an amendment of a working order | Nothing |
+| **To do by hand** | The broker holds the stop of a filled position and this connection cannot change it (MT5 today); or `tp1_stop` = `ALERT` | Move the stop at the broker, click **I moved the stop…**, give the stop you now see there and a reason |
+| **Refused by the broker** | The broker said no to the amendment | Move it by hand as above, or **Leave as it is…** with a reason |
+| **No answer from the broker yet** | The amendment was sent and not answered. It is never sent twice. COREI looks the order up and the step then becomes moved or refused | Wait, or act at the broker and confirm |
+| **Moved by a person** / **Left as it is** | You closed the step | Nothing. Your reason and the stop you saw are in the history |
+
 :::warn
-**After TP1 you must act.** The stop of the second order is not moved for you yet. An alert "TP1 reached … move the second leg's stop
-to entry" is sent; do it at once, or the second half still carries its full risk.
+A step **to do by hand**, **refused** or **without an answer** means the open order still carries its old stop. You get one alert. Confirming needs the right to trade that account.
 :::
+
+`tp1_stop` = `ALERT` (Research settings › Plan) keeps the behaviour before 1.48.0: an alert and a manual step, nothing is moved.
+
+After **Approve** the message tells what became of each order in plain words: filled, partly filled, sent and working, accepted and waiting to be sent, held for a second person, refused by the risk check, outcome unknown. When every order was refused the message is an error and the plan is **Failed**, never "placed".
 
 **Run the loop now** makes all watches decide at once and expires old plans; normally this happens every minute by itself.
 Run by hand it **evaluates only**: it never places an order, even for an Auto watch and even when the runtime is on.

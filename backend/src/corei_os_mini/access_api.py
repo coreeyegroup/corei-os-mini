@@ -120,6 +120,21 @@ def me(response: Response, c: Ctx = Depends(ctx)):
                'platform': bool(c.r['platform_roles']) or (str(c.tenant_id) == str(HOME) and 'ADMIN' in (c.user.get('roles') or []))})
 
 
+class MayIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    items: list[tuple[str, str]] = Field(max_length=200)
+
+
+@router.post('/may')
+def may(payload: MayIn, response: Response, user: Principal = Depends(current_user)):
+    """1.48.0 (AC-03): which of these actions the server would accept from this person in this organisation: the
+    endpoint's own permission check, asked in advance so buttons follow it. Read-only; nothing is changed."""
+    response.headers['Cache-Control'] = 'no-store'
+    from .access import routes as access_routes
+    classic = user.roles if user.classic_roles is None else user.classic_roles
+    return {'items': access_routes.may([(m, p) for m, p in payload.items], user.fine_permissions, frozenset(classic))}
+
+
 class SwitchIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     tenant_id: UUID

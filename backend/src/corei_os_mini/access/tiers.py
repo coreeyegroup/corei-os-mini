@@ -228,6 +228,12 @@ def _to_schema(actor: str, tenant_id, move_id, target: str) -> dict:
             db.execute(sql.SQL('ALTER TABLE {}.{} FORCE ROW LEVEL SECURITY').format(S, sql.Identifier(t)))
             db.execute(sql.SQL('CREATE POLICY corei_tenant ON {}.{} USING (corei_tenant_visible(tenant_id)) WITH CHECK (corei_tenant_visible(tenant_id))')
                        .format(S, sql.Identifier(t)))
+            # 1.48.0 (AC-01): the account rule beside the organisation rule, with the same expression as the shared table
+            scope = db.execute("SELECT pg_get_expr(p.polqual, p.polrelid) AS q FROM pg_policy p WHERE p.polname='corei_account' "
+                               "AND p.polrelid=(quote_ident(%s)||'.'||quote_ident(%s))::regclass", (base, t)).fetchone()
+            if scope:
+                db.execute(sql.SQL('CREATE POLICY corei_account ON {}.{} AS RESTRICTIVE USING ({}) WITH CHECK ({})')
+                           .format(S, sql.Identifier(t), sql.SQL(scope['q']), sql.SQL(scope['q'])))
         _log(db, move_id, 'structure', foreign_keys=True, triggers=True, row_security=True)
         verification = _verify(db, db, base, target, tables, tenant_id)
         _log(db, move_id, 'verify', ok=True, tables=len(verification))

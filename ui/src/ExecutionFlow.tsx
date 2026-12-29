@@ -72,7 +72,7 @@ export function DecisionFlow({ ctx, compact = false }: { ctx: Ctx; compact?: boo
         <td><Chain r={r} />{r.reasons?.length > 0 && <Reasons list={r.reasons} />}{r.explanation?.[0] && <small className="cfg-note ex-why">{r.explanation[0]}</small>}</td>
         <td>{outcome(r.outcome)}{r.outcome === 'PENDING' && <><br /><small>closes in {left(r.expires_at)}</small></>}
           {r.decided_by && r.decided_by !== 'runtime' && <><br /><small className="cfg-note">by {r.decided_by}{r.decision_note ? `: ${r.decision_note}` : ''}</small></>}</td>
-        <td>{r.outcome === 'PENDING' && (ctx.canOps || ctx.canRisk) ? <span className="ex-acts"><button className="primary" onClick={() => setAct(r)}>Execute…</button>
+        <td>{r.outcome === 'PENDING' && ctx.may('POST', '/api/trading/execution/decisions/{intent_id}/execute', ctx.canOps || ctx.canRisk) ? <span className="ex-acts"><button className="primary" onClick={() => setAct(r)}>Execute…</button>
           <button onClick={() => setAct({ ...r, declining: true })}>Decline</button></span>
           : r.order_id ? <button className="link" onClick={() => openOrder(r.order_id)}>Inspect order</button> : null}</td>
       </tr>)}
@@ -82,17 +82,20 @@ export function DecisionFlow({ ctx, compact = false }: { ctx: Ctx; compact?: boo
   </section>;
 }
 
-function ActDialog({ r, done }: { r: Row; done: () => void }) {
+function ActDialog({ r, done }: { r: Row; done: (said?: string) => void }) {
   const [f, setF] = useState<Row>({ quantity: '', order_type: r.order_type ?? 'MARKET', limit_price: r.limit_price ?? '', note: '', reason: '', how: 'ONCE', ...ALGO_DEFAULTS });
-  const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [refused, setRefused] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
     try {
+      let res: Row | null = null;
       if (r.declining) await api(`trading/execution/decisions/${r.id}/decline`, 'POST', { reason: f.reason });
-      else if (f.how === 'ALGO') await api(`trading/execution/decisions/${r.id}/execute`, 'POST', { ...(f.quantity ? { quantity: f.quantity } : {}), algo: algoBody(f), note: f.note });
-      else await api(`trading/execution/decisions/${r.id}/execute`, 'POST', { ...(f.quantity ? { quantity: f.quantity } : {}), order_type: f.order_type,
+      else if (f.how === 'ALGO') res = await api(`trading/execution/decisions/${r.id}/execute`, 'POST', { ...(f.quantity ? { quantity: f.quantity } : {}), algo: algoBody(f), note: f.note });
+      else res = await api(`trading/execution/decisions/${r.id}/execute`, 'POST', { ...(f.quantity ? { quantity: f.quantity } : {}), order_type: f.order_type,
         ...(f.order_type === 'LIMIT' && f.limit_price ? { limit_price: String(f.limit_price) } : {}), note: f.note });
-      done();
+      // 1.48.0 (EX-05): a refusal is not a success. The window stays open and says why; nothing was sent.
+      if (res?.state === 'REFUSED') { setRefused(true); setErr(`Refused by the risk check — ${(res.outcome?.reasons ?? res.order?.reasons ?? []).join('; ') || 'see the order'}. Nothing was sent; the decision is now closed as refused.`); return; }
+      done(r.declining ? 'Declined.' : res?.outcome ? `Order ${res.outcome.client_order_id ?? ''}: ${res.outcome.text}.` : res?.algo_order ? 'Handed to the algorithm.' : 'Done.');
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   return <div className="ex-dialog" role="dialog" aria-label={r.declining ? 'Decline decision' : 'Execute decision'}>
@@ -112,8 +115,8 @@ function ActDialog({ r, done }: { r: Row; done: () => void }) {
           {f.order_type === 'LIMIT' && <Field label="Limit price" hint="Empty = by the strategy's policy (offset from the live price)"><input aria-label="Execute limit price" inputMode="decimal" value={f.limit_price ?? ''} onChange={e => setF({ ...f, limit_price: e.target.value })} /></Field>}</>}
           <Field label="Note (optional)"><input aria-label="Execute note" value={f.note} onChange={e => setF({ ...f, note: e.target.value })} /></Field></>}
       <Msg error={err} />
-      <div className="cfg-actions"><button className="primary" disabled={busy || (r.declining && f.reason.trim().length < 5)}>{busy ? 'Working…' : r.declining ? 'Decline' : 'Execute now'}</button>
-        <button type="button" onClick={done}>Cancel</button></div>
+      <div className="cfg-actions">{!refused && <button className="primary" disabled={busy || (r.declining && f.reason.trim().length < 5)}>{busy ? 'Working…' : r.declining ? 'Decline' : 'Execute now'}</button>}
+        <button type="button" onClick={() => done()}>{refused ? 'Close' : 'Cancel'}</button></div>
     </form>
   </div>;
 }
@@ -126,12 +129,16 @@ export function DecisionQueue({ ctx }: { ctx: Ctx }) {
   const all = async () => {
     if (!window.confirm(`Execute all ${rows.length} displayed decisions at full size using their saved order terms?`)) return;
     setBusy(true); let ok = 0; const bad: string[] = [];
-    for (const r of rows) { try { await api(`trading/execution/decisions/${r.id}/execute`, 'POST', { note: 'executed with all waiting' }); ok += 1; } catch (x) { bad.push(`${r.strategy_code} ${r.symbol}: ${(x as Error).message}`); } }
-    setMsg(`${ok} requests processed. Inspect order states for acceptance and fills.`); setErr(bad.join(' · ')); setBusy(false); reload();
+    const count: Record<string, number> = {};   // 1.48.0 (EX-05): by what became of each order, not "requests processed"
+    for (const r of rows) { try { const res = await api(`trading/execution/decisions/${r.id}/execute`, 'POST', { note: 'executed with all waiting' }); ok += 1;
+      const word = res?.outcome?.text ?? (res?.state === 'REFUSED' ? 'refused by the risk check' : 'accepted'); count[word] = (count[word] ?? 0) + 1;
+      if (res?.state === 'REFUSED') bad.push(`${r.strategy_code} ${r.symbol}: refused — ${(res.outcome?.reasons ?? []).join('; ')}`);
+    } catch (x) { bad.push(`${r.strategy_code} ${r.symbol}: ${(x as Error).message}`); } }
+    setMsg(`${ok} of ${rows.length} answered: ${Object.entries(count).map(([w, n]) => `${n} ${w}`).join(' · ') || 'none'}.`); setErr(bad.join(' · ')); setBusy(false); reload();
   };
   return <section className="intel">
     {focus && <DeploymentFilter label={rows.find(row => row.deployment_id === focus.id)?.strategy_code ?? 'Selected deployment'} clear={clear} />}
-    <div className="intel-bar">{(ctx.canOps || ctx.canRisk) && rows.length > 1 && <button className="primary" disabled={busy} onClick={() => void all()}>Execute all {rows.length}</button>}
+    <div className="intel-bar">{ctx.may('POST', '/api/trading/execution/decisions/{intent_id}/execute', ctx.canOps || ctx.canRisk) && rows.length > 1 && <button className="primary" disabled={busy} onClick={() => void all()}>Execute all {rows.length}</button>}
       <small className="cfg-note">Decisions from strategies whose handoff is <b>Trader approves</b>. Refreshes every 5 s. A window that closes expires the decision; a newer decision of the same strategy replaces an older one.</small></div>
     <Msg error={error || err} notice={msg} />
     {!data ? !error && <p role="status">Loading decision queue…</p> : !rows.length ? <p className="cfg-note ex-empty">{focus?.intentId ? 'The linked decision is unavailable or no longer waiting. Return to its workspace for the latest status.' : focus ? 'No waiting decisions are available for the linked deployment.' :
@@ -141,9 +148,9 @@ export function DecisionQueue({ ctx }: { ctx: Ctx }) {
         <p className="ex-big">{sideB(r.side)} {num(r.quantity, 2)} <span>{r.symbol}</span> <small>{r.account_code} · {(r.mode ?? 'PAPER') === 'BROKER' ? pill('real', 'live') : pill('paper', 'demo')}</small></p>
         <p><small>Target {r.target?.toLowerCase()} · held {num(r.current_qty, 2)} → {num(r.target_qty, 2)} · {terms(r)}{r.stop_loss ? ` · stop ${num(r.stop_loss, 5)}` : ''}{r.take_profit ? ` · target ${num(r.take_profit, 5)}` : ''}</small></p>
         <p><small className="cfg-note">Signal strength {r.strength} on the {r.timeframe} bar {r.bar_time ? utcShort(r.bar_time) : ''} · {r.explanation?.[0]}</small></p>
-        {(ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" onClick={() => setAct(r)}>Execute…</button><button onClick={() => setAct({ ...r, declining: true })}>Decline…</button></div>}
+        {ctx.may('POST', '/api/trading/execution/decisions/{intent_id}/execute', ctx.canOps || ctx.canRisk) && <div className="cfg-actions"><button className="primary" onClick={() => setAct(r)}>Execute…</button><button onClick={() => setAct({ ...r, declining: true })}>Decline…</button></div>}
       </div>)}</div>}
-    {act && (!focus || act.deployment_id === focus.id) && <ActDialog r={act} done={() => { setAct(null); reload(); }} />}
+    {act && (!focus || act.deployment_id === focus.id) && <ActDialog r={act} done={said => { setAct(null); if (said) setMsg(said); reload(); }} />}
   </section>;
 }
 

@@ -27,7 +27,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    outcome:'PENDING',signal_side:'BUY',target:'LONG',created_at:now,bar_time:now};
  const calls=[],stagePuts=[];
  const eiCalls=[];let eiMode=false;let savedWorkspaces=null;
- const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let meSignedOut=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];const ocV11=[];const ocEvents=[{id:'ev-1',at:'2026-12-05T04:30:00Z',name:'RBI policy',kind:'CENTRAL_BANK',impact:'HIGH',underlyings:[],source:'manual'}];
+ const desks=[];const ocWatches=[];const ocPlanCalls=[],ocSelCalls=[],ocBasketCalls=[],ocBtCalls=[];let ocMdPlans=false;let meSignedOut=false;let refuseExec=false;let ocPrepRuns=0,ocBasketPlaced=false;let ocExitAll=[],ocCovGap=false,ocSessClosed=false;const ocIntelCalls=[];const ocV11=[];const ocEvents=[{id:'ev-1',at:'2026-12-05T04:30:00Z',name:'RBI policy',kind:'CENTRAL_BANK',impact:'HIGH',underlyings:[],source:'manual'}];
  let campaignCreated=false,campaignReviewed=false,campaignDrafted=false;
  const campaignKey={instrument:'EURUSD',timeframe:'H1',recipe:'EMA_TREND'};
  const campaignMetrics={net_pnl:'100',currency:'USD',trades:40,max_drawdown_pct:'5',return_pct:'1'};
@@ -340,6 +340,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        deployments:[{id:'dep-1',strategy:'EMA_FAST',account:'VTM_A',status:'ACTIVE',mode:'PAPER'}],quote:{bid:'1.08059',ask:'1.08069'}});}
    if(ocMdPlans&&url.includes('/md/plans'))return ok({items:[{id:'pl-ix',account_id:'acc-up1',broker_symbol:'NSE_INDEX|Nifty 50',instrument_id:'i-n50',status:'ACTIVE',schedule:'ALWAYS'}]});   // 0.97.0 data check
    // 1.33.0 organisations and access
+   if(refuseExec&&url.endsWith('/execution/decisions/t1/execute'))return ok({state:'REFUSED',order:{id:'o-r',state:'REJECTED'},outcome:{word:'REFUSED',text:'refused by the risk check',reasons:['MAX_DAILY_LOSS: reached']}});
    if(meSignedOut&&url.endsWith('/api/access/me'))return {ok:false,status:401,json:async()=>({detail:'Sign in to access operational records'})};   // 1.43.3
    if(url.endsWith('/api/access/me'))return ok({username:'alice',tenant:{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',status:'ACTIVE',jurisdiction:'GLOBAL',base_currency:'USD'},
      settings:{self_approval:{mode:'SECOND_PERSON'},grant_approval:'SECOND_PERSON',duty_set:'FULL'},organisations:[{id:'t-home',code:'HOME',name:'Home organisation',kind:'FIRM',membership:'MEMBER'}],
@@ -875,6 +876,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  fill($('[aria-label="Execute quantity"]'),'0.1');fill($('[aria-label="Execute note"]'),'half now');await settle();
  await submit($('.ex-dialog form'));
  assert.deepEqual(calls.find(c=>c.url.endsWith('/execution/decisions/t1/execute')).body,{quantity:'0.1',order_type:'LIMIT',limit_price:'1.0801',note:'half now'});
+ // 1.48.0 (EX-05): a refusal is not a success: the window stays open, says why, and offers no second try
+ refuseExec=true;
+ ep('Decision queue').querySelector('.ex-card button.primary').click();await settle(4);
+ await submit($('.ex-dialog form'));await settle(4);
+ assert.ok($('.ex-dialog'),'the window stays open on a refusal');
+ assert.match($('.ex-dialog').textContent,/Refused by the risk check — MAX_DAILY_LOSS: reached.*Nothing was sent/);
+ assert.ok(!$$('.ex-dialog button').some(b=>b.textContent==='Execute now'),'no second try from the same window');
+ $$('.ex-dialog button').find(b=>b.textContent==='Close').click();await settle(4);
+ refuseExec=false;
+ console.log('PASS: a refused decision keeps its window open with the reason; nothing reads as placed.');
  ep('Decision queue').querySelectorAll('.ex-card button')[1].click();await settle(4);
  fill($('[aria-label="Decline reason"]'),'news in 5 minutes');await settle();
  await submit($('.ex-dialog form'));
@@ -979,11 +990,19 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
   assert.ok(!names.includes('Amend')&&!names.includes('Cancel order'),'no second amendment or cancel while one is unanswered');
   $$('.fw button').find(b=>b.textContent==='Resolve amendment').click();await settle(2);
   fill($('[aria-label="Amendment outcome"]'),'NOT_APPLIED');fill($('[aria-label="Resolve amendment reason"]'),'terminal shows 1.07');await settle(2);
+  // 1.48.0 (EX-06): a reason alone does not close it: what was seen at the broker, or why nothing could be seen
+  const record=()=>$('form[aria-label="Resolve amendment"] button.primary');
+  assert.ok(record().disabled,'Record waits for the broker observation');
+  fill($('[aria-label="Resolve amendment evidence"]'),'NONE');await settle(2);
+  assert.ok($('[aria-label="Resolve amendment no evidence reason"]')&&record().disabled,'without evidence the reason for that is asked');
+  fill($('[aria-label="Resolve amendment evidence"]'),'BROKER_TERMINAL');await settle(2);
+  fill($('[aria-label="Resolve amendment observed"]'),'terminal, Trade tab: the old price is still working');await settle(2);
+  assert.ok(!record().disabled);
   await submit($('form[aria-label="Resolve amendment"]'));
   const c=calls.filter(c=>c.url.endsWith('/trading/orders/o7/resolve-replace')).at(-1);
-  assert.deepEqual(c&&c.body,{outcome:'NOT_APPLIED',reason:'terminal shows 1.07'});
+  assert.deepEqual(c&&c.body,{outcome:'NOT_APPLIED',reason:'terminal shows 1.07',evidence:'BROKER_TERMINAL',observed:'terminal, Trade tab: the old price is still working',no_evidence_reason:null});
   $$('.fw button').find(b=>b.textContent==='Close').click();await settle();
-  console.log('PASS: a pending amendment shows the old terms, blocks a second amend or cancel, and is resolved with a reason.');}
+  console.log('PASS: a pending amendment shows the old terms, blocks a second amend or cancel, and is resolved with the broker observation and a reason.');}
 
  // A real order is confirmed before it is sent; a LIVE account is called out.
  nav('Order ticket').click();await settle(6);

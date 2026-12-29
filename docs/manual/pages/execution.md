@@ -46,6 +46,11 @@ Every decision coming from the strategies: signal → decision → risk → orde
 ### Decision queue {#queue}
 Decisions waiting for a trader: execute (full or smaller, market or limit) or decline — one or all.
 
+- **Execute now** tells what became of the order: filled, partly filled, sent and working, accepted and waiting to be sent, held for a second person, or outcome unknown.
+- **A refusal is not a success.** When the risk check refuses, the window stays open, shows the reasons and offers no second try; nothing was sent and the decision is closed as refused.
+- **Execute all** reports how many ended in each of those words, and each refusal with its reason.
+- You see **Execute…** exactly when the server would accept your click (your permission in this organisation), not by a broad role.
+
 ### Orders {#orders}
 Every order with its full history: open one to see each step, the risk check and the fills.
 
@@ -82,6 +87,12 @@ broker: a fill that arrives first still counts. Orders and Waiting show the end 
 ### Unknown {#unknown}
 Orders sent with no answer: looked up at the broker, never sent again.
 
+- **Closing one by hand needs evidence.** Say where you saw it (COREI's own look-up, the broker's terminal or order book, its statement, its written confirmation) and what you saw there. A fill also needs the broker's deal or trade number, so a later report of the same fill is not counted twice.
+- **If no evidence can be obtained**, choose that and say why (at least 10 characters). The order can still be closed; the record shows it was closed without evidence.
+- **What is kept:** who, when, outcome, reason, the evidence, and what COREI's own last look-up showed. The record cannot be changed afterwards.
+- **A fill that arrives later** in the broker's deal list (MT5 today) is booked on the same order. The order becomes filled (or partly filled) again, your earlier conclusion stays on record with the correction beside it, and you get a critical alert. Nothing is sent again. On venues whose book has no deal list, a late fill still shows as a reconciliation break (Post-trade), as before.
+- The same rule applies to an amendment without an answer (**Resolve amendment**) and to an Unknown leg in Studio › Structures.
+
 ### Fills {#fills}
 Every fill with the price at the time, the slippage and the latency.
 
@@ -112,7 +123,9 @@ Execution measures as graphs (slippage, cost, fill quality) on stored bars.
 
 ### Resolve an Unknown order {#unknown-steps}
 1. Open **Unknown**. COREI asks the broker by the order's tag.
-2. If the broker cannot answer, decide: filled, not filled, or cancelled — with a reason.
+2. If the broker cannot answer, look in the broker's own terminal or statement.
+3. Click **Resolve**. Choose filled or not filled, choose where you saw it, write what you saw (for a fill: price and the broker's deal number), and a reason.
+4. If nothing could be seen anywhere, choose **No broker evidence could be obtained** and say why.
 
 :::warn
 Never re-send an Unknown order. It may already be filled.

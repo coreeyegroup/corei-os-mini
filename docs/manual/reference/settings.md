@@ -160,6 +160,8 @@ The value each setting has until someone changes it. The page of the manual for 
 | `order_lifetime` | `PLAN` |
 | `valuation_max_age_min` | `60` |
 | `valuation_stale` | `WARN` |
+| `tp1_stop` | `MOVE` |
+| `tp1_stop_basis` | `ENTRY` |
 
 ## Server switches (/etc/corei-os-mini/workstation.env)
 

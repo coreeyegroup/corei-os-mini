@@ -1640,6 +1640,15 @@ def positions(response: Response, include_closed: bool = False, _: str = Depends
         return {'items': _j(portfolio.positions(db, None, not include_closed))}
 
 
+@router.get('/portfolio/legs')
+def position_legs(response: Response, account_id: UUID | None = None, include_closed: bool = False, _: str = Depends(require_operator)):
+    """1.48.0 (EX-04): what is left of each entry of a position, with its own stop and target and the fills that closed it."""
+    _no_store(response)
+    from .trading import legs
+    with store.transaction('read') as db:
+        return {'items': _j(legs.listing(db, account_id, not include_closed))}
+
+
 @router.get('/portfolio/accounts')
 def accounts(response: Response, _: str = Depends(require_operator)):
     _no_store(response)

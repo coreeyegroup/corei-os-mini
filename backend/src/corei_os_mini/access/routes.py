@@ -93,6 +93,7 @@ RULES: list[tuple[frozenset[str], str, str]] = [
     (W, r'^/api/cockpit/truth/cells/\{cell_id\}/status$', 'strategy.backtest'),   # Production also needs strategy.version.approve (handler)
     (W, r'^/api/cockpit/truth', 'strategy.backtest'),
     (W, r'^/api/cockpit/decisions/\{decision_id\}/(approve|reject)$', 'trading.order.place'),
+    (W, r'^/api/cockpit/protection/\{step_id\}/resolve$', 'trading.order.place'),   # 1.48.0: confirm or leave the stop after TP1
     (W, r'^/api/cockpit/(watches|tick)', 'strategy.run.activate'),
     (R, r'^/api/cockpit', 'strategy.view'),
     (W, r'^/api/command/views', AUTH),
@@ -221,6 +222,24 @@ def check(route, method: str, fine: frozenset[str], classic: frozenset[str]) -> 
     if classic and classic & _classic_cached(route):
         return 'CLASSIC', perm
     return 'DENY', perm.split('|')[0]
+
+
+def may(items: list[tuple[str, str]], fine: frozenset[str], classic: frozenset[str]) -> list[dict]:
+    """1.48.0 (AC-03): for each (method, route path as declared, e.g. /api/trading/orders/{order_id}/cancel), whether
+    this person passes the endpoint's permission check — the same check() the request itself goes through, so a screen
+    can show a button exactly when the server would accept the click. Account scope and an endpoint's own extra rules
+    (four-eyes, limits) are decided at the click, as before. Unknown routes answer allowed = None."""
+    table = {(m, r.path): r for r in _routes() for m in r.methods or ()}
+    out = []
+    for method, path in items:
+        route = table.get((method.upper(), path))
+        if route is None:
+            out.append({'method': method.upper(), 'path': path, 'allowed': None, 'permission': None})
+            continue
+        verdict, permission = check(route, method.upper(), fine, classic)
+        out.append({'method': method.upper(), 'path': path, 'allowed': verdict != 'DENY', 'permission': permission if permission != AUTH else None,
+                    'label': cat.PERMISSIONS.get(permission) if permission else None})
+    return out
 
 
 @lru_cache(maxsize=1)

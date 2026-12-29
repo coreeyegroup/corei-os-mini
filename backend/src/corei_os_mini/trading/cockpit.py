@@ -805,9 +805,11 @@ def _record_placed(db, d: dict, orders: list[dict], actor: str, reason: str) -> 
     ids = [UUID(str(o['id'])) for o in orders]
     row = db.execute('UPDATE cockpit_decisions SET state=%s, state_reason=%s, orders=%s, decided_by=%s, decided_at=now() WHERE id=%s RETURNING *',
                      (state, text[:2000], ids, actor, d['id'])).fetchone()
+    from . import oms
+    told = oms.outcomes(orders)   # 1.48.0 (EX-05): per order and in one line; never "placed" when every order was refused
     event(db, d, 'FAILED' if state == 'FAILED' else 'PARTIAL' if refused else 'PLACED', actor, text, state=state, orders=ids,
-          detail={'legs': [{'order_id': str(o['id']), 'state': o['state'], 'quantity': str(o['quantity'])} for o in orders]})
-    return dict(row)
+          detail={'legs': [{'order_id': str(o['id']), 'state': o['state'], 'quantity': str(o['quantity'])} for o in orders], 'outcome': told['text']})
+    return {**dict(row), 'result': told}   # 'outcome' is the plan's own column (what the market did later)
 
 
 def approve(actor: str, decision_id: UUID, reason: str) -> dict:
@@ -999,13 +1001,21 @@ def _tp1_alerts(db) -> int:
         for r in rows:
             hi, lo = Decimal(str(r['high'])), Decimal(str(r['low']))
             if (p['side'] == 'BUY' and lo <= sl) or (p['side'] == 'SELL' and hi >= sl):
-                db.execute('UPDATE cockpit_decisions SET outcome=%s WHERE id=%s', (Jsonb({'tp1_at': None, 'sl_at': r['bar_time'].isoformat()}), d['id']))
-                event(db, dict(d), 'STOP', 'cockpit loop', f"the price reached the stop {p['sl']} on the bar of {r['bar_time']:%d %b %H:%M} UTC before TP1")
+                db.execute("UPDATE cockpit_decisions SET outcome=COALESCE(outcome, '{}'::jsonb) || %s WHERE id=%s",
+                           (Jsonb({'tp1_at': None, 'sl_at': r['bar_time'].isoformat()}), d['id']))
+                event(db, dict(d), 'STOP', 'cockpit loop', f"the price reached the stop {p['sl']} on the bar of {r['bar_time']:%d %b %H:%M} UTC before TP1 "
+                                                           '(seen on the bar; an exit is only what a fill confirms)')
                 break
             if (p['side'] == 'BUY' and hi >= tp1) or (p['side'] == 'SELL' and lo <= tp1):
-                db.execute('UPDATE cockpit_decisions SET outcome=%s WHERE id=%s', (Jsonb({'tp1_at': r['bar_time'].isoformat()}), d['id']))
-                event(db, dict(d), 'TP1', 'cockpit loop', f"the price reached TP1 {p['tp1']} on the bar of {r['bar_time']:%d %b %H:%M} UTC")
-                if p.get('partial') and len((p.get('size') or {}).get('legs') or []) > 1:
+                db.execute("UPDATE cockpit_decisions SET outcome=COALESCE(outcome, '{}'::jsonb) || %s WHERE id=%s",
+                           (Jsonb({'tp1_at': r['bar_time'].isoformat()}), d['id']))
+                # 1.48.0 (EX-02): a bar touching TP1 is a market observation. The stop of the open entry is moved by
+                # trading.protection once exit FILLS of the first entry confirm it; the alert below remains only for a
+                # plan placed before entries were tracked (no legs), where no fill evidence can be linked.
+                event(db, dict(d), 'TP1', 'cockpit loop', f"the price reached TP1 {p['tp1']} on the bar of {r['bar_time']:%d %b %H:%M} UTC "
+                                                          '(seen on the bar; not an exit until a fill confirms it)')
+                tracked = db.execute('SELECT 1 FROM oms_protection_legs WHERE order_id = ANY(%s) LIMIT 1', ([str(o) for o in d['orders'] or []],)).fetchone()
+                if not tracked and p.get('partial') and len((p.get('size') or {}).get('legs') or []) > 1:
                     _alert(db, 'WARNING', f"TP1 reached on {d['broker_symbol']} {d['timeframe']}: move the second leg's stop to entry",
                            f"Entry {p['entry']} · the order engine does not amend a filled order's protective stop yet: do it in Execution › Orders.",
                            {'symbol': d['broker_symbol']})
@@ -1042,6 +1052,14 @@ def tick(now: datetime, *, force: bool = False, auto: bool = True, hold: str | N
         for d in gone:
             event(db, dict(d), 'EXPIRED', 'cockpit loop', d['state_reason'], state='EXPIRED')
         out['expired'] = len(gone)
+    try:   # 1.48.0 (EX-02): the stop after a TP1 that fills confirm; every minute, not with the 5-minute live truth
+        from . import protection
+        done = protection.run(now)
+        out['protection'] = {k: v for k, v in done.items() if k != 'errors'}
+        out['errors'] += done['errors']
+    except Exception as exc:  # noqa: BLE001
+        log.exception('Protection after TP1 failed')
+        out['errors'].append(f'protection: {type(exc).__name__}: {exc}'[:300])
     if force or mono - _LAST['live'] >= 300:
         _LAST['live'] = mono
         try:

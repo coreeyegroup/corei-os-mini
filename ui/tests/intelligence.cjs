@@ -49,7 +49,8 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    suggest:{sl_atr:0.8,tp1_atr:1.1,tp2_atr:2.2,winners_mae_q:0.7},works_when:[{feature:'session',value:'LDN_NY',p:0.66,n:40}],fails_when:[{feature:'regime',value:'RANGE',p:0.45,n:30}],
    lifts:{session:[{value:'LDN_NY',p:0.66,lift:0.08,n:40,enough:true}]},years:{groups:[{group:'2025',n:100,hit:0.6,edge_r:0.2}]}},
   events:[{t:now,side:'BUY',kind:'ENTRY',score:72,first:'TP2',r:1.5,mfe:2.4,mae:0.3,ctx:{regime:'TREND_WITH',session:'LONDON'}}],log:[{id:1,at:now,status_from:'CANDIDATE',status_to:'VALIDATED',actor:'factory',reason:'passed'}],live:{n:0}};
- let decisions=[{id:'d1',bar_time:now,broker_symbol:'EURUSD',timeframe:'H1',decision:'TAKE',side:'BUY',p_final:0.61,plan,state:'PENDING',state_reason:'',why:{research_only:false},trade_account_code:'VTM_A'}];
+ let protection=[{id:'s1',broker_symbol:'EURUSD',timeframe:'H1',mode:'BROKER',quantity:'0.05',remaining:'0.05',client_order_id:'c-2',from_stop:'1.078',to_stop:'1.0801',basis:'ENTRY',stop_now:'1.078',state:'MANUAL_REQUIRED',reason:'the broker holds the stop of a filled position: move it at the broker, then confirm it here'}];
+let decisions=[{id:'d1',bar_time:now,broker_symbol:'EURUSD',timeframe:'H1',decision:'TAKE',side:'BUY',p_final:0.61,plan,state:'PENDING',state_reason:'',why:{research_only:false},trade_account_code:'VTM_A'}];
  let watches=[];let views=[];
  const accounts=[{id:'a1',code:'VTM_A',name:'Main',holder:'Yatheesh',relationship:'OWN',provider:'VT Markets',connection:'VTM_L3',environment:'DEMO',currency:'USD',login_state:'EXPIRING',login_expires_at:now,
    equity:'10000',day_pnl:'-12.5',positions:1,gross_exposure:'108000',open_orders:1,unknown_orders:1,held_orders:0,rejected_24h:0,last_fill:now,breaks:2,strategies:['EMA_FAST'],watches:1,kill_switches:[],
@@ -74,7 +75,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
     stats:{targets:['EURUSD'],timeframes:body.timeframes,formulas:81,progress:{done:1,total:2,now:'EURUSD H1'}}}];return ok({id:'r2',status:'RUNNING'},202);}
   if(url.includes('/cockpit/decisions/d1/history'))return ok({items:[{id:1,at:now,event:'GENERATED',state:'PENDING',actor:'cockpit loop',reason:'two proven views agree',orders:[]},{id:2,at:now,event:'REFUSED',state:'PENDING',actor:'ops',reason:'MARKET_CLOSED: FX is closed',orders:[]}]});
   if(url.includes('/cockpit/tick')&&method==='POST')return ok({decisions:1,expired:0,resolved:0,placed:false,why_not_placed:['"Run the loop now" evaluates only: it never places an order; AUTO plans are held for approval']});
-  if(url.includes('/cockpit/decisions/d1/approve')){decisions=decisions.map(d=>({...d,state:'PLACED'}));return ok({id:'d1',state:'PLACED',placed:[{state:'FILLED'},{state:'FILLED'}]});}
+  if(url.includes('/cockpit/decisions/d1/approve')){decisions=decisions.map(d=>({...d,state:'PLACED'}));return ok({id:'d1',state:'PLACED',placed:[{state:'FILLED'},{state:'FILLED'}],
+    result:{orders:[{word:'FILLED'},{word:'FILLED'}],text:'2 filled',all_refused:false}});}
+  if(url.includes('/cockpit/protection/s1/resolve')){protection=[];return ok({id:'s1',state:'MANUAL_DONE'});}
+  if(url.includes('/cockpit/protection'))return ok({items:protection});
   if(url.includes('/cockpit/decisions'))return ok({items:decisions.filter(d=>!url.includes('state=')||url.includes('state='+d.state))});
   if(url.includes('/cockpit/watches')&&method==='POST'){const x={id:'w1',account_id:'a1',broker_symbol:body.broker_symbol,timeframe:body.timeframe,mode:body.mode,pick:body.pick??'AUTO',kinds:[],status:'ACTIVE',order_mode:'PAPER',risk_pct:body.risk_pct,version:1,account_code:'VTM_A',live:{n:0}};watches=[x];return ok(x,201);}
   if(url.includes('/cockpit/watches'))return ok({items:watches});
@@ -152,7 +156,16 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.ok([...$('select[aria-label="Decision state"]').options].some(o=>o.value==='SUPERSEDED'),'superseded plans can be listed');
  button('Approve').click();await settle(8);
  assert.ok(calls.some(c=>c.url.includes('/cockpit/decisions/d1/approve')&&c.method==='POST'));
- assert.match(text(),/Placed 2 order\(s\)/);
+ // 1.48.0 (EX-05, EX-02): the message says what became of the orders; a protection step that needs a person is listed and confirmed
+ assert.match(text(),/2 order\(s\): 2 filled/);
+ const steps=$('[aria-label="Protection steps"]');
+ assert.match(steps.textContent,/EURUSD H1.*broker.*1\.078.*1\.0801.*to do by hand.*move it at the broker/i);
+ [...steps.querySelectorAll('button')].find(b=>b.textContent==='I moved the stop…').click();await settle(4);
+ fill($('[aria-label="Observed stop"]'),'1.08012');fill($('[aria-label="Protection reason"]'),'moved in the terminal');await settle(2);
+ [...$('[aria-label="Confirm protection step"]').querySelectorAll('button')].find(b=>b.textContent==='Record').click();await settle(8);
+ assert.deepEqual(calls.find(c=>c.url.includes('/cockpit/protection/s1/resolve')).body,{outcome:'MOVED',reason:'moved in the terminal',observed_stop:'1.08012'});
+ assert.match(text(),/Protection after TP1: no step needs you/);
+ console.log('PASS: cockpit: the approve message tells what became of the orders; a stop to move by hand after TP1 is listed and confirmed with the stop seen at the broker.');
  assert.ok(calls.some(c=>c.url.includes('/cockpit/view?')&&c.url.includes('order_mode=PAPER')),'the size is asked for one book');
  console.log('PASS: cockpit decisions: plan history, a hand-run loop places nothing, a held plan approved, two orders placed; size asked per book.');
 

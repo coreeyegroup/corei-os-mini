@@ -50,6 +50,8 @@ permissions), **Monitor** (problems and health) and the **audit log**.
 
 ## Organisations and isolation {#organisations}
 
+Two row rules protect every record: the **organisation** rule (a request sees its own organisation), and since 1.48.0 the **account** rule (a person whose grants name accounts sees only those). The account rule can only narrow. The order engine is the one place that reads past it, after it has confirmed the person's right to the account, because risk limits add up the whole organisation.
+
 ```tree
 Platform (the developer team that runs this installation)
   Organisation — a firm (many people, roles, approvals) or an individual (one person, family or delegates)

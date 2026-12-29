@@ -216,7 +216,7 @@ class Execution(tt.Trading):
         # The look-up sees the old price: still pending (an operator decides).
         self.ok(self.alice.post(url + '/check-broker'))
         self.assertEqual(self.order(lim['id'])['state'], 'REPLACE_PENDING')
-        res = self.ok(self.alice.post(url + '/resolve-replace', json={'outcome': 'NOT_APPLIED', 'reason': 'terminal shows 1.071'}))
+        res = self.ok(self.alice.post(url + '/resolve-replace', json={'outcome': 'NOT_APPLIED', 'reason': 'terminal shows 1.071', 'evidence': 'BROKER_TERMINAL', 'observed': 'broker terminal checked by the operator'}))
         self.assertEqual((res['state'], Decimal(res['limit_price'])), ('ACKNOWLEDGED', Decimal('1.07100')))
 
         # No answer but applied at the broker: the look-up finds the new price working and applies it.
@@ -751,7 +751,7 @@ class Execution(tt.Trading):
             for _ in range(3):
                 self.ok(self.alice.post(f"/api/trading/orders/{o2['id']}/check-broker"))
             self.assertEqual(self.order(o2['id'])['state'], 'UNKNOWN', 'not found is not proof of not filled')
-            res = self.ok(self.alice.post(f"/api/trading/orders/{o2['id']}/resolve", json={'outcome': 'NOT_FILLED', 'reason': 'Upstox order book has no such tag'}))
+            res = self.ok(self.alice.post(f"/api/trading/orders/{o2['id']}/resolve", json={'outcome': 'NOT_FILLED', 'reason': 'Upstox order book has no such tag', 'evidence': 'BROKER_TERMINAL', 'observed': 'broker terminal checked by the operator'}))
             self.assertNotIn(res['state'], ('UNKNOWN', 'FILLED'))
             # Drill 3: the process stopped after recording SUBMITTED; on restart the sync finds it working.
             o3 = self.place(a, ins, 'up-drill-3', order_type='LIMIT', limit_price=Decimal('1.07000'))

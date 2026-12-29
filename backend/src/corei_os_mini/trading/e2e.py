@@ -397,7 +397,8 @@ def _drill(r: _Run, dep: dict, track: str, scenario: str, q: dict) -> None:
         if not r.step('BLIND_CANCEL_REFUSED', refused, 'a cancel without knowing the outcome is refused', t0):
             return r.finish('FAILED')
         t0 = time.monotonic()
-        res = oms.resolve(r.actor, o['id'], oms.ResolveIn(outcome='NOT_FILLED', reason=f'End-to-end check {r.id}: venue confirms not filled'))
+        res = oms.resolve(r.actor, o['id'], oms.ResolveIn(outcome='NOT_FILLED', reason=f'End-to-end check {r.id}: venue confirms not filled', evidence='BROKER_LOOKUP',
+                                                         observed=f'end-to-end check {r.id}: the venue look-up found no order under this tag'))
         with store.transaction('read') as db:
             audited = db.execute("SELECT count(*) AS n FROM cfg_audit_log WHERE action='RESOLVE_UNKNOWN_ORDER' AND entity_id=%s", (str(o['id']),)).fetchone()['n']
             pos = _position(db, dep)

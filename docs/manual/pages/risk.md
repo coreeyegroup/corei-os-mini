@@ -46,6 +46,8 @@ Review active controls, today’s refusals and account exposure.
 ### Trading states {#states}
 Caution, reducing, halted or flatten per firm, account, strategy, instrument, run, desk, broker or user.
 
+A person limited to named accounts sees only the states, limits and utilisation of those accounts and of the firm as a whole. The pre-trade check itself always adds up every book of the organisation, also for an order such a person places.
+
 ### Approvals {#approvals}
 Playbook steps waiting for a Risk approver, and every step taken.
 

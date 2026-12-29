@@ -194,8 +194,8 @@ async def _tenant_context(request: _Request, call_next):
     if not token or not request.url.path.startswith('/api'):
         return await call_next(request)
     from starlette.concurrency import run_in_threadpool
-    tenant = await run_in_threadpool(_access_context.session_tenant, token)
-    tokens = _access_context.set_tenant(tenant)
+    tenant, accounts = await run_in_threadpool(_access_context.session_scope, token)   # 1.48.0 (AC-01): and the accounts the grants name
+    tokens = _access_context.set_tenant(tenant, accounts=accounts)
     try:
         return await call_next(request)
     finally:

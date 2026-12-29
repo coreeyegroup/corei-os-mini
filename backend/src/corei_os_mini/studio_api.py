@@ -67,6 +67,10 @@ class ResolveIn(Reason):
     leg: int = Field(ge=0, le=20)
     outcome: Literal['FILLED', 'NOT_FILLED']
     price: Decimal | None = Field(None, gt=0)
+    # 1.48.0 (EX-06): what was seen at the broker, or why nothing could be seen; the same rule as Execution › Unknown
+    evidence: Literal['BROKER_LOOKUP', 'BROKER_STATEMENT', 'BROKER_TERMINAL', 'BROKER_CONFIRMATION', 'NONE']
+    observed: str | None = Field(None, max_length=1000)
+    no_evidence_reason: str | None = Field(None, max_length=1000)
 
 
 class ContractIn(BaseModel):
@@ -264,7 +268,10 @@ def structure_adjust(run_id: UUID, payload: dict, user: Principal = Depends(_act
 @router.post('/structures/{run_id}/resolve')
 def structure_resolve(run_id: UUID, payload: dict, user: Principal = Depends(_risk)):
     d = parse(ResolveIn, payload)
-    return _j(structures.resolve_leg(user.username, run_id, d.leg, d.outcome, d.price, d.reason))
+    from .trading import oms as _oms
+    _oms.check_evidence(d)
+    return _j(structures.resolve_leg(user.username, run_id, d.leg, d.outcome, d.price, d.reason,
+                                     {'evidence': d.evidence, 'observed': d.observed, 'no_evidence_reason': d.no_evidence_reason}))
 
 
 @router.post('/structures/{run_id}/close')
