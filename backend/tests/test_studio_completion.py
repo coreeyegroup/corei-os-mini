@@ -215,7 +215,7 @@ class StudioCompletion(tt.Trading):
         self.ok(self.alice.post(f"{ST}/structures/{h['id']}/close", json={'reason': 'close with an unknown leg'}), 409)
         unk = next(i for i, x in enumerate(h['legs']) if x['status'] == 'UNKNOWN')
         with patch('corei_os_mini.trading.oms.ticket', side_effect=fake(['FILLED', 'FILLED'])):
-            r = self.ok(self.bob.post(f"{ST}/structures/{h['id']}/resolve", json={'leg': unk, 'outcome': 'FILLED', 'reason': 'broker shows it filled'}))
+            r = self.ok(self.bob.post(f"{ST}/structures/{h['id']}/resolve", json={'leg': unk, 'outcome': 'FILLED', 'reason': 'broker shows it filled', 'evidence': 'BROKER_TERMINAL', 'observed': 'broker terminal checked by the operator'}))
         self.assertEqual(r['status'], 'OPEN')
         self.assertNotIn(sent[1], sent[2:], 'the unknown leg is never re-sent; the remaining legs get new keys')
         # closing: shorts bought back first, then the hedges sold

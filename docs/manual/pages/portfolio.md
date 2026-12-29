@@ -42,6 +42,15 @@ Simulated accounts, each with its own currency, amount, markets and costs. Open 
 ### Positions {#positions}
 Inspect a position’s valuation and fills, or request closes by execution mode.
 
+**Entries of these positions (legs).** Open it under the table. Each order that opened or added to a position while a stop or target was set is one entry, with what is left of it, its own stop and target, and the fills that closed it (take-profit, stop-loss, closed by the broker, closed by an order).
+
+- A two-target plan is two entries in one position. On paper each closes at its own target, for its own quantity.
+- When one price is beyond both targets, both entries close in the same pass, each with its own order. The worker never sells more than the position holds.
+- When one price meets an entry's stop and its target, the stop is taken (the cautious reading).
+- A close you make yourself reduces the entry its order names; otherwise the oldest entry first. The exit then reads "(oldest first)".
+- The **Stop / target** column of the position shows the levels of its oldest open entry.
+- Positions opened before 1.48.0, or without a stop or target, have no entries and close whole, as before.
+
 ### Allocation {#allocation}
 Capital partitions per account, deployment weights, and rebalancing.
 

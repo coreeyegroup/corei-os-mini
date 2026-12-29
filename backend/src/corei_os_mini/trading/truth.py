@@ -88,6 +88,10 @@ DEFAULTS: dict = {
     # The size of a plan uses the book's equity. When the oldest price behind that equity is older than this many
     # minutes (0 = never asked) the size line says so (WARN) or no size is computed (REFUSE).
     'valuation_max_age_min': 60, 'valuation_stale': 'WARN',
+    # 1.48.0 (Part 3): once exit fills confirm TP1, the stop of the entry still open is moved (MOVE) or only an alert
+    # and a manual step are raised (ALERT, the behaviour before 1.48.0); to the entry's own fill price (ENTRY) or that
+    # price plus the entry's cost counted twice (ENTRY_PLUS_COSTS).
+    'tp1_stop': 'MOVE', 'tp1_stop_basis': 'ENTRY',
 }
 
 
@@ -150,6 +154,8 @@ class SettingsIn(BaseModel):
     order_lifetime: str = Field('PLAN', pattern=r'^(PLAN|GTC)$')
     valuation_max_age_min: int = Field(60, ge=0, le=100000)
     valuation_stale: str = Field('WARN', pattern=r'^(WARN|REFUSE)$')
+    tp1_stop: str = Field('MOVE', pattern=r'^(MOVE|ALERT)$')
+    tp1_stop_basis: str = Field('ENTRY', pattern=r'^(ENTRY|ENTRY_PLUS_COSTS)$')
     structure_bars: int = Field(20, ge=3, le=500)
     sl_min_atr: float = Field(0.5, ge=0.1, le=10)
     sl_max_atr: float = Field(3.0, ge=0.2, le=20)

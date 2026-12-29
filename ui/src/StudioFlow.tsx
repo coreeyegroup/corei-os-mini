@@ -42,7 +42,7 @@ function useSession(): Ctx | null {
   if (!user) return null;
   const roles: string[] = user.roles ?? [];
   return { user, canOps: roles.includes('TRADING_OPS') || roles.includes('ADMIN'), canRisk: roles.includes('RISK_APPROVER') || roles.includes('ADMIN'),
-    open: (s: string) => goto('Strategies', s) };
+    open: (s: string) => goto('Strategies', s), may: (_m: string, _r: string, fallback: boolean) => fallback };
 }
 
 function useView(): [boolean, (v: boolean) => void] {
@@ -398,8 +398,14 @@ function StructureRuns({ ctx, vid, runs }: { ctx: Ctx | null; vid: string; runs:
   const set = (k: string) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const adjust = (r: Row) => { const a = window.prompt('SHIFT (steps), CLOSE_LEG (leg #):', 'SHIFT 1'); if (!a) return; const [kind, n] = a.split(/\s+/); const why = ask('Reason:'); if (!why) return;
     void act(() => api(`studio/structures/${r.id}/adjust`, 'POST', kind === 'SHIFT' ? { action: 'SHIFT', steps: Number(n || 1), reason: why } : { action: 'CLOSE_LEG', leg: Number(n), reason: why }), 'Adjusted.'); };
-  const resolve = (r: Row) => { const leg = r.legs.findIndex((x: Row) => x.status === 'UNKNOWN' || x.status === 'WORKING'); const o = window.prompt('The broker shows this leg as FILLED or NOT_FILLED?', 'FILLED'); const why = ask('Reason:');
-    if (o && why) void act(() => api(`studio/structures/${r.id}/resolve`, 'POST', { leg, outcome: o.toUpperCase(), reason: why }), 'Leg resolved.'); };
+  const resolve = (r: Row) => { const leg = r.legs.findIndex((x: Row) => x.status === 'UNKNOWN' || x.status === 'WORKING'); const o = window.prompt('The broker shows this leg as FILLED or NOT_FILLED?', 'FILLED'); if (!o) return;
+    // 1.48.0 (EX-06): what was seen at the broker, or why nothing could be seen; a reason alone does not close a leg.
+    const seen = window.prompt('What did you see at the broker (where, when, which order or deal)? Leave empty if no evidence could be obtained.', '');
+    const none = seen !== null && !seen.trim() ? window.prompt('Why could no broker evidence be obtained? (at least 10 characters)', '') : null;
+    if (seen === null || (!seen.trim() && !none)) return;
+    const why = ask('Reason:');
+    if (why) void act(() => api(`studio/structures/${r.id}/resolve`, 'POST', { leg, outcome: o.toUpperCase(), reason: why,
+      ...(seen.trim() ? { evidence: 'BROKER_TERMINAL', observed: seen.trim() } : { evidence: 'NONE', no_evidence_reason: none }) }), 'Leg resolved.'); };
   const close = (r: Row) => { const why = ask('Close the structure. Reason:'); if (why) void act(() => api(`studio/structures/${r.id}/close`, 'POST', { reason: why }), 'Closed.'); };
   return <><h4>Options structures</h4><Msg error={error || err} notice={msg} />
     <table className="cfg-table compact"><thead><tr><th>Opened</th><th>Structure</th><th>How</th><th>Status</th><th>Legs</th><th>P&amp;L</th><th>Greeks</th><th></th></tr></thead>

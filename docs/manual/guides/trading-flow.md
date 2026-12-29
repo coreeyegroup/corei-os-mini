@@ -71,11 +71,11 @@ An order in **UNKNOWN** is never sent again. COREI asks the broker by its tag; i
 :::
 
 ## 8 · Fill, position and P&L {#fill}
-The fill updates the position in the same transaction. P&L is valued at the live mid; equity and drawdown feed back into
+The fill updates the position in the same transaction. Each order that opened the position with a stop or a target stays visible as its own **entry** (what is left of it, its levels, the fills that closed it), so a plan with two targets closes each part at its own target. When fills confirm the first target, the stop of the part still open is moved once, or a clear manual step is shown ([Signal cockpit](manual:page-cockpit)). P&L is valued at the live mid; equity and drawdown feed back into
 risk. Copy links turn a master's fill into followers' orders. → [Portfolio](manual:page-portfolio)
 
 ## 9 · Reconciliation and reports {#post-trade}
-Every few minutes COREI reads the broker's book and compares it with its own. Differences become **breaks** — shown,
+Every few minutes COREI reads the broker's book and compares it with its own. A fill the broker reports for an order that was already closed here (for example resolved by a person as not filled) is booked on that same order, with a critical alert; nothing is sent again. Differences become **breaks** — shown,
 never hidden. The journal, execution quality (TCA) and statements are built from the fills and the broker's deals.
 → [Post-trade](manual:page-post-trade)
 

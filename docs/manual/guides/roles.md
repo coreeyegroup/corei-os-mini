@@ -53,6 +53,7 @@ API actions it opens are listed in [Reference · Permissions](manual:ref-permiss
 ## Scope and limits {#scope}
 
 - A role can cover **all accounts** of the organisation or **named accounts** only.
+  With named accounts only, the person sees and changes those accounts and nothing else of the organisation: lists, totals, searches, exports, Command and single records (since 1.48.0 this is applied in the database, not per screen).
 - A role can **end on a date**.
 - A person can have **limits**: order value, daily loss, live trading allowed or not, markets.
 - **Separation of duties**: some pairs cannot be held together (for example, proposing and approving your own grant).
@@ -78,6 +79,7 @@ Entering an organisation always asks for a reason and is written to Access › A
   Advanced screens (Backfill, Collection plans, Instruments…) appear for firms and for people who switched on advanced
   screens; a link from a set-up step still opens them.
 - **Buttons:** an action you may not take is hidden or disabled, and the server refuses it anyway.
+  In Signal cockpit, the Decision queue and the order window the buttons ask the server in advance (1.48.0), so they match your exact permission. On other screens a button can still follow a broad role and the server then names the permission it needs.
 
 ## What you see in this manual {#manual}
 

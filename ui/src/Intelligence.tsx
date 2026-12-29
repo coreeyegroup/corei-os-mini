@@ -69,7 +69,7 @@ export default function Intelligence({ open }: { open: (v: View) => void }) {
     : t === 'sources' ? <SourcesView /> : t === 'correlation' ? <CorrelationView /> : t === 'strength' ? <StrengthView /> : t === 'sessions' ? <SessionsView />
     : t === 'compare' ? <MarketBoard /> : t === 'watchlists' ? <WatchlistsView canEdit={canEdit} /> : t === 'rules' ? <RulesView canEdit={canEdit} />
     : t === 'calendar' ? <CalendarView canEdit={canEdit} /> : t === 'indicators' ? <IndicatorsView canEdit={canEdit} /> : t === 'settings' ? <EngineSettings canEdit={canEdit} /> : t === 'formulas' ? <Formulas stage="Intelligence" features />
-    : t === 'graphs' ? <GraphWorkbench ctx={{ user: user ?? {}, canOps: canEdit, canRisk: (user?.roles ?? []).includes('RISK_APPROVER'), open: () => undefined }} purposes={['FEATURE']} /> : null;
+    : t === 'graphs' ? <GraphWorkbench ctx={{ user: user ?? {}, canOps: canEdit, canRisk: (user?.roles ?? []).includes('RISK_APPROVER'), open: () => undefined, may: (_m, _r, fallback) => fallback }} purposes={['FEATURE']} /> : null;
   return <div className="cfg md">
     {nav}
     <section className="cfg-main">

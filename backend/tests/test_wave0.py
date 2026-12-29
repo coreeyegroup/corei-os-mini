@@ -172,10 +172,10 @@ class Wave0(te.Execution):
         with self.connect() as db:
             db.execute("UPDATE oms_orders SET filled_qty=0.4, avg_fill_price=1.08 WHERE id=%s", (UUID(o['id']),))
         too_much = self.alice.post(f"/api/trading/orders/{o['id']}/resolve",
-                                   json={'outcome': 'FILLED', 'price': '1.08', 'quantity': '0.7', 'reason': 'broker shows a fill'})
+                                   json={'outcome': 'FILLED', 'price': '1.08', 'quantity': '0.7', 'reason': 'broker shows a fill', 'evidence': 'BROKER_STATEMENT', 'observed': 'broker statement checked by the operator', 'broker_deal_id': 'D-7'})
         self.assertEqual(too_much.status_code, 422, too_much.text)
         done = self.ok(self.alice.post(f"/api/trading/orders/{o['id']}/resolve",
-                                       json={'outcome': 'FILLED', 'price': '1.08', 'quantity': '0.6', 'reason': 'broker shows a fill'}))
+                                       json={'outcome': 'FILLED', 'price': '1.08', 'quantity': '0.6', 'reason': 'broker shows a fill', 'evidence': 'BROKER_STATEMENT', 'observed': 'broker statement checked by the operator', 'broker_deal_id': 'D-8'}))
         self.assertEqual(done['state'], 'FILLED')
 
         # A broker deal larger than the order: booked (the exposure is real) and kept as an open break.

@@ -17,6 +17,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { api, Choice, Field, StrategyRegistry, StrategyDeployments } from './Configuration';
 import { useViewVisible } from './visibility';
 import FloatingWindow from './FloatingWindow';
+import { EvidenceFields, evidenceBody, evidenceReady } from './Evidence';
 import StageShell, { DeploymentFilter, ago, key, Kpis, money, Msg, num, pill, Reasons, statePill, useData, when, type Ctx, type Row, type Section } from './StageShell';
 import { useRecordField } from './workspaceLinks';
 import { useAccountView, openAccountView, useDeploymentFocus, goto, openOrder, openOrderRisk, clearRiskOrder, useRiskOrder, useOrderFocus, clearOrderFocus, takeTicketScope, saveTicketDraft, watchTicketScope, useScanEvidence, STUDIO_REDIRECTS } from './nav';
@@ -883,6 +884,25 @@ function Accounts({ ctx }: { ctx: Ctx }) {
     <p className="cfg-note">The estimate uses starting capital and COREI’s recorded P&L. A broker deployment’s sizing basis depends on its capital partition and the availability of broker equity.</p></section>;
 }
 
+/* 1.48.0 (EX-04): what is left of each entry of a position, with its own stop and target and the fills that closed it.
+ * A two-target plan is two entries; the paper worker closes each at its own level. */
+function PositionLegs({ account }: { account: string }) {
+  const [closed, setClosed] = useState(false);
+  const [d, error] = useData<Row>(`trading/portfolio/legs?include_closed=${closed}${account ? `&account_id=${encodeURIComponent(account)}` : ''}`, 15_000, [closed, account]);
+  const rows: Row[] = d?.items ?? [];
+  const WHY: Record<string, string> = { TAKE_PROFIT: 'take-profit', STOP_LOSS: 'stop-loss', BROKER: 'closed by the broker', CLOSE: 'closed by an order' };
+  return <details className="intel-details"><summary>Entries of these positions (legs) · {rows.length}</summary>
+    <p className="cfg-note">Each order that opened or added to a position while a stop or target was set is one entry. A reduction goes to the entry its order names; otherwise to the oldest entry first.</p>
+    <label className="intel-check"><input type="checkbox" checked={closed} onChange={e => setClosed(e.target.checked)} /> Include closed entries</label>
+    <Msg error={error} />
+    <div className="cfg-scroll"><table className="cfg-table compact" aria-label="Position entries"><thead><tr><th>Instrument</th><th>Book</th><th>Side</th><th>Opened</th><th>Left</th><th>Entry price</th><th>Stop</th><th>Target</th><th>Order</th><th>Exits</th></tr></thead>
+      <tbody>{rows.map((l: Row) => <tr key={l.id}><td>{l.symbol}</td><td>{String(l.mode).toLowerCase()}</td><td>{l.side}</td><td>{num(l.quantity, 2)}</td><td><b>{num(l.remaining, 2)}</b></td><td>{l.entry_price}</td>
+        <td>{l.stop_loss ?? '–'}</td><td>{l.take_profit ?? '–'}</td><td><small>{l.client_order_id}</small></td>
+        <td><small>{(l.exits ?? []).map((x: Row) => `${num(x.quantity, 2)} at ${x.price} · ${WHY[x.reason] ?? x.reason}${x.linked ? '' : ' (oldest first)'}`).join('; ') || '–'}</small></td></tr>)}
+        {d && !rows.length && <tr><td colSpan={10} className="cfg-note">No entries are tracked: positions opened before 1.48.0, or without a stop or target, close whole as before.</td></tr>}</tbody></table></div>
+  </details>;
+}
+
 function Positions({ ctx }: { ctx: Ctx }) {
   const [closed, setClosed] = useState(false), [data, error, reload] = useData<Row>(`trading/portfolio/positions${closed ? '?include_closed=true' : ''}`, 10_000, [closed]);
   const [accountData, accountError] = useData<Row>('config/accounts', 30_000);
@@ -934,6 +954,7 @@ function Positions({ ctx }: { ctx: Ctx }) {
           <button disabled={pending} onClick={() => void flatten(p)}>Flatten {p.mode.toLowerCase()}</button>}</td></tr>)}
       {data && !visible.length && <tr><td colSpan={13} className="cfg-note">No positions match this view.</td></tr>}</tbody></table></div>
     <p className="cfg-note">Flatten requests market closes for the selected account, instrument and mode across deployments and manual trading. A request can be refused or await execution.</p>
+    <PositionLegs account={account} />
     {detail && <PositionEvidence key={detail.id} position={detail} close={() => setSelected(null)} />}
   </section>;
 }
@@ -1008,12 +1029,12 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
     try { await api(`trading/orders/${id}/modify`, 'POST', body); setAmend(null); reload(); } catch (x) { setErr((x as Error).message); } finally {setAmending(false);} };
   const cancel = () => { const reason = window.prompt('Reason for cancelling'); if (reason) void api(`trading/orders/${id}/cancel`, 'POST', { reason }).then(reload).catch(e => setErr((e as Error).message)); };
   return <FloatingWindow storageKey="corei.order.v1" title={`Order · ${o.symbol} ${o.side} ${o.quantity}`} subtitle={o.client_order_id} onClose={close}
-    footer={<div className="cfg-actions">{(['ACKNOWLEDGED', 'PARTIALLY_FILLED'].includes(o.state) || (o.state === 'SUBMITTED' && o.mode === 'PAPER') || (o.state === 'APPROVED' && o.mode === 'BROKER')) && (ctx.canOps || ctx.canRisk) && <button onClick={cancel}>Cancel order</button>}
-      {working && (!upstox || ['LIMIT','STOP'].includes(o.order_type)) && (ctx.canOps || ctx.canRisk) && !amend && <button onClick={() => setAmend({ limit_price: o.limit_price ?? '', stop_price: o.stop_price ?? '', stop_loss: upstox?'':o.stop_loss ?? '', take_profit: upstox?'':o.take_profit ?? '', quantity: '', reason: '' })}>Amend</button>}
-      {o.hold_for_approval && o.state === 'APPROVED' && ctx.canRisk && <button className="primary" onClick={() => { const reason = window.prompt('Release this LIVE order to the broker? Reason:'); if (reason) void api(`trading/orders/${id}/release`, 'POST', { reason }).then(reload).catch(e => setErr((e as Error).message)); }}>Release to broker</button>}
+    footer={<div className="cfg-actions">{(['ACKNOWLEDGED', 'PARTIALLY_FILLED'].includes(o.state) || (o.state === 'SUBMITTED' && o.mode === 'PAPER') || (o.state === 'APPROVED' && o.mode === 'BROKER')) && ctx.may('POST', '/api/trading/orders/{order_id}/cancel', ctx.canOps || ctx.canRisk) && <button onClick={cancel}>Cancel order</button>}
+      {working && (!upstox || ['LIMIT','STOP'].includes(o.order_type)) && ctx.may('POST', '/api/trading/orders/{order_id}/modify', ctx.canOps || ctx.canRisk) && !amend && <button onClick={() => setAmend({ limit_price: o.limit_price ?? '', stop_price: o.stop_price ?? '', stop_loss: upstox?'':o.stop_loss ?? '', take_profit: upstox?'':o.take_profit ?? '', quantity: '', reason: '' })}>Amend</button>}
+      {o.hold_for_approval && o.state === 'APPROVED' && ctx.may('POST', '/api/trading/orders/{order_id}/release', ctx.canRisk) && <button className="primary" onClick={() => { const reason = window.prompt('Release this LIVE order to the broker? Reason:'); if (reason) void api(`trading/orders/${id}/release`, 'POST', { reason }).then(reload).catch(e => setErr((e as Error).message)); }}>Release to broker</button>}
       {o.mode === 'BROKER' && o.broker_tag && !['FILLED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'APPROVED'].includes(o.state) && (ctx.canOps || ctx.canRisk) && <button onClick={() => void api(`trading/orders/${id}/check-broker`, 'POST').then(reload).catch(e => setErr((e as Error).message))}>Look up at the broker</button>}
-      {o.state === 'UNKNOWN' && ctx.canRisk && <button onClick={() => setRes({ outcome: 'FILLED', price: '', quantity: '', reason: '' })}>Resolve</button>}
-      {o.state === 'REPLACE_PENDING' && ctx.canRisk && <button onClick={() => setRes({ outcome: 'APPLIED', replace: true, reason: '' })}>Resolve amendment</button>}<button onClick={close}>Close</button></div>}>
+      {o.state === 'UNKNOWN' && ctx.may('POST', '/api/trading/orders/{order_id}/resolve', ctx.canRisk) && <button onClick={() => setRes({ outcome: 'FILLED', price: '', quantity: '', reason: '', evidence: 'BROKER_TERMINAL' })}>Resolve</button>}
+      {o.state === 'REPLACE_PENDING' && ctx.may('POST', '/api/trading/orders/{order_id}/resolve-replace', ctx.canRisk) && <button onClick={() => setRes({ outcome: 'APPLIED', replace: true, reason: '', evidence: 'BROKER_TERMINAL' })}>Resolve amendment</button>}<button onClick={close}>Close</button></div>}>
     <div className="cfg-form">
       <p>{statePill(o.state)} · {o.mode === 'BROKER' ? 'real' : 'paper'} · {o.order_type.toLowerCase()}{o.limit_price ? ` ${o.limit_price}` : ''}{o.stop_price ? ` stop ${o.stop_price}` : ''} {o.time_in_force} · filled {o.filled_qty}{o.avg_fill_price ? ` at ${o.avg_fill_price}` : ''}
         {o.hold_for_approval && <> · {pill('waiting for a second person', 'warn')}</>}</p>
@@ -1057,20 +1078,23 @@ function OrderDetail({ id, close, ctx }: { id: string; close: () => void; ctx: C
           <Field label="Take-profit (0 removes)"><input aria-label="Amend take profit" inputMode="decimal" value={amend.take_profit} onChange={e => setAmend({ ...amend, take_profit: e.target.value })} /></Field></div>}
         <Field label="Reason (audit log)"><input aria-label="Amend reason" value={amend.reason} onChange={e => setAmend({ ...amend, reason: e.target.value })} /></Field>
         <div className="cfg-actions"><button className="primary" disabled={amending||amend.reason.trim().length < 5}>{amending?'Amending…':'Amend order'}</button><button type="button" disabled={amending} onClick={() => setAmend(null)}>Cancel</button></div></form>}
-      {res?.replace && <form className="intel-edit" aria-label="Resolve amendment" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve-replace`, 'POST', { outcome: res.outcome, reason: res.reason })
+      {res?.replace && <form className="intel-edit" aria-label="Resolve amendment" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve-replace`, 'POST', { outcome: res.outcome, reason: res.reason, ...evidenceBody(res) })
         .then(() => { setRes(null); reload(); }).catch(x => setErr((x as Error).message)); }}>
         <p className="cfg-note">Use "Look up at the broker" first. Then state what the broker's order shows now.</p>
         <Field label="At the broker"><Choice label="Amendment outcome" value={res.outcome} options={[['APPLIED', 'The new terms are working'], ['NOT_APPLIED', 'The old terms are still working']]} onChange={v => setRes({ ...res, outcome: v })} /></Field>
+        <EvidenceFields value={res} onChange={setRes} prefix="Resolve amendment" />
         <Field label="Reason"><input aria-label="Resolve amendment reason" required minLength={5} value={res.reason} onChange={e => setRes({ ...res, reason: e.target.value })} /></Field>
-        <div className="cfg-actions"><button className="primary">Record</button></div></form>}
-      {res && !res.replace && <form className="intel-edit" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve`, 'POST', { outcome: res.outcome, reason: res.reason, price: res.price || null, quantity: res.quantity || null })
+        <div className="cfg-actions"><button className="primary" disabled={!evidenceReady(res)}>Record</button></div></form>}
+      {res && !res.replace && <form className="intel-edit" onSubmit={e => { e.preventDefault(); void api(`trading/orders/${id}/resolve`, 'POST', { outcome: res.outcome, reason: res.reason, price: res.price || null, quantity: res.quantity || null,
+        broker_deal_id: res.broker_deal_id || null, ...evidenceBody(res) })
         .then(() => { setRes(null); reload(); }).catch(x => setErr((x as Error).message)); }}>
-        <p className="cfg-note">Use "Look up at the broker" first; resolve by hand only when the broker shows nothing. COREI never sends an order with an unknown outcome again.</p>
+        <p className="cfg-note">Use "Look up at the broker" first; resolve by hand only when the broker shows nothing. COREI never sends an order with an unknown outcome again. If the broker reports a fill later, it is booked on this same order and you are alerted.</p>
         <Field label="Outcome"><Choice label="Resolve outcome" value={res.outcome} options={[['FILLED', 'Filled at the broker'], ['NOT_FILLED', 'Not filled']]} onChange={v => setRes({ ...res, outcome: v })} /></Field>
         {res.outcome === 'FILLED' && <div className="cfg-pair"><Field label="Price"><input aria-label="Resolve price" value={res.price} onChange={e => setRes({ ...res, price: e.target.value })} /></Field>
           <Field label="Quantity (blank = the rest)"><input aria-label="Resolve quantity" value={res.quantity} onChange={e => setRes({ ...res, quantity: e.target.value })} /></Field></div>}
+        <EvidenceFields value={res} onChange={setRes} prefix="Resolve" deal={res.outcome === 'FILLED'} />
         <Field label="Reason"><input aria-label="Resolve reason" required minLength={5} value={res.reason} onChange={e => setRes({ ...res, reason: e.target.value })} /></Field>
-        <div className="cfg-actions"><button className="primary">Record</button></div></form>}
+        <div className="cfg-actions"><button className="primary" disabled={!evidenceReady(res, res.outcome === 'FILLED')}>Record</button></div></form>}
       <Msg error={err} />
     </div>
   </FloatingWindow>;

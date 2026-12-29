@@ -55,6 +55,8 @@ Gates and approvals, paper / pilot / live runs, decision pipeline, overrides, op
 ### Watch {#flow-watch}
 Health and decay, why it traded, challenger
 
+In **Structures**, resolving an Unknown leg by hand asks what you saw at the broker, or why nothing could be seen (1.48.0). A reason alone does not close a leg.
+
 ### Review {#flow-review}
 Revisions, versions, research jobs, case history, desks as groups of runs
 

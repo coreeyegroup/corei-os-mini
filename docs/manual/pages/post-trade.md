@@ -43,6 +43,8 @@ Open breaks, unknown orders, today\
 ### Breaks {#breaks}
 Every difference between COREI and the broker, and what to do about it.
 
+A fill in the broker's deal list for one of COREI's own orders that was already closed here is not left as a break: it is booked on that order (1.48.0) and a critical alert names the order, the deal and who had closed it. Fills on venues without a deal list in the book still appear here as a break.
+
 ### Trade journal {#journal}
 Round trips with entry, exit, P&L, costs and how far the price went for and against.
 

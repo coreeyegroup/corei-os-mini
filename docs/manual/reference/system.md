@@ -251,3 +251,7 @@ The migration that creates each table (`backend/sql`).
 | `ops_job_runs` | `121_recovery_and_jobs.sql` |
 | `ops_conditions` | `121_recovery_and_jobs.sql` |
 | `cockpit_decision_events` | `122_plan_identity_and_events.sql` |
+| `oms_protection_legs` | `124_protection_evidence_access.sql` |
+| `oms_protection_leg_fills` | `124_protection_evidence_access.sql` |
+| `cockpit_protection_steps` | `124_protection_evidence_access.sql` |
+| `oms_order_resolutions` | `124_protection_evidence_access.sql` |

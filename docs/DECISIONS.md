@@ -2707,3 +2707,43 @@ file per day under the market-data folder gives the same evidence).
 Not decided here (owner): removing the archive files the burst left (about 22 GB), which needs a new verified base
 backup first and a release that can remove archive files.
 
+## DEC-213 · Entries, the stop after TP1, evidence for manual closes, and account scope in the database (1.48.0, MW-109)
+
+Context (audit EX-02, EX-04, EX-05, EX-06, AC-01, AC-03): a plan with two targets placed two orders into one position
+that kept one stop and one target; TP1 was read from a bar and nothing was moved; a refusal could read as a success; an
+uncertain order could be closed with a reason alone; a member limited to named accounts received the whole organisation.
+
+Decided:
+- **A position's entries are legs; legs follow fills and never lead them.** A reduction goes to the entry its order
+  names, otherwise to the oldest. The position keeps its quantity; legs only say whose it is. Legs are kept for every
+  mode; COREI acts on them only where it holds the protection itself.
+- **TP1 is complete when fills say so.** The step for the open entry is recorded before any broker is asked, with a
+  unique key per plan and entry: at most once, across restarts and repeated callbacks. Unsupported, refused and
+  unanswered are three different visible outcomes; none is retried by itself.
+- **Break-even basis is a setting** (`ENTRY` default, `ENTRY_PLUS_COSTS`), and moving at all is a setting (`MOVE`
+  default, `ALERT` = the behaviour before). The owner had not chosen; both stay available.
+- **The stop never moves to a worse place**, and the engine's existing amendment is the only broker path used.
+- **One outcome word per order**, derived from the order's state in one function.
+- **Evidence is required to close an uncertain order by hand, or the named reason none exists.** The record is
+  append-only. A late fill reopens the same order for one step (UNKNOWN) and is booked there; the first conclusion is
+  never rewritten.
+- **Account scope is a row rule, not a filter per screen.** RESTRICTIVE beside the organisation rule, so it can only
+  narrow. The order engine is the one place that lifts it, after the person's right to the account is checked, because
+  the risk authority must see the whole organisation.
+- **Buttons ask the server's own check** for the screens of this part; the broad role flags remain the fallback.
+
+Comparable practice (sources read 30 Dec 2026):
+
+| Reference | What it does well | How | Evidence | Adopt, adapt or leave out |
+|---|---|---|---|---|
+| Interactive Brokers, OCA groups | A partial fill reduces the other orders of the group by the filled quantity, with overfill protection | Order attribute `OcaType`; one order routed at a time when protection is on | IBKR FAQ "How is a partial fill for a bracket order handled in TWS?"; TWS API "OCA Types" (vendor documentation) | Adopted: exits reduce by filled quantity and the worker never sells more than is held. Left out: broker-side groups (COREI's legs are its own record) |
+| MetaTrader 5 | The stop and target of an open position can be changed by its own trade operation | `TRADE_ACTION_SLTP` on the position ticket | MQL5 reference "Trade Operation Types", "MqlTradeRequest" (vendor documentation) | Adapted: the capability exists at the broker; COREI's bridge has no such action yet, so MT5 gets a manual step. Proposal: add the bridge action |
+| PostgreSQL row security | A restrictive policy is combined with AND, so it can only narrow what permissive policies allow | `CREATE POLICY … AS RESTRICTIVE`; superusers and BYPASSRLS roles are exempt | PostgreSQL manual, "Row Security Policies" and `CREATE POLICY` (primary documentation) | Adopted as the account rule. Consequence kept in mind: the application role must stay a non-superuser, as the organisation rule already requires |
+| FIX order model (used since DEC-211) | An order's outcome can stay unknown and late executions are reported against the original order | `OrdStatus`, execution reports keyed by the order's own ids | FIX Trading Community specification (standard); inference for the late-fill handling | Adopted: a late fill lands on the original order, never a new one |
+
+Kept as they were: every order state and transition, the look-up of Unknown orders, four-eyes on LIVE, kill switches,
+position-level protection for positions without legs, the classic account scope, all broad role flags elsewhere.
+
+Not decided here (owner): an MT5 bridge action for a filled position's stop; whether view-only delegates should read
+orders of their accounts; per-button permissions on the remaining screens (Part 7).
+

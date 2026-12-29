@@ -141,9 +141,27 @@ def store_book(account_id, reply: dict, source: str = 'MT5_BRIDGE') -> int:
                               # what the deal is: a trade, or a money movement (bridge 1.12.0 sends kind; older bridges: by side)
                               str(d.get('kind') or ('TRADE' if d.get('side') in ('BUY', 'SELL') else 'OTHER'))))
             n += cur.rowcount
+        book_late_fills(db, account_id)
         book_broker_exits(db, account_id)
         db.execute("DELETE FROM pt_broker_snapshots WHERE at < now() - interval '90 days'")
         return n
+
+
+def book_late_fills(db, account_id) -> int:
+    """1.48.0 (EX-06): a deal the broker reports under one of COREI's own orders after that order was closed here (resolved
+    by a person as not filled, cancelled or expired while the answer was lost) is booked on that order. Deals of orders
+    still working are applied by the look-up, as before; each deal counts once (its ticket)."""
+    rows = db.execute("""SELECT d.ticket, d.side, d.volume, d.price, d.at, o.id AS oid FROM pt_broker_deals d JOIN oms_orders o ON o.id=d.order_id
+                         WHERE d.account_id=%s AND d.kind='TRADE' AND d.at > now() - interval '30 days' AND o.mode='BROKER'
+                           AND o.state = ANY(%s) AND d.side=o.side AND o.filled_qty < o.quantity AND d.volume > 0 AND d.price > 0
+                           AND NOT EXISTS (SELECT 1 FROM oms_fills f WHERE f.account_id=d.account_id AND f.broker_deal_id=d.ticket)
+                         ORDER BY d.at""", (str(account_id), list(oms.LATE))).fetchall()
+    n = 0
+    for d in rows:
+        o = dict(db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(d['oid']),)).fetchone())
+        if oms.late_fill(db, o, D(d['volume']), D(d['price']), str(d['ticket']), d['at']):
+            n += 1
+    return n
 
 
 def book_broker_exits(db, account_id) -> int:
@@ -157,7 +175,7 @@ def book_broker_exits(db, account_id) -> int:
                          ORDER BY d.at""", (str(account_id), magic)).fetchall()
     n = 0
     for d in rows:
-        opener = db.execute("""SELECT o.deployment_id, o.instrument_id FROM pt_broker_deals x JOIN oms_orders o ON o.id=x.order_id
+        opener = db.execute("""SELECT o.id, o.deployment_id, o.instrument_id FROM pt_broker_deals x JOIN oms_orders o ON o.id=x.order_id
                                WHERE x.account_id=%s AND x.position_id=%s AND x.entry='IN' AND x.order_id IS NOT NULL LIMIT 1""",
                             (str(account_id), d['position_id'])).fetchone()
         if not opener:
@@ -169,19 +187,30 @@ def book_broker_exits(db, account_id) -> int:
         if qty <= 0 or (d['side'] == 'SELL') != (held > 0):
             continue
         _book_fill(db, 'broker', account_id, opener['instrument_id'], opener['deployment_id'], d['side'], qty, D(d['price']), d['ticket'],
-                   {'broker_exit': d['reason'] or 'broker', 'ticket': d['ticket'], 'sent': False}, 'PROTECT')
+                   {'broker_exit': d['reason'] or 'broker', 'ticket': d['ticket'], 'sent': False}, 'PROTECT',
+                   # 1.48.0 (EX-02/EX-04): the exit names the entry it closed (the broker position's opening order) and why
+                   origin={'kind': 'PROTECT', 'opening_order_id': str(opener['id']), 'reason': _exit_reason(d['reason'])})
         n += 1
     return n
 
 
-def _book_fill(db, actor: str, account_id, instrument_id, deployment_id, side: str, qty: Decimal, price: Decimal, deal_id, detail: dict, source: str) -> dict:
+def _exit_reason(broker_reason) -> str:
+    """The broker's word for why it closed a position, as one of the reasons a leg exit records."""
+    word = str(broker_reason or '').upper()
+    return 'TAKE_PROFIT' if 'TP' in word or 'TAKE' in word else 'STOP_LOSS' if 'SL' in word or 'STOP' in word else 'BROKER'
+
+
+def _book_fill(db, actor: str, account_id, instrument_id, deployment_id, side: str, qty: Decimal, price: Decimal, deal_id, detail: dict, source: str,
+               origin: dict | None = None) -> dict:
     """A fill the broker made without a COREI order (a broker-side exit, an adopted position): an order record that was
     never sent, then its fill — so the order history and the position stay complete."""
     cid = oms.client_order_id(f"{source.lower()}:{account_id}:{deal_id or uuid4()}")
     o = dict(db.execute("""INSERT INTO oms_orders(id, client_order_id, account_id, instrument_id, deployment_id, broker_symbol, side, order_type, quantity, mode,
-                           state, source, created_by, adapter, reduce_only) VALUES (%s,%s,%s,%s,%s,%s,%s,'MARKET',%s,'BROKER','NEW',%s,%s,'BROKER_SIDE',%s) RETURNING *""",
+                           state, source, created_by, adapter, reduce_only, ticket_origin)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,'MARKET',%s,'BROKER','NEW',%s,%s,'BROKER_SIDE',%s,%s) RETURNING *""",
                         (uuid4(), cid, str(account_id), str(instrument_id), str(deployment_id) if deployment_id else None,
-                         trading_symbol(db, account_id, instrument_id), side, qty, source, actor, source == 'PROTECT')).fetchone())
+                         trading_symbol(db, account_id, instrument_id), side, qty, source, actor, source == 'PROTECT',
+                         json.dumps(origin) if origin else None)).fetchone())
     db.execute("INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,NULL,'NEW',%s,%s)", (str(o['id']), json.dumps(detail), actor))
     for to in ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED'):
         o = oms._move(db, o, to, actor, detail)

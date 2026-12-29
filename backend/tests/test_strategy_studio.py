@@ -255,7 +255,7 @@ class StrategyStudio(tt.Trading):
         self.assertEqual(sorted(x['status'] for x in h['legs']), ['FILLED', 'NOT_SENT', 'NOT_SENT', 'UNKNOWN'])
         self.ok(self.alice.post(f"{ST}/structures/{h['id']}/close", json={'reason': 'close with an unknown leg'}), 409)
         unk = next(i for i, x in enumerate(h['legs']) if x['status'] == 'UNKNOWN')
-        r = self.ok(self.bob.post(f"{ST}/structures/{h['id']}/resolve", json={'leg': unk, 'outcome': 'FILLED', 'reason': 'broker order book shows it filled'}))
+        r = self.ok(self.bob.post(f"{ST}/structures/{h['id']}/resolve", json={'leg': unk, 'outcome': 'FILLED', 'reason': 'broker order book shows it filled', 'evidence': 'BROKER_TERMINAL', 'observed': 'broker terminal checked by the operator'}))
         self.assertEqual(r['status'], 'OPEN')
         self.assertTrue(all(x['status'] == 'FILLED' for x in r['legs']))
         # Adjust: a shift within the limits; a new naked short beyond the delta limit is refused

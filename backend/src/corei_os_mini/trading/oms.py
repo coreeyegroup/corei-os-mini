@@ -23,6 +23,7 @@ Architectural position: Stage 7, after risk.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -35,7 +36,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .. import config_store as store
 from ..md import markets
-from . import portfolio, risk
+from ..access import context as _access
+from . import legs as _legs, portfolio, risk
 from .common import D, ZERO, deployments, instrument, pinned_quote, quantize, quote, require_trading_account, settings, trading_symbol
 
 OPEN = ('APPROVED', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'CANCEL_PENDING', 'REPLACE_PENDING', 'UNKNOWN')
@@ -50,6 +52,51 @@ TRANSITIONS = {
     'CANCEL_PENDING': {'CANCELLED', 'FILLED', 'PARTIALLY_FILLED', 'UNKNOWN', 'ACKNOWLEDGED', 'EXPIRED'},
     'UNKNOWN': {'FILLED', 'PARTIALLY_FILLED', 'CANCELLED', 'REJECTED', 'ACKNOWLEDGED', 'EXPIRED'},
 }
+
+
+def _engine(fn):
+    """1.48.0 (AC-01): the order engine acts for the whole organisation. A member limited to named accounts places an
+    order only after require_trading_account allowed that account; from there the risk check adds up the organisation's
+    other books and a fill may place a follower's order, so the member's row limit is lifted for the call and put back."""
+    @functools.wraps(fn)
+    def inner(db, *args, **kwargs):
+        with _access.engine(db):
+            return fn(db, *args, **kwargs)
+    return inner
+
+
+OUTCOME_WORDS = {'REFUSED': 'refused by the risk check', 'HELD': 'held for a second person', 'ACCEPTED': 'accepted, waiting to be sent',
+                 'SENT': 'sent and working', 'PARTIAL': 'partly filled', 'FILLED': 'filled', 'UNKNOWN': 'outcome unknown: being looked up',
+                 'ENDED': 'ended without a fill'}
+
+
+def outcome(order: dict) -> dict:
+    """The one word for what became of an order, the same at every place a person starts one (1.48.0, EX-05):
+    REFUSED, HELD, ACCEPTED, SENT, PARTIAL, FILLED, UNKNOWN or ENDED, with its plain text and the order to open."""
+    s = order.get('state')
+    word = ('REFUSED' if s == 'REJECTED' else 'HELD' if s == 'APPROVED' and order.get('hold_for_approval') else 'ACCEPTED' if s in ('NEW', 'APPROVED')
+            else 'SENT' if s in ('SUBMITTED', 'ACKNOWLEDGED', 'CANCEL_PENDING', 'REPLACE_PENDING') else 'PARTIAL' if s == 'PARTIALLY_FILLED'
+            else 'FILLED' if s == 'FILLED' else 'UNKNOWN' if s == 'UNKNOWN' else 'ENDED')
+    reasons = order.get('reasons')
+    if isinstance(reasons, str):
+        try:
+            reasons = json.loads(reasons)
+        except ValueError:
+            reasons = [reasons]
+    return {'word': word, 'text': OUTCOME_WORDS[word], 'order_id': str(order['id']) if order.get('id') else None, 'state': s,
+            'client_order_id': order.get('client_order_id'), 'reasons': list(reasons or []) if word == 'REFUSED' else []}
+
+
+def outcomes(orders: list[dict]) -> dict:
+    """A batch in one truthful line: how many of each word, and never "placed" when every order was refused."""
+    each = [outcome(o) for o in orders]
+    count: dict[str, int] = {}
+    for x in each:
+        count[x['word']] = count.get(x['word'], 0) + 1
+    order = ('FILLED', 'PARTIAL', 'SENT', 'ACCEPTED', 'HELD', 'UNKNOWN', 'REFUSED', 'ENDED')
+    text = ' · '.join(f"{count[w]} {OUTCOME_WORDS[w]}" for w in order if count.get(w))
+    return {'orders': each, 'count': count, 'text': text or 'no order',
+            'all_refused': bool(each) and count.get('REFUSED', 0) == len(each)}
 
 
 def client_order_id(seed: str) -> str:
@@ -70,6 +117,7 @@ def _move(db, order: dict, to: str, actor: str, detail: dict | None = None, **fi
     return dict(row)
 
 
+@_engine
 def _fill(db, order: dict, qty: Decimal, price: Decimal, q: dict | None, actor: str, at: datetime, deal_id: str | None = None,
           detail: dict | None = None, *, copy_to_followers: bool = True) -> dict:
     """One fill: the position in the same transaction, then the order's state. A broker deal is applied once (its ticket)."""
@@ -99,6 +147,7 @@ def _fill(db, order: dict, qty: Decimal, price: Decimal, q: dict | None, actor: 
                 str(order['instrument_id']), order['side'], qty, price, q and q['bid'], q and q['ask'], slip, realised,
                 ins.get('quote_currency') or 'USD', order['mode'], at, str(deal_id) if deal_id is not None else None, latency, arrival,
                 fill.get('commission') or Decimal(0)))
+    _legs.on_fill(db, order, fill)   # 1.48.0 (EX-04): which entry this fill opened or reduced, and why
     filled = D(order['filled_qty']) + qty
     if filled > D(order['quantity']):
         # The broker reports more than the order asked for. The exposure is real, so it is booked (never dropped), and
@@ -148,6 +197,7 @@ def _expiry(db, ins: dict, tif: str, at: datetime, q: dict | None) -> datetime |
     return at + timedelta(hours=24)
 
 
+@_engine
 def place(db, *, account_id, instrument_id, side: str, quantity: Decimal, order_type: str = 'MARKET', limit_price: Decimal | None = None,
           time_in_force: str = 'GTC', mode: str = 'PAPER', deployment: dict | None = None, intent_id=None, seed: str, actor: str,
           source: str = 'MANUAL', flatten: bool = False, at: datetime | None = None, data_source: tuple | None = None,
@@ -342,7 +392,9 @@ def match(db, now: datetime) -> dict:
 def protect(db, now: datetime) -> dict:
     """Protective exits COREI watches itself: every paper position, and real positions on brokers that do not hold the
     stop (Upstox). MT5 holds them at the broker (sent with the order) and its exits are booked from its deals.
-    A level touched → a market order that closes the position for its own book, allowed through a kill switch."""
+    A level touched → a market order that closes for its own book, allowed through a kill switch.
+    1.48.0 (EX-04): a position whose entries are tracked as legs is closed leg by leg, each at its own stop and target
+    and for its own remaining quantity; a position without legs (opened before 1.48.0) closes whole, as before."""
     from . import brokers
     closed = 0
     rows = db.execute('SELECT p.*, d.strategy_id FROM pf_positions p LEFT JOIN cfg_deployments d ON d.id=p.deployment_id '
@@ -359,44 +411,64 @@ def protect(db, now: datetime) -> dict:
                            'AND (stop_loss IS NOT NULL OR take_profit IS NOT NULL)', (r['id'],)).fetchone()
             if not r:
                 continue
-            opening = db.execute("""SELECT o.* FROM oms_fills f JOIN oms_orders o ON o.id=f.order_id
-                                   WHERE f.account_id=%s AND f.instrument_id=%s AND f.mode='PAPER'
-                                     AND f.deployment_id IS NOT DISTINCT FROM %s AND f.at=%s AND f.side=%s
-                                   ORDER BY o.created_at, o.id LIMIT 1""",
-                                 (r['account_id'], r['instrument_id'], r['deployment_id'], r['opened_at'],
-                                  'BUY' if D(r['quantity']) > 0 else 'SELL')).fetchone()
-            q = pinned_quote(db, r['account_id'], r['instrument_id'], _decision_quote(db, opening), dep) if opening else None
-        else:
-            q = quote(db, r['account_id'], r['instrument_id'])
-        if not q:
-            continue
-        if paper:
-            ins = instrument(db, r['instrument_id'])
-            market = markets.market_for(ins.get('market'), q['broker_symbol'], '', ins.get('asset_class') or '')
-            max_age = int(settings(db).get('max_quote_age_seconds') or 60)
-            from . import reference   # 1.26.0 (CR-21): exchange holidays too, not only the weekday session
-            if not reference.is_open(db, market, now, r['instrument_id']) or risk.paper_quote_problem(db, q, now, max_age):
-                continue
         long = D(r['quantity']) > 0
-        px = q['bid'] if long else q['ask']
-        hit = None
-        if r['stop_loss'] is not None and ((long and px <= D(r['stop_loss'])) or (not long and px >= D(r['stop_loss']))):
-            hit = f"stop-loss {D(r['stop_loss']).normalize()} touched at {px}"
-        elif r['take_profit'] is not None and ((long and px >= D(r['take_profit'])) or (not long and px <= D(r['take_profit']))):
-            hit = f"take-profit {D(r['take_profit']).normalize()} touched at {px}"
-        if not hit:
-            continue
-        if db.execute('SELECT 1 FROM oms_orders WHERE account_id=%s AND instrument_id=%s AND deployment_id IS NOT DISTINCT FROM %s '
-                      'AND mode=%s AND state = ANY(%s)' + (' AND reduce_only' if paper else ''),
-                      (r['account_id'], r['instrument_id'], r['deployment_id'], r['mode'], list(OPEN))).fetchone():
-            continue  # a close is already on its way
-        o = place(db, account_id=r['account_id'], instrument_id=r['instrument_id'], side='SELL' if long else 'BUY', quantity=abs(D(r['quantity'])),
-                  mode=r['mode'], deployment=dep, seed=f"protect:{r['id']}:{r['opened_at'].isoformat() if r['opened_at'] else ''}:{now:%Y%m%d%H%M}",
-                  actor='protect', source='PROTECT', flatten=True, at=now, paper_quote=q if paper else None)
-        if not o.get('duplicate'):
-            db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
-                       (str(o['id']), o['state'], o['state'], json.dumps({'reason': hit}), 'protect'))
-            closed += int(o['state'] != 'REJECTED')
+        tracked = _legs.open_legs(db, r['account_id'], r['instrument_id'], r['mode'], r['deployment_id'], lock=True)
+        units = [{'leg': leg, 'stop': leg['stop_loss'], 'take': leg['take_profit'], 'quantity': D(leg['remaining'])} for leg in tracked
+                 if leg['side'] == ('BUY' if long else 'SELL') and (leg['stop_loss'] is not None or leg['take_profit'] is not None)]
+        if not tracked:
+            units = [{'leg': None, 'stop': r['stop_loss'], 'take': r['take_profit'], 'quantity': abs(D(r['quantity']))}]
+        available = abs(D(r['quantity']))
+        for unit in units:
+            leg = unit['leg']
+            if available <= 0:
+                break
+            if paper:
+                if leg:
+                    opening = db.execute('SELECT * FROM oms_orders WHERE id=%s', (str(leg['order_id']),)).fetchone()
+                else:
+                    opening = db.execute("""SELECT o.* FROM oms_fills f JOIN oms_orders o ON o.id=f.order_id
+                                           WHERE f.account_id=%s AND f.instrument_id=%s AND f.mode='PAPER'
+                                             AND f.deployment_id IS NOT DISTINCT FROM %s AND f.at=%s AND f.side=%s
+                                           ORDER BY o.created_at, o.id LIMIT 1""",
+                                         (r['account_id'], r['instrument_id'], r['deployment_id'], r['opened_at'], 'BUY' if long else 'SELL')).fetchone()
+                q = pinned_quote(db, r['account_id'], r['instrument_id'], _decision_quote(db, opening), dep) if opening else None
+            else:
+                q = quote(db, r['account_id'], r['instrument_id'])
+            if not q:
+                continue
+            if paper:
+                ins = instrument(db, r['instrument_id'])
+                market = markets.market_for(ins.get('market'), q['broker_symbol'], '', ins.get('asset_class') or '')
+                max_age = int(settings(db).get('max_quote_age_seconds') or 60)
+                from . import reference   # 1.26.0 (CR-21): exchange holidays too, not only the weekday session
+                if not reference.is_open(db, market, now, r['instrument_id']) or risk.paper_quote_problem(db, q, now, max_age):
+                    continue
+            px = q['bid'] if long else q['ask']
+            hit = why = None
+            # The stop is checked first: when one price satisfies both, the cautious reading is the loss.
+            if unit['stop'] is not None and ((long and px <= D(unit['stop'])) or (not long and px >= D(unit['stop']))):
+                hit, why = f"stop-loss {D(unit['stop']).normalize()} touched at {px}", 'STOP_LOSS'
+            elif unit['take'] is not None and ((long and px >= D(unit['take'])) or (not long and px <= D(unit['take']))):
+                hit, why = f"take-profit {D(unit['take']).normalize()} touched at {px}", 'TAKE_PROFIT'
+            if not hit:
+                continue
+            if db.execute('SELECT 1 FROM oms_orders WHERE account_id=%s AND instrument_id=%s AND deployment_id IS NOT DISTINCT FROM %s '
+                          'AND mode=%s AND state = ANY(%s)' + (' AND reduce_only' if paper else ''),
+                          (r['account_id'], r['instrument_id'], r['deployment_id'], r['mode'], list(OPEN))).fetchone():
+                break  # a close is already on its way
+            quantity = min(unit['quantity'], available)
+            seed = (f"protect:leg:{leg['id']}:{now:%Y%m%d%H%M}" if leg else
+                    f"protect:{r['id']}:{r['opened_at'].isoformat() if r['opened_at'] else ''}:{now:%Y%m%d%H%M}")
+            origin = {'kind': 'PROTECT', 'reason': why, **({'leg_id': str(leg['id']), 'opening_order_id': str(leg['order_id'])} if leg else {})}
+            o = place(db, account_id=r['account_id'], instrument_id=r['instrument_id'], side='SELL' if long else 'BUY', quantity=quantity,
+                      mode=r['mode'], deployment=dep, seed=seed, actor='protect', source='PROTECT', flatten=True, at=now,
+                      paper_quote=q if paper else None, ticket_origin=origin)
+            if not o.get('duplicate'):
+                db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
+                           (str(o['id']), o['state'], o['state'], json.dumps({'reason': hit, **({'leg_id': str(leg['id'])} if leg else {})}), 'protect'))
+                if o['state'] != 'REJECTED':
+                    closed += 1
+                    available -= D(o.get('filled_qty') or 0) if paper else quantity
     return {'protective_exits': closed}
 
 
@@ -573,14 +645,59 @@ def _replace_at_broker(actor: str, order_id, o: dict, changes: dict) -> dict:
         return store.clean(cur)
 
 
-class ResolveReplaceIn(BaseModel):
+Evidence = Literal['BROKER_LOOKUP', 'BROKER_STATEMENT', 'BROKER_TERMINAL', 'BROKER_CONFIRMATION', 'NONE']
+EVIDENCE_WORDS = {'BROKER_LOOKUP': "COREI's own look-up at the broker", 'BROKER_STATEMENT': "the broker's statement or trade history",
+                  'BROKER_TERMINAL': "the broker's terminal or order book, read by a person", 'BROKER_CONFIRMATION': "the broker's written confirmation",
+                  'NONE': 'no broker evidence could be obtained'}
+
+
+class _Evidence(BaseModel):
+    """1.48.0 (EX-06): what a person saw at the broker before closing an uncertain order by hand, or why nothing could
+    be seen. A reason alone no longer closes it."""
+    evidence: Evidence
+    observed: str | None = Field(default=None, max_length=1000)             # what was seen: where, when, which order, deal or ticket
+    no_evidence_reason: str | None = Field(default=None, max_length=1000)   # evidence = NONE: why none could be obtained
+
+
+def check_evidence(data: _Evidence, needs_deal: bool = False, deal_id: str | None = None) -> None:
+    """The rule itself, for every place a person closes an uncertain order or leg by hand."""
+    if data.evidence == 'NONE':
+        if len((data.no_evidence_reason or '').strip()) < 10:
+            raise HTTPException(422, 'Without broker evidence, say why none could be obtained (at least 10 characters), for example '
+                                     '"the broker\'s terminal was unreachable; support confirmed by phone, no reference given".')
+    else:
+        if len((data.observed or '').strip()) < 5:
+            raise HTTPException(422, 'Say what you saw at the broker: where you looked, when, and the order, deal or ticket you found or did not find.')
+        if needs_deal and not (deal_id or '').strip():
+            raise HTTPException(422, "A fill with broker evidence needs the broker's deal or trade number, so a later report of the same fill is not counted twice.")
+
+
+def _evidence(db, o: dict, data: _Evidence, needs_deal: bool, deal_id: str | None) -> dict:
+    """Check the evidence a person gives and return what COREI itself knew when they decided."""
+    check_evidence(data, needs_deal, deal_id)
+    last = db.execute('SELECT at, actor, detail FROM oms_order_events WHERE order_id=%s ORDER BY id DESC LIMIT 1', (str(o['id']),)).fetchone()
+    return {'checks': o.get('checks') or 0, 'broker_order_id': o.get('broker_order_id'), 'broker_tag': o.get('broker_tag'),
+            'last_event': {'at': last['at'].isoformat(), 'actor': last['actor'], 'detail': last['detail']} if last else None}
+
+
+def _resolution(db, o: dict, actor: str, kind: str, outcome_word: str, reason: str, data: _Evidence, observed: dict, lookup: dict) -> int:
+    row = db.execute("""INSERT INTO oms_order_resolutions(order_id, account_id, actor, kind, outcome, reason, evidence, observed, no_evidence_reason, lookup)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                     (str(o['id']), str(o['account_id']), actor, kind, outcome_word, reason, data.evidence,
+                      json.dumps({'text': (data.observed or '').strip() or None, **observed}, default=str),
+                      (data.no_evidence_reason or '').strip() or None, json.dumps(lookup, default=str))).fetchone()
+    return row['id']
+
+
+class ResolveReplaceIn(_Evidence):
     model_config = ConfigDict(extra='forbid')
     outcome: Literal['APPLIED', 'NOT_APPLIED']
     reason: str = Field(min_length=5, max_length=500)
 
 
 def resolve_replace(actor: str, order_id: UUID, data: ResolveReplaceIn) -> dict:
-    """An amendment with no answer: an operator states what the broker holds (after checking it), audited."""
+    """An amendment with no answer: an operator states what the broker holds, with what they saw there or why nothing
+    could be seen (1.48.0), audited."""
     with store.transaction('write') as db:
         o = db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (str(order_id),)).fetchone()
         if not o:
@@ -589,10 +706,13 @@ def resolve_replace(actor: str, order_id: UUID, data: ResolveReplaceIn) -> dict:
         require_trading_account(db, actor, o['account_id'])
         if o['state'] != 'REPLACE_PENDING':
             raise HTTPException(409, 'Only an order with an amendment waiting for the broker is resolved this way.')
-        return store.clean(close_replace(db, o, data.outcome == 'APPLIED', actor, {'resolved_by_operator': True, 'reason': data.reason}))
+        lookup = _evidence(db, o, data, False, None)
+        rid = _resolution(db, o, actor, 'REPLACE', data.outcome, data.reason, data, {}, lookup)
+        return store.clean(close_replace(db, o, data.outcome == 'APPLIED', actor,
+                                         {'resolved_by_operator': True, 'reason': data.reason, 'evidence': data.evidence, 'resolution_id': rid}))
 
 
-class ResolveIn(BaseModel):
+class ResolveIn(_Evidence):
     model_config = ConfigDict(extra='forbid')
     outcome: Literal['FILLED', 'NOT_FILLED']
     price: Decimal | None = Field(default=None, gt=0, max_digits=38, decimal_places=12)
@@ -602,7 +722,8 @@ class ResolveIn(BaseModel):
 
 
 def resolve(actor: str, order_id: UUID, data: ResolveIn) -> dict:
-    """An order in UNKNOWN: an operator states what the broker did (after checking the broker), audited. Never re-sent."""
+    """An order in UNKNOWN: an operator states what the broker did, with what they saw at the broker or why nothing could
+    be seen (1.48.0, EX-06), audited. Never re-sent. A fill the broker reports later is booked on this same order."""
     with store.transaction('write') as db:
         o = db.execute('SELECT * FROM oms_orders WHERE id=%s FOR UPDATE', (order_id,)).fetchone()
         if not o:
@@ -611,9 +732,12 @@ def resolve(actor: str, order_id: UUID, data: ResolveIn) -> dict:
         require_trading_account(db, actor, o['account_id'])
         if o['state'] != 'UNKNOWN':
             raise HTTPException(409, 'Only an order whose outcome is unknown is resolved this way.')
+        lookup = _evidence(db, o, data, data.outcome == 'FILLED', data.broker_deal_id)
         store.audit(db, actor, 'RESOLVE_UNKNOWN_ORDER', 'order', order_id, store.clean(o), data.model_dump(mode='json'), data.reason)
         if data.outcome == 'NOT_FILLED':
-            return store.clean(_move(db, o, 'CANCELLED', actor, {'resolved': 'not filled', 'reason': data.reason}))
+            rid = _resolution(db, o, actor, 'ORDER', 'NOT_FILLED', data.reason, data, {}, lookup)
+            return store.clean(_move(db, o, 'CANCELLED', actor, {'resolved': 'not filled', 'reason': data.reason, 'evidence': data.evidence,
+                                                                 'resolution_id': rid}))
         if not data.price:
             raise HTTPException(422, 'A filled outcome needs the fill price the broker reports.')
         remaining = D(o['quantity']) - D(o['filled_qty'])
@@ -623,8 +747,49 @@ def resolve(actor: str, order_id: UUID, data: ResolveIn) -> dict:
         if qty > remaining:
             raise HTTPException(422, f'The stated fill ({qty}) is more than the order has left ({remaining}). '
                                      'If the broker really filled more, record what remains here and raise the excess as a break.')
+        rid = _resolution(db, o, actor, 'ORDER', 'FILLED', data.reason, data, {'deal_id': data.broker_deal_id, 'quantity': str(qty), 'price': str(data.price)}, lookup)
         return store.clean(_fill(db, o, qty, data.price, None, actor, datetime.now(timezone.utc), deal_id=data.broker_deal_id,
-                                 detail={'resolved_by_person': True}))
+                                 detail={'resolved_by_person': True, 'evidence': data.evidence, 'resolution_id': rid}))
+
+
+LATE = ('CANCELLED', 'EXPIRED', 'REJECTED')
+
+
+def late_fill(db, o: dict, qty: Decimal, price: Decimal, deal_id: str, at: datetime, actor: str = 'broker') -> dict | None:
+    """A fill the broker reports for an order COREI had already closed (a person resolved it as not filled, or it was
+    cancelled or expired while the answer was lost). The fill is real, so it is booked on that same order: never a new
+    order, never a resend. The order's outcome is uncertain again for one step (UNKNOWN), then filled or partly filled;
+    the earlier conclusion stays on record, the correction is added beside it, and a critical alert names both."""
+    if o['state'] not in LATE or o['mode'] != 'BROKER':
+        return None
+    if db.execute('SELECT 1 FROM oms_fills WHERE account_id=%s AND broker_deal_id=%s', (str(o['account_id']), str(deal_id))).fetchone():
+        return None
+    remaining = D(o['quantity']) - D(o['filled_qty'])
+    take = min(qty, remaining)
+    if take <= 0:
+        return None
+    was = o['state']
+    earlier = db.execute("SELECT id, actor, at, outcome FROM oms_order_resolutions WHERE order_id=%s AND kind='ORDER' ORDER BY id DESC LIMIT 1", (str(o['id']),)).fetchone()
+    row = dict(db.execute("UPDATE oms_orders SET state='UNKNOWN', completed_at=NULL, version=version+1, updated_at=now() WHERE id=%s RETURNING *",
+                          (str(o['id']),)).fetchone())
+    db.execute('INSERT INTO oms_order_events(order_id, state_from, state_to, detail, actor) VALUES (%s,%s,%s,%s,%s)',
+               (str(o['id']), was, 'UNKNOWN', json.dumps({'late_fill': {'deal': str(deal_id), 'quantity': str(qty), 'price': str(price), 'at': at.isoformat()},
+                                                           'was': was, 'earlier_resolution': earlier and earlier['id']}), actor))
+    db.execute("""INSERT INTO oms_order_resolutions(order_id, account_id, actor, kind, outcome, reason, evidence, observed, lookup)
+                  VALUES (%s,%s,%s,'ORDER','LATE_FILL',%s,'BROKER_STATEMENT',%s,%s)""",
+               (str(o['id']), str(o['account_id']), actor,
+                f"the broker reported a fill after this order was closed as {was.lower()}" + (f" by {earlier['actor']}" if earlier else ''),
+                json.dumps({'deal_id': str(deal_id), 'quantity': str(take), 'price': str(price), 'at': at.isoformat()}),
+                json.dumps({'corrects_resolution': earlier and earlier['id']})))
+    out = _fill(db, row, take, price, None, actor, at, deal_id=str(deal_id), detail={'late_fill': True, 'was': was})
+    _alert(db, 'CRITICAL', f"Late fill on an order closed as {was.lower()}",
+           f"Order {o['client_order_id']}: the broker reports {take.normalize()} filled at {price} (deal {deal_id})"
+           + (f", after {earlier['actor']} resolved it as {earlier['outcome'].replace('_', ' ').lower()}" if earlier else '')
+           + '. It is booked on the same order; nothing was sent again. Check the position and its protection.',
+           {'order_id': o['id'], 'account_id': o['account_id']})
+    store.audit(db, actor, 'LATE_FILL', 'order', o['id'], {'state': was}, {'state': out['state'], 'deal': str(deal_id), 'quantity': str(take)},
+                'fill reported by the broker after the order was closed')
+    return out
 
 
 Money = Field(default=None, gt=0, max_digits=38, decimal_places=12)
@@ -804,7 +969,8 @@ def ticket(actor: str, data: TicketIn) -> dict:
         from . import execution
         execution.dispatch_soon()
     if data.route != 'SPLIT_EQUAL':
-        return out[0] if len(out) == 1 else {**out[0], 'legs': out}
+        # 1.48.0 (EX-05): the same outcome words as every other place an order is started
+        return {**(out[0] if len(out) == 1 else {**out[0], 'legs': out}), 'outcome': outcomes(out)}
     routed = sum((D(row['quantity']) for row in out), ZERO)
     filled = ZERO
     overfilled = ZERO
@@ -820,7 +986,7 @@ def ticket(actor: str, data: TicketIn) -> dict:
             uncertain += remaining
         elif row['state'] in OPEN:
             working += remaining
-    return {**out[0], 'legs': out, 'route_progress': {
+    return {**out[0], 'legs': out, 'outcome': outcomes(out), 'route_progress': {
         'requested_quantity': str(data.quantity), 'routed_quantity': str(routed), 'filled_quantity': str(filled),
         'working_quantity': str(working), 'uncertain_quantity': str(uncertain), 'unrouted_quantity': str(data.quantity - routed),
         'overfilled_quantity': str(overfilled),

@@ -113,6 +113,7 @@ Every permission a role can hold, then every API route with the permission it ne
 | POST | `/api/access/invites` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/access/invites/{invite_id}/resend` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/access/invites/{invite_id}/revoke` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
+| POST | `/api/access/may` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/access/me` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/access/me/drop-classic-roles` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/access/me/history` | `AUTH` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
@@ -243,6 +244,8 @@ Every permission a role can hold, then every API route with the permission it ne
 | GET | `/api/cockpit/formula` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/cockpit/grades` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/cockpit/history` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
+| GET | `/api/cockpit/protection` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
+| POST | `/api/cockpit/protection/{step_id}/resolve` | `trading.order.place` | TRADING_OPS |
 | GET | `/api/cockpit/settings` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | PUT | `/api/cockpit/settings` | `org.settings.edit` | ADMIN |
 | GET | `/api/cockpit/targets` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
@@ -732,6 +735,7 @@ Every permission a role can hold, then every API route with the permission it ne
 | PUT | `/api/trading/portfolio/deployments/{deployment_id}/allocation` | `portfolio.allocate` | RISK_APPROVER |
 | GET | `/api/trading/portfolio/equity/{account_id}` | `portfolio.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/trading/portfolio/flatten` | `risk.kill.switch` | RISK_APPROVER, TRADING_OPS |
+| GET | `/api/trading/portfolio/legs` | `portfolio.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/trading/portfolio/partitions` | `portfolio.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/trading/portfolio/partitions` | `portfolio.allocate` | RISK_APPROVER |
 | DELETE | `/api/trading/portfolio/partitions/{partition_id}` | `portfolio.allocate` | RISK_APPROVER |

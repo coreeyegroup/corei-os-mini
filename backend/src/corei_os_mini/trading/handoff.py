@@ -227,7 +227,8 @@ def execute(actor: str, intent_id: UUID, data: ExecuteIn) -> dict:
     if mode == 'BROKER' and not refused:
         from . import execution
         execution.dispatch_soon()
-    return {'state': 'REFUSED' if refused else 'ORDERED', 'order': store.clean(order)}
+    # 1.48.0 (EX-05): the truthful word for what became of the order, beside the decision's own state
+    return {'state': 'REFUSED' if refused else 'ORDERED', 'order': store.clean(order), 'outcome': oms.outcome(order)}
 
 
 def decline(actor: str, intent_id: UUID, reason: str) -> dict:

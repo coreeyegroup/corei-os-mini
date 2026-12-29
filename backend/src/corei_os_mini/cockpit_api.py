@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import command_view as cv
 from . import config_store as store
 from .operator_auth import Principal, current_user, require_operator, require_role
-from .trading import cockpit, truth
+from .trading import cockpit, protection, truth
 
 router = APIRouter(prefix='/api/cockpit', tags=['cockpit'])
 command = APIRouter(prefix='/api/command', tags=['command'])
@@ -275,6 +275,21 @@ def decision_history(decision_id: UUID, response: Response, _: str = Depends(req
         if not db.execute('SELECT 1 FROM cockpit_decisions WHERE id=%s', (decision_id,)).fetchone():
             raise HTTPException(404, 'Decision not found.')
         return {'items': cockpit.history(db, decision_id)}
+
+
+@router.get('/protection')
+def list_protection(response: Response, open_only: bool = Query(True), decision_id: UUID | None = Query(None), _: str = Depends(require_operator)):
+    """1.48.0 (EX-02): the stop after a filled TP1, per plan and open entry: moved, to do by hand, refused or unanswered."""
+    _ns(response)
+    with store.transaction('read') as db:
+        return {'items': protection.listing(db, open_only, decision_id)}
+
+
+@router.post('/protection/{step_id}/resolve')
+def resolve_protection(step_id: UUID, payload: protection.ResolveIn, user: Principal = Depends(_ops)):
+    """A person closes a step COREI could not do: the stop was moved at the broker (with the stop now seen there), or it
+    is left as it is (with the reason). Needs the right to trade the account."""
+    return protection.resolve(user.username, step_id, payload)
 
 
 @router.post('/decisions/{decision_id}/approve')

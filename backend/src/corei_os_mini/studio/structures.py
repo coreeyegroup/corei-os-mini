@@ -204,7 +204,8 @@ def _load(db, run_id) -> dict:
     return dict(r)
 
 
-def resolve_leg(actor: str, run_id: UUID, leg: int, outcome: Literal['FILLED', 'NOT_FILLED'], price: Decimal | None, reason: str) -> dict:
+def resolve_leg(actor: str, run_id: UUID, leg: int, outcome: Literal['FILLED', 'NOT_FILLED'], price: Decimal | None, reason: str,
+                evidence: dict | None = None) -> dict:
     """A person resolves an UNKNOWN leg (from the broker's order book or a call). FILLED continues the sending; NOT_FILLED
     leaves the run HALTED (re-sending is a new decision, never automatic)."""
     with store.transaction('write') as db:
@@ -216,7 +217,8 @@ def resolve_leg(actor: str, run_id: UUID, leg: int, outcome: Literal['FILLED', '
         legs[leg]['status'] = outcome
         if outcome == 'FILLED':
             legs[leg]['filled_price'] = str(price if price is not None else _fill(legs[leg], Decimal(lim['spread_pct'])))
-        events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'LEG_RESOLVED', 'leg': leg, 'outcome': outcome, 'by': actor, 'reason': reason})
+        events.append({'at': datetime.now(timezone.utc).isoformat(), 'event': 'LEG_RESOLVED', 'leg': leg, 'outcome': outcome, 'by': actor, 'reason': reason,
+                       **(evidence or {})})   # 1.48.0 (EX-06): what was seen at the broker, or why nothing could be
         status = 'HALTED'
         if outcome == 'FILLED':
             for x in legs:

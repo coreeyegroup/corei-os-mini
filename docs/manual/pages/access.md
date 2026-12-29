@@ -55,6 +55,13 @@ Everything waiting for a decision, and the decisions taken.
 ### Family & delegates {#delegations}
 Share named accounts with family, a delegate or an advisor: view, or view and trade.
 
+**What a person limited to named accounts sees (1.48.0).** Only those accounts, everywhere: lists, totals, searches, exports, Command, and single records. The other accounts of the organisation do not exist for them; opening one of their records answers "not found", and a change for one is refused.
+
+- **Limited:** a person whose active grants here all name accounts or account groups.
+- **Not limited:** a platform role, a classic role in the first organisation, or any organisation-wide grant (owner, firm administrator, approver for the whole firm).
+- **Taking a grant away** works at the person's next request.
+- Risk limits still add up the whole organisation when such a person places an order: the order engine reads every book for its checks after it has confirmed the person's right to that one account.
+
 ### Access reviews {#reviews}
 Roles due for confirmation, upcoming reviews, history and campaigns.
 
@@ -114,6 +121,8 @@ See also [Roles and what each person sees](manual:roles).
 ## How it works {#how}
 
 - Every organisation's records are separated by row-level security; each API action needs one permission.
+- Named-account grants are applied in the database as a second, narrowing row rule beside the organisation rule, on every table that carries an account. A screen cannot forget it.
+- Buttons in Signal cockpit, Execution and Orders ask the server in advance whether it would accept the click (`POST /api/access/may`), so they follow your permission in this organisation. Elsewhere a button may still be shown to a role the server then refuses; the refusal names the permission.
 - Sign-in: password, two-factor (required by the platform floor), step-up for sensitive actions, recovery codes.
 :::platform
 Code: `access/` (catalogue, routes, service, security, tiers), `access_api.py`, `operator_auth.py`, `notify.py`,

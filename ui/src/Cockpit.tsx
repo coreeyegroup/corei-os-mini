@@ -325,6 +325,40 @@ function InstrumentPane({ ctx }: { ctx: Ctx }) {
   </div>;
 }
 
+/* 1.48.0 (EX-02): the stop of the entry still open after TP1 was FILLED: moved by COREI, or a step a person must do at
+ * the broker and confirm here. Shown only when a step needs a person; "all" lists every step with its evidence. */
+function ProtectionSteps({ ctx }: { ctx: Ctx }) {
+  const [all, setAll] = useState(false);
+  const [d, err, reload] = useData<Row>(`cockpit/protection?open_only=${all ? 'false' : 'true'}`, 30_000, [all]);
+  const [f, setF] = useState<Row | null>(null), [e2, setE2] = useState('');
+  const rows: Row[] = d?.items ?? [];
+  const may = ctx.may('POST', '/api/cockpit/protection/{step_id}/resolve', ctx.canOps);
+  const WORD: Record<string, string> = { APPLIED: 'Stop moved', MANUAL_REQUIRED: 'To do by hand', REJECTED: 'Refused by the broker', UNKNOWN: 'No answer from the broker yet',
+    MANUAL_DONE: 'Moved by a person', LEFT_AS_IS: 'Left as it is', NOT_NEEDED: 'Not needed' };
+  const send = () => act(() => api(`cockpit/protection/${f!.id}/resolve`, 'POST', { outcome: f!.outcome, reason: f!.reason, ...(f!.outcome === 'MOVED' ? { observed_stop: f!.observed_stop } : {}) }),
+    setE2, () => { setF(null); reload(); });
+  if (!rows.length && !all) return <p className="cfg-note">Protection after TP1: no step needs you. <button type="button" onClick={() => setAll(true)}>Show all steps</button></p>;
+  return <div className="cfg-form" role="group" aria-label="Protection after TP1">
+    <h4>Protection after TP1 <button type="button" onClick={() => setAll(!all)}>{all ? 'Only steps that need me' : 'Show all steps'}</button></h4>
+    <p className="cfg-note">When exit fills confirm the first target, the stop of the entry still open goes to the agreed basis (Settings › Plan: tp1_stop, tp1_stop_basis). A bar touching TP1 is only an observation.</p>
+    <Msg error={err || e2} />
+    <table className="cfg-table compact" aria-label="Protection steps"><thead><tr><th>Instrument</th><th>Book</th><th>Open entry</th><th>Stop was</th><th>Stop to</th><th>Stop now</th><th>Outcome</th><th>Why</th><th /></tr></thead>
+      <tbody>{rows.map((x: Row) => <tr key={x.id}><td>{x.broker_symbol} {x.timeframe}</td><td>{String(x.mode).toLowerCase()}</td><td>{x.remaining ?? '–'} of {x.quantity} <small>{x.client_order_id}</small></td>
+        <td>{x.from_stop ?? '–'}</td><td>{x.to_stop} <small>{sp(x.basis)}</small></td><td>{x.stop_now ?? '–'}</td><td>{pill(WORD[x.state] ?? x.state, ['MANUAL_REQUIRED', 'REJECTED', 'UNKNOWN'].includes(x.state) ? 'warn' : 'ok')}</td>
+        <td><small>{x.reason}{x.resolved_by ? ` · ${x.resolved_by}: ${x.resolution?.reason ?? ''}` : ''}</small></td>
+        <td>{may && ['MANUAL_REQUIRED', 'REJECTED', 'UNKNOWN'].includes(x.state) && <span className="sck-act">
+          <button type="button" className="primary" onClick={() => setF({ id: x.id, outcome: 'MOVED', observed_stop: String(x.to_stop), reason: '' })}>I moved the stop…</button>
+          <button type="button" onClick={() => setF({ id: x.id, outcome: 'LEFT', reason: '' })}>Leave as it is…</button></span>}</td></tr>)}
+        {!rows.length && <tr><td colSpan={9} className="cfg-note">No protection step yet.</td></tr>}</tbody></table>
+    {f && <div className="cfg-form" role="form" aria-label="Confirm protection step">
+      <p className="cfg-note">{f.outcome === 'MOVED' ? 'Give the stop price you now see at the broker. COREI\'s record is set to it.' : 'The stop stays where it is. Say why; it is kept in the plan history.'}</p>
+      {f.outcome === 'MOVED' && <label>Stop now at the broker <input aria-label="Observed stop" inputMode="decimal" value={f.observed_stop ?? ''} onChange={e => setF({ ...f, observed_stop: e.target.value })} /></label>}
+      <label>Reason <input aria-label="Protection reason" value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} /></label>
+      <div className="cfg-actions"><button type="button" className="primary" disabled={f.reason.trim().length < 5 || (f.outcome === 'MOVED' && !f.observed_stop)} onClick={() => void send()}>Record</button>
+        <button type="button" onClick={() => setF(null)}>Cancel</button></div></div>}
+  </div>;
+}
+
 function DecisionsPane({ ctx }: { ctx: Ctx }) {
   const [state, setState] = useState('PENDING');
   const [d, err, reload] = useData<Row>(`cockpit/decisions${state ? `?state=${state}` : ''}`, 20_000, [state]);
@@ -333,20 +367,27 @@ function DecisionsPane({ ctx }: { ctx: Ctx }) {
   const [hist, setHist] = useState<{ id: string; items: Row[] } | null>(null);
   const history = (id: string) => hist?.id === id ? setHist(null) : void act(() => api(`cockpit/decisions/${id}/history`), setE2, r => setHist({ id, items: r.items ?? [] }));
   const go = (id: string, what: 'approve' | 'reject') => act(() => api(`cockpit/decisions/${id}/${what}`, 'POST', { reason: reason[id] || (what === 'approve' ? 'plan approved' : 'not taken') }),
-    setE2, r => { setMsg(what === 'approve' ? `Placed ${(r.placed ?? []).length} order(s): ${(r.placed ?? []).map((o: Row) => o.state.toLowerCase()).join(', ')}` : 'Rejected.'); reload(); });
+    setE2, r => {   // 1.48.0 (EX-05): what became of each order, never "placed" when every order was refused
+      const res = r.result;
+      if (what !== 'approve') setMsg('Rejected.');
+      else if (res?.all_refused) { setMsg(''); setE2(`Not placed: every order was refused — ${(res.orders ?? []).flatMap((o: Row) => o.reasons ?? []).join('; ') || r.state_reason || 'see the plan history'}`); }
+      else setMsg(res ? `${(res.orders ?? []).length} order(s): ${res.text}` : `Placed ${(r.placed ?? []).length} order(s): ${(r.placed ?? []).map((o: Row) => o.state.toLowerCase()).join(', ')}`);
+      reload(); });
+  const mayPlace = ctx.may('POST', '/api/cockpit/decisions/{decision_id}/approve', ctx.canOps);
   return <div>
     <div className="intel-bar"><label>State <select aria-label="Decision state" value={state} onChange={e => setState(e.target.value)}><option value="">all</option>
       {['PENDING', 'SHOWN', 'PLACED', 'REJECTED', 'EXPIRED', 'SUPERSEDED', 'FAILED', 'SKIPPED'].map(s => <option key={s} value={s}>{sp(s)}</option>)}</select></label>
       <button type="button" onClick={reload}>Refresh</button>
-      {ctx.canOps && <button type="button" onClick={() => void act(() => api('cockpit/tick', 'POST'), setE2, r => { setMsg(`Loop ran: ${r.decisions} new decision(s), ${r.expired} expired, ${r.resolved} live predictions resolved. ${(r.why_not_placed ?? []).join('; ')}`); reload(); })}>Run the loop now</button>}</div>
+      {ctx.may('POST', '/api/cockpit/tick', ctx.canOps) && <button type="button" onClick={() => void act(() => api('cockpit/tick', 'POST'), setE2, r => { setMsg(`Loop ran: ${r.decisions} new decision(s), ${r.expired} expired, ${r.resolved} live predictions resolved. ${(r.why_not_placed ?? []).join('; ')}`); reload(); })}>Run the loop now</button>}</div>
     <Msg error={err || e2} notice={msg} />
+    <ProtectionSteps ctx={ctx} />
     <table className="cfg-table compact" aria-label="Cockpit decisions"><thead><tr><th>Bar</th><th>Instrument</th><th>Decision</th><th>Side</th><th>P</th><th>Entry</th><th>SL</th><th>TP1</th><th>TP2</th>
       <th>Size</th><th>State</th><th>Why</th><th /></tr></thead>
       <tbody>{(d?.items ?? []).map((x: Row) => { const p = x.plan ?? {}; return <Fragment key={x.id}><tr><td>{x.bar_time?.slice(0, 16).replace('T', ' ')}</td><td>{x.broker_symbol} {x.timeframe}</td>
         <td>{pill(x.decision, DEC_CLS[x.decision])}</td><td>{x.side ?? '–'}</td><td>{pct(x.p_final, 1)}</td><td>{p.entry ?? '–'}</td><td>{p.sl ?? '–'}</td><td>{p.tp1 ?? '–'}</td><td>{p.tp2 ?? '–'}</td>
         <td>{p.size?.quantity ?? '–'} <small>{x.trade_account_code}{x.order_mode ? ` · ${String(x.order_mode).toLowerCase()}` : ''}</small></td><td>{pill(x.state)}{x.why?.research_only && <span className="sck-warn"> research</span>}</td>
         <td><small>{x.state_reason || (x.why?.why ?? []).join('; ')}</small></td>
-        <td>{ctx.canOps && ['PENDING', 'SHOWN'].includes(x.state) && x.decision === 'TAKE' && <span className="sck-act">
+        <td>{mayPlace && ['PENDING', 'SHOWN'].includes(x.state) && x.decision === 'TAKE' && <span className="sck-act">
           <input aria-label={`Reason ${x.id}`} placeholder="reason" value={reason[x.id] ?? ''} onChange={e => setReason({ ...reason, [x.id]: e.target.value })} />
           <button type="button" className="primary" disabled={!!x.why?.research_only} onClick={() => void go(x.id, 'approve')}>Approve</button>
           <button type="button" onClick={() => void go(x.id, 'reject')}>Reject</button></span>}
@@ -464,7 +505,7 @@ const GROUPS: [string, string[]][] = [
   ['Live truth', ['live_min', 'live_z_alarm']],
   ['Combination Brain', ['brain_statuses', 'cluster_corr', 'cluster_window', 'min_regime_cases', 'conflict_min_p', 'conflict_margin', 'weight_cap', 'weight_halflife',
     'weight_shrink', 'take_p', 'kelly_fraction', 'size_cap', 'currency_budget', 'top_k', 'meta_l2', 'meta_min_events']],
-  ['Plan', ['entry', 'sl_mode', 'min_plan_r', 'valid_bars', 'max_bar_age', 'order_lifetime', 'valuation_max_age_min', 'valuation_stale', 'structure_bars', 'sl_min_atr', 'sl_max_atr']],
+  ['Plan', ['entry', 'sl_mode', 'min_plan_r', 'valid_bars', 'max_bar_age', 'order_lifetime', 'valuation_max_age_min', 'valuation_stale', 'tp1_stop', 'tp1_stop_basis', 'structure_bars', 'sl_min_atr', 'sl_max_atr']],
   ['Evidence grades', ['grade_overrides']],
 ];
 
