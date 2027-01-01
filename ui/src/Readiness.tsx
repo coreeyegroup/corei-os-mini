@@ -5,7 +5,8 @@
  * Purpose: useReadiness() (every strategy's answer from /api/strategy-intel/readiness); ReadyPill; GatePills and
  * gateSummary (never evaluated, passed, failed, expired, waived as five states); RecordLine (active days, closed trades,
  * result after costs with its denominators, health and decay with the time they were measured); ReadinessPanel; RunsLine
- * (one sentence about what is running, from the run records).
+ * (one sentence about what is running, from the run records); GateTable (the seven gates with state, who, when, for
+ * which version, and what failed).
  * Must never: work out a state, a next step or a count itself (the server's answer is shown word for word); hide a
  * reason, a date or "not measured"; approve, move or activate anything. */
 import { useData, when, type Row } from './StageShell';
@@ -78,4 +79,12 @@ export function RunsLine() {
   const [r] = useData<Row>('strategy-intel/runs-line', 30_000);
   if (!r) return null;
   return <p className={`ready-line ${!r.active && r.paused ? 'warn' : ''}`} role="status" aria-label="Runs">{r.text}</p>;
+}
+
+/** The seven gates as stored: state, the sentence that says who evaluated it when and for which version, what failed. */
+export function GateTable({ states }: { states?: Record<string, Row> | null }) {
+  if (!states) return null;
+  return <table className="cfg-table compact" aria-label="Gate states"><tbody>{GATE_IDS.map(g => { const s = states[g] ?? {};
+    return <tr key={g}><td>{g} <small>{s.name}</small></td><td><span className={`cfg-pill ${GATE_CLS[s.state] ?? 'off'}`}>{GATE_WORD[s.state] ?? 'never evaluated'}</span></td>
+      <td><small>{s.text ?? 'Never evaluated'}</small>{(s.failing ?? []).map((f: string) => <div key={f}><span className="down">✗</span> <small>{f}</small></div>)}</td></tr>; })}</tbody></table>;
 }

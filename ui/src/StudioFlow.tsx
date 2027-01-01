@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { goto, setUrlParam, urlParam } from './nav';
-import { GatePills, ReadinessPanel, ReadyPill } from './Readiness';
+import { GatePills, GateTable, ReadinessPanel, ReadyPill } from './Readiness';
 import { ago, Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 import { StrategyCase, StrategyChallengers, StrategyLive, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
 import { Build } from './StudioBuild';
@@ -344,6 +344,7 @@ function GoLive({ d, vid, refresh, ctx, pro }: Shared) {
         {['RESEARCH', 'VALIDATED', 'PAPER', 'PILOT', 'LIVE', 'PAUSED', 'RETIRED'].map(s => <option key={s}>{s}</option>)}</select>
       <button onClick={() => goto('Strategies', 'registry')}>Approve a version (Strategies & evidence)</button></div>}
     <p className="cfg-note">Waivers, the idea, SEBI algo type and ID, owner and the assistant are under Case & compliance.</p>
+    {!shown.length && <GateTable states={d!.gate_states} />}
     {shown.length > 0 && <table className="cfg-table compact"><tbody>{shown.map(g => <tr key={g.gate}><td>{g.gate} <small>{g.name}</small></td>
       <td>{g.passed ? pill('pass', 'ok') : g.waived ? pill('waived', 'warn') : pill('not yet', 'live')}</td>
       <td>{(g.checks ?? []).map((c: Row) => <div key={c.name}><span className={c.passed ? 'up' : 'down'}>{c.passed ? '✓' : '✗'}</span> {c.name}{c.value != null ? `: ${c.value}` : ''}{c.threshold != null ? <small> (needs {c.threshold})</small> : null} <small className="cfg-note">{c.detail}</small></div>)}</td></tr>)}</tbody></table>}</>}
