@@ -6,7 +6,7 @@ view: Execution
 audience: everyone
 order: 19
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/oms.py, backend/src/corei_os_mini/trading/execution.py, backend/src/corei_os_mini/trading/brokers.py, backend/src/corei_os_mini/trading/venues.py]
-updated: 1.49.0
+updated: 1.50.0
 summary: Stage 7: how an order reaches the broker and what happened — decision queue, orders, fills, unknown, routing, policy.
 ---
 # Execution
@@ -26,7 +26,7 @@ Decision -> APPROVED -> Dispatcher|re-checks, pre-check at broker -> SUBMITTED -
 
 ## Who sees what {#who}
 
-Traders place and manage orders; approvers approve held orders; everyone in scope reads.
+Traders place and manage orders; approvers approve held orders; everyone in scope reads. Since 1.50.0 **Run now** (algos), **Send and look up now**, **Look up now** and **Release to broker** are shown when the server would accept the click for your login, like the order buttons since 1.48.0 (Guides › Roles › Buttons that follow the server's own check).
 
 ## Structure {#structure}
 

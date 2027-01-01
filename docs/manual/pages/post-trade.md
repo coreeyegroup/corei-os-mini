@@ -6,7 +6,7 @@ view: Post-trade
 audience: everyone
 order: 20
 code: [ui/src/TradingExtras.tsx, backend/src/corei_os_mini/trading/posttrade.py]
-updated: 1.44.0
+updated: 1.50.0
 summary: Stage 8: does our record match the broker's, and what did it cost? — breaks, journal, statements, TCA, cash, audit.
 ---
 # Post-trade
@@ -26,7 +26,7 @@ Broker book|every few minutes -> Reconciliation run -> Breaks|shown, never hidde
 
 ## Who sees what {#who}
 
-Operations, compliance and owners; everyone in scope reads their own trades.
+Operations, compliance and owners; everyone in scope reads their own trades. Since 1.50.0 **Reconcile now** and the broker read are shown when the server would accept the click for your login (Guides › Roles).
 
 ## Structure {#structure}
 

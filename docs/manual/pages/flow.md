@@ -6,7 +6,7 @@ view: Flow
 audience: everyone
 order: 21
 code: [ui/src/FlowView.tsx, ui/src/calc/]
-updated: 1.44.0
+updated: 1.50.0
 summary: How every number on the platform is calculated — the platform flow, every formula, bar-by-bar graphs.
 ---
 # Calculation flow
@@ -22,7 +22,7 @@ Calculation flow answers **"how exactly was this number calculated?"** for any f
 
 ## Who sees what {#who}
 
-Everyone.
+Everyone. In **Calculation graphs**, **Approve**, **Retire** and **Stop** (a binding) are shown when the server would accept the click for your login (1.50.0; Guides › Roles).
 
 ## Structure {#structure}
 

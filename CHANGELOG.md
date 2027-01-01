@@ -27,8 +27,8 @@ resumed, no order placed and nothing on the server touched by this release.
   still follow the broad roles. They need each role signed in to be qualified and stay in Part 7.
 - Tests: `backend/tests/test_disk_pause_recovery.py` (2 fixtures, 8 cases), `backend/tests/test_exact_permissions.py`
   (2), the disk-pause case in `ui/tests/marketdata.cjs`.
-- Docs: manual pages market-data (Resume plans after a disk pause); guides roles (which controls follow the exact
-  check), operations-runbook (two rows: research symbols stopped collecting; the web server losing port 443 after a
+- Docs: manual pages market-data (Resume plans after a disk pause), cockpit, execution, risk, portfolio, post-trade,
+  strategies and flow (which controls follow the exact check); guides roles (the full list), operations-runbook (two rows: research symbols stopped collecting; the web server losing port 443 after a
   restart, as seen on 31 Dec 2026).
 - Not verified: the live server (its disk was 94 % full on 31 Dec, above the 92 % pause level, so a resume there is
   refused until space is freed); each non-classic role signed in; a second human reviewer.

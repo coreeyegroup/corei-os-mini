@@ -6,7 +6,7 @@ view: Risk
 audience: everyone
 order: 17
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/risk.py, backend/src/corei_os_mini/riskintel/]
-updated: 1.49.0
+updated: 1.50.0
 summary: Stage 5: allowed? how big? what could we lose? — limits, kill switches, trading states, VaR, stress and refusals explained.
 ---
 # Risk
@@ -26,7 +26,7 @@ Order intent -> Kill switches -> Order sending -> Market and price -> Lot rules 
 
 ## Who sees what {#who}
 
-Everyone sees risk for their scope. Changing limits and kill switches needs the risk manager (or risk approver) role.
+Everyone sees risk for their scope. Changing limits and kill switches needs the risk manager (or risk approver) role. Since 1.50.0 these controls are shown when the server would accept the click for your login, not by the broad role alone: set a trading state, switch a playbook, approve or reject a risk action, save and apply a profile, budgets, cases, reports and scenarios (Guides › Roles).
 
 ## Structure {#structure}
 
