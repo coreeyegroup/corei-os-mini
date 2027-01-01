@@ -58,13 +58,10 @@
    "thin": 27
   },
   "page-execution": {
-   "changes": [
-    "1.49.0: Part 3C (work in progress) \u2014 gates judge the exact candidate, one readiness answer, screens"
-   ],
-   "code_at": 1798803098,
-   "doc_at": 1798571822,
+   "code_at": 1798803127,
+   "doc_at": 1798803127,
    "sections": 15,
-   "status": "review",
+   "status": "thin",
    "thin": 12
   },
   "page-flow": {
@@ -120,13 +117,10 @@
    "thin": 6
   },
   "page-portfolio": {
-   "changes": [
-    "1.49.0: Part 3C (work in progress) \u2014 gates judge the exact candidate, one readiness answer, screens"
-   ],
-   "code_at": 1798803098,
-   "doc_at": 1798571822,
+   "code_at": 1798803127,
+   "doc_at": 1798803127,
    "sections": 12,
-   "status": "review",
+   "status": "thin",
    "thin": 11
   },
   "page-post-trade": {
@@ -137,8 +131,8 @@
    "thin": 11
   },
   "page-risk": {
-   "code_at": 1798803098,
-   "doc_at": 1798803098,
+   "code_at": 1798803127,
+   "doc_at": 1798803127,
    "sections": 32,
    "status": "thin",
    "thin": 31
@@ -162,22 +156,22 @@
    "thin": 0
   },
   "page-strategies": {
-   "code_at": 1798803098,
-   "doc_at": 1798803098,
+   "code_at": 1798803127,
+   "doc_at": 1798803127,
    "sections": 25,
    "status": "thin",
    "thin": 21
   },
   "page-studio": {
-   "code_at": 1798803098,
-   "doc_at": 1798803098,
+   "code_at": 1798803127,
+   "doc_at": 1798803127,
    "sections": 7,
    "status": "thin",
    "thin": 6
   },
   "page-workspaces": {
-   "code_at": 1798803098,
-   "doc_at": 1798803098,
+   "code_at": 1798803127,
+   "doc_at": 1798803127,
    "sections": 0,
    "status": "thin",
    "thin": 0
