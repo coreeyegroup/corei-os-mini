@@ -32,6 +32,20 @@ def list_plans(response: Response, account_id: UUID | None = None, include_archi
     return {'items': plans.list_plans(account_id, include_archived)}
 
 
+@router.get('/plans/disk-paused')
+def disk_paused_plans(response: Response, _: str = Depends(require_operator)):
+    """1.50.0 (L-01): the plans the disk guard paused, and whether they can be resumed now."""
+    _no_store(response)
+    return plans.disk_paused()
+
+
+@router.post('/plans/disk-paused/resume')
+def resume_disk_paused_plans(payload: dict, response: Response, user: Principal = Depends(_ops)):
+    """1.50.0 (L-01): resume them together, by a person, with a reason (audited). Never automatic."""
+    _no_store(response)
+    return plans.resume_disk_paused(user.username, _parse(plans.DiskResumeIn, payload))
+
+
 @router.post('/plans', status_code=201)
 def create_plan(payload: dict, response: Response, user: Principal = Depends(_ops)):
     _no_store(response)

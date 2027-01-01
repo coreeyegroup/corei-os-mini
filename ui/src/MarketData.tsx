@@ -156,6 +156,34 @@ function body(f: Row): Row {
   return out;
 }
 
+/** 1.50.0 (L-01): the plans the disk guard paused, and one audited step for a person to resume them once the disk is below
+ *  the pause level. Never hidden (a paused plan collects nothing); nothing resumes by itself. */
+function DiskPaused({ canEdit, changed }: { canEdit: boolean; changed: unknown }) {
+  const [d, setD] = useState<Row | null>(null), [msg, setMsg] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const load = () => void api('md/plans/disk-paused').then(setD).catch(() => setD(null));
+  useEffect(() => { load(); }, [changed]);   // with every reload of the plans list (10 s)
+  const resume = async () => {
+    const reason = window.prompt(`Resume ${d?.items.length} plan(s) the disk guard paused. Reason (kept in the audit log)`)?.trim() ?? '';
+    if (reason.length < 3) return;
+    setBusy(true); setErr(''); setMsg('');
+    try { const r = await api('md/plans/disk-paused/resume', 'POST', { reason });
+      setMsg(`Resumed: ${r.resumed.join(', ') || 'none'}.${r.skipped.length ? ` Not resumed: ${r.skipped.map((x: Row) => `${x.code ?? x.id} (${x.why})`).join('; ')}.` : ''}`);
+      load(); window.dispatchEvent(new Event('corei-md-plans-changed')); }
+    catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  if (!d?.items?.length && !msg) return null;
+  const k = d?.disk ?? {};
+  return <div className="md-disk-paused" aria-label="Paused by the disk guard">
+    {err && <p role="alert" className="cfg-error">{err}</p>}
+    {msg && <p aria-live="polite" className="cfg-ok">{msg}</p>}
+    {!!d?.items?.length && <p className={`next-step ${d.can_resume ? 'todo' : 'wait'} warn`} role="status"><b>Paused by the disk guard:</b>
+      <span>{d.items.length} plan(s) collect nothing: {d.items.map((p: Row) => `${p.code} (${p.broker_symbol}, ${p.account_code})`).join(', ')}.
+        {' '}Disk now {k.used_pct ?? '?'}% full, {k.free_gb ?? '?'} GB free (the guard pauses at {k.pause_pct}%). {d.why_not ?? 'The disk is below the pause level.'}</span>
+      <button type="button" onClick={load}>Check again</button>
+      {canEdit && <button type="button" className={d.can_resume ? 'primary' : undefined} disabled={!d.can_resume || busy} onClick={() => void resume()}>{busy ? 'Resuming…' : `Resume all ${d.items.length} →`}</button>}</p>}
+  </div>;
+}
+
 function Plans({ canEdit }: { canEdit: boolean }) {
   const [plans, error, reload] = useLoad<Row>('md/plans', 10000);
   const [accounts] = useLoad<Row>('config/accounts');
@@ -181,6 +209,7 @@ function Plans({ canEdit }: { canEdit: boolean }) {
       {canEdit && <button className="primary" onClick={newPlan}>New collection plan</button>}
     </div>
     {error && <p role="alert" className="cfg-error">{error}</p>}
+    <DiskPaused canEdit={canEdit} changed={plans} />
     {plans && (() => { const todo = items.find(p => p.next_step);   // 0.77.0: the first plan that needs something, with the way in
       return !items.length ? <NextStep text="Add a collection plan: choose an account and a symbol to collect." action={canEdit ? 'New plan' : undefined} onAction={newPlan} />
         : todo ? <NextStep text={`${todo.code} (${todo.broker_symbol}): ${todo.next_step}`} action="Open" onAction={() => openPlan(todo.id)} />

@@ -6,7 +6,7 @@ view: Strategies
 audience: everyone
 order: 15
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/strategy_registry.py, backend/src/corei_os_mini/runtime.py, backend/src/corei_os_mini/backtest.py, backend/src/corei_os_mini/stratintel/]
-updated: 1.49.0
+updated: 1.50.0
 summary: Stage 4: the strategy book — versions, evidence, deployments, runtime, backtests, research, drift and allocation.
 ---
 # Strategies
@@ -26,7 +26,7 @@ Strategy rules -> Backtest|history -> Validation|out of sample -> Version approv
 
 ## Who sees what {#who}
 
-Everyone reads. Quants build and test; approving a version and live deployments need the approver roles.
+Everyone reads. Quants build and test; approving a version and live deployments need the approver roles. Since 1.50.0 **Evaluate gates**, **Move to…**, **Waive…**, **Record candidate** and setting the stage of an intelligence are shown when the server would accept the click for your login (Guides › Roles).
 
 ## Structure {#structure}
 

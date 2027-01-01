@@ -2791,3 +2791,29 @@ screen, tab and setting.
 Not decided here (owner): a gate before Paper; tying the two policies; whether an active day should follow the
 exchange's session date instead of UTC (Part 6 defines one "today"); whether G5 should also need closed trades.
 
+## DEC-215 · A disk pause is undone by a person in one audited step; exact button checks extend by verified mapping only (1.50.0, MW-111)
+
+Context (audit L-01, AC-03): the disk guard paused research and monitoring plans and nothing listed or resumed them;
+buttons outside the three screens of Part 3 still followed two broad role flags.
+
+Decided:
+- **Resume is an explicit act, never automatic** (owner's standing rule on automatic resumption). The preview and the
+  action read the same rows; the action re-reads them under a lock, so a plan changed in between is left alone.
+- **The guard's own mark identifies its plans** (its reason text and `updated_by = collector`). A person's later
+  change removes the mark, so a deliberate pause is never undone.
+- **No resume at or above the pause level.** It would be undone within seconds and would write audit noise.
+- **A control is converted to the exact check only when its route is verified**: one request behind the control, one
+  declared route, and the route's classic roles agree with the flag it replaces; each conversion was read by hand
+  (two automatic matches were wrong and were corrected). Everything else keeps the broad flag until each role can be
+  signed in and qualified (Part 7).
+- **A fixture guards the list**: a control that names an undeclared route fails the build.
+
+Comparable practice: none was researched for this completion. Telling a system pause from a person's pause and
+offering only the system's for bulk resume is this project's own rule; it still needs a comparison (hypothesis, not
+evidence).
+
+Kept as they were: the disk guard and its levels (`md_disk_warn_pct`, `md_disk_pause_pct`), single-plan start and
+pause, four-eyes for LIVE trading feeds, every role flag as the fallback.
+
+Not decided here (owner): automatic resume below the warning level (the audit's first suggestion).
+

@@ -6,7 +6,7 @@ view: Portfolio
 audience: everyone
 order: 18
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/portfolio.py, backend/src/corei_os_mini/partitions.py, backend/src/corei_os_mini/copytrade.py]
-updated: 1.49.0
+updated: 1.50.0
 summary: Stage 6: what we hold, what it is worth, how capital is split — accounts, paper accounts, positions, allocation, copy trading.
 ---
 # Portfolio
@@ -22,7 +22,7 @@ Portfolio answers **"what do we hold, what is it worth, and how is capital split
 
 ## Who sees what {#who}
 
-Everyone in scope. Allocation and copy links need the portfolio manager or admin roles.
+Everyone in scope. Allocation and copy links need the portfolio manager or admin roles. Since 1.50.0 **Edit** and **Delete** of partitions and copy links are shown when the server would accept the click for your login (Guides › Roles).
 
 ## Structure {#structure}
 

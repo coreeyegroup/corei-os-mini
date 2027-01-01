@@ -221,11 +221,11 @@ export function FormulaCard({ q, kind, close, ctx, done }: { q: string; kind: st
       <table className="cfg-table compact"><tbody>{(d.log ?? []).map((l: Row) => <tr key={l.id}><td>{ago(l.at)}</td><td>{sp(l.status_from) || '–'} → {sp(l.status_to)}</td><td>{l.actor}</td><td><small>{l.reason}</small></td></tr>)}</tbody></table>
       {(ctx.canOps || ctx.canRisk) && <div className="intel-bar">
         <input aria-label="Status reason" placeholder="reason (at least 5 characters)" value={reason} onChange={e => setReason(e.target.value)} />
-        {ctx.canRisk && d.status === 'VALIDATED' && <button type="button" className="primary" disabled={reason.trim().length < 5} onClick={() => void move('PRODUCTION')}>Promote to Production</button>}
+        {ctx.may('POST', '/api/cockpit/truth/cells/{cell_id}/status', ctx.canRisk) && d.status === 'VALIDATED' && <button type="button" className="primary" disabled={reason.trim().length < 5} onClick={() => void move('PRODUCTION')}>Promote to Production</button>}
         {['VALIDATED', 'PRODUCTION'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} onClick={() => void move('WATCH')}>Put on Watch</button>}
         {d.status !== 'RETIRED' && <button type="button" disabled={reason.trim().length < 5} onClick={() => void move('RETIRED')}>Retire</button>}
         {['RETIRED', 'WATCH'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} onClick={() => void move('CANDIDATE')}>Reset to Candidate</button>}
-        {ctx.canRisk && ['VALIDATED', 'PRODUCTION'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} title="Create a signal library entry with the parameters and threshold research measured" onClick={() => void toLibrary()}>Add to my library</button>}
+        {ctx.may('POST', '/api/cockpit/truth/cells/{cell_id}/library', ctx.canRisk) && ['VALIDATED', 'PRODUCTION'].includes(d.status) && <button type="button" disabled={reason.trim().length < 5} title="Create a signal library entry with the parameters and threshold research measured" onClick={() => void toLibrary()}>Add to my library</button>}
       </div>}
       <Msg error={err} notice={added} />
     </>}
@@ -297,8 +297,8 @@ function InstrumentPane({ ctx }: { ctx: Ctx }) {
       <label>Book <select aria-label="Order book" title="The size is computed from this book's equity and open positions" value={book} onChange={e => setBook(e.target.value)}><option value="PAPER">paper</option><option value="BROKER">broker</option></select></label>
       <label>Risk % <input aria-label="Risk percent" inputMode="decimal" value={risk} onChange={e => setRisk(e.target.value)} /></label>
       <button type="button" onClick={reload}>Refresh</button>
-      {(ctx.canOps || ctx.canRisk) && acc && <button type="button" onClick={() => void research()}>Research this instrument</button>}
-      {ctx.canOps && acc && !v?.watch && <button type="button" onClick={() => void watch()}>Watch (ask me)</button>}
+      {ctx.may('POST', '/api/cockpit/truth/run', ctx.canOps || ctx.canRisk) && acc && <button type="button" onClick={() => void research()}>Research this instrument</button>}
+      {ctx.may('POST', '/api/cockpit/watches', ctx.canOps) && acc && !v?.watch && <button type="button" onClick={() => void watch()}>Watch (ask me)</button>}
       {v?.watch && <span>watched · {pill(v.watch.mode)}</span>}
     </div>
     <Msg error={err || vErr} notice={msg} />

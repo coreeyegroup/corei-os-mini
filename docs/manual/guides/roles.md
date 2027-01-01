@@ -5,7 +5,7 @@ group: Guides
 audience: everyone
 order: 12
 code: [backend/src/corei_os_mini/access/catalogue.py, backend/src/corei_os_mini/access/routes.py, ui/src/audience.ts, backend/src/corei_os_mini/manual.py]
-updated: 1.45.0
+updated: 1.50.0
 summary: Organisations, roles, permissions and scope — and how they decide what you see, in the screens and in this manual.
 ---
 # Roles and what each person sees
@@ -109,3 +109,16 @@ A page you may not read answers exactly like a page that does not exist. Search 
 ### Check what a role can do {#check-role}
 1. Open [Access › Roles](app:Access/roles).
 2. Pick the role: every permission is listed with what it allows. **Compare** shows two roles side by side.
+
+### Buttons that follow the server's own check (1.48.0, extended in 1.50.0) {#exact-buttons}
+A control is shown when the server would accept the click for your login, not merely because of a broad role.
+
+| Screens | Controls |
+|---|---|
+| Signal cockpit, Execution (Decision queue, Orders, order window) | Approve, reject, place, cancel, amend, release, resolve, look up, watch, run the research, promote a formula (1.48.0 and 1.50.0) |
+| Risk | Set a trading state, playbooks, approve or reject a risk action, save and apply a profile, budgets, cases, reports, scenarios |
+| Portfolio and Post-trade | Partitions, copy links, read the broker, reconcile, dispatch |
+| Strategies and Strategy Studio › Case | Evaluate gates, move a case, waive a gate, record the candidate |
+| Calculation graphs | Approve, retire, stop a binding |
+
+About 96 controls on other screens (research tools, settings forms, Strategy Studio steps, option chain) still follow the broad roles Trading operations and Risk approver. They are planned with the role qualification of Part 7. Account scope and an action's own rules (four-eyes, limits) are always decided by the server at the click.

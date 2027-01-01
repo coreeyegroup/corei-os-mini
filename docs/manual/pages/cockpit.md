@@ -7,7 +7,7 @@ audience: everyone
 permissions: [strategy.view]
 order: 14
 code: [ui/src/Cockpit.tsx, ui/src/FormulaProof.tsx, backend/src/corei_os_mini/cockpit_api.py, backend/src/corei_os_mini/trading/cockpit.py, backend/src/corei_os_mini/trading/brain.py, backend/src/corei_os_mini/trading/truth.py, backend/src/corei_os_mini/trading/checks.py]
-updated: 1.47.0
+updated: 1.50.0
 summary: One instrument, one decision — take it or skip it, why, and the exact plan; then watch it and approve it.
 ---
 # Signal cockpit
@@ -505,3 +505,6 @@ bar can have closed. Settings, cell status and the manual loop are limited to th
 - [From formula to live trade](manual:formula-to-live) — the whole path
 - [Execution](manual:page-execution) — what happens to an approved plan
 - [Risk](manual:page-risk) — why an order can be refused
+
+### Who can press what (1.50.0) {#who-buttons}
+**Promote to Production**, **Add to my library**, **Research this instrument** and **Watch (ask me)** are shown when the server would accept the click for your login, like **Approve** and **Reject** since 1.48.0. The list of such controls is in Guides › Roles › Buttons that follow the server's own check.

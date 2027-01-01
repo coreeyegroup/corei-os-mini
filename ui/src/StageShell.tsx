@@ -35,6 +35,16 @@ export const ACTIONS: [string, string][] = [
   ['POST', '/api/trading/orders'], ['POST', '/api/trading/orders/{order_id}/cancel'], ['POST', '/api/trading/orders/{order_id}/modify'],
   ['POST', '/api/trading/orders/{order_id}/resolve'], ['POST', '/api/trading/orders/{order_id}/resolve-replace'],
   ['POST', '/api/trading/orders/{order_id}/release'], ['POST', '/api/trading/orders/{order_id}/check-broker'],
+  // 1.50.0 (AC-03, continued): risk, portfolio, post-trade, execution and strategy-case controls ask the same check
+  ['DELETE', '/api/calc/bindings/{binding_id}'], ['DELETE', '/api/trading/portfolio/copy-links/{link_id}'], ['DELETE', '/api/trading/portfolio/partitions/{partition_id}'],
+  ['DELETE', '/api/trading/risk/scenarios/{scenario_id}'], ['POST', '/api/calc/graphs/{code}/versions/{n}/{action}'], ['POST', '/api/cockpit/truth/cells/{cell_id}/library'],
+  ['POST', '/api/cockpit/truth/cells/{cell_id}/status'], ['POST', '/api/cockpit/truth/run'], ['POST', '/api/cockpit/watches'], ['POST', '/api/strategy-intel/cases/{strategy_id}/candidate'],
+  ['POST', '/api/strategy-intel/cases/{strategy_id}/gates'], ['POST', '/api/strategy-intel/cases/{strategy_id}/move'], ['POST', '/api/strategy-intel/cases/{strategy_id}/waive'],
+  ['POST', '/api/trading/execution/algos-tick'], ['POST', '/api/trading/execution/dispatch'], ['POST', '/api/trading/posttrade/reconcile/{account_id}'], ['POST', '/api/trading/orders/{order_id}/check-broker'],
+  ['POST', '/api/trading/orders/{order_id}/release'], ['POST', '/api/trading/posttrade/broker/{account_id}/read'], ['POST', '/api/trading/risk/actions/{action_id}/decide'],
+  ['POST', '/api/trading/risk/budgets'], ['POST', '/api/trading/risk/cases'], ['POST', '/api/trading/risk/cases/{case_id}'], ['POST', '/api/trading/risk/profile'],
+  ['POST', '/api/trading/risk/reports'], ['POST', '/api/trading/risk/states'], ['PUT', '/api/strategy-intel/cases/{strategy_id}'], ['PUT', '/api/strategy-intel/settings'],
+  ['PUT', '/api/trading/intelligence-stages'], ['PUT', '/api/trading/risk/playbooks/{playbook_id}'],
 ];
 const GROUPS = ['Overview', 'Work', 'Monitor', 'Configure'] as const;
 

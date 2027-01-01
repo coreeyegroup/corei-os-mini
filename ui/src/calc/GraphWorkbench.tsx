@@ -340,9 +340,9 @@ function Workbench({ ctx, purposes, intro }: WbProps) {
           {!isBuiltin && editable && !editing && <button className="primary" onClick={() => setEditing(true)}>Edit</button>}
           {editing && <><button onClick={() => void check()}>Check</button><button className="primary" disabled={!dirty || needReason} onClick={() => void save()}>{status === 'DRAFT' ? 'Save draft' : 'Save as new draft'}</button></>}
           {!isBuiltin && status === 'DRAFT' && !dirty && <button disabled={needReason} onClick={() => void lifecycle('propose')}>Propose</button>}
-          {!isBuiltin && status === 'PROPOSED' && ctx.canRisk && <><button className="primary" disabled={needReason} onClick={() => void lifecycle('approve')} title="Four-eyes: not the person who proposed it">Approve</button>
+          {!isBuiltin && status === 'PROPOSED' && ctx.may('POST', '/api/calc/graphs/{code}/versions/{n}/{action}', ctx.canRisk) && <><button className="primary" disabled={needReason} onClick={() => void lifecycle('approve')} title="Four-eyes: not the person who proposed it">Approve</button>
             <button disabled={needReason} onClick={() => void lifecycle('reject')}>Reject</button></>}
-          {!isBuiltin && status === 'APPROVED' && ctx.canRisk && <button disabled={needReason} onClick={() => void lifecycle('retire')}>Retire</button>}
+          {!isBuiltin && status === 'APPROVED' && ctx.may('POST', '/api/calc/graphs/{code}/versions/{n}/{action}', ctx.canRisk) && <button disabled={needReason} onClick={() => void lifecycle('retire')}>Retire</button>}
           {status === 'APPROVED' && def?.purpose === 'STRATEGY_RULE' && ctx.canOps && version && ver != null &&
             <button className="primary" disabled={dirty} onClick={() => setupStrategyFromRule({ code, version: ver, name: version.name })}>
               Use this rule in a strategy
@@ -356,7 +356,7 @@ function Workbench({ ctx, purposes, intro }: WbProps) {
             <select aria-label="Risk check bars" value={rcTf} onChange={e => setRcTf(e.target.value)}>{['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map(t => <option key={t}>{t}</option>)}</select>
             <button disabled={!rcTarget.trim() || needReason} onClick={() => void bindRisk()}>Put to use</button></div>}
           {myBindings.map(b => <div key={b.id} className="cg-bound"><small>{b.kind === 'RISK_CHECK' ? `${String(b.parameters?.mode ?? 'ENFORCE').toLowerCase()} on` : 'Scores'} <b>{b.target}</b> · v{b.version} · since {String(b.created_at).slice(0, 10)}</small>
-            {ctx.canRisk && <button onClick={() => void unbind(b)}>Stop</button>}</div>)}
+            {ctx.may('DELETE', '/api/calc/bindings/{binding_id}', ctx.canRisk) && <button onClick={() => void unbind(b)}>Stop</button>}</div>)}
           {needReason && (editing || status === 'DRAFT' || status === 'PROPOSED') && <small className="cfg-note">Saving, proposing and approving need a reason.</small>}
         </div>
 

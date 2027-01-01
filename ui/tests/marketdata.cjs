@@ -28,6 +28,7 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    environment:'LIVE',active_feed:true,score:96,stale_seconds:10,max_latency_ms:1500,max_gap_seconds:60,conflate_ms:0,depth_levels:0,backfill_per_minute:30,on_breach:'SWITCH',pending_changes:0}];
  const controls=[{scope:'ALL',paused:false,reason:'Initial state',version:1,updated_by:'system',updated_at:now}];
  const created=[],statusCalls=[],switches=[],estimates=[],tickCalls=[],prefPuts=[],p1Status=[],jobs=[],imports=[],catalogCalls=[],intelCalls=[];
+ let diskPaused={items:[],disk:{used_pct:60,free_gb:70,warn_pct:85,pause_pct:92},can_resume:false,why_not:null};const diskResume=[];
  w.fetch=async(url,options={})=>{
    const method=options.method||'GET';const body=options.body?JSON.parse(options.body):undefined;
    if(url==='/api/workstation')return ok({project_id:'corei-os-mini',contract_version:2,release:'test',database_connected:true,demo_enabled:false,capabilities:[]});
@@ -55,6 +56,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    if(url.includes('/operator/prefs/')){prefPuts.push({key:decodeURIComponent(url.split('/prefs/')[1]),...body});return ok({saved:true});}
    if(url.endsWith('/md/plans/p1/status')){p1Status.push(body);return ok({...plans[0],status:body.status});}
    if(url.endsWith('/md/jobs')&&method==='POST'){jobs.push(body);return ok({id:'j'+jobs.length},201);}
+   // 1.50.0 (L-01): plans the disk guard paused; resumed together by a person once the disk is below the pause level
+   if(url.endsWith('/md/plans/disk-paused/resume')&&method==='POST'){diskResume.push(body);const codes=diskPaused.items.map(p=>p.code);diskPaused={...diskPaused,items:[],can_resume:false};return ok({resumed:codes,skipped:[],disk:diskPaused.disk});}
+   if(url.endsWith('/md/plans/disk-paused'))return ok(diskPaused);
    if(url.startsWith('/api/md/plans')&&method==='GET')return ok({items:plans});
    if(url.endsWith('/md/plans')&&method==='POST'){created.push(body);const p={...body,id:'p2',status:'DRAFT',version:1,account_code:'ICM_B',environment:'LIVE',instrument_symbol:'XAUUSD',status_reason:''};plans.push(p);return ok(p,201);}
    if(url.endsWith('/md/plans/p2/status')){statusCalls.push(body);return ok({change_request:{id:'r1',summary:'Start LIVE trading feed GOLD_B (XAUUSD)'}},202);}
@@ -290,8 +294,27 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
  assert.ok(rows[1].querySelector('.md-bad'));
  console.log('PASS: live prices with spread, age and score; collector status; refused login explained in plain words.');
 
- // Plans: matrix, then a new plan with a live size estimate; starting a LIVE trading feed goes for approval.
+ // Plans paused by the disk guard: listed with the disk level; no resume while the disk is at the pause level; then one audited step.
+ diskPaused={items:[{id:'p8',code:'NIFTY_RES',broker_symbol:'NIFTY',account_code:'UPX_1',purpose:'RESEARCH',status_reason:'Paused automatically: disk 92.4% used (limit 92.0%)'},
+   {id:'p9',code:'BANKNIFTY_RES',broker_symbol:'BANKNIFTY',account_code:'UPX_1',purpose:'RESEARCH',status_reason:'Paused automatically: disk 92.4% used (limit 92.0%)'}],
+  disk:{used_pct:94,free_gb:13,warn_pct:85,pause_pct:92},can_resume:false,why_not:'The disk is 94% full, at or above the pause level of 92%: the guard would pause the plans again at once. Free space first.'};
  nav('Collection plans').click();await settle();
+ { const box=()=>$('[aria-label="Paused by the disk guard"]');
+   assert.ok(box(),'the plans the disk guard paused are listed on the plans screen');
+   assert.match(box().textContent,/2 plan\(s\) collect nothing: NIFTY_RES \(NIFTY, UPX_1\), BANKNIFTY_RES \(BANKNIFTY, UPX_1\)/);
+   assert.match(box().textContent,/Disk now 94% full, 13 GB free \(the guard pauses at 92%\)\. The disk is 94% full.*Free space first/);
+   const resumeBtn=()=>[...box().querySelectorAll('button')].find(b=>/Resume all 2/.test(b.textContent));
+   assert.ok(resumeBtn().disabled,'no resume while the disk is at or above the pause level');
+   diskPaused={...diskPaused,disk:{...diskPaused.disk,used_pct:81,free_gb:37},can_resume:true,why_not:null};
+   [...box().querySelectorAll('button')].find(b=>b.textContent==='Check again').click();await settle(4);
+   assert.ok(!resumeBtn().disabled);assert.match(box().textContent,/Disk now 81% full, 37 GB free/);
+   w.prompt=()=>'space was freed on 1 Jan';
+   resumeBtn().click();await settle(4);
+   assert.deepEqual(diskResume,[{reason:'space was freed on 1 Jan'}]);
+   assert.match(box().textContent,/Resumed: NIFTY_RES, BANKNIFTY_RES\./);
+   w.prompt=()=>'';
+   console.log('PASS: collection plans: the plans the disk guard paused with the disk level; resume held back at the pause level, then one step with a reason.'); }
+ // Plans: matrix, then a new plan with a live size estimate; starting a LIVE trading feed goes for approval.
  assert.ok($$('.cfg-table tbody tr').some(r=>r.textContent.includes('GOLD_A')),'plans list by default');
  button('Matrix').click();await settle(2);assert.ok($('.md-matrix').textContent.includes('XAUUSD'));assert.ok($('.md-cell-line').textContent.includes('active'));
  button('New collection plan').click();await settle(2);

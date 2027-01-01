@@ -83,7 +83,7 @@ export function Stress({ ctx }: { ctx: Ctx }) {
       ['P&L if it happened', s => Object.keys(s.totals ?? {}).length ? Object.entries(s.totals).map(([c, v]) => <div key={c}>{signed(v, c)}</div>) : '–'],
       ['By account', s => s.by_account.length ? <details><summary>{s.by_account.length} account{s.by_account.length === 1 ? '' : 's'}</summary>
         {s.by_account.map((a: Row) => <div key={a.account_id}><small>{a.account}</small> {money(a.pnl, a.currency)}</div>)}</details> : '–'],
-      ['', s => ctx.canRisk && <>{<button onClick={() => setF({ ...s, reason: '' })}>Edit</button>}{!s.builtin && <button onClick={() => del(s)}>Delete</button>}</>]]}
+      ['', s => ctx.may('DELETE', '/api/trading/risk/scenarios/{scenario_id}', ctx.canRisk) && <>{<button onClick={() => setF({ ...s, reason: '' })}>Edit</button>}{!s.builtin && <button onClick={() => del(s)}>Delete</button>}</>]]}
       rows={data?.scenarios ?? []} loading={!data} empty="No scenarios." />
     {(data?.missing?.length ?? 0) > 0 && <p className="cfg-error">Not valued (no price or FX rate): {data!.missing.join('; ')}</p>}
     <p className="cfg-note">Each position takes the most specific shock that matches it (symbol, then asset class, then quote currency, then everything). Built-in scenarios can be edited but not deleted.</p></section>;
@@ -234,7 +234,7 @@ export function Allocation({ ctx }: { ctx: Ctx }) {
     <Table cols={[['Account', r => r.account_code], ['Partition', r => <><b>{r.name}</b> {r.status === 'PAUSED' && pill('paused', 'warn')}</>], ['Capital', r => money(r.capital)], ['Equity', r => money(r.equity)],
       ['Drawdown', r => `${r.drawdown_pct ?? 0}%${r.max_drawdown_pct ? ` / ${r.max_drawdown_pct}%` : ''}`], ['Weight', r => r.weight],
       ['Deployments', r => <small>{r.deployments.map((d: Row) => `${d.strategy} ${d.symbol} ×${Number(d.weight)}`).join(' · ') || '–'}</small>],
-      ['', r => ctx.canRisk && <><button onClick={() => setF({ ...r, reason: '' })}>Edit</button><button onClick={() => { const reason = window.prompt(`Delete ${r.name}? Reason:`); if (reason) void api(`trading/portfolio/partitions/${r.id}?reason=${encodeURIComponent(reason)}`, 'DELETE').then(reload).catch(fail); }}>Delete</button></>]]}
+      ['', r => ctx.may('DELETE', '/api/trading/portfolio/partitions/{partition_id}', ctx.canRisk) && <><button onClick={() => setF({ ...r, reason: '' })}>Edit</button><button onClick={() => { const reason = window.prompt(`Delete ${r.name}? Reason:`); if (reason) void api(`trading/portfolio/partitions/${r.id}?reason=${encodeURIComponent(reason)}`, 'DELETE').then(reload).catch(fail); }}>Delete</button></>]]}
       rows={data?.items ?? []} loading={!data} empty="No partitions: deployments size from the whole account." />
     {ctx.canRisk && <>
       <h4>Assign a deployment</h4>
@@ -285,7 +285,7 @@ export function CopyTrading({ ctx }: { ctx: Ctx }) {
     <Table cols={[['Master → follower', r => <b>{r.master_code} → {r.follower_code}</b>], ['Size', r => r.method === 'FIXED_QTY' ? `fixed ${r.fixed_qty}` : `${r.method === 'EQUITY_RATIO' ? 'equity × ' : '× '}${r.ratio}`],
       ['Mode', r => r.mode.toLowerCase()], ['Options', r => <small>{[r.reverse && 'reverse', r.max_qty && `max ${r.max_qty}`, r.symbols?.length && r.symbols.join(',')].filter(Boolean).join(' · ') || '–'}</small>],
       ['State', r => r.enabled ? pill('on', 'ok') : pill('off', 'off')], ['Copies', r => r.copies],
-      ['', r => ctx.canRisk && <><button onClick={() => setF({ ...r, symbols: (r.symbols ?? []).join(', '), reason: '' })}>Edit</button><button onClick={() => { const reason = window.prompt('Remove this link? Reason:'); if (reason) void api(`trading/portfolio/copy-links/${r.id}?reason=${encodeURIComponent(reason)}`, 'DELETE').then(reload).catch(x => setErr((x as Error).message)); }}>Remove</button></>]]}
+      ['', r => ctx.may('DELETE', '/api/trading/portfolio/copy-links/{link_id}', ctx.canRisk) && <><button onClick={() => setF({ ...r, symbols: (r.symbols ?? []).join(', '), reason: '' })}>Edit</button><button onClick={() => { const reason = window.prompt('Remove this link? Reason:'); if (reason) void api(`trading/portfolio/copy-links/${r.id}?reason=${encodeURIComponent(reason)}`, 'DELETE').then(reload).catch(x => setErr((x as Error).message)); }}>Remove</button></>]]}
       rows={data?.items ?? []} loading={!data} empty="No copy links." />
     <p className="cfg-note">Each master fill becomes one follower order in the same moment, through the follower's own risk check, kill switches and order sending. Copies are never copied again; two accounts cannot copy each other.</p></section>;
 }
@@ -296,7 +296,7 @@ export function BrokerBook({ ctx }: { ctx: Ctx }) {
   const snap = data?.snapshot;
   return <section className="intel">
     <div className="intel-bar"><AccountPick value={account} change={setAccount} label="Broker book account" />
-      {account && (ctx.canOps || ctx.canRisk) && <button disabled={busy} onClick={() => { setBusy(true); setErr(''); void api(`trading/posttrade/broker/${account}/read`, 'POST').then(reload).catch(x => setErr((x as Error).message)).finally(() => setBusy(false)); }}>{busy ? 'Reading…' : 'Read from the broker now'}</button>}</div>
+      {account && ctx.may('POST', '/api/trading/posttrade/broker/{account_id}/read', ctx.canOps || ctx.canRisk) && <button disabled={busy} onClick={() => { setBusy(true); setErr(''); void api(`trading/posttrade/broker/${account}/read`, 'POST').then(reload).catch(x => setErr((x as Error).message)).finally(() => setBusy(false)); }}>{busy ? 'Reading…' : 'Read from the broker now'}</button>}</div>
     <Msg error={error || err} />
     {account && !data && !error && <p role="status">Loading broker snapshot…</p>}
     {data && !snap && <p className="cfg-note">No broker snapshot has been recorded for this account.</p>}
@@ -329,7 +329,7 @@ export function Waiting({ ctx, open }: { ctx: Ctx; open: (id: string) => void })
   return <section className="intel"><Msg error={error || err} />
     <Table cols={[['Placed', o => <small>{when(o.created_at)} · {o.created_by}</small>], ['Account', o => o.account_code], ['Order', o => <b className={o.side === 'BUY' ? 'up' : 'down'}>{o.side} {o.quantity} {o.symbol}</b>],
       ['Type', o => `${o.order_type.toLowerCase()}${o.limit_price ? ' ' + o.limit_price : ''}${o.stop_price ? ' stop ' + o.stop_price : ''}`], ['Waiting for', o => o.hold_for_approval ? pill('second person', 'warn') : pill('dispatcher', 'demo')],
-      ['', o => <>{o.hold_for_approval && ctx.canRisk && <button className="primary" onClick={() => release(o)}>Release to broker</button>}<button onClick={() => open(o.id)}>Open</button></>]]}
+      ['', o => <>{o.hold_for_approval && ctx.may('POST', '/api/trading/orders/{order_id}/release', ctx.canRisk) && <button className="primary" onClick={() => release(o)}>Release to broker</button>}<button onClick={() => open(o.id)}>Open</button></>]]}
       rows={held} empty="Nothing is waiting." />
     <p className="cfg-note">Four-eyes on LIVE accounts (Execution settings): an order waits here until a Risk approver who did not place it releases it. Cancelling it here is safe — nothing has reached the broker.</p></section>;
 }
@@ -341,7 +341,7 @@ export function Unknown({ ctx, open }: { ctx: Ctx; open: (id: string) => void })
   return <section className="intel"><Msg error={error || err} notice={msg} />
     <Table cols={[['Sent', o => <small>{when(o.submitted_at ?? o.created_at)}</small>], ['Account', o => o.account_code], ['Order', o => `${o.side} ${o.quantity} ${o.symbol}`], ['Tag at the broker', o => <code>{o.broker_tag ?? '–'}</code>],
       ['Look-ups', o => `${o.checks ?? 0}${o.last_check_at ? ` · last ${ago(o.last_check_at)}` : ''}${o.last_check?.nothing_at_broker ? ' · nothing found' : ''}`],
-      ['', o => <>{(ctx.canOps || ctx.canRisk) && <button onClick={() => look(o)}>Look up now</button>}<button onClick={() => open(o.id)}>Open / resolve</button></>]]}
+      ['', o => <>{ctx.may('POST', '/api/trading/orders/{order_id}/check-broker', ctx.canOps || ctx.canRisk) && <button onClick={() => look(o)}>Look up now</button>}<button onClick={() => open(o.id)}>Open / resolve</button></>]]}
       rows={data?.items ?? []} loading={!data} empty="No order with an unknown outcome." />
     <p className="cfg-note">The order was sent and no answer came back. COREI looks it up at the broker by its tag every few seconds (open orders, positions and 7 days of deals) and applies what it finds.
       It is never sent again. If the broker shows nothing, check the terminal and resolve the order by hand (Risk approver).</p></section>;
@@ -357,7 +357,7 @@ export function Connections({ ctx }: { ctx: Ctx }) {
       ...((data.order_sending ?? []).map((o: Row) => [`Order sending ${o.environment}`, o.enabled ? 'on' : 'off', 'Setup › Order sending', o.enabled ? (o.environment === 'LIVE' ? 'warn' : 'up') : '']) as [string, string, string, string][])]} />}
     <div className="intel-bar">
       <button onClick={reload}>Refresh status</button>
-      {(ctx.canOps || ctx.canRisk) && <button onClick={() => { if (!window.confirm('Run dispatch for eligible broker orders and refresh broker outcomes now?')) return; void api('trading/execution/dispatch', 'POST').then(r => { setMsg(`Sent ${r.dispatch.sent}, refused ${r.dispatch.rejected}, unknown ${r.dispatch.unknown}; looked up ${r.sync.checked}.`); reload(); }).catch(x => setErr((x as Error).message)); }}>Send and look up now</button>}</div>
+      {ctx.may('POST', '/api/trading/execution/dispatch', ctx.canOps || ctx.canRisk) && <button onClick={() => { if (!window.confirm('Run dispatch for eligible broker orders and refresh broker outcomes now?')) return; void api('trading/execution/dispatch', 'POST').then(r => { setMsg(`Sent ${r.dispatch.sent}, refused ${r.dispatch.rejected}, unknown ${r.dispatch.unknown}; looked up ${r.sync.checked}.`); reload(); }).catch(x => setErr((x as Error).message)); }}>Send and look up now</button>}</div>
     {(data?.errors ?? []).length > 0 && <><h4>Recent dispatcher errors</h4><ul>{data!.errors.map((e: string, i: number) => <li key={i}><small>{e}</small></li>)}</ul></>}
     {Object.keys(data?.order_update_streams ?? {}).length > 0 && <><h4>Order updates pushed by the broker</h4>
       <Table cols={[['Account', r => <b>{r.code}</b>], ['Stream', r => pill(String(r.state).toLowerCase().replace('_', ' '), r.state === 'CONNECTED' ? 'ok' : r.state === 'STARTING' ? '' : 'warn')],
@@ -456,7 +456,7 @@ function PtOverview({ ctx }: { ctx: Ctx }) {
       ['Coverage', r => <small>{reconCoverage(r)}</small>],
       ['Result', r => <>{reconResult(r)}{r.detail?.error && <div className="cfg-error">{r.detail.error}</div>}</>],
       ['Open breaks now', r => <button onClick={() => openAccountView('breaks', r.account_id)}>{r.breaks} · Review</button>],
-      ['Actions', r => <>{(ctx.canOps || ctx.canRisk) && <button disabled={!!busy} onClick={() => void run(r)}>{busy === r.account_id ? 'Checking…' : 'Reconcile now'}</button>}</>]]}
+      ['Actions', r => <>{ctx.may('POST', '/api/trading/posttrade/reconcile/{account_id}', ctx.canOps || ctx.canRisk) && <button disabled={!!busy} onClick={() => void run(r)}>{busy === r.account_id ? 'Checking…' : 'Reconcile now'}</button>}</>]]}
       rows={ov?.accounts ?? []} loading={!ov} empty={error ? 'Account comparison status is unavailable.' : ov ? 'No accounts configured.' : 'Loading reconciliation status…'} rowKey={r => r.account_id} />
     <p className="cfg-note">Broker runs compare net positions, link deals to COREI fills, compare matched working orders by presence, side, symbol and remaining quantity,
       check the broker balance against the cash ledger (anchor + every broker deal + recorded movements), the broker's charges against the fee schedule, and that every COREI fill has a broker deal.</p>

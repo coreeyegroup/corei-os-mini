@@ -4,6 +4,35 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.50.0] · 2027-01-01 · Agent: Claude
+Completing what Parts 1 and 3 left open (owner, 1 Jan 2027: "continue / complete the partial build"). Audit L-01
+(Part 1, optional slice) and AC-03 (Part 3, continued). MW-111, DEC-215, no migration. Live stays off; no plan was
+resumed, no order placed and nothing on the server touched by this release.
+- **Plans paused by the disk guard can be resumed together, by a person (L-01)** (`md/plans.py`,
+  `GET /api/md/plans/disk-paused`, `POST /api/md/plans/disk-paused/resume`): the preview lists exactly the plans the
+  guard paused and nobody has touched since, with how full the disk is now and the pause level. Resume is refused
+  while the disk is at or above the pause level (the guard would pause them again at once). Below it, one step with a
+  reason resumes the listed plans or a chosen subset; one audit row per plan (`MD_DISK_RESUME`) and one `DISK` event.
+  A plan a person paused, changed or archived stays as it is. Nothing resumes by itself; strategy runs, cockpit
+  watches and orders are not involved. Market data › Collection plans shows the line **Paused by the disk guard**
+  with **Check again** and **Resume all N →**.
+- **More controls ask the server's own check (AC-03, continued)**: 41 controls now use `ctx.may` with their exact
+  route (11 before): Signal cockpit (promote a formula, add to the library, research, watch), Execution (run the
+  algos, dispatch, look up, release), Risk (states, playbooks, risk actions, profile, budgets, cases, reports,
+  scenarios), Portfolio and Post-trade (partitions, copy links, broker read, reconcile), Strategies (evaluate gates,
+  move, waive, candidate, stage of an intelligence), Calculation graphs (approve, retire, stop a binding). The broad
+  role flag stays the fallback for an older server. A new fixture fails when a control names a route the application
+  does not declare, so a renamed route cannot silently hand the decision back to the role flag.
+- Not converted: about 96 controls on research tools, settings forms, Strategy Studio steps and the option chain
+  still follow the broad roles. They need each role signed in to be qualified and stay in Part 7.
+- Tests: `backend/tests/test_disk_pause_recovery.py` (2 fixtures, 8 cases), `backend/tests/test_exact_permissions.py`
+  (2), the disk-pause case in `ui/tests/marketdata.cjs`.
+- Docs: manual pages market-data (Resume plans after a disk pause), cockpit, execution, risk, portfolio, post-trade,
+  strategies and flow (which controls follow the exact check); guides roles (the full list), operations-runbook (two rows: research symbols stopped collecting; the web server losing port 443 after a
+  restart, as seen on 31 Dec 2026).
+- Not verified: the live server (its disk was 94 % full on 31 Dec, above the 92 % pause level, so a resume there is
+  refused until space is freed); each non-classic role signed in; a second human reviewer.
+
 ## [1.49.0] · 2027-01-01 · Agent: Claude
 Part 3C · Strategy readiness and promotion evidence (owner, 1 Jan 2027: "ok proceed to build next part … build /
 test - merge - push - give commands to update"). Audit IDs ADD-01, ADD-02, N7, D3, D8, D9, D10, T2, T3, T4, T6, T9 and

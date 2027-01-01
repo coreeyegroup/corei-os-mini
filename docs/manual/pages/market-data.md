@@ -6,7 +6,7 @@ view: Market data
 audience: everyone
 order: 10
 code: [ui/src/MarketData.tsx, backend/src/corei_os_mini/md/]
-updated: 1.46.0
+updated: 1.50.0
 summary: Stage 1: collect prices and bars from every broker account, check their quality, fill history, keep archives.
 ---
 # Market data
@@ -128,3 +128,15 @@ Code: `md/` (collector, lease, gaps, archive), API `md_api.py`, tables `md_bars`
 
 - [page-intelligence](manual:page-intelligence)
 - [formula-to-live](manual:formula-to-live)
+
+### Resume plans after a disk pause (1.50.0) {#disk-paused}
+When the disk reaches the pause level (92 % by default), the disk guard pauses every **research** and **monitoring** plan. Trading feeds keep running. A paused plan collects nothing until a person resumes it.
+
+1. Free disk space first (Infrastructure › Health shows the folders and sizes).
+2. Open **Market data › Collection plans**. The line **Paused by the disk guard** lists the paused plans, how full the disk is now, and the pause level.
+3. While the disk is at or above the pause level, **Resume all** is greyed out and the line says why: the guard would pause the plans again at once.
+4. After freeing space press **Check again**. When the disk is below the level, press **Resume all N →** and type a reason.
+5. Result: the listed plans are **active** again, each with an audit entry; **Market data › Events** shows one `DISK` event with the plans, the person and the reason.
+6. A plan that a person paused, changed or archived in the meantime is not touched. Nothing resumes by itself.
+
+To resume only one plan, open it and use **Start collecting…** as before.
