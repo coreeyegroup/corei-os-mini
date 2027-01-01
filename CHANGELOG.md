@@ -4,6 +4,25 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.50.1] · 2027-01-01 · Agent: Claude
+Fix release for two build and test tools (owner, 1 Jan 2027: "yes proceed check build / modify and merge", after the
+server update printed "2 vulnerabilities (1 high, 1 critical)"). MW-112, no migration, no screen or server code
+changed. Live stays off.
+- **vite 8.3.6 → 8.4.6** (the tool that builds the screens; `ui/package.json` now asks for 8.3.7 or newer). Advisory
+  GHSA-p4f5-76q4-ffq7: a development server that is reachable from the network permits remote code execution, in
+  vite 8.3.0 to 8.3.6. The deployment only runs `vite build`; the development server (`npm run dev`) is not started by
+  any script or service of this project, so the running site was not exposed through it (read from the deploy
+  scripts; not tested on the server).
+- **parse5 8.1.0 → 8.1.1** (used by jsdom in the screen tests only). Advisory GHSA-wp8c-jm64-5g84: denial of service
+  through malformed input. It is not part of what the site serves.
+- `npm audit` in `ui/` now reports 0 vulnerabilities. Seven further packages moved with vite inside their allowed
+  ranges (lock file only).
+- Tests: the screens build with the new tool and all eight UI suites pass (152 PASS lines). No test was added: nothing
+  the platform does changed.
+- Not verified: the advisories' full text beyond their titles and version ranges; the server after the update.
+- Proposal, not built: an `npm audit` step in CI. It would also stop unrelated releases whenever a new advisory
+  appears, so it needs the owner's decision.
+
 ## [1.50.0] · 2027-01-01 · Agent: Claude
 Completing what Parts 1 and 3 left open (owner, 1 Jan 2027: "continue / complete the partial build"). Audit L-01
 (Part 1, optional slice) and AC-03 (Part 3, continued). MW-111, DEC-215, no migration. Live stays off; no plan was
