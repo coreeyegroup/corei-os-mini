@@ -471,6 +471,8 @@ Every permission a role can hold, then every API route with the permission it ne
 | GET | `/api/md/markets` | `data.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/md/plans` | `data.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/md/plans` | `data.import\|platform.feeds.manage` | TRADING_OPS |
+| GET | `/api/md/plans/disk-paused` | `data.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
+| POST | `/api/md/plans/disk-paused/resume` | `data.import\|platform.feeds.manage` | TRADING_OPS |
 | PUT | `/api/md/plans/{plan_id}` | `data.import\|platform.feeds.manage` | TRADING_OPS |
 | POST | `/api/md/plans/{plan_id}/status` | `data.import\|platform.feeds.manage` | TRADING_OPS |
 | POST | `/api/md/push` | `data.import\|platform.feeds.manage` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
