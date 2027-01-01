@@ -6,7 +6,7 @@ view: Risk
 audience: everyone
 order: 17
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/risk.py, backend/src/corei_os_mini/riskintel/]
-updated: 1.47.0
+updated: 1.49.0
 summary: Stage 5: allowed? how big? what could we lose? — limits, kill switches, trading states, VaR, stress and refusals explained.
 ---
 # Risk
@@ -59,6 +59,8 @@ Warning ladder, warn-only, adaptive to volatility, start and end times, manual o
 
 ### Profiles & budgets {#profile}
 Retail, professional or institutional limit sets; risk budgets allocated firm → desk → strategy.
+
+Under the two profile pickers (Limits › Fill from a profile · governance) one line names both policies that use the words Retail, Professional and Institutional (1.49.0): **Strategy evidence profile (version approval)**, set here, and **Strategy gates (stage moves G0–G6)**, set in Strategies › Strategy intelligence settings. Each keeps its own values.
 
 ### What-if {#whatif}
 Check a trade, a basket or a limit change against the real gate before doing it.

@@ -573,6 +573,7 @@ Every permission a role can hold, then every API route with the permission it ne
 | GET | `/api/strategy-intel/cases/{strategy_id}` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | PUT | `/api/strategy-intel/cases/{strategy_id}` | `strategy.edit` | RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/cases/{strategy_id}/assistant` | `strategy.edit` | RISK_APPROVER, TRADING_OPS |
+| POST | `/api/strategy-intel/cases/{strategy_id}/candidate` | `strategy.edit` | RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/cases/{strategy_id}/gates` | `risk.approve` | RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/cases/{strategy_id}/gates/{gate}` | `risk.approve` | RISK_APPROVER, TRADING_OPS |
 | GET | `/api/strategy-intel/cases/{strategy_id}/history` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
@@ -591,11 +592,14 @@ Every permission a role can hold, then every API route with the permission it ne
 | GET | `/api/strategy-intel/portfolio` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/portfolio/proposals` | `strategy.edit` | RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/portfolio/proposals/{proposal_id}/decide` | `portfolio.allocate` | RISK_APPROVER |
+| GET | `/api/strategy-intel/readiness` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
+| GET | `/api/strategy-intel/readiness/{strategy_id}` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/research/capacity/{strategy_id}` | `strategy.backtest` | RISK_APPROVER, TRADING_OPS |
 | GET | `/api/strategy-intel/research/leaderboard` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/strategy-intel/research/log` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/research/regime/{backtest_id}` | `strategy.backtest` | RISK_APPROVER, TRADING_OPS |
 | POST | `/api/strategy-intel/research/robustness/{backtest_id}` | `strategy.backtest` | RISK_APPROVER, TRADING_OPS |
+| GET | `/api/strategy-intel/runs-line` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | GET | `/api/strategy-intel/settings` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |
 | PUT | `/api/strategy-intel/settings` | `org.settings.edit` | RISK_APPROVER |
 | GET | `/api/strategy-intel/traces/{deployment_id}` | `strategy.view` | ADMIN, OBSERVER, RISK_APPROVER, TRADING_OPS |

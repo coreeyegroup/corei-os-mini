@@ -6,7 +6,7 @@ view: Execution
 audience: everyone
 order: 19
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/oms.py, backend/src/corei_os_mini/trading/execution.py, backend/src/corei_os_mini/trading/brokers.py, backend/src/corei_os_mini/trading/venues.py]
-updated: 1.47.0
+updated: 1.49.0
 summary: Stage 7: how an order reaches the broker and what happened — decision queue, orders, fills, unknown, routing, policy.
 ---
 # Execution
@@ -146,3 +146,6 @@ Never re-send an Unknown order. It may already be filled.
 - [trading-flow](manual:trading-flow)
 - [page-risk](manual:page-risk)
 - [page-post-trade](manual:page-post-trade)
+
+### No strategy decisions arriving? (1.49.0) {#no-decisions}
+Open **Strategies › Runtime** (or **Dashboard**). The line under the runtime status says how many runs are active, paused and proposed and when the last strategy signal was raised. When every run is paused, no strategy decision reaches the **Decision queue**; resume a run there. Nothing on the Execution screens changed in this release.

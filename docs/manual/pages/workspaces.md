@@ -6,7 +6,7 @@ view: My Workspaces
 audience: everyone
 order: 3
 code: [ui/src/MyWorkspaces.tsx, ui/src/DeskControl.tsx]
-updated: 1.44.0
+updated: 1.49.0
 summary: Your saved trading layouts — the panels you use together, from market data to post-trade.
 ---
 # My workspaces
@@ -48,3 +48,6 @@ This screen builds its parts from your data; each part explains itself with its 
 ## Related {#related}
 
 - [page-overview](manual:page-overview)
+
+### Strategy pipeline: readiness (1.49.0) {#pipeline-readiness}
+In a desk's **Strategy pipeline**, the **Stage** cell now also shows the strategy's readiness label and next step. It is the same answer as Strategies › Strategy book, word for word. The desk's own buttons (**Backtest**, **Approve**) work as before.
