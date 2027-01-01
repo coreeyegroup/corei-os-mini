@@ -104,12 +104,12 @@ export function StrategyCase({ ctx, strategyId, embedded }: { ctx: Ctx; strategy
   return <section className="intel"><Msg error={error || err} notice={msg} />
     <div className="intel-bar"><StrategyPicker id={id} setId={setId} items={items} />
       {d && <span>{stagePill(d.stage)} {d.stage !== d.observed_stage && <small className="cfg-note" title={d.records_differ?.text}>records show {String(d.observed_stage).toLowerCase()}</small>}</span>}
-      {(ctx.canOps || ctx.canRisk) && d && <>
-        <button onClick={evaluate}>Evaluate gates</button>
-        <select aria-label="Move to stage" value="" onChange={e => e.target.value && move(e.target.value)}><option value="">Move to…</option>{STAGES.filter(s => s !== d.stage).map(s => <option key={s}>{s}</option>)}</select></>}</div>
+      {d && <>
+        {ctx.may('POST', '/api/strategy-intel/cases/{strategy_id}/gates', ctx.canOps || ctx.canRisk) && <button onClick={evaluate}>Evaluate gates</button>}
+        {ctx.may('POST', '/api/strategy-intel/cases/{strategy_id}/move', ctx.canOps || ctx.canRisk) && <select aria-label="Move to stage" value="" onChange={e => e.target.value && move(e.target.value)}><option value="">Move to…</option>{STAGES.filter(s => s !== d.stage).map(s => <option key={s}>{s}</option>)}</select>}</>}</div>
     {d && <>
       <ReadinessPanel r={d.readiness} />
-      {(ctx.canOps || ctx.canRisk) && <form className="intel-bar" aria-label="Candidate" onSubmit={nameCandidate}>
+      {ctx.may('POST', '/api/strategy-intel/cases/{strategy_id}/candidate', ctx.canOps || ctx.canRisk) && <form className="intel-bar" aria-label="Candidate" onSubmit={nameCandidate}>
         <label>Candidate version <select aria-label="Candidate version" value={cand.version_id ?? d.candidate_version_id ?? ''} onChange={e => setCand({ ...cand, version_id: e.target.value, paper_deployment_id: '' })}>
           <option value="">By rule (research: latest version · promotion: latest approved)</option>
           {(d.versions ?? []).filter((x: Row) => x.state !== 'RETIRED').map((x: Row) => <option key={x.id} value={x.id}>v{x.number} · {String(x.state).toLowerCase()}</option>)}</select></label>
@@ -126,7 +126,7 @@ export function StrategyCase({ ctx, strategyId, embedded }: { ctx: Ctx; strategy
           <td>{state === 'NEVER' ? <small>Never evaluated: press Evaluate gates.</small> : (g.checks ?? []).map((c: Row) => <div key={c.name}><span className={c.kind === 'INFO' ? '' : c.passed ? 'up' : 'down'}>{c.kind === 'INFO' ? 'ⓘ' : c.passed ? '✓' : '✗'}</span> {c.name}{c.value != null ? `: ${c.value}` : ''}
             {c.threshold != null ? <small> (needs {c.threshold})</small> : null} <small>{c.detail}</small></div>)}</td>
           <td>{String(g.mode ?? '').toLowerCase()}</td><td>{g.at ? ago(g.at) : st ? '–' : 'now'}</td>
-          <td>{ctx.canRisk && state !== 'PASSED' && g.gate !== 'G6' && <button onClick={() => waive(g.gate)}>Waive…</button>}</td></tr>; })}</tbody></table>
+          <td>{ctx.may('POST', '/api/strategy-intel/cases/{strategy_id}/waive', ctx.canRisk) && state !== 'PASSED' && g.gate !== 'G6' && <button onClick={() => waive(g.gate)}>Waive…</button>}</td></tr>; })}</tbody></table>
       <form className="cfg-form" onSubmit={save} aria-label="Strategy case"><h4>The idea and its rules</h4>
         <label>Hypothesis (why it should make money) <textarea value={v('hypothesis')} onChange={e => setForm({ ...form, hypothesis: e.target.value })} rows={2} /></label>
         <label>Expected regime <input value={v('expected_regime')} onChange={e => setForm({ ...form, expected_regime: e.target.value })} /></label>

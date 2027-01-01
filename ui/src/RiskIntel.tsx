@@ -118,7 +118,7 @@ export function RiskStates({ ctx }: { ctx: Ctx }) {
       <b> HALTED</b> (no new orders; cancels and an operator's flatten still work) → <b>FLATTEN</b> (the monitor closes the positions, then HALTED). The tightest state covering an order applies;
       kill switches are listed as HALTED. Leaving a state set by hand on a LIVE scope needs a second Risk approver.</p>
     <StateTable rows={d?.items ?? []} ctx={ctx} reload={reload} />
-    {(ctx.canOps || ctx.canRisk) && <form className="cfg-form" onSubmit={submit} aria-label="Set a trading state"><h4>Set a state</h4>
+    {ctx.may('POST', '/api/trading/risk/states', ctx.canOps || ctx.canRisk) && <form className="cfg-form" onSubmit={submit} aria-label="Set a trading state"><h4>Set a state</h4>
       <TargetPicker scope={scope} setScope={setScope} target={target} setTarget={setTarget} />
       <label>State <select value={state} onChange={e => setState(e.target.value)}>{['CAUTION', 'REDUCING', 'HALTED', 'FLATTEN'].map(s => <option key={s}>{s}</option>)}</select></label>
       {state === 'CAUTION' && <label>Size factor <input type="number" min="0.05" max="1" step="0.05" value={factor} onChange={e => setFactor(e.target.value)} /></label>}
@@ -153,7 +153,7 @@ export function RiskPlaybooks({ ctx }: { ctx: Ctx }) {
         <td>{p.trigger.event.toLowerCase()}{p.trigger.kinds?.length ? `: ${p.trigger.kinds.join(', ')}` : ''}{p.trigger.min_level ? ` ≥ ${p.trigger.min_level}%` : ''}</td>
         <td>{p.steps.map((s: Row, i: number) => <span key={i}>{i ? ' → ' : ''}{s.action.toLowerCase()}{s.approval_modes?.length ? ` (approval: ${s.approval_modes.join('/').toLowerCase()})` : ''}</span>)}</td>
         <td>{p.modes.join(', ').toLowerCase()}</td><td>{p.enabled ? 'yes' : 'no'}</td>
-        <td><button onClick={() => void simulate(p.code)}>Simulate</button>{ctx.canRisk && <><button onClick={() => void toggle(p)}>{p.enabled ? 'Switch off' : 'Switch on'}</button>
+        <td><button onClick={() => void simulate(p.code)}>Simulate</button>{ctx.may('PUT', '/api/trading/risk/playbooks/{playbook_id}', ctx.canRisk) && <><button onClick={() => void toggle(p)}>{p.enabled ? 'Switch off' : 'Switch on'}</button>
           <button onClick={() => open(p)}>Edit</button></>}</td></tr>)}</tbody></table>
     {sim && <div className="st-card"><b>Simulation · {sim.code} on {sim.scope.toLowerCase()} ({sim.mode.toLowerCase()} mode)</b>
       <ol>{sim.steps.map((s: Row) => <li key={s.step}>{s.action.toLowerCase()}{s.needs_approval ? ' — waits for approval' : ''}{s.would_cancel != null ? ` — would cancel ${s.would_cancel} order(s)` : ''}
@@ -176,7 +176,7 @@ export function RiskApprovals({ ctx }: { ctx: Ctx }) {
     {!(d?.waiting ?? []).length ? <p className="cfg-note">Nothing waiting.</p> :
       <table className="cfg-table compact"><tbody>{d!.waiting.map((a: Row) => <tr key={a.id}><td>{when(a.at)}</td><td><code>{a.playbook_code}</code></td><td>{a.action.toLowerCase()}</td>
         <td>{a.scope?.toLowerCase()}</td><td>{a.detail?.context?.message}</td><td>{a.due_at && new Date(a.due_at) < new Date() ? pill('overdue', 'live') : `due ${when(a.due_at)}`}</td>
-        <td>{ctx.canRisk && <><button onClick={() => void decide(a, true)}>Approve</button><button onClick={() => void decide(a, false)}>Reject</button></>}</td></tr>)}</tbody></table>}
+        <td>{ctx.may('POST', '/api/trading/risk/actions/{action_id}/decide', ctx.canRisk) && <><button onClick={() => void decide(a, true)}>Approve</button><button onClick={() => void decide(a, false)}>Reject</button></>}</td></tr>)}</tbody></table>}
     <h4>History</h4>
     <table className="cfg-table compact"><tbody>{(d?.history ?? []).map((a: Row) => <tr key={a.id}><td>{when(a.at)}</td><td><code>{a.playbook_code}</code></td><td>{a.step_no + 1}</td>
       <td>{a.action.toLowerCase()}</td><td>{pill(a.status, a.status === 'DONE' ? 'ok' : a.status === 'FAILED' ? 'live' : '')}</td><td>{a.scope?.toLowerCase()}</td><td>{a.decided_by ?? 'automatic'}</td></tr>)}</tbody></table>
@@ -242,7 +242,7 @@ export function RiskProfileBudgets({ ctx }: { ctx: Ctx }) {
       needs a second person). The presets are illustrative starting points to review, not advice. Current mode: {pill(d?.mode ?? '…')}.</p>
     <div className="cfg-form"><label>Profile <select value={mode} onChange={e => setMode(e.target.value)}>{['RETAIL', 'PROFESSIONAL', 'INSTITUTIONAL'].map(m => <option key={m}>{m}</option>)}</select></label>
       <TargetPicker scope={scope} setScope={setScope} target={target} setTarget={setTarget} scopes={['FIRM', 'ACCOUNT', 'DESK', 'BROKER', 'STRATEGY']} />
-      <button onClick={() => void doPreview()}>Preview</button>{ctx.canRisk && <button onClick={() => void doApply()}>Save &amp; apply</button>}</div>
+      <button onClick={() => void doPreview()}>Preview</button>{ctx.may('POST', '/api/trading/risk/profile', ctx.canRisk) && <button onClick={() => void doApply()}>Save &amp; apply</button>}</div>
     {preview && <table className="cfg-table compact"><thead><tr><th>Limit</th><th>From</th><th>To</th><th>Change</th></tr></thead><tbody>{preview.changes.map((c: Row) =>
       <tr key={c.kind}><td title={c.kind}>{c.plain}</td><td>{c.from ?? '–'}</td><td>{c.to} {c.unit}</td><td>{pill(c.change, c.change === 'LOOSEN' ? 'warn' : c.change === 'TIGHTEN' ? 'ok' : '')}</td></tr>)}</tbody></table>}
     <details><summary>Saved profile versions ({(d?.versions ?? []).length})</summary><table className="cfg-table compact"><tbody>{(d?.versions ?? []).map((v: Row) =>
@@ -253,7 +253,7 @@ export function RiskProfileBudgets({ ctx }: { ctx: Ctx }) {
     <table className="cfg-table compact"><thead><tr><th>Scope</th><th>Kind</th><th>Set as</th><th>Resolved</th><th>Allocated</th><th>Free</th><th></th></tr></thead>
       <tbody>{(b?.items ?? []).map((x: Row) => <tr key={x.id}><td>{x.parent_id ? '↳ ' : ''}{x.scope.toLowerCase()}</td><td>{x.kind}</td><td>{x.amount} {x.method === 'PERCENT_OF_PARENT' ? '% of parent' : x.method === 'EQUAL' ? '(equal share)' : ''}</td>
         <td>{x.resolved}</td><td>{x.allocated ?? '–'}</td><td>{x.unallocated ?? '–'}</td><td>{ctx.canRisk && <button onClick={() => void applyBudget(x)}>Apply</button>}</td></tr>)}</tbody></table>
-    {ctx.canRisk && <form className="cfg-form" onSubmit={addBudget}><b>Add a budget</b>
+    {ctx.may('POST', '/api/trading/risk/budgets', ctx.canRisk) && <form className="cfg-form" onSubmit={addBudget}><b>Add a budget</b>
       <label>Parent <select value={nb.parent} onChange={e => setNb({ ...nb, parent: e.target.value })}><option value="">— top level —</option>{(b?.items ?? []).map((x: Row) => <option key={x.id} value={x.id}>{x.scope.toLowerCase()} {x.kind} {x.resolved}</option>)}</select></label>
       <TargetPicker scope={nb.scope} setScope={s => setNb({ ...nb, scope: s })} target={nb.target} setTarget={t => setNb({ ...nb, target: t })} />
       <label>Kind <select value={nb.kind} onChange={e => setNb({ ...nb, kind: e.target.value })}>{['MAX_DAILY_LOSS', 'MAX_GROSS_EXPOSURE', 'MAX_VAR_PCT', 'MAX_DRAWDOWN_PCT'].map(k => <option key={k}>{k}</option>)}</select></label>
@@ -338,7 +338,7 @@ export function RiskCases({ ctx }: { ctx: Ctx }) {
   const add = async () => { const title = ask('Case title:'); if (!title) return; try { await api('trading/risk/cases', 'POST', { title, severity: 'MEDIUM' }); reload(); } catch (e) { setErr((e as Error).message); } };
   return <section className="intel"><Msg error={error || err} />
     <div className="intel-bar"><label>Status <select value={status} onChange={e => setStatus(e.target.value)}><option value="">open first</option><option>OPEN</option><option>ACKNOWLEDGED</option><option>CLOSED</option></select></label>
-      {(ctx.canOps || ctx.canRisk) && <button onClick={() => void add()}>Open a case</button>}</div>
+      {ctx.may('POST', '/api/trading/risk/cases', ctx.canOps || ctx.canRisk) && <button onClick={() => void add()}>Open a case</button>}</div>
     <table className="cfg-table compact"><tbody>{(d?.items ?? []).map((c: Row) => <tr key={c.id} onClick={() => void show(c)} style={{ cursor: 'pointer' }}><td>{when(c.opened_at)}</td>
       <td>{pill(c.severity, c.severity === 'CRITICAL' || c.severity === 'HIGH' ? 'live' : '')}</td><td>{pill(c.status)}</td><td>{c.title}</td><td>{c.owner ?? ''}</td><td>{c.cause ?? ''}</td></tr>)}</tbody></table>
     {open && <div className="st-card"><b>{open.title}</b> {pill(open.status)} <small>{open.scope?.toLowerCase()}</small>
@@ -346,7 +346,7 @@ export function RiskCases({ ctx }: { ctx: Ctx }) {
       <ul>{(open.notes ?? []).map((n: Row, i: number) => <li key={i}>{when(n.at)} {n.by}: {n.action ? `${n.action.toLowerCase()} — ` : ''}{n.text}</li>)}</ul>
       {!!open.actions?.length && <><b>Actions</b><ul>{open.actions.map((a: Row) => <li key={a.id}>{a.action.toLowerCase()} · {a.status.toLowerCase()} · {a.decided_by ?? 'automatic'}</li>)}</ul></>}
       {!!open.events?.length && <EventList rows={open.events.slice(0, 15)} />}
-      {(ctx.canOps || ctx.canRisk) && <div className="intel-bar">{['ACKNOWLEDGE', 'NOTE', 'ASSIGN', 'CLOSE', 'REOPEN'].map(a => <button key={a} onClick={() => void act(a)}>{a.toLowerCase()}</button>)}
+      {ctx.may('POST', '/api/trading/risk/cases/{case_id}', ctx.canOps || ctx.canRisk) && <div className="intel-bar">{['ACKNOWLEDGE', 'NOTE', 'ASSIGN', 'CLOSE', 'REOPEN'].map(a => <button key={a} onClick={() => void act(a)}>{a.toLowerCase()}</button>)}
         <button onClick={() => setOpen(null)}>Close panel</button></div>}</div>}
   </section>;
 }
@@ -447,7 +447,7 @@ export function RiskReports({ ctx }: { ctx: Ctx }) {
     a.download = `risk-report-${r.trading_day}.json`; a.click(); };
   return <section className="intel"><Msg error={error || err} />
     <p className="cfg-note">A daily report is frozen at the report time (Risk settings): cockpit, attribution, concentration, brokers, every breach and state change, every refusal and the cases.</p>
-    {(ctx.canOps || ctx.canRisk) && <div className="intel-bar"><button onClick={() => void make()}>Make a report now</button></div>}
+    {ctx.may('POST', '/api/trading/risk/reports', ctx.canOps || ctx.canRisk) && <div className="intel-bar"><button onClick={() => void make()}>Make a report now</button></div>}
     <table className="cfg-table compact"><tbody>{(d?.items ?? []).map((x: Row) => <tr key={x.id} onClick={() => void show(x)} style={{ cursor: 'pointer' }}><td>{x.trading_day}</td><td>{pill(x.kind)}</td><td>{x.created_by}</td><td>{when(x.at)}</td></tr>)}</tbody></table>
     {r && <div className="st-card"><b>{r.kind} report · {r.trading_day}</b> <button onClick={download}>Download JSON</button>
       <Kpis items={[['Breaches & states', r.content.breaches?.length ?? 0], ['Refused orders', r.content.refused?.length ?? 0], ['Cases', r.content.cases?.length ?? 0],

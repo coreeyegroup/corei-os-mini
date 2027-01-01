@@ -9,7 +9,10 @@ Rules:
     four_eyes_live_changes and md_four_eyes_trading_feeds are on.
   * The number of open plans per account is capped (policy md_max_symbols_per_account).
   * Every change is audited.
-Must never: start collecting without a plan the operator saved, or exceed the plan's limits silently.
+  * 1.50.0 (L-01): plans paused by the disk guard can be listed and resumed together by a person, with a reason, once
+    the disk is below the pause level again. Nothing resumes by itself.
+Must never: start collecting without a plan the operator saved, or exceed the plan's limits silently; resume a plan a
+person paused, or any plan while the disk is at or above the pause level.
 """
 from __future__ import annotations
 
@@ -268,6 +271,86 @@ def set_status(actor: str, plan_id: UUID, data: StatusIn, approved: bool = False
         after = get_plan(db, plan_id)
         store.audit(db, actor, 'SET_STATUS', 'md_plan', plan_id, before, after, data.reason)
         return _row(after)
+
+
+# ---------- plans paused by the disk guard (1.50.0, L-01) ----------
+
+DISK_REASON = 'Paused automatically: disk '   # written by md.store.pause_for_disk; a person's pause carries the person's reason
+
+
+class DiskResumeIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    plan_ids: list[UUID] | None = Field(default=None, max_length=500)   # None = every plan the preview lists
+    reason: Reason
+
+
+def disk_state(db) -> dict:
+    """How full the market-data volume is now, against the warning and pause levels of the disk guard."""
+    import shutil
+    from .collector import md_root
+    root = md_root()
+    try:
+        usage = shutil.disk_usage(root if root.exists() else '/')
+        used = round(usage.used / usage.total * 100, 1) if usage.total else 0.0
+        free_gb = round(usage.free / 1e9, 1)
+    except OSError:
+        used, free_gb = None, None
+    warn, pause = float(store.policy(db, 'md_disk_warn_pct', 85)), float(store.policy(db, 'md_disk_pause_pct', 92))
+    return {'used_pct': used, 'free_gb': free_gb, 'warn_pct': warn, 'pause_pct': pause}
+
+
+def _disk_paused(db, lock: bool = False) -> list[dict]:
+    return [dict(r) for r in db.execute(
+        """SELECT p.id, p.code, p.broker_symbol, p.purpose, p.account_id, a.code AS account_code, p.status_reason, p.updated_at, p.version
+           FROM md_collection_plans p JOIN cfg_accounts a ON a.id=p.account_id
+           WHERE p.status='PAUSED' AND p.updated_by='collector' AND p.status_reason LIKE %s ORDER BY p.code""" + (' FOR UPDATE OF p' if lock else ''),
+        (DISK_REASON + '%',)).fetchall()]
+
+
+def disk_paused() -> dict:
+    """The preview: exactly the plans the disk guard paused and nobody has touched since, and whether they can be resumed now."""
+    with store.transaction('read') as db:
+        items, disk = _disk_paused(db), disk_state(db)
+        why = None
+        if disk['used_pct'] is None:
+            why = 'The disk could not be read.'
+        elif disk['used_pct'] >= disk['pause_pct']:
+            why = (f"The disk is {disk['used_pct']}% full, at or above the pause level of {disk['pause_pct']}%: the guard would pause the plans "
+                   'again at once. Free space first.')
+        return {'items': [{**store.clean(r), 'id': str(r['id'])} for r in items], 'disk': disk, 'can_resume': bool(items) and why is None, 'why_not': why}
+
+
+def resume_disk_paused(actor: str, data: DiskResumeIn) -> dict:
+    """Resume the listed plans in one audited step. Only a plan that is still paused by the disk guard is touched; a plan a
+    person paused, changed or archived since is left as it is. Refused while the disk is at or above the pause level."""
+    from . import store as mdstore
+    with store.transaction('update') as db:
+        disk = disk_state(db)
+        if disk['used_pct'] is None or disk['used_pct'] >= disk['pause_pct']:
+            raise HTTPException(409, f"Nothing resumed: the disk is {disk['used_pct']}% full (pause level {disk['pause_pct']}%). Free space first.")
+        rows = _disk_paused(db, lock=True)
+        wanted = None if data.plan_ids is None else {str(i) for i in data.plan_ids}
+        cap = int(store.policy(db, 'md_max_symbols_per_account', 300))
+        resumed, skipped = [], []
+        for r in rows:
+            if wanted is not None and str(r['id']) not in wanted:
+                continue
+            active = db.execute("SELECT count(*) AS n FROM md_collection_plans WHERE account_id=%s AND status='ACTIVE'", (r['account_id'],)).fetchone()['n']
+            if active >= cap:
+                skipped.append({'code': r['code'], 'why': f'the account already collects {active} symbols (limit {cap})'})
+                continue
+            db.execute("UPDATE md_collection_plans SET status='ACTIVE', status_reason=%s, version=version+1, updated_by=%s, updated_at=now() WHERE id=%s",
+                       (f'Resumed after the disk pause: {data.reason}'[:500], actor, r['id']))
+            store.audit(db, actor, 'MD_DISK_RESUME', 'md_plan', r['id'], {'status': 'PAUSED', 'status_reason': r['status_reason']},
+                        {'status': 'ACTIVE', 'code': r['code'], 'disk_used_pct': disk['used_pct']}, data.reason)
+            resumed.append(r['code'])
+        if wanted is not None:
+            listed = {str(r['id']) for r in rows}
+            skipped += [{'id': i, 'why': 'not paused by the disk guard any more (changed by a person, resumed or archived)'} for i in sorted(wanted - listed)]
+        if resumed:
+            mdstore.record_event(db, 'DISK', 'INFO', {'used_pct': disk['used_pct'], 'pause_pct': disk['pause_pct'], 'resumed_plans': resumed,
+                                                     'by': actor, 'reason': data.reason})
+        return {'resumed': resumed, 'skipped': skipped, 'disk': disk}
 
 
 # ---------- size estimate ----------

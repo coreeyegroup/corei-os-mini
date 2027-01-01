@@ -5,7 +5,7 @@ group: Guides
 audience: platform
 order: 20
 code: [scripts/deploy-workstation.sh, scripts/deploy-workstation.py, deploy/workstation.Caddyfile, backend/src/corei_os_mini/infra.py, docs/UPDATER.md, docs/BACKUP_RESTORE.md, scripts/recovery-setup.sh, scripts/corei_recovery.py]
-updated: 1.46.0
+updated: 1.50.0
 summary: How the server is laid out, how to update it, check it, speed it up, back it up and recover — command by command.
 ---
 # Operations runbook (server)
@@ -166,5 +166,6 @@ Run each line alone, in `/home/coreeye/corei-os-mini`, and read what it prints b
 | Blank page "Loading…" | Signed out? (top right says Sign in) | Sign in |
 | No new prices | Market data › Table ages; collector service | `sudo systemctl restart corei-os-mini-collector` |
 | Orders stuck in Unknown | Execution › Unknown | The broker is asked by tag; decide there. Never resend |
+| Nifty, Bank Nifty or other research symbols stopped collecting | Market data › Collection plans: the line **Paused by the disk guard** | Free space until the disk is below the pause level (92 %), press **Check again**, then **Resume all** with a reason (1.50.0) |
 | One new screen says "Not found" while the rest work | Is its `/api/…` path in the `@operational` list of the Caddyfile? | Deploy the latest release; the script installs the matching Caddyfile |
 | Disk almost full | `df -h /` | See Free disk space |

@@ -96,7 +96,7 @@ export function AlgoBlotter({ ctx }: { ctx: Ctx }) {
   return <section className="intel">
     <Kpis items={[['Working', working, undefined, working ? 'up' : ''], ['Paused', paused, 'A refused or unknown child, or paused by a person', paused ? 'warn' : ''],
       ['Finished', items.filter(p => p.state === 'COMPLETED').length], ['Cancelled / expired', items.filter(p => ['CANCELLED', 'EXPIRED'].includes(p.state)).length]]} />
-    <div className="intel-bar">{(ctx.canOps || ctx.canRisk) && <button onClick={() => void run()}>Run now</button>}<small className="cfg-note">COREI looks at every working algorithm every 2 seconds and every trading cycle.</small></div>
+    <div className="intel-bar">{ctx.may('POST', '/api/trading/execution/algos-tick', ctx.canOps || ctx.canRisk) && <button onClick={() => void run()}>Run now</button>}<small className="cfg-note">COREI looks at every working algorithm every 2 seconds and every trading cycle.</small></div>
     <Msg error={error || err} notice={msg} />
     <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>Started</th><th>Algorithm</th><th>Order</th><th>Done</th><th>Average vs arrival</th><th>Next</th><th>State</th><th /></tr></thead><tbody>
       {items.map(p => <tr key={p.id}>
