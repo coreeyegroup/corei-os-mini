@@ -2808,9 +2808,9 @@ Decided:
   signed in and qualified (Part 7).
 - **A fixture guards the list**: a control that names an undeclared route fails the build.
 
-Comparable practice: PostgreSQL and most job schedulers separate "paused by the system" from "paused by an operator"
-(for example Kubernetes' suspended CronJobs versus failed jobs; vendor documentation, not tested here). Adopted: the
-two causes are told apart and only the system's own pause is offered for bulk resume.
+Comparable practice: none was researched for this completion. Telling a system pause from a person's pause and
+offering only the system's for bulk resume is this project's own rule; it still needs a comparison (hypothesis, not
+evidence).
 
 Kept as they were: the disk guard and its levels (`md_disk_warn_pct`, `md_disk_pause_pct`), single-plan start and
 pause, four-eyes for LIVE trading feeds, every role flag as the fallback.
