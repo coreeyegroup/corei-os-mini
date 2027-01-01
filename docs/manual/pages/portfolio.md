@@ -6,7 +6,7 @@ view: Portfolio
 audience: everyone
 order: 18
 code: [ui/src/TradingViews.tsx, backend/src/corei_os_mini/trading/portfolio.py, backend/src/corei_os_mini/partitions.py, backend/src/corei_os_mini/copytrade.py]
-updated: 1.44.0
+updated: 1.49.0
 summary: Stage 6: what we hold, what it is worth, how capital is split — accounts, paper accounts, positions, allocation, copy trading.
 ---
 # Portfolio
@@ -97,3 +97,6 @@ Draft and test portfolio graphs. The portfolio engine uses its built-in calculat
 
 - [page-post-trade](manual:page-post-trade)
 - [page-execution](manual:page-execution)
+
+### The result after costs of one run (1.49.0) {#run-net}
+**Performance** shows, per run, the net result: realised profit − paper commission + the broker's charges + swap. Slippage is already inside the realised figure. Strategy gate G4 (Strategies › Strategy book) reads this same figure for a strategy's Paper run, so the two screens cannot disagree. When a broker charge cannot be converted (no exchange rate), the net is shown as not available, and the gate reads "not measured".

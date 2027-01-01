@@ -4,6 +4,62 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases before 1.0.0 are recorded in `docs/DECISIONS.md`.
 
+## [1.49.0] · 2027-01-01 · Agent: Claude
+Part 3C · Strategy readiness and promotion evidence (owner, 1 Jan 2027: "ok proceed to build next part … build /
+test - merge - push - give commands to update"). Audit IDs ADD-01, ADD-02, N7, D3, D8, D9, D10, T2, T3, T4, T6, T9 and
+the readiness part of T12 from the reconciled 1.45.0 flow audit. MW-110, DEC-214, migration 125 (additive). Live stays
+off; no order, approval, activation or stage move was made. Case steps, version approval, deployment activation and
+order sending keep their own checks; Paper still needs no gate.
+- **Every gate judges one exact candidate version (ADD-01, ADD-02)** (`stratintel/evidence.py`, `stratintel/gates.py`):
+  the research gates (G0–G3) the latest version that is not retired, the promotion gates (G4–G6) the latest approved
+  version, or the version a person names on the case. G2 reads that version's own backtest, G3 its own robustness run,
+  G5 its own Pilot run, G6 its own approval. A record of another version does not count, and the failing check says
+  whose record exists. Before: the latest or earliest record of any version.
+- **G4 measures the Paper record** of the candidate's own Paper run: active days (a day with an evaluated closed bar;
+  paused days and calendar days do not count), closed trades, the result after costs from the one portfolio formula
+  (realised − commission + broker charges + swap), edge decay and operational health with the time they were measured,
+  and a backtest of the same version on the run's instrument and timeframe. A figure that was never measured reads
+  "not measured" and does not pass where the mode requires it. Before: calendar days since the earliest Paper
+  activation, passing with decay and health never measured.
+- **Two Paper runs are never picked from silently**: the only activated Paper run of the version is the record;
+  with several, the gate asks a person to name one. `POST /api/strategy-intel/cases/{id}/candidate` names the
+  candidate version and its Paper record with a reason (audited; case history kind CANDIDATE) or returns both to the
+  rule. Only a Paper run of that very version is accepted.
+- **Active days are a ledger** (`si_active_days`): the strategy runtime adds the day when it evaluates a newly closed
+  bar of a running deployment. Days before this release come from recorded runtime signals and can only be too few.
+- **A stored gate result says what it judged** (`si_gate_results.candidate_version_id`, `evidence`): the version and
+  its logic fingerprint, the records read, the thresholds and the policy. Results stored earlier stay as they are and
+  read "candidate not recorded".
+- **Five gate states instead of pass / not yet (T2)**: never evaluated, passed, failed, expired (stored for another
+  version or logic, or older than the re-validation period) and waived (who, until when, why). A waiver recorded from
+  this release belongs to the version it was given for; an older waiver keeps its scope.
+- **One readiness answer (N7, T4, D3, D9, T3)** (`stratintel/readiness.py`, `GET /api/strategy-intel/readiness`):
+  state, label, next step, reasons, candidate, Paper record, gate states, what differs. Labels: Version approved ·
+  Paper proposed / active / paused with Paper evidence incomplete, Review paper results or Ready for Pilot · Pilot ·
+  Live · Retired, and the case stage before a version is approved. The Strategy book, Strategies & evidence, Strategy
+  Studio and the desk pipeline show it word for word. A paused, losing Paper run reads "Paper paused · Review paper
+  results"; it no longer reads "Promote to pilot".
+- **Health beside performance, with dates (D8, T3)**: operational health is labelled as such (no profit input) and
+  shown with when it was measured, next to the result after costs and what it is counted over (closed trades, fills,
+  evaluated signals).
+- **"Records differ" names the difference (T9)**; **an approval with no stored evidence snapshot says so (T6)**, with
+  its date and approver; nothing is inferred.
+- **The two Retail / Professional / Institutional policies show their own name and value (D10)** on both screens:
+  Strategy gates (stage moves) and Strategy evidence profile (version approval). They are not tied together.
+- **One line about what is running (T12, readiness part)** on Strategy book, Dashboard and Runtime, from the run
+  records. The worker's own heartbeat stays in Part 4.
+- New thresholds per mode in Strategy intelligence settings: `paper_trades` (5 · 10 · 30) and `paper_require_decay`
+  (off · on · on). `paper_days` and `pilot_days` now count active days. All remain editable.
+- Behaviour that changes for an operator: a move to Pilot that passed on calendar age alone is now refused until the
+  Paper record is measured (or waived where the mode allows); a move to Live reads the Pilot run and the approval of
+  the candidate version. Nothing that was already moved is moved back.
+- Tests: `backend/tests/test_strategy_readiness.py` (7 fixtures; they cannot run on 1.48.0, where the G4 fixture's
+  first case passes the gate), desk answer in `test_workspace_control.py`, `ui/tests/strategies.cjs` (5 screens).
+- Docs: manual pages strategies (Strategy book, Strategies & evidence, Dashboard, Runtime, settings, three workflows,
+  How it works), studio (Go live), workspaces (desk pipeline), risk (two policies).
+- Not verified: a real broker; the live server and screens (the owner runs the update); a second human reviewer; the
+  real strategies' readiness after the update (EMA_EURUSD_M5 is expected to read "Paper paused · …").
+
 ## [1.48.0] · 2026-12-30 · Agent: Claude
 Part 3 · Protection, order evidence and access (owner, 29 Dec 2026: "proceed to part 3 build/test - merge - push …
 build everything from part 3 in detail"). Audit IDs EX-02, EX-04, EX-05, EX-06, AC-01, AC-03 and the route checks of

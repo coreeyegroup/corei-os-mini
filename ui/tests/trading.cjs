@@ -115,7 +115,10 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
        plan:{stop_atr:null,target_r:null,trailing_atr:null,time_exit_bars:null,re_entry_wait_bars:0},sizing:{},risk:{MAX_DAILY_LOSS:'300',CUSTOM_LIMIT:'5'},execution:{},
        test_settings:{account_id:'u1',broker_symbol:'NSE_INDEX|Nifty Bank',days:365,spread_ticks:0,commission_per_lot:'0',slippage_bps:'0',fill_model:'NEXT_OPEN',cost_model:'FLAT',other_markets:[],other_timeframes:[],quantity:'1',starting_capital:'100000',latency_bars:0},notes:''},
      hash:'3cdc4275f1aa',views:['RULES','GUIDED','CODE'],editable:lifeState.status!=='ARCHIVED',strategy_status:lifeState.status,tested:null,revisions:[],versions:[{id:'v-flow',number:1,state:'DRAFT',algorithm:'SIGNAL_BLEND'}],
-     trials:{jobs:0},case:{stage:'DRAFT'},gates:{G0:true,G1:true,G2:false},runs:[],next_action:'Backtest it'});
+     trials:{jobs:0},case:{stage:'DRAFT'},gates:{G0:true,G1:true,G2:false},runs:[],next_action:'Backtest it',
+     // 1.49.0 (Part 3C): the server sends each gate's state; a gate that was never evaluated is not a failed one
+     gate_states:Object.fromEntries([['G0','Idea recorded','PASSED'],['G1','Definition valid','PASSED'],['G2','Research evidence','FAILED'],['G3','Robustness','NEVER'],['G4','Paper record','NEVER'],
+       ['G5','Pilot and compliance','NEVER'],['G6','Live approval','NEVER']].map(([g,name,state])=>[g,{gate:g,name,state,text:state==='NEVER'?'Never evaluated':(state==='PASSED'?'Passed':'Failed')+': evaluated 01 Dec 2026 10:00 UTC by ops for v1',failing:[]}]))});
    if(url.endsWith('/api/studio/versions/v-flow/definition')&&method==='PUT')return ok({saved:true});
    if(url.endsWith('/config/strategies/s-flow/lifecycle'))return ok({strategy_id:'s-flow',code:lifeState.code,name:lifeState.name,status:lifeState.status,version:lifeState.version,description:'',applies_to:null,
      facts:{versions:1,deployments:0,backtests:2,research_trials:1,open_runs:0},can_edit:lifeState.status!=='ARCHIVED',can_archive:lifeState.status!=='ARCHIVED',archive_blocked:null,
@@ -1741,8 +1744,9 @@ const settle=async(n=8)=>{for(let i=0;i<n;i++)await tick();};
    assert.equal(q('[aria-label="Strategy name"]').textContent,'Flow one');
    assert.equal(q('[aria-label="Strategy code"]').textContent,'FLOW_ONE');
    assert.equal(q('.sflow-scope').dataset.scope,'UNIVERSAL');assert.match(q('.sflow-scope').textContent,/Universal/);
-   assert.match(q('.sflow-gates').textContent,/2 of 7 gates passed/);
-   assert.match(q('.sflow-gates [title^="G2"]').title,/Research evidence: failed/);
+   assert.match(q('.sflow-gates').textContent,/2 passed · 1 failed · 4 never evaluated/);
+   assert.match(q('.sflow-gates [title^="G2"]').title,/Research evidence: Failed: evaluated/);
+   assert.match(q('.sflow-gates [title^="G4"]').title,/Paper record: Never evaluated/);
    // Form rows: every Build row has its label in the first column and its box (and unit) in the second.
    const rows=qa('.sflow-build .sf');assert.ok(rows.length>15,'Build is laid out as form rows');
    assert.ok(rows.every(r=>r.querySelector(':scope > .sf-l')&&r.querySelector(':scope > .sf-c')),'label left, control right on every row');

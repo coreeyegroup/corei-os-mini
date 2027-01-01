@@ -62,7 +62,9 @@ def _read(fn, write: bool = False):
 @router.get('/cases')
 def case_list(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
-    return _read(lambda db: {'items': cases.listing(db), 'stages': list(cases.ORDER), 'gates': gates.NAMES}, write=True)   # creates missing cases
+    from .stratintel import readiness
+    return _read(lambda db: {'items': cases.listing(db), 'stages': list(cases.ORDER), 'gates': gates.NAMES,
+                             'runs': readiness.runs_line(db)}, write=True)   # creates missing cases
 
 
 @router.get('/cases/{strategy_id}')
@@ -84,6 +86,36 @@ def case_move(strategy_id: UUID, payload: dict, user: Principal = Depends(_act))
 @router.post('/cases/{strategy_id}/waive')
 def case_waive(strategy_id: UUID, payload: dict, user: Principal = Depends(_risk)):
     return _j(cases.waive(user.username, strategy_id, parse(cases.WaiverIn, payload)))
+
+
+@router.post('/cases/{strategy_id}/candidate')
+def case_candidate(strategy_id: UUID, payload: dict, user: Principal = Depends(_act)):
+    """1.49.0: name the candidate version and the Paper run that is its record (or return both to the rule)."""
+    return _j(cases.set_candidate(user.username, strategy_id, parse(cases.CandidateIn, payload)))
+
+
+@router.get('/readiness')
+def readiness_list(response: Response, _: str = Depends(require_operator)):
+    """1.49.0: the one readiness answer of every strategy (state, next step, reasons, gate states), read by the Strategy
+    book, Strategies & evidence, Studio and the desks."""
+    from .stratintel import readiness
+    _no_store(response)
+    return _read(lambda db: store.clean(readiness.listing(db)), write=True)   # creates missing cases
+
+
+@router.get('/runs-line')
+def runs_line(response: Response, _: str = Depends(require_operator)):
+    """1.49.0 (T12, readiness part): one sentence about what is running, from the run records."""
+    from .stratintel import readiness
+    _no_store(response)
+    return _read(lambda db: readiness.runs_line(db))
+
+
+@router.get('/readiness/{strategy_id}')
+def readiness_one(strategy_id: UUID, response: Response, _: str = Depends(require_operator)):
+    from .stratintel import readiness
+    _no_store(response)
+    return _read(lambda db: store.clean(readiness.answer(db, strategy_id)), write=True)
 
 
 @router.get('/cases/{strategy_id}/history')
@@ -232,7 +264,13 @@ def options_preview(payload: dict, response: Response, _: Principal = Depends(re
 @router.get('/settings')
 def settings_get(response: Response, _: str = Depends(require_operator)):
     _no_store(response)
-    return _read(lambda db: {'values': settings.get(db), 'defaults': settings.DEFAULTS, 'modes': list(settings.MODES)})
+    def both(db):   # 1.49.0 (D10): the two Retail / Professional / Institutional policies are shown with their own name and value
+        from .trading import governance
+        return {'values': settings.get(db), 'defaults': settings.DEFAULTS, 'modes': list(settings.MODES),
+                'policy_name': 'Strategy gates (stage moves G0–G6)',
+                'other_policy': {'name': 'Strategy evidence profile (version approval)', 'value': governance.evidence_policy(db)['profile'],
+                                 'where': 'Risk › Limits'}}
+    return _read(both)
 
 
 @router.put('/settings')

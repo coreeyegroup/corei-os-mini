@@ -76,6 +76,8 @@ def evaluate(db, dep: dict, now: datetime) -> dict:
         return {'skipped': 'no new bar', 'closes': closes}
     first = not state or state['last_bar_time'] is None
     _state(db, dep, tf, src, bar_time, last['target'], None)
+    from ..stratintel import evidence as _evidence   # 1.49.0: a day counts as Paper or Pilot time only when a bar was evaluated
+    _evidence.mark_active_day(db, dep, bar_time)
     realign = None
     if not first and not last['change']:
         realign = realign_reason(db, dep, last['target'])

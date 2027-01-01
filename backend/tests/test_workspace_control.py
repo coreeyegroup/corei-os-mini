@@ -150,6 +150,10 @@ class WorkspaceControl(te.Execution):
         item = pipe['items'][0]
         self.assertEqual((item['code'], item['state'], item['next'], item['backtest']), ('WS_DRAFT', 'DRAFT', 'BACKTEST', None))
         self.assertEqual(pipe['source'], {'account_id': a['id'], 'broker_symbol': 'EURUSD'})
+        # 1.49.0 (Part 3C): the desk carries the same readiness answer as the Strategy book, word for word
+        book = self.ok(self.alice.get(f"/api/strategy-intel/readiness/{s['id']}"))
+        self.assertEqual((item['readiness']['state'], item['readiness']['label'], item['readiness']['next_step']),
+                         (book['state'], book['label'], book['next_step']))
         with self.connect() as db:
             db.execute("INSERT INTO cfg_users(id, username, display_name, password_hash, roles, must_change_password) "
                        "VALUES (%s,'dan','Dan',%s,ARRAY['TRADING_OPS'],false)", (uuid4(), hash_password(tmd.PASSWORD)))

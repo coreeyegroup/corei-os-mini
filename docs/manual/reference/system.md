@@ -255,3 +255,4 @@ The migration that creates each table (`backend/sql`).
 | `oms_protection_leg_fills` | `124_protection_evidence_access.sql` |
 | `cockpit_protection_steps` | `124_protection_evidence_access.sql` |
 | `oms_order_resolutions` | `124_protection_evidence_access.sql` |
+| `si_active_days` | `125_strategy_readiness.sql` |

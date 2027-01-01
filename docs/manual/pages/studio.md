@@ -6,7 +6,7 @@ view: Strategy Studio
 audience: everyone
 order: 16
 code: [ui/src/StrategyStudio.tsx, ui/src/StudioFlow.tsx, backend/src/corei_os_mini/studio/]
-updated: 1.44.0
+updated: 1.49.0
 summary: One strategy through seven stages: ideas, build, test, prove, go live, watch, review.
 ---
 # Strategy Studio
@@ -51,6 +51,19 @@ Robustness funnel, regime, capacity, other markets, walk-forward
 
 ### Go live {#flow-live}
 Gates and approvals, paper / pilot / live runs, decision pipeline, overrides, options on paper
+
+- **The panel at the top of every step (1.49.0)** shows the strategy's readiness label, the next step, each reason still open, the **Paper record**, the **Candidate** version and, when the case stage and the records disagree, **Records differ** with what differs. It is the same answer as Strategies › Strategy book and Strategies & evidence.
+- **The gate strip in the header** counts the seven gates by state, for example *2 passed · 1 failed · 4 never evaluated*. Hover a gate for who evaluated it, when and for which version.
+- **The step "Go live" is ticked** only when the candidate is ready for Pilot, in Pilot or Live. A run that merely exists does not tick it.
+- **Gates** lists the stored state of all seven gates before you press **Evaluate gates**: never evaluated, passed, failed, expired or waived, with the failing checks.
+- **Case & compliance** holds the idea, waivers, the candidate version and its Paper record, and the approval record of each version.
+
+| Gate state | Meaning |
+|---|---|
+| never evaluated | No result is stored. It is not a failure |
+| passed / failed | The latest stored result for today's candidate |
+| expired | The result was stored for another version or another logic, or is older than the re-validation period |
+| waived | Not passed, and a waiver is in force. It shows who waived it, until when and why |
 
 ### Watch {#flow-watch}
 Health and decay, why it traded, challenger

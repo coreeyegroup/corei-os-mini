@@ -2747,3 +2747,47 @@ position-level protection for positions without legs, the classic account scope,
 Not decided here (owner): an MT5 bridge action for a filled position's stop; whether view-only delegates should read
 orders of their accounts; per-button permissions on the remaining screens (Part 7).
 
+## DEC-214 · A gate judges one exact candidate on its own measured records; one readiness answer for every screen (1.49.0, MW-110)
+
+Context (audit ADD-01, ADD-02, N7, D3, D8, D9, D10, T2, T3, T4, T6, T9, T12): the stage gates read the first record of
+the strategy they found, whatever its version, account or timeframe; G4 counted calendar days and passed with decay
+and health never measured; three screens gave three next steps; a stored result did not say what it had judged.
+
+Decided:
+- **The candidate is explicit.** Research gates judge the latest version that is not retired; promotion gates the
+  latest approved version; a version named on the case wins. The rule that chose it is shown and stored.
+- **Evidence belongs to a version.** A backtest, robustness run, Paper run or Pilot run of another version is not
+  evidence of this one. The check names whose record exists instead of passing or failing silently.
+- **A Paper record is measured, not aged.** Active days come from a ledger written when a closed bar is evaluated.
+  Closed trades and the result after costs come from the portfolio's own formula, so there is one net figure in the
+  platform. A figure that does not exist is "not measured".
+- **The owner's three open choices were taken as defaults and stay settings or actions:** an active Paper day = a day
+  with an evaluated closed bar of a running deployment; the closed sample = `paper_trades` per mode with the numbers
+  the evidence profile already uses (5, 10, 30), kept as the gates' own value so the two policies are not tied; with
+  two Paper runs, the one named on the case, otherwise "Paper evidence incomplete".
+- **Decay is required per mode** (`paper_require_decay`: off in retail, on elsewhere), because retail's sample can be
+  smaller than the decay test needs.
+- **A losing record is "Review paper results" even when the sample is short**; an incomplete record without a bad
+  measurement is "Paper evidence incomplete". The run's own state (proposed, active, paused) is shown beside it.
+- **Readiness is computed, not stored**, from the same function the gate uses; the stored gate results are history
+  with five readable states. A label never moves a case.
+- **Waivers are scoped to the version from now on**; earlier waivers keep their scope (nothing is withdrawn).
+- **No new gate before Paper, no change to approval or activation rules, the two policies stay separate** (owner
+  decisions outside this part).
+
+Comparable practice (sources read 1 Jan 2027):
+
+| Reference | What it does well | How | Evidence | Adopt, adapt or leave out |
+|---|---|---|---|---|
+| MLflow Model Registry | A promotion always points at one identified version with its lineage | Each version is linked to the run that produced it; a mutable alias such as `champion` names the version in use | mlflow.org documentation "Model Registry" (primary; behaviour not tested here) | Adopted: candidate version with its own records; a person can name it. Left out: free-form aliases (the case stage already names the step) |
+| EU RTS 6 (Delegated Regulation 2017/589) | Testing is repeated before a material update is deployed, and each material change records when, who made it, who approved it and what changed | Articles 5 to 11 | legislation.gov.uk and FCA Handbook text (primary) | Adopted: a new version is a new candidate and earlier results expire; the stored result names version, evaluator and time |
+| US supervisory guidance on model risk (SR 11-7; replaced on 17 Apr 2026 by SR 26-2 per EY and IBM summaries) | Monitoring continues after approval and compares outputs with actual outcomes | "Ongoing monitoring" and "outcomes analysis" | federalreserve.gov SR 11-7 (primary); the replacement is reported by secondary sources and was not read | Adapted: the Paper record is an outcomes check (result after costs, decay against the evidence backtest) |
+| COREI's own Part 2 and Part 3 | A plan and an order carry the identity they were decided for and are re-checked at the protected action | Plan identity (DEC-211), evidence for manual closes (DEC-213) | This repository | Adopted: gates are evaluated again at the move, for the same candidate |
+
+Kept as they were: the seven gates, their thresholds and their waivers; the case stages and who may move them; version
+approval by the evidence profile; deployment activation and its blockers; four-eyes; `enforce_live_gates`; every
+screen, tab and setting.
+
+Not decided here (owner): a gate before Paper; tying the two policies; whether an active day should follow the
+exchange's session date instead of UTC (Part 6 defines one "today"); whether G5 should also need closed trades.
+

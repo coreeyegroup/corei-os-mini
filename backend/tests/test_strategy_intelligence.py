@@ -113,7 +113,8 @@ class StrategyIntelligence(tt.Trading):
         self.assertTrue({'trades', 'data window (days)', 'profit after costs', 'costs modelled'} <= names, names)
         self.assertFalse(g2['passed'], '3 days of data is under the 365-day professional minimum')
         g3 = self.ok(self.alice.post(f"{SI}/cases/{s['id']}/gates/G3"))
-        self.assertEqual(g3['checks'][0]['name'], 'robustness score')
+        self.assertEqual([c['name'] for c in g3['checks'][:2]], ['robustness run of this version', 'robustness score'],
+                         '1.49.0: the gate first names the run it judged (of this version), then the score')
         self.assertTrue(any(c['name'] == 'probability of overfitting' and not c['passed'] for c in g3['checks']), 'unmeasured PBO fails, with what to run')
         board = self.ok(self.alice.get(f'{SI}/research/leaderboard'))
         self.assertTrue(any(x['strategy_id'] == s['id'] for x in board['items']))

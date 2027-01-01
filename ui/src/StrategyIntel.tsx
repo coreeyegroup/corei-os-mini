@@ -8,6 +8,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './Configuration';
 import { openStudio } from './nav';
+import { GatePills, GATE_WORD, ReadinessPanel, ReadyPill } from './Readiness';
 import { ago, Kpis, money, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 
 const SI = 'strategy-intel';
@@ -52,16 +53,20 @@ export function StrategyCockpit({ ctx }: { ctx: Ctx }) {
     <Kpis items={[['Strategies', all.length], ['Research', count('RESEARCH') + count('DRAFT') + count('IDEA')], ['Validated', count('VALIDATED')],
       ['Paper', count('PAPER')], ['Pilot', count('PILOT'), '', count('PILOT') ? 'warn' : ''], ['Live', count('LIVE')],
       ['Decaying', all.filter(c => c.decay === 'DECAY').length, 'Edge decay against the backtest', all.some(c => c.decay === 'DECAY') ? 'warn' : ''],
-      ['Records differ', all.filter(c => c.stage_mismatch).length, 'The case stage differs from what deployments and versions show']]} />
-    <table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Stage</th><th>Mode</th><th>Gates</th><th>Health</th><th>Decay</th><th>P&amp;L today</th>
+      ['Ready for Pilot', all.filter(c => c.readiness?.state === 'READY_FOR_PILOT').length, 'The Paper record of the exact candidate passes gate G4'],
+      ['Review paper', all.filter(c => c.readiness?.state === 'REVIEW_PAPER').length, 'A measured Paper result fails: loss after costs, decay or low health',
+        all.some(c => c.readiness?.state === 'REVIEW_PAPER') ? 'warn' : ''],
+      ['Records differ', all.filter(c => c.stage_mismatch).length, 'The case stage differs from what deployments and versions show; each row says what differs']]} />
+    {d?.runs && <p className={`ready-line ${!d.runs.active && d.runs.paused ? 'warn' : ''}`} role="status" aria-label="Runs">{d.runs.text}</p>}
+    <table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Stage</th><th>Readiness</th><th>Mode</th><th>Gates</th><th>Health</th><th>Decay</th><th>P&amp;L today</th>
       {!simple && <><th>Records show</th><th>Owner</th><th>Algo type</th><th>Updated</th></>}<th>Next step</th></tr></thead>
-      <tbody>{items.map(c => <tr key={c.strategy_id}><td><b>{c.code}</b> <small>{c.name}</small></td><td>{stagePill(c.stage)}</td><td>{String(c.mode_effective ?? c.mode ?? '').toLowerCase()}</td>
-        <td>{Object.entries(c.gates ?? {}).map(([g, p]) => <span key={g} className={`cfg-pill ${p ? 'ok' : 'live'}`} title={g}>{g}</span>)}</td>
-        <td>{c.health ?? '–'}</td><td>{decayPill(c.decay)}</td><td className={Number(c.pnl_today) >= 0 ? 'up' : 'down'}>{c.pnl_today != null ? num(c.pnl_today, 2) : '–'}</td>
-        {!simple && <><td>{c.stage_mismatch ? <span className="cfg-pill warn">{String(c.observed_stage).toLowerCase()}</span> : '='}</td><td>{c.owner || '–'}</td>
+      <tbody>{items.map(c => <tr key={c.strategy_id}><td><b>{c.code}</b> <small>{c.name}</small></td><td>{stagePill(c.stage)}</td><td><ReadyPill r={c.readiness} /></td><td>{String(c.mode_effective ?? c.mode ?? '').toLowerCase()}</td>
+        <td><GatePills states={c.gate_states} /></td>
+        <td title="Operational health: data, signals, refusals, slippage, decay. It has no profit input.">{c.health ?? '–'}{c.health != null && c.health_at ? <small> · {ago(c.health_at)}</small> : null}</td><td>{decayPill(c.decay)}</td><td className={Number(c.pnl_today) >= 0 ? 'up' : 'down'}>{c.pnl_today != null ? num(c.pnl_today, 2) : '–'}</td>
+        {!simple && <><td>{c.stage_mismatch ? <span className="cfg-pill warn" title={c.records_differ?.text}>{String(c.observed_stage).toLowerCase()}</span> : '='}{c.records_differ ? <small> {c.records_differ.text}</small> : null}</td><td>{c.owner || '–'}</td>
           <td>{c.box_type || '–'}{c.algo_id ? ` · ${c.algo_id}` : ''}</td><td>{ago(c.updated_at)}</td></>}
         <td><small>{c.next_action}</small> <button onClick={() => openStudio('', 'flow-live', c.code, 'gates')}>Open in Studio</button></td></tr>)}
-        {d && !items.length && <tr><td colSpan={12} className="cfg-note">No strategies yet: create one in Strategies & evidence or the Strategy Studio.</td></tr>}</tbody></table>
+        {d && !items.length && <tr><td colSpan={13} className="cfg-note">No strategies yet: create one in Strategies & evidence or the Strategy Studio.</td></tr>}</tbody></table>
     <p className="cfg-note">Every strategy has one case: its stage, the gates G0–G6 that let it move (each with measured checks and the threshold of its mode), and its history.
       Retail, professional and institutional modes set the thresholds (Strategy intelligence settings). Nothing here trades: deployments and versions still do.</p>
   </section>;
@@ -87,23 +92,41 @@ export function StrategyCase({ ctx, strategyId, embedded }: { ctx: Ctx; strategy
   const waive = (gate: string) => { const r = window.prompt(`Waive ${gate} for how many days? (then the reason)`, '14'); if (!r) return; const why = ask(`Reason to waive ${gate} (at least 10 characters):`); if (!why) return;
     void act(() => api(`${SI}/cases/${id}/waive`, 'POST', { gate, days: Number(r), reason: why }), `${gate} waived.`); };
   const assistant = () => void act(async () => setAnswer(await api(`${SI}/cases/${id}/assistant`, 'POST', { question })), '');
-  const shown: Row[] = gates ?? (d?.gates ?? []);
+  const [cand, setCand] = useState<Row>({});
+  useEffect(() => { setCand({}); }, [id]);
+  const nameCandidate = (e: FormEvent) => { e.preventDefault();
+    void act(() => api(`${SI}/cases/${id}/candidate`, 'POST', { version_id: (cand.version_id ?? d?.candidate_version_id) || null,
+      paper_deployment_id: (cand.paper_deployment_id ?? d?.paper_deployment_id) || null, reason: cand.reason }), 'Candidate recorded.').then(() => setCand({})); };
+  const stored: Record<string, Row> = Object.fromEntries((gates ?? d?.gates ?? []).map((g: Row) => [g.gate, g]));
+  const states: Record<string, Row> = d?.gate_states ?? {};
+  // 1.49.0: all seven gates are always listed with their state; a gate that was never evaluated says so
+  const shown: Row[] = d ? ['G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6'].map(g => ({ gate: g, name: states[g]?.name, ...(stored[g] ?? {}), st: gates ? null : states[g] })) : [];
   return <section className="intel"><Msg error={error || err} notice={msg} />
     <div className="intel-bar"><StrategyPicker id={id} setId={setId} items={items} />
-      {d && <span>{stagePill(d.stage)} {d.stage !== d.observed_stage && <small className="cfg-note">records show {String(d.observed_stage).toLowerCase()}</small>}</span>}
+      {d && <span>{stagePill(d.stage)} {d.stage !== d.observed_stage && <small className="cfg-note" title={d.records_differ?.text}>records show {String(d.observed_stage).toLowerCase()}</small>}</span>}
       {(ctx.canOps || ctx.canRisk) && d && <>
         <button onClick={evaluate}>Evaluate gates</button>
         <select aria-label="Move to stage" value="" onChange={e => e.target.value && move(e.target.value)}><option value="">Move to…</option>{STAGES.filter(s => s !== d.stage).map(s => <option key={s}>{s}</option>)}</select></>}</div>
     {d && <>
-      <p className="cfg-note"><b>Next step:</b> {d.next_action}</p>
+      <ReadinessPanel r={d.readiness} />
+      {(ctx.canOps || ctx.canRisk) && <form className="intel-bar" aria-label="Candidate" onSubmit={nameCandidate}>
+        <label>Candidate version <select aria-label="Candidate version" value={cand.version_id ?? d.candidate_version_id ?? ''} onChange={e => setCand({ ...cand, version_id: e.target.value, paper_deployment_id: '' })}>
+          <option value="">By rule (research: latest version · promotion: latest approved)</option>
+          {(d.versions ?? []).filter((x: Row) => x.state !== 'RETIRED').map((x: Row) => <option key={x.id} value={x.id}>v{x.number} · {String(x.state).toLowerCase()}</option>)}</select></label>
+        <label>Paper record <select aria-label="Paper record" value={cand.paper_deployment_id ?? d.paper_deployment_id ?? ''} onChange={e => setCand({ ...cand, paper_deployment_id: e.target.value })}>
+          <option value="">By rule (the only activated Paper run of the candidate)</option>
+          {(d.paper_runs ?? []).map((x: Row) => <option key={x.deployment_id} value={x.deployment_id}>v{x.version_number} · {x.name} · {String(x.status).toLowerCase()}</option>)}</select></label>
+        <input aria-label="Reason for the candidate" placeholder="Reason (at least 5 characters)" minLength={5} required value={cand.reason ?? ''} onChange={e => setCand({ ...cand, reason: e.target.value })} />
+        <button disabled={String(cand.reason ?? '').trim().length < 5}>Record candidate</button></form>}
       <h4>Gates</h4>
-      <table className="cfg-table compact"><thead><tr><th>Gate</th><th>Passed</th><th>Checks</th><th>Mode</th><th>When</th><th></th></tr></thead>
-        <tbody>{shown.map((g: Row) => <tr key={g.gate}><td>{g.gate} {g.name ? <small>{g.name}</small> : null}</td><td>{g.passed ? pill('pass', 'ok') : g.waived ? pill('waived', 'warn') : pill('not yet', 'live')}</td>
-          <td>{(g.checks ?? []).map((c: Row) => <div key={c.name}><span className={c.passed ? 'up' : 'down'}>{c.passed ? '✓' : '✗'}</span> {c.name}{c.value != null ? `: ${c.value}` : ''}
-            {c.threshold != null ? <small> (needs {c.threshold})</small> : null} <small className="cfg-note">{c.detail}</small></div>)}</td>
-          <td>{String(g.mode ?? '').toLowerCase()}</td><td>{g.at ? ago(g.at) : 'now'}</td>
-          <td>{ctx.canRisk && !g.passed && g.gate !== 'G6' && <button onClick={() => waive(g.gate)}>Waive…</button>}</td></tr>)}
-          {!shown.length && <tr><td colSpan={6} className="cfg-note">Not evaluated yet: press Evaluate gates.</td></tr>}</tbody></table>
+      <table className="cfg-table compact"><thead><tr><th>Gate</th><th>State</th><th>Checks</th><th>Mode</th><th>When</th><th></th></tr></thead>
+        <tbody>{shown.map((g: Row) => { const st: Row | null = g.st; const state = st ? st.state : g.passed ? 'PASSED' : g.waived ? 'WAIVED' : 'FAILED';
+          return <tr key={g.gate}><td>{g.gate} {g.name ? <small>{g.name}</small> : null}</td>
+          <td>{pill(GATE_WORD[state] ?? state, state === 'PASSED' ? 'ok' : state === 'FAILED' ? 'live' : state === 'NEVER' ? 'off' : 'warn')}{st && state !== 'NEVER' ? <div><small>{st.text}</small></div> : null}</td>
+          <td>{state === 'NEVER' ? <small>Never evaluated: press Evaluate gates.</small> : (g.checks ?? []).map((c: Row) => <div key={c.name}><span className={c.kind === 'INFO' ? '' : c.passed ? 'up' : 'down'}>{c.kind === 'INFO' ? 'ⓘ' : c.passed ? '✓' : '✗'}</span> {c.name}{c.value != null ? `: ${c.value}` : ''}
+            {c.threshold != null ? <small> (needs {c.threshold})</small> : null} <small>{c.detail}</small></div>)}</td>
+          <td>{String(g.mode ?? '').toLowerCase()}</td><td>{g.at ? ago(g.at) : st ? '–' : 'now'}</td>
+          <td>{ctx.canRisk && state !== 'PASSED' && g.gate !== 'G6' && <button onClick={() => waive(g.gate)}>Waive…</button>}</td></tr>; })}</tbody></table>
       <form className="cfg-form" onSubmit={save} aria-label="Strategy case"><h4>The idea and its rules</h4>
         <label>Hypothesis (why it should make money) <textarea value={v('hypothesis')} onChange={e => setForm({ ...form, hypothesis: e.target.value })} rows={2} /></label>
         <label>Expected regime <input value={v('expected_regime')} onChange={e => setForm({ ...form, expected_regime: e.target.value })} /></label>
@@ -123,8 +146,9 @@ export function StrategyCase({ ctx, strategyId, embedded }: { ctx: Ctx; strategy
       {answer && <div className="cfg-note"><p>{answer.text}</p>{answer.ai_text && <p><b>AI analyst</b> ({answer.ai_model}): {answer.ai_text}</p>}
         {!!answer.ai_risks?.length && <p>Risks: {answer.ai_risks.join('; ')}</p>}{answer.ai && <p><small>{answer.ai}</small></p>}<small>The assistant drafts; it changes nothing.</small></div>}
       {!embedded && <><h4>Versions</h4>
-      <table className="cfg-table compact"><thead><tr><th>Version</th><th>State</th><th>Rule</th><th>Definition</th><th>Approved by</th></tr></thead>
-        <tbody>{(d.versions ?? []).map((x: Row) => <tr key={x.id}><td>v{x.number}</td><td>{pill(x.state)}</td><td>{x.algorithm}</td><td><small>{x.definition_kind} {String(x.definition_hash ?? '').slice(0, 10)}</small></td><td>{x.approved_by ?? '–'}</td></tr>)}</tbody></table></>}
+      <table className="cfg-table compact"><thead><tr><th>Version</th><th>State</th><th>Rule</th><th>Definition</th><th>Approved by</th><th>Approval record</th></tr></thead>
+        <tbody>{(d.versions ?? []).map((x: Row) => <tr key={x.id}><td>v{x.number}</td><td>{pill(x.state)}</td><td>{x.algorithm}</td><td><small>{x.definition_kind} {String(x.definition_hash ?? '').slice(0, 10)}</small></td>
+          <td>{x.approved_by ? `${x.approved_by} · ${when(x.approved_at)}` : '–'}</td><td><small>{x.approval_record ?? '–'}</small></td></tr>)}</tbody></table></>}
       <h4>History</h4>
       <table className="cfg-table compact"><tbody>{(d.history ?? []).map((e: Row) => <tr key={e.id}><td>{when(e.at)}</td><td>{pill(e.kind)}</td>
         <td>{e.from_stage ? `${e.from_stage} → ${e.to_stage}` : e.to_stage ?? ''}{e.gate ? ` ${e.gate}` : ''}</td><td>{e.actor}</td><td>{e.reason}</td></tr>)}</tbody></table>
@@ -363,12 +387,15 @@ export function StrategyIntelSettings({ ctx }: { ctx: Ctx }) {
   return <section className="intel"><Msg error={error || err} notice={msg} />
     <form className="cfg-form" onSubmit={save} aria-label="Strategy intelligence settings">
       <label>Desk mode <select value={cur.mode ?? ''} onChange={e => patch('mode', e.target.value)}>{modes.map(m => <option key={m}>{m}</option>)}</select></label>
+      {d?.other_policy && <p className="ready-line" aria-label="Two policies"><b>{d.policy_name}:</b> {String(cur.mode ?? '').toLowerCase()} · a separate policy,{' '}
+        <b>{d.other_policy.name}:</b> {String(d.other_policy.value).toLowerCase()} ({d.other_policy.where}). Each keeps its own values; changing one does not change the other.</p>}
       <small className="cfg-note">A case can set its own mode. Retail: lighter evidence, automatic pause on decay, no waivers. Professional: full evidence, waivers allowed. Institutional: strictest, four-eyes, live gates enforced.</small>
-      <table className="cfg-table compact"><thead><tr><th>Mode</th><th>Min trades</th><th>Min days</th><th>Robustness</th><th>Paper days</th><th>Pilot days</th><th>Enforce live gates</th><th>Regime check</th><th>On decay</th><th>AI assistant</th></tr></thead>
+      <table className="cfg-table compact"><thead><tr><th>Mode</th><th>Min trades</th><th>Min days</th><th>Robustness</th><th title="Days on which the run evaluated a closed bar; paused days do not count">Active paper days</th><th title="Active days at pilot size">Pilot days</th><th title="Closed trades the Paper record needs (0 = none)">Paper closed trades</th><th title="Ticked: an unmeasured edge-decay reading fails gate G4">Decay must be measured</th><th>Enforce live gates</th><th>Regime check</th><th>On decay</th><th>AI assistant</th></tr></thead>
         <tbody>{modes.map(m => { const t = cur.thresholds?.[m] ?? {};
           const setT = (k: string, val: unknown) => patch('thresholds', { ...cur.thresholds, [m]: { ...t, [k]: val } });
           return <tr key={m}><td>{m.toLowerCase()}</td>
-            {(['min_trades', 'min_days', 'robustness_min', 'paper_days', 'pilot_days'] as const).map(k => <td key={k}><input type="number" min={0} style={{ width: 70 }} value={t[k] ?? 0} onChange={e => setT(k, Number(e.target.value))} /></td>)}
+            {(['min_trades', 'min_days', 'robustness_min', 'paper_days', 'pilot_days', 'paper_trades'] as const).map(k => <td key={k}><input type="number" min={0} aria-label={`${m} ${k}`} style={{ width: 70 }} value={t[k] ?? 0} onChange={e => setT(k, Number(e.target.value))} /></td>)}
+            <td><input type="checkbox" aria-label={`${m} paper_require_decay`} checked={!!t.paper_require_decay} onChange={e => setT('paper_require_decay', e.target.checked)} /></td>
             <td><input type="checkbox" checked={!!cur.enforce_live_gates?.[m]} onChange={e => patch('enforce_live_gates', { ...cur.enforce_live_gates, [m]: e.target.checked })} /></td>
             <td><select value={cur.regime?.check?.[m] ?? 'WARN'} onChange={e => patch('regime', { ...cur.regime, check: { ...cur.regime?.check, [m]: e.target.value } })}><option>OFF</option><option>WARN</option><option>REFUSE</option></select></td>
             <td><select value={cur.decay?.action?.[m] ?? 'NOTIFY'} onChange={e => patch('decay', { ...cur.decay, action: { ...cur.decay?.action, [m]: e.target.value } })}><option>PAUSE</option><option>NOTIFY</option><option>CASE</option></select></td>

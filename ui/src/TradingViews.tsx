@@ -6,6 +6,7 @@
  * Purpose: each stage's Overview / Work / Monitor / Configure sections over /api/trading.
  * Must never: decide anything itself (the backend decides; these screens show and ask). */
 import { RiskProfiles } from './Governance';
+import { RunsLine } from './Readiness';
 import { SettingsPane as ProofSettings } from './Cockpit';
 import FormulaProof from './FormulaProof';
 import { StrategyCockpit, StrategyIntelSettings, StrategyLeaderboard, StrategyPortfolio } from './StrategyIntel';
@@ -228,6 +229,7 @@ function Runtime({ ctx }: { ctx: Ctx }) {
   return <section className="intel">
     {focus && <DeploymentFilter label={deployment?.strategy_code ?? 'Selected deployment'} clear={clear} />}
     <RuntimeLine canRun={ctx.canOps || ctx.canRisk} />
+    <RunsLine />
     <div className="intel-bar"><button onClick={() => goto('Strategies', 'registry')}>Strategies & evidence</button><button onClick={() => goto('Strategies', 'deployments')}>Deployments</button></div>
     <Msg error={error} />
     <div className="cfg-scroll"><table className="cfg-table compact intel-table"><thead><tr><th>Strategy</th><th>Algorithm</th><th>Instrument</th><th>Account</th><th>Mode</th><th>Timeframe</th><th>Data from</th><th>Last bar</th><th>Target</th><th>State</th></tr></thead><tbody>
