@@ -175,7 +175,7 @@ def performance(db, deployment_id: str) -> dict:
     the one portfolio formula (net = realised − commission + broker charges + swap; slippage is already inside realised).
     'net' is None when nothing was closed: not measured, never zero."""
     from ..trading import portfolio
-    rows = portfolio.performance(db, deployment_id=deployment_id)
+    rows = portfolio.performance(db, deployment_id=deployment_id, with_open=False)
     fills = sum(int(r['fills']) for r in rows)
     closed = sum(int(r['closing_fills']) for r in rows)
     nets = [r['net'] for r in rows]
