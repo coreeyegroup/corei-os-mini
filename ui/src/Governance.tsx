@@ -92,6 +92,8 @@ export function RiskProfiles({ canRisk, onApplied }: { canRisk: boolean; onAppli
         <select aria-label={`${k} profile`} disabled={!canRisk || !gov} value={gov?.[k]?.profile ?? ''} onChange={e => void setPolicy(k, e.target.value)}>
           {PROFILES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>)}
       <small className="cfg-note">Retail: lighter evidence and wider limits. Professional: costs and out-of-sample required. Institutional: strictest, no approval exceptions, DEMO limits enforced at sending too. Single values can be overridden.</small>
+      {gov?.other_policy && <p className="ready-line" aria-label="Two policies"><b>Strategy evidence profile (version approval):</b> {words(gov.strategy_evidence?.profile ?? '')} · a separate policy,{' '}
+        <b>{gov.other_policy.name}:</b> {words(gov.other_policy.value)} ({gov.other_policy.where}). Each keeps its own values; changing one does not change the other.</p>}
     </div>
     {demo.length > 0 && <p role="alert" className="cfg-error">DEMO accounts below the minimum: {demo.map((u: Row) => u.detail).join(' ')}</p>}
     {canRisk && <form className="gv-preset" onSubmit={e => { e.preventDefault(); void call(true); }}>

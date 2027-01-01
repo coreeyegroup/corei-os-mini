@@ -826,6 +826,11 @@ footer .dot.ready {background:#a2f1cb;}
 .next-step.done { border-left-color: var(--ok, #3fb950); background: color-mix(in srgb, var(--ok, #3fb950) 8%, transparent); }
 .next-step.wait { border-left-color: var(--muted, #a5a5a5); background: transparent; }
 .next-step > span { flex: 1 1 240px; }
+/* 1.49.0 readiness (Part 3C): the record, the candidate and what differs stay on the page, never folded behind the ⓘ */
+.readiness { margin: 4px 0; }
+.ready-line { margin: 2px 0; font-size: var(--fs-2, 12px); color: var(--muted, #a5a5a5); }
+.ready-line b { color: var(--text, inherit); }
+.ready-line.warn { color: var(--warn, #d29922); }
 .next-cell { font-size: max(11px, 0.95em); }
 .blockers ol { margin: 4px 0; padding-left: 20px; display: grid; gap: 6px; }
 .blockers li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; justify-content: space-between; }

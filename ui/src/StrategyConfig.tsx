@@ -32,6 +32,7 @@ import { useViewVisible } from './visibility';
 import { Info } from './Info';
 import { api, BLOCKERS, blank, Choice, detailLabel, Env, Field, Ready, Status, type Row } from './Configuration';
 import { LifecycleActions } from './StrategyLifecycle';
+import { ReadyPill, useReadiness } from './Readiness';
 
 function GraphRulePicker({ value, change, disabled }: { value: Row; change: (v: Row) => void; disabled?: boolean }) {
   const [lib, setLib] = useState<Row[]>([]), [ver, setVer] = useState<Row | null>(null);
@@ -78,16 +79,21 @@ function ParameterFields({ schema, value, change, disabled }: { schema: Row; val
 function paramSummary(p: Row) { return Object.entries(p ?? {}).filter(([k]) => !['definition', 'graph_hash'].includes(k))
   .map(([k, v]) => `${detailLabel(k)} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · '); }
 
-/** 0.77.0: what a strategy needs next, in one phrase. */
-const strategyNext = (r: Row) => r.status === 'RETIRED' ? '—' : !Number(r.version_count) ? 'Add a version (open it)'
+/** 0.77.0: what a strategy needs next, in one phrase. 1.49.0 (Part 3C): the server's one readiness answer (the same
+ *  sentence as the Strategy book, Studio and the desks); the local phrase is only the fallback while it loads. */
+const localNext = (r: Row) => r.status === 'RETIRED' ? '—' : !Number(r.version_count) ? 'Add a version (open it)'
   : !r.latest_approved ? 'Backtest, then approve a version' : !Number(r.active_deployments) ? 'Put it to work: My Workspaces › desk, or Deployments'
   : 'Running · watch Strategies › Performance';
+const strategyNext = (r: Row, ready?: Record<string, Row>) => r.status === 'RETIRED' ? '—' : !Number(r.version_count) ? localNext(r) : ready?.[r.id]?.next_step ?? localNext(r);
+const needsWork = (r: Row, ready?: Record<string, Row>) => r.status !== 'RETIRED' && (ready?.[r.id] ? !['LIVE', 'READY_FOR_PILOT', 'RETIRED'].includes(ready[r.id].state)
+  : !localNext(r).startsWith('Running'));
 
 export function StrategyRegistry({ roles }: { roles: string[] }) {
   const canEdit = roles.includes('TRADING_OPS'), canApprove = roles.includes('RISK_APPROVER');
   const [rows, setRows] = useState<Row[] | null>(null), [algos, setAlgos] = useState<Row[]>([]), [q, setQ] = useState('');
   const [draft, setDraft] = useState<Row | null>(null), [versions, setVersions] = useState<Row[]>([]), [form, setForm] = useState<Row | null>(null);
   const [rule, setRule] = useState<StrategyRule | null>(null);
+  const [ready] = useReadiness(60_000);
   const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
   const [scope, setScope] = useState<'exclude' | 'only' | 'include'>('exclude'), [picked, setPicked] = useState<string[]>([]), [bulkReason, setBulkReason] = useState('');
   const [life, setLife] = useState<Row | null>(null), [codeReason, setCodeReason] = useState('');
@@ -187,9 +193,9 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
       {rule && <p className="cfg-note"><strong>{rule.name} · v{rule.version}</strong> is ready to use. Choose New strategy or open an existing strategy and select New version.
         {' '}<button className="link" onClick={() => setRule(null)}>Clear selection</button></p>}
       {error && !draft && <p role="alert" className="cfg-error">{error}</p>}
-      {rows && (() => { const todo = rows.find(r => r.status !== 'RETIRED' && !strategyNext(r).startsWith('Running'));
+      {rows && (() => { const todo = rows.find(r => needsWork(r, ready));
         return !rows.length ? <NextStep text="Create your first strategy, or add one from Strategies › Signal library." />
-          : todo ? <NextStep text={`${todo.code}: ${strategyNext(todo)}.`} action="Open" onAction={() => open(todo)} />
+          : todo ? <NextStep text={`${todo.code}: ${strategyNext(todo, ready)}`} action="Open" onAction={() => open(todo)} />
           : <NextStep tone="done" label="All set" text="Every strategy has an approved version at work." />; })()}
       {canEdit && picked.length > 0 && <form className="cfg-toolbar" aria-label="Archive selected" onSubmit={e => { e.preventDefault();
         void run(async () => { const failed: string[] = [];
@@ -199,12 +205,12 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
         <span>{picked.length} selected</span><input aria-label="Reason to archive the selected strategies" placeholder="Reason (at least 5 characters)" minLength={5} required value={bulkReason} onChange={e => setBulkReason(e.target.value)} />
         <button disabled={busy || bulkReason.trim().length < 5}>Archive selected</button><button type="button" onClick={() => setPicked([])}>Clear</button></form>}
       {!rows ? <p className="cfg-note">Loading…</p> : rows.length === 0 ? <p className="cfg-empty">{scope === 'only' ? 'No archived strategies.' : 'No strategies yet.'}</p> :
-        <div className="cfg-scroll"><table className="cfg-table"><thead><tr>{canEdit && <th aria-label="Select" />}<th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th><th>Next step</th></tr></thead><tbody>
+        <div className="cfg-scroll"><table className="cfg-table"><thead><tr>{canEdit && <th aria-label="Select" />}<th>Code</th><th>Name</th><th>Runs on</th><th>Versions</th><th>Approved version</th><th>Active deployments</th><th>Status</th><th>Readiness</th><th>Next step</th></tr></thead><tbody>
           {rows.map(r => <tr key={r.id} tabIndex={0} className={draft?.id === r.id ? 'selected' : ''} onClick={() => open(r)} onKeyDown={e => { if (e.key === 'Enter') open(r); }}>
             {canEdit && <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.code}`} disabled={r.status === 'ARCHIVED'} checked={picked.includes(r.id)}
               onChange={e => setPicked(e.target.checked ? [...picked, r.id] : picked.filter(x => x !== r.id))} /></td>}
-            <td>{r.code}</td><td>{r.name}</td><td>{r.applies_to?.length ? r.applies_to.join(', ') : 'Any'}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td>
-            <td className="next-cell">{strategyNext(r)}</td></tr>)}
+            <td>{r.code}</td><td>{r.name}</td><td>{r.applies_to?.length ? r.applies_to.join(', ') : 'Any'}</td><td>{r.version_count}</td><td>{r.latest_approved ? `v${r.latest_approved}` : '—'}</td><td>{r.active_deployments}</td><td><Status value={r.status} /></td><td><ReadyPill r={ready[r.id]} /></td>
+            <td className="next-cell">{strategyNext(r, ready)}</td></tr>)}
         </tbody></table></div>}
     </div>
     {draft && <FloatingWindow storageKey="corei-os-mini.config-window.v1" title={draft.id ? `Strategy · ${draft.code}` : 'New strategy'}
@@ -246,7 +252,8 @@ export function StrategyRegistry({ roles }: { roles: string[] }) {
         {versions.length === 0 ? <p className="cfg-note">No versions yet.</p> : <table className="cfg-table compact"><thead><tr><th>Version</th><th>Rules</th><th>State</th><th>By</th><th /></tr></thead><tbody>
           {versions.map(v => <tr key={v.id}><td>v{v.number}</td><td><strong>{algos.find(a => a.id === v.algorithm)?.label ?? v.algorithm}</strong><br /><small>{paramSummary(v.parameters)}</small>{v.notes && <><br /><small className="cfg-note">{v.notes}</small></>}</td>
             <td><span className={`cfg-pill ${v.state === 'APPROVED' ? 'ok' : v.state === 'RETIRED' ? 'off' : 'warn'}`}>{v.state}</span></td>
-            <td><small>created {v.created_by}{v.approved_by ? <><br />approved {v.approved_by}</> : null}</small></td>
+            <td><small>created {v.created_by}{v.approved_by ? <><br />approved {v.approved_by}{v.approved_at ? ` · ${new Date(v.approved_at).toLocaleDateString()}` : ''}
+              {v.state === 'APPROVED' && !v.approval_exception && !(v.evidence && Object.keys(v.evidence).length) ? <><br /><span className="warn">no evidence snapshot stored with this approval</span></> : null}</> : null}</small></td>
             <td className="cfg-row-actions">
               <button type="button" onClick={() => openWorkflow(draft.code, v.id)}>Open workflow</button>
               <button type="button" onClick={() => openStrategyVersion('backtest', draft.code, v.id)}>Test version</button>

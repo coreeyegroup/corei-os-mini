@@ -334,7 +334,15 @@ def governance_policies(response: Response, _: Principal = Depends(current_user)
         return _j({'strategy_evidence': governance.evidence_policy(db), 'risk_minimum': governance._public_risk(governance.risk_policy(db)),
                    'profiles': {'strategy_evidence': governance.EVIDENCE_PROFILES, 'risk_minimum': governance.RISK_PROFILES,
                                 'demo_needed': {k: [list(g) for g in v] for k, v in governance.DEMO_NEEDED.items()}},
-                   'demo_unmet': governance.demo_unmet(db)})
+                   'demo_unmet': governance.demo_unmet(db),
+                   # 1.49.0 (D10): the other policy with the same three words, shown beside this one with its own name
+                   'other_policy': {'name': 'Strategy gates (stage moves G0–G6)', 'value': _si_mode(db),
+                                    'where': 'Strategies › Strategy intelligence settings'}})
+
+
+def _si_mode(db) -> str:
+    from .stratintel import settings as si_settings
+    return si_settings.get(db)['mode']
 
 
 @router.put('/governance/{key}')

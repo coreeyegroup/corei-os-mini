@@ -137,12 +137,12 @@ def detail(db, version_id: UUID) -> dict:
                                                   FROM cfg_deployments d JOIN cfg_instruments i ON i.id=d.instrument_id JOIN cfg_accounts a ON a.id=d.account_id
                                                   LEFT JOIN si_live_metrics m ON m.deployment_id=d.id WHERE d.strategy_id=%s AND d.status <> 'ENDED'
                                                   ORDER BY d.created_at""", (str(v['strategy_id']),)).fetchall()]
-    from ..stratintel import cases
+    from ..stratintel import readiness as _readiness
+    ready = _readiness.answer(db, v['strategy_id']) if case else None   # 1.49.0: the same answer as every other screen
     return {'version': store.clean(v), 'definition': d.model_dump(mode='json'), 'hash': h, 'views': defn.views(d), 'editable': v['state'] == 'DRAFT' and v['strategy_status'] != 'ARCHIVED', 'strategy_status': v['strategy_status'],   # 1.37.0: archived = read-only
             'tested': tested, 'revisions': revs, 'versions': versions, 'trials': research.trials(db, v['strategy_id']),
             'case': store.clean(case) if case else None, 'gates': gates, 'runs': runs,
-            'next_action': cases.next_action(dict(case), gates, [{'decay': r.get('decay'), 'health': r.get('health') if r.get('health') is not None else 100}
-                                                                  for r in runs]) if case else None,
+            'next_action': ready['next_step'] if ready else None, 'readiness': ready, 'gate_states': ready['gates'] if ready else None,
             'protect': defn.protect(d)}
 
 

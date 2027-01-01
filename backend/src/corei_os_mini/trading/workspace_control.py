@@ -395,6 +395,7 @@ def pipeline(db, user, desk_id: UUID) -> dict:
     cfg = _desk_cfg(desk)
     src = _source(db, cfg)
     items = []
+    from ..stratintel import readiness as _readiness
     for pick in cfg.processing.strategies:
         v = _target_version(db, str(pick.strategy_id), pick.version_id)
         if not v:
@@ -404,8 +405,10 @@ def pipeline(db, user, desk_id: UUID) -> dict:
         live_unmet = [f"{c['code'].lower().replace('_', ' ')}: {c['found']} (need {c['need']}). {c['fix']}" for c in ev['live_checks'] if not c['ok']]
         nxt = ('RETIRED' if v['state'] == 'RETIRED' else 'PAPER_RECORD' if v['state'] == 'APPROVED' and live_unmet
                else 'READY' if v['state'] == 'APPROVED' else 'APPROVE' if ev['ok_for_approval'] else 'BACKTEST')
+        ready = _readiness.answer(db, pick.strategy_id)   # 1.49.0: the same answer as the Strategy book, Strategies & evidence and Studio
         items.append({'strategy_id': str(pick.strategy_id), 'code': v['code'], 'version_id': str(v['id']), 'number': v['number'],
                       'version': v['version'], 'state': v['state'], 'stage': ev['stage'], 'timeframe': ev['timeframe'], 'next': nxt,
+                      'readiness': {k: ready[k] for k in ('state', 'label', 'next_step', 'reasons', 'candidate', 'records_differ')},
                       'unmet': unmet, 'live_unmet': live_unmet, 'backtest': ev['backtest'],
                       'exception_allowed': bool(ev['policy']['allow_exception'])})
     pol = governance.evidence_policy(db)

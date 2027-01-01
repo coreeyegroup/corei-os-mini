@@ -8,13 +8,14 @@
  * Jobs; Go live: Gates | Case & compliance | Runs | Start a run | Options; Watch: Health | Why | Challenger). The Strategies
  * screens that duplicated these were removed and their addresses open the matching stage and sub-tab here.
  * 1.37.0 (DEC-189): the header shows the strategy's name and code (✎ Rename, the code with a reason), its scope (Universal or
- * the instruments it is limited to), "n of 7 gates passed" with each gate named, and ⋯ for Archive / Restore / Delete
+ * the instruments it is limited to), the seven gates each with its state (1.49.0: never evaluated, passed, failed, expired, waived) and the readiness label, and ⋯ for Archive / Restore / Delete
  * permanently (StrategyLifecycle.tsx). Build moved to StudioBuild.tsx and was redesigned as form rows.
  * Purpose: thin views over /api/studio/... and /api/strategy-intel/...; every action asks for a reason where the backend does.
  * Must never: decide anything itself, hide a failing check, edit an approved version, or act without the backend's checks. */
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './Configuration';
 import { goto, setUrlParam, urlParam } from './nav';
+import { GatePills, ReadinessPanel, ReadyPill } from './Readiness';
 import { ago, Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 import { StrategyCase, StrategyChallengers, StrategyLive, StrategyResearch, StrategyResearchLog, StrategyWhy } from './StrategyIntel';
 import { Build } from './StudioBuild';
@@ -33,7 +34,6 @@ export type FlowId = typeof FLOW[number]['id'];
 const STAGE_CLS: Record<string, string> = { IDEA: 'off', DRAFT: 'off', RESEARCH: 'demo', VALIDATED: 'demo', PAPER: 'ok', PILOT: 'warn', LIVE: 'live', PAUSED: 'warn', RETIRED: 'off' };
 const TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
 const VERDICT: Record<string, string> = { PASS: 'ok', FAIL: 'live', WARN: 'warn', INFO: 'off' };
-const GATES: [string, string][] = [['G0', 'Idea recorded'], ['G1', 'Definition valid'], ['G2', 'Research evidence'], ['G3', 'Robustness'], ['G4', 'Paper record'], ['G5', 'Pilot and compliance'], ['G6', 'Live approval']];
 const ask = (q: string) => { const r = window.prompt(q); return r && r.trim().length >= 5 ? r.trim() : null; };
 
 function useSession(): Ctx | null {
@@ -85,8 +85,12 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
   const refresh = () => { reload(); reloadOv(); reloadLife(); };
   const shared = { d, vid, pick, refresh, ctx, pro, go, ov };
   const runs: Row[] = d?.runs ?? [];
+  // 1.49.0 (Part 3C): "Go live" is ticked by the readiness answer (a run of the exact candidate that is ready for Pilot, in
+  // Pilot or Live), not by the mere existence of any run; "Watch" when a run of the candidate is active.
+  const ready: Row | null = d?.readiness ?? null;
   const done: Record<string, boolean> = d ? { 'flow-start': true, 'flow-build': (d.views ?? []).length > 0, 'flow-test': !!d.tested,
-    'flow-prove': Number(d.trials?.jobs ?? 0) > 0, 'flow-live': runs.length > 0, 'flow-watch': runs.some(r => r.status === 'ACTIVE'), 'flow-review': false } : {};
+    'flow-prove': Number(d.trials?.jobs ?? 0) > 0, 'flow-live': ready ? ['READY_FOR_PILOT', 'PILOT', 'LIVE'].includes(ready.state) : false,
+    'flow-watch': ready ? ready.run?.state === 'ACTIVE' || ready.state === 'LIVE' : runs.some(r => r.status === 'ACTIVE'), 'flow-review': false } : {};
   return <section className="sflow" aria-label="Strategy Studio">
     <nav className="sflow-bar sflow-steps" aria-label="Strategy flow">
       {FLOW.map(({ id, label, hint }, i) => <button key={id} type="button" title={hint} aria-current={stage === id ? 'page' : undefined}
@@ -111,10 +115,8 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
           {canEditStrategy && life?.status !== 'ARCHIVED' && <button type="button" className="link" aria-expanded={panel === 'rename'} onClick={() => setPanel(panel === 'rename' ? '' : 'rename')}>✎ Rename</button>}
           <button type="button" className="sflow-more" aria-label="More strategy actions" aria-expanded={panel === 'more'} onClick={() => setPanel(panel === 'more' ? '' : 'more')}>⋯</button></div>
         <div className="sflow-meta">
-          <span className="sflow-gates" title={GATES.map(([g, n]) => `${g} ${n}: ${d.gates?.[g] === true ? 'passed' : d.gates?.[g] === false ? 'failed' : 'not run'}`).join('\n')}>
-            <small>{GATES.filter(([g]) => d.gates?.[g] === true).length} of 7 gates passed</small>
-            {GATES.map(([g, n]) => <span key={g} title={`${g} · ${n}: ${d.gates?.[g] === true ? 'passed' : d.gates?.[g] === false ? 'failed' : 'not run yet'}`}
-              className={`cfg-pill ${d.gates?.[g] === true ? 'ok' : d.gates?.[g] === false ? 'live' : 'off'}`}>{g}</span>)}</span>
+          <GatePills states={d.gate_states} summary />
+          <ReadyPill r={ready} />
           <small title="Logic fingerprint: the same on every test, gate and run of this logic">#{String(d.hash).slice(0, 10)}</small>
           {d.tested && <small className={d.tested.same_logic ? 'up' : 'down'}>{d.tested.same_logic ? 'tested logic = current' : 'changed since the last backtest'}</small>}
         </div>
@@ -126,7 +128,7 @@ export function StudioFlow({ stage, go }: { stage: FlowId; go: (s: string) => vo
       onDeleted={c => { setPanel(''); setNote(`${c} deleted permanently.`); pick(''); reloadOv(); }} />}
     {note && <p role="status" className="cfg-ok">{note}</p>}
     <Msg error={ovError || dError} />
-    {d?.next_action && <p className="cfg-note"><b>Next step:</b> {d.next_action}</p>}
+    {ready ? <ReadinessPanel r={ready} /> : d?.next_action && <p className="next-step todo" aria-label="Next step"><b>Next:</b> <span>{d.next_action}</span></p>}
     {stage === 'flow-start' && <Ideas {...shared} />}
     {stage === 'flow-build' && (d ? <Build {...shared} /> : <Choose go={go} />)}
     {stage === 'flow-test' && (d ? <Test {...shared} /> : <Choose go={go} />)}

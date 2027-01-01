@@ -22,13 +22,19 @@ STAGES = ('IDEA', 'DRAFT', 'RESEARCH', 'VALIDATED', 'PAPER', 'PILOT', 'LIVE', 'P
 DEFAULTS: dict = {
     'mode': 'PROFESSIONAL',
     # Per mode: what each gate needs. Proposed defaults (design doc section 7); the owner can change any value.
+    # 1.49.0 (Part 3C): paper_days counts ACTIVE days (a day with an evaluated closed bar; paused days do not count);
+    # paper_trades = closed trades the Paper record needs (0 = none); paper_require_decay = an unmeasured edge-decay
+    # reading fails G4 (where False it is shown as "not measured" and does not decide).
     'thresholds': {
         'RETAIL': {'min_trades': 30, 'min_days': 180, 'robustness_min': 50, 'pbo_max': '0.5', 'dsr_min': None, 'wfe_min': None,
-                   'corr_warn': '0.8', 'corr_refuse': None, 'paper_days': 10, 'pilot_days': 0, 'require_costs': True, 'four_eyes': False},
+                   'corr_warn': '0.8', 'corr_refuse': None, 'paper_days': 10, 'pilot_days': 0, 'require_costs': True, 'four_eyes': False,
+                   'paper_trades': 5, 'paper_require_decay': False},
         'PROFESSIONAL': {'min_trades': 100, 'min_days': 365, 'robustness_min': 60, 'pbo_max': '0.4', 'dsr_min': '0.5', 'wfe_min': 40,
-                         'corr_warn': '0.7', 'corr_refuse': None, 'paper_days': 20, 'pilot_days': 5, 'require_costs': True, 'four_eyes': False},
+                         'corr_warn': '0.7', 'corr_refuse': None, 'paper_days': 20, 'pilot_days': 5, 'require_costs': True, 'four_eyes': False,
+                         'paper_trades': 10, 'paper_require_decay': True},
         'INSTITUTIONAL': {'min_trades': 200, 'min_days': 730, 'robustness_min': 70, 'pbo_max': '0.3', 'dsr_min': '0.95', 'wfe_min': 50,
-                          'corr_warn': '0.7', 'corr_refuse': '0.7', 'paper_days': 20, 'pilot_days': 10, 'require_costs': True, 'four_eyes': True},
+                          'corr_warn': '0.7', 'corr_refuse': '0.7', 'paper_days': 20, 'pilot_days': 10, 'require_costs': True, 'four_eyes': True,
+                          'paper_trades': 30, 'paper_require_decay': True},
     },
     'enforce_live_gates': {'RETAIL': False, 'PROFESSIONAL': False, 'INSTITUTIONAL': True},   # refuse a broker activation before PILOT/LIVE
     'regime': {'check': {'RETAIL': 'WARN', 'PROFESSIONAL': 'REFUSE', 'INSTITUTIONAL': 'REFUSE'},
@@ -59,7 +65,7 @@ DEFAULTS: dict = {
     'rolls': {'auto_paper': True, 'days_before_expiry': 1},
     'structures': {'auto_entry': True},
 }
-_NUM_KEYS = ('min_trades', 'min_days', 'robustness_min', 'paper_days', 'pilot_days')
+_NUM_KEYS = ('min_trades', 'min_days', 'robustness_min', 'paper_days', 'pilot_days', 'paper_trades')
 
 
 def _merge(base: dict, over: dict) -> dict:

@@ -6,7 +6,9 @@ could say where a strategy stands or why. A case is created for every strategy (
 already exists), moves through the stages with gates (stratintel.gates), and keeps an insert-only history.
 Purpose: ensure(db) (a case for every strategy, definitions for every version), observed_stage, listing (cockpit),
 detail, update (hypothesis, regime, failure condition, owner, mode, compliance), move (stage change through the gate
-engine, or a waiver), event(), next_action().
+engine, or a waiver), event(), next_action(). 1.49.0 (Part 3C): listing and detail carry the one readiness answer
+(stratintel.readiness) and the per-gate states; set_candidate names the candidate version and the Paper run that is
+its record (audited); a waiver names the version it was given for.
 Must never: change a strategy version, a deployment or an order; move a case forward past a failing gate without a
 waiver; delete history.
 Dependencies: config_store, stratintel.settings / definitions / gates. Consumers: stratintel_api, stratintel.monitor.
@@ -107,6 +109,7 @@ def next_action(case: dict, gates: dict, live: list[dict]) -> str:
 
 def listing(db, include_archived: bool = False) -> list[dict]:
     """Every case with its strategy; 1.37.0: archived strategies are left out unless asked for."""
+    from . import readiness
     ensure(db)
     rows = db.execute("""SELECT c.*, s.code, s.name, s.status AS strategy_status, s.applies_to,
                                 (SELECT count(*) FROM cfg_strategy_versions v WHERE v.strategy_id=c.strategy_id) AS versions,
@@ -122,11 +125,14 @@ def listing(db, include_archived: bool = False) -> list[dict]:
         today = db.execute("SELECT COALESCE(sum(realised_pnl), 0) AS p FROM oms_fills f JOIN cfg_deployments d ON d.id=f.deployment_id "
                            "WHERE d.strategy_id=%s AND f.at >= date_trunc('day', now())", (r['strategy_id'],)).fetchone()['p']
         obs = observed_stage(db, r['strategy_id'])
+        ready = readiness.answer(db, r['strategy_id'], dict(r))
         out.append({**store.clean(r), 'observed_stage': obs, 'stage_mismatch': obs != r['stage'] and r['stage'] not in ('RETIRED',),
+                    'records_differ': ready['records_differ'], 'readiness': store.clean(ready), 'gate_states': ready['gates'],
                     'gates': gates, 'health': min((m['health'] for m in live), default=None),
+                    'health_at': max((m['updated_at'] for m in live), default=None),
                     'decay': 'DECAY' if any(m['decay'] == 'DECAY' for m in live) else ('WATCH' if any(m['decay'] == 'WATCH' for m in live) else None),
-                    'pnl_today': str(today), 'mode_effective': settings.mode_of(db, dict(r)), 'next_action': next_action(dict(r), gates, live)})
-    return out
+                    'pnl_today': str(today), 'mode_effective': settings.mode_of(db, dict(r)), 'next_action': ready['next_step']})
+    return [store.clean(x) for x in out]
 
 
 def detail(db, strategy_id) -> dict:
@@ -147,10 +153,17 @@ def detail(db, strategy_id) -> dict:
     gates = [store.clean(g) for g in db.execute('SELECT DISTINCT ON (gate) * FROM si_gate_results WHERE strategy_id=%s ORDER BY gate, at DESC',
                                                 (str(strategy_id),)).fetchall()]
     history = [store.clean(e) for e in db.execute('SELECT * FROM si_case_events WHERE strategy_id=%s ORDER BY at DESC LIMIT 200', (str(strategy_id),)).fetchall()]
-    live = [d for d in deps if d.get('health') is not None]
+    from . import evidence, readiness
+    ready = readiness.answer(db, strategy_id, c)
+    for v in versions:   # T6: an approval is shown with what was stored with it; nothing is inferred
+        v['approval_record'] = (None if v['state'] != 'APPROVED' and not v.get('approved_at') else
+                                'evidence stored with the approval' if v.get('evidence') else
+                                'approved by exception: ' + str(v['approval_exception']) if v.get('approval_exception') else
+                                'no evidence snapshot was stored with this approval')
     return {**store.clean(c), 'observed_stage': observed_stage(db, strategy_id), 'mode_effective': settings.mode_of(db, c),
             'versions': versions, 'deployments': deps, 'runs': runs, 'backtests': backtests, 'gates': gates, 'history': history,
-            'next_action': next_action(c, {g['gate']: g['passed'] for g in gates}, live)}
+            'readiness': store.clean(ready), 'gate_states': ready['gates'], 'records_differ': ready['records_differ'],
+            'paper_runs': evidence.paper_runs(db, strategy_id), 'next_action': ready['next_step']}
 
 
 class CaseIn(BaseModel):
@@ -225,8 +238,9 @@ def move(actor: str, strategy_id: UUID, data: MoveIn, can_approve: bool) -> dict
                         raise HTTPException(409, 'Four-eyes: the person who moved it to PILOT cannot also approve LIVE.')
         db.execute('UPDATE si_cases SET stage=%s, version=version+1, updated_at=now() WHERE strategy_id=%s', (to, str(strategy_id)))
         if to == 'LIVE':
-            latest = db.execute("SELECT d.hash FROM cfg_strategy_versions v JOIN si_definitions d ON d.strategy_version_id=v.id "
-                                "WHERE v.strategy_id=%s AND v.state='APPROVED' ORDER BY v.number DESC LIMIT 1", (str(strategy_id),)).fetchone()
+            from . import evidence
+            cand = evidence.candidate(db, strategy_id, 'G6', c)   # the version that was approved and piloted, not "the latest"
+            latest = cand and db.execute('SELECT hash FROM si_definitions WHERE strategy_version_id=%s', (cand['version_id'],)).fetchone()
             if latest:
                 db.execute('UPDATE si_cases SET logic_hash=%s WHERE strategy_id=%s', (latest['hash'], str(strategy_id)))
         event(db, strategy_id, 'STAGE', actor, data.reason, from_stage=cur, to_stage=to, data={'gates': [r['gate'] for r in results]})
@@ -253,9 +267,53 @@ def waive(actor: str, strategy_id: UUID, data: WaiverIn) -> dict:
         if data.gate == 'G6':
             raise HTTPException(409, 'The live approval (G6) cannot be waived.')
         until = datetime.now(timezone.utc) + timedelta(days=data.days)
-        event(db, strategy_id, 'WAIVER', actor, data.reason, gate=data.gate, data={'until': until.isoformat()})
-        store.audit(db, actor, 'WAIVE_STRATEGY_GATE', 'si_case', strategy_id, None, {'gate': data.gate, 'until': until.isoformat()}, data.reason)
-        return {'gate': data.gate, 'until': until.isoformat()}
+        from . import evidence
+        cand = evidence.candidate(db, strategy_id, data.gate, c)   # 1.49.0: a waiver belongs to the version it was given for
+        scope = {'version_id': cand['version_id'], 'version_number': cand['number']} if cand and data.gate != 'G0' else {}
+        event(db, strategy_id, 'WAIVER', actor, data.reason, gate=data.gate, data={'until': until.isoformat(), **scope})
+        store.audit(db, actor, 'WAIVE_STRATEGY_GATE', 'si_case', strategy_id, None, {'gate': data.gate, 'until': until.isoformat(), **scope}, data.reason)
+        return {'gate': data.gate, 'until': until.isoformat(), **scope}
+
+
+class CandidateIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    version_id: UUID | None = None            # None = by rule (research gates: the latest version; promotion gates: the latest approved)
+    paper_deployment_id: UUID | None = None   # None = by rule (the only activated Paper run of the candidate)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+def set_candidate(actor: str, strategy_id: UUID, data: CandidateIn) -> dict:
+    """Name the version a case is promoting and the Paper run that is its record, or return both to the rule. The run must
+    be a Paper run of that very version. Changes nothing else: no version, deployment, gate result or stage."""
+    from . import evidence, readiness
+    with store.transaction('write') as db:
+        before = _case(db, strategy_id, lock=True)
+        sid = str(strategy_id)
+        if data.version_id:
+            v = db.execute('SELECT number, state FROM cfg_strategy_versions WHERE id=%s AND strategy_id=%s', (str(data.version_id), sid)).fetchone()
+            if not v:
+                raise HTTPException(422, 'That version does not belong to this strategy.')
+            if v['state'] == 'RETIRED':
+                raise HTTPException(422, f"v{v['number']} is retired and cannot be the candidate.")
+        db.execute('UPDATE si_cases SET candidate_version_id=%s, paper_deployment_id=NULL, version=version+1, updated_at=now() WHERE strategy_id=%s',
+                   (str(data.version_id) if data.version_id else None, sid))
+        after = _case(db, strategy_id)
+        if data.paper_deployment_id:
+            cand = evidence.candidate(db, sid, 'G4', after)
+            run = next((r for r in evidence.paper_runs(db, sid) if r['deployment_id'] == str(data.paper_deployment_id)), None)
+            if not run:
+                raise HTTPException(422, 'That is not a Paper run of this strategy (a shadow run or an ended run is no record).')
+            if not cand or run['version_id'] != cand['version_id']:
+                raise HTTPException(422, f"That Paper run is of v{run['version_number']}; the candidate is "
+                                         f"{'v' + str(cand['number']) if cand else 'not set'}. Name the version first, or a run of the candidate.")
+            db.execute('UPDATE si_cases SET paper_deployment_id=%s WHERE strategy_id=%s', (str(data.paper_deployment_id), sid))
+            after = _case(db, strategy_id)
+        names = {'candidate_version_id': str(data.version_id) if data.version_id else None,
+                 'paper_deployment_id': str(data.paper_deployment_id) if data.paper_deployment_id else None}
+        event(db, strategy_id, 'CANDIDATE', actor, data.reason, data=names)
+        store.audit(db, actor, 'SET_STRATEGY_CANDIDATE', 'si_case', strategy_id,
+                    {'candidate_version_id': before.get('candidate_version_id'), 'paper_deployment_id': before.get('paper_deployment_id')}, names, data.reason)
+        return store.clean(readiness.answer(db, strategy_id, after))
 
 
 def history(db, strategy_id, limit: int = 200) -> list[dict]:

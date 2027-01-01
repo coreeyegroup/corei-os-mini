@@ -25,6 +25,7 @@ import { Icon } from './icons';
 import { FlowStrip, FlowTable, FlowWindow, Spark, useDeskFlow, type LiveMode } from './DeskFlow';
 import { AiStep, DecisionBoard, EngineStep, IntelStep, RouteCards, decisionOf, engineInputs, type Decision } from './DeskDecision';
 import { Msg, ago, pill, statePill, useData, when, type Row } from './StageShell';
+import { ReadyPill } from './Readiness';
 import { usePublishRoute, launchContext } from './workspaceLinks';
 import WorkspaceChart, { defaultChart, type ChartSettings } from './WorkspaceChart';
 
@@ -740,7 +741,8 @@ function Pipeline({ desk, ver, changed, reloadCat }: { desk: Row; ver: number; c
       <tbody>{pipe.items.map((it: Row) => <tr key={it.strategy_id}>
         <td><b>{it.code}</b> <small>{it.timeframe}</small></td>
         <td>v{it.number} · {plain(it.state)}</td>
-        <td>{plain(it.stage)}{it.backtest ? <small> · tested {ago(it.backtest.at)}</small> : null}</td>
+        <td>{plain(it.stage)}{it.backtest ? <small> · tested {ago(it.backtest.at)}</small> : null}
+          {it.readiness ? <div aria-label={`Readiness of ${it.code}`}><ReadyPill r={it.readiness} /> <small>{it.readiness.next_step}</small></div> : null}</td>
         <td>{(it.state === 'APPROVED' ? it.live_unmet : it.unmet).length
           ? <ul className="dk-unmet">{(it.state === 'APPROVED' ? it.live_unmet : it.unmet).map((u: string) => <li key={u}>{u}</li>)}</ul>
           : <small>{it.state === 'APPROVED' ? 'LIVE evidence met' : 'Evidence met'}</small>}</td>

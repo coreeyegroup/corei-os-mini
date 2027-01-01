@@ -405,11 +405,12 @@ def capital_events(db, account_id) -> list[dict]:
                                                (str(account_id),)).fetchall()]
 
 
-def performance(db, since: datetime | None = None) -> list[dict]:
+def performance(db, since: datetime | None = None, deployment_id=None) -> list[dict]:
     """Per deployment (and manual trading per account): fills, realised P&L, open quantity, unrealised, win rate, and
     (S-7.2) the costs: paper commission, the broker's commission and fees and swap (from its deals, in the account's
     currency, converted to the fill's), slippage in money (already inside realised: shown, not subtracted again),
-    and net = realised − commission + broker charges (signed as the broker reports them) + swap."""
+    and net = realised − commission + broker charges (signed as the broker reports them) + swap.
+    1.49.0: deployment_id limits the figures to one run (the Paper and Pilot record of a strategy gate), same formula."""
     since = since or datetime.now(timezone.utc) - timedelta(days=3650)
     rows = db.execute("""SELECT f.deployment_id, f.account_id, f.instrument_id, f.currency, f.mode, count(*) AS fills,
                                 sum(f.realised_pnl) AS realised, count(*) FILTER (WHERE f.realised_pnl > 0) AS wins,
@@ -422,7 +423,9 @@ def performance(db, since: datetime | None = None) -> list[dict]:
                                 max(a.base_currency) AS account_currency
                          FROM oms_fills f JOIN cfg_instruments i ON i.id=f.instrument_id JOIN cfg_accounts a ON a.id=f.account_id
                          LEFT JOIN pt_broker_deals bd ON bd.account_id=f.account_id AND bd.ticket=f.broker_deal_id
-                         WHERE f.at >= %s GROUP BY 1, 2, 3, 4, 5 ORDER BY 2, 3, 1, 5, 4""", (since,)).fetchall()
+                         WHERE f.at >= %s AND (%s::uuid IS NULL OR f.deployment_id = %s::uuid)
+                         GROUP BY 1, 2, 3, 4, 5 ORDER BY 2, 3, 1, 5, 4""",
+                      (since, str(deployment_id) if deployment_id else None, str(deployment_id) if deployment_id else None)).fetchall()
     open_pos = {(str(p['deployment_id']) if p['deployment_id'] else None, str(p['account_id']), str(p['instrument_id']), p['mode']): p for p in positions(db)}
     names = {str(r['id']): r for r in db.execute('SELECT d.id, s.code AS strategy, v.number AS version FROM cfg_deployments d '
                                                  'JOIN cfg_strategies s ON s.id=d.strategy_id JOIN cfg_strategy_versions v ON v.id=d.strategy_version_id').fetchall()}

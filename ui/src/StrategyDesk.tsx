@@ -6,6 +6,7 @@
  * decisions or execution queue), BacktestCompare (up to six saved backtests side by side: metrics and equity curves).
  * Must never: change a deployment without its version and a reason (the backend audits every change). */
 import { useEffect, useState, type ReactNode } from 'react';
+import { RunsLine } from './Readiness';
 import { api } from './Configuration';
 import { Kpis, Msg, num, pill, useData, when, type Ctx, type Row } from './StageShell';
 import { openDeployment } from './nav';
@@ -48,7 +49,7 @@ export function StrategyDashboard({ ctx }: { ctx: Ctx }) {
   };
   const pnl = Object.entries(s.pnl_by_currency ?? {}) as [string, Row][];
   return <section className="intel">
-
+    <RunsLine />
     {data && <Kpis items={[['Running', s.active ?? 0, 'Active deployments evaluated on every closed bar', 'up'], ['Paused', s.paused ?? 0], ['Proposed', s.proposed ?? 0, 'Waiting for activation (Deployments)'],
       ['Paper · broker', `${s.paper ?? 0} · ${s.real ?? 0}`], ['Long · short', `${s.long ?? 0} · ${s.short ?? 0}`, 'Running strategies holding a position'],
       ['Signals · orders today', `${s.signals_today ?? 0} · ${s.orders_today ?? 0}`], ['Waiting for execution', s.pending ?? 0, 'Decisions of "trader approves" strategies (Execution › Decision queue)', s.pending ? 'warn' : ''],
