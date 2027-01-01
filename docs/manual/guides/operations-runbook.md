@@ -163,6 +163,7 @@ Run each line alone, in `/home/coreeye/corei-os-mini`, and read what it prints b
 | Alert "Archiving is failing" | Health › Backups › WAL archiving | `sudo bash scripts/recovery-setup.sh status` names the file and the reason (no room, a conflicting file) |
 | Alert "Nightly step … failed" | Health › Nightly job | Fix the named cause; the next run reports "Recovered" |
 | Site does not open | `systemctl is-active caddy cloudflared corei-os-mini-workstation` | `sudo systemctl restart corei-os-mini-workstation` |
+| Site does not open after a server restart and `caddy` is `failed` | `sudo journalctl -u caddy -b --no-pager -q \| tail -5`: "bind: address already in use" means another program took port 443 first (seen on 31 Dec 2026: Tailscale Serve). `sudo ss -ltnp \| grep ':443 '` names it | Stop that program, `sudo systemctl start caddy`, start the program again. Then move it off port 443 so the race cannot repeat |
 | Blank page "Loading…" | Signed out? (top right says Sign in) | Sign in |
 | No new prices | Market data › Table ages; collector service | `sudo systemctl restart corei-os-mini-collector` |
 | Orders stuck in Unknown | Execution › Unknown | The broker is asked by tag; decide there. Never resend |
